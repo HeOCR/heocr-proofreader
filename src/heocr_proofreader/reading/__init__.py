@@ -10,6 +10,7 @@ import re
 import stat
 import statistics
 import threading
+from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
 
@@ -77,34 +78,77 @@ def word_places(text: str, box: Box, image: Image.Image) -> list[Word]:
     return places
 
 
-def layout(lines: list[Line], image: Image.Image) -> list[Line]:
-    """Classify printed lines and paragraphs without altering their words."""
-    if not lines:
+MarginText = tuple[str, float]
+_NUMBER = re.compile(r"""(?:\d{1,4}|[א-ת][׳']|[א-ת]{1,3}[״"][א-ת])""")
+_NOTE_MARK = re.compile(r"^(\*+|\d{1,3}[.)\]]?|[א-תA-Za-z][.)\]])\s+\S")
+
+
+def _margin_text(line: Line) -> MarginText | None:
+    if not line.box or line.kind not in ('text', 'running_head'):
+        return None
+    left, top, right, bottom = line.box
+    if (top >= .13 and bottom <= .90) or right - left > .36 or len(line.words) > 5:
+        return None
+    words = line.text.split()
+    if words and _NUMBER.fullmatch(words[0]):
+        words.pop(0)
+    if words and _NUMBER.fullmatch(words[-1]):
+        words.pop()
+    text = ' '.join(words)
+    return (text, (top + bottom) / 2) if text else None
+
+
+def _matches_margin(candidate: MarginText, other: MarginText) -> bool:
+    text, y = candidate
+    previous, previous_y = other
+    if abs(y - previous_y) > .025:
+        return False
+    return text == previous or (min(len(text), len(previous)) >= 8
+                                and SequenceMatcher(None, text, previous).ratio() >= .87)
+
+
+def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginText, ...] = ()) -> list[Line]:
+    """Use positive evidence before assigning a kind that export might omit."""
+    positioned = sorted((line for line in lines if line.box), key=lambda line: line.box[1])
+    if not positioned:
         return lines
-    heights = [line.box[3] - line.box[1] for line in lines if line.box]
-    normal = statistics.median(heights) if heights else .02
-    body = [line for line in lines if line.box and .11 < line.box[1] < .8]
+    heights = [line.box[3] - line.box[1] for line in positioned]
+    normal = statistics.median(heights)
+    increments = [after.box[1] - before.box[1] for before, after in zip(positioned, positioned[1:])]
+    spacing = statistics.median(
+        [gap for gap in (increments[1:-1] or increments) if gap >= .8 * normal] or [1.2 * normal]
+    )
+    body = [line for line in positioned if line.box[1] < .78]
     right_margin = max((line.box[2] for line in body), default=.9)
-    for line in lines:
-        if not line.box:
-            continue
-        box = line.box
+
+    for i, line in enumerate(positioned):
+        left, top, right, bottom = box = line.box
         line.words = word_places(line.text, box, image)
-        height = box[3] - box[1]
-        centered = abs((box[0] + box[2]) / 2 - .5) < .12
-        mark = re.match(r'^([*\d]+|[\wא-ת][).])(?:\s|$)', line.text)
-        if (box[1] < .11 or box[3] > .9) and re.fullmatch(r'[\dא-ת\u05f3\u05f4\'"׳״]+', line.text) and len(line.text) <= 3:
-            line.kind = 'page_number'
-        elif box[1] < .11 or box[1] > .93:
-            line.kind = 'running_head'
-        elif box[1] > .78 and height < normal * .9:
-            line.kind = 'footnote'
-            if mark:
-                line.note = mark.group(1)
-        elif height > normal * 1.18 and centered:
+        line.kind, line.note = 'text', None
+        height = bottom - top
+        centered = abs((left + right) / 2 - .5) < .12
+        before = positioned[i - 1] if i else None
+        after_gap = increments[i] if i < len(increments) else 0
+        before_gap = increments[i - 1] if i else 0
+        edge = (i == 0 and top < .13) or (i == len(positioned) - 1 and bottom > .90)
+        edge_gap = after_gap if i == 0 else before_gap
+        number = _NUMBER.fullmatch(line.text)
+        mark = _NOTE_MARK.match(line.text)
+        if height > normal * 1.18 and centered:
             line.kind = 'heading'
-        else:
-            line.kind = 'text'
+        elif edge and edge_gap > 1.35 * spacing and right - left < .10 and number:
+            line.kind = 'page_number'
+        elif (top > .78 and height < normal * .9 and before and not number
+              and ((mark and before_gap > 1.55 * spacing)
+                   or (before.kind == 'footnote' and before_gap <= 1.55 * spacing))):
+            line.kind = 'footnote'
+            line.note = mark.group(1) if mark else None
+        elif edge and height <= normal * 1.1 and len(positioned) > 1:
+            candidate = _margin_text(line)
+            if candidate and (edge_gap > 1.55 * spacing
+                              or any(_matches_margin(candidate, previous) for previous in other_margins)):
+                line.kind = 'running_head'
+
     # Consecutive short lines aligned away from the prose margin suggest verse.
     candidates = [i for i, line in enumerate(lines) if line.kind == 'text' and line.box
                   and line.box[2] - line.box[0] < .48 and line.box[2] < .82]
@@ -133,6 +177,17 @@ def layout(lines: list[Line], image: Image.Image) -> list[Line]:
 
 class Heocr:
     id, family, paid = 'heocr', 'heocr', False
+
+    def __init__(self) -> None:
+        # The workflow creates one set of readers per open book.
+        self._page_margins: dict[str, tuple[MarginText, ...]] = {}
+
+    def _layout(self, page: str, lines: list[Line], image: Image.Image) -> None:
+        others = tuple(margin for name, margins in self._page_margins.items() if name != page for margin in margins)
+        layout(lines, image, others)
+        positioned = sorted((line for line in lines if line.box), key=lambda line: line.box[1])
+        edges = [positioned[0], positioned[-1]] if len(positioned) > 1 else positioned
+        self._page_margins[page] = tuple(margin for line in edges if (margin := _margin_text(line)))
 
     def ready(self) -> str:
         return '' if tesseract() else 'no_tesseract'
@@ -184,7 +239,7 @@ class Heocr:
             if cancel.is_set():
                 return Reading(self.id, self.family, 'failed', reason='cancelled')
             with Image.open(job.scan) as image:
-                layout(lines, image)
+                self._layout(job.page, lines, image)
             return Reading(self.id, self.family, 'ok' if lines else 'empty', lines=lines, version=heocr.__version__, raw=doc.text)
         except OSError:
             return Reading(self.id, self.family, 'failed', reason='unreadable')

@@ -15,3 +15,12 @@ def test_first_session_hints_are_attached_to_the_controls_they_describe():
         assert f'aria-describedby="{hint}"' in tag
         assert f'id="{hint}"' in html
     assert 'id="save-book" type="submit"' in html
+
+
+def test_book_actions_keep_their_label_when_the_icon_is_shown():
+    html = page_html()
+    for button, label in (("undo", "undo"), ("note", "pageNote")):
+        action = html.split(f'id="{button}"', 1)[1].split("</button>", 1)[0]
+        assert f'data-title="{label}"' in action
+        assert '<span class="book-action-icon" aria-hidden="true">' in action
+        assert f'<span class="book-action-label" data-t="{label}">' in action

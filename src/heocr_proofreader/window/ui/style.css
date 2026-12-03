@@ -49,6 +49,12 @@ button:disabled { opacity: .48; cursor: default }
 .book-bar button { white-space: nowrap }
 .book-name { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: .55rem }
 .book-name h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.book-action-icon { display: none }
+@media (max-width: 1100px) {
+  .book-bar .compact-book-action { flex: 0 0 36px; padding-inline: 0 }
+  .book-action-icon { display: inline; font: 1.15rem/1 system-ui, sans-serif }
+  .book-action-label { display: none }
+}
 .book-name span { flex: none }
 .book-name span, .quiet, #marks { color: var(--quiet); font-size: .88rem }
 #spread {

@@ -27,3 +27,31 @@ def test_alignment_tracks_insertions_and_line_breaks():
     result = decide('p', readers, 'unknown', Weights())
     assert result.text.replace('\n', ' ') == 'אחד נוסף שני שלישי'
     assert next(t for t in result.tokens() if t.text == 'נוסף').mark
+
+
+def test_every_arrival_order_keeps_user_words_and_ids():
+    from itertools import permutations
+    from heocr_proofreader.model import Note, Token
+
+    readers = {r: canned(r, PAGES[0]) for r in ('heocr', 'heocr-n2', 'gemini', 'claude')}
+    for order in permutations(readers):
+        seen = {}
+        first = readers[order[0]]
+        seen[first.reader] = first
+        current = decide(PAGES[0], seen, 'old', Weights())
+        token = next(current.tokens())
+        token.text, token.by = 'מילהשלי', 'user'
+        current.lines[0].tokens.insert(1, Token('added', 'נוסףשלי', by='user'))
+        current.lines[0].kind = 'heading'
+        current.lines[0].paragraph = 17
+        current.notes = [Note('note', 'בדיקה', token.id)]
+        original_id = token.id
+        for name in order[1:]:
+            seen[name] = readers[name]
+            current = decide(PAGES[0], seen, 'old', Weights(), current)
+            found = {t.id: t for t in current.tokens()}
+            assert found[original_id].text == 'מילהשלי'
+            assert found['added'].text == 'נוסףשלי'
+            assert len(found) == len(list(current.tokens()))
+            assert current.notes[0].token == original_id
+            assert current.lines[0].kind == 'heading' and current.lines[0].paragraph == 17

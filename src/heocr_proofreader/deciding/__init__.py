@@ -154,26 +154,27 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     if current is not None:
         old = list(current.tokens())
         new = list(text.tokens())
-        # Compare against original choices when the proofreader has edited the displayed text.
         old_words = [t.choices[0].text if t.by == 'user' and t.choices else t.text for t in old]
-        used = {t.id for t in old}
-        for a, b, c, d in _align(old_words, [t.text for t in new]):
-            for offset in range(min(b-a, d-c)):
+        matches = _align(old_words, [t.text for t in new])
+        occupied = {t.id for t in old}
+        for index, token in enumerate(new):
+            token.id = f'new-{current.revision}-{index}'
+            while token.id in occupied:
+                token.id += '-'
+            occupied.add(token.id)
+        for a, b, c, d in matches:
+            paired = min(b-a, d-c)
+            for offset in range(paired):
                 before, after = old[a+offset], new[c+offset]
                 after.id = before.id
                 if before.by == 'user':
                     after.text, after.by, after.mark, after.why = before.text, before.by, before.mark, before.why
-            # Preserve user-created or deleted places even when no new slot matches.
-            for before in old[a+min(b-a, d-c):b]:
+            for before in old[a+paired:b]:
                 if before.by == 'user':
-                    target = next((l for l in text.lines if any(t is new[c] for t in l.tokens)), text.lines[-1]) if c < len(new) else text.lines[-1]
-                    at = target.tokens.index(new[c]) if c < len(new) and new[c] in target.tokens else len(target.tokens)
+                    following = new[c+paired] if c+paired < len(new) else None
+                    target = next((line for line in text.lines if following is not None and following in line.tokens), text.lines[-1])
+                    at = target.tokens.index(following) if following in target.tokens else len(target.tokens)
                     target.tokens.insert(at, copy.deepcopy(before))
-        seen = set()
-        for token in text.tokens():
-            if token.id in seen or (token.id in used and all(token.id != t.id for t in old)):
-                token.id = 't-new-' + str(len(seen))
-            seen.add(token.id)
         for i, line in enumerate(text.lines):
             if i < len(current.lines):
                 prior = current.lines[i]

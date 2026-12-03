@@ -3,6 +3,7 @@ import hashlib
 import inspect
 import json
 import re
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,7 +13,7 @@ from heocr_proofreader.window import UI, Api, page_html
 
 def test_only_expected_bridge_methods_are_public():
     assert {name for name, _ in inspect.getmembers(Api) if not name.startswith("_")} == {
-        "new_book", "call", "scan", "updates",
+        "library", "open_book", "new_book", "call", "scan", "updates",
     }
 
 
@@ -25,15 +26,21 @@ def test_open_scan_edit_and_close_without_calling_js(tmp_path, monkeypatch):
     api = Api(Settings(library=str(tmp_path)))
     api._window = SimpleNamespace(create_file_dialog=lambda *_args, **_kwargs: tuple(map(str, SCANS)))
     # A fake desktop window with no JavaScript evaluation or native dependency.
-    monkeypatch.setitem(__import__("sys").modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN=10)))
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN=10, FOLDER=20)))
     try:
         book = api.new_book()
         page = book["pages"][0]["id"]
+        entry, = api.library()
+        assert api.open_book("../elsewhere") == {"error": "unreadable"}
+        assert api.open_book(entry["id"])["id"] == book["id"]
+        assert api.call("set_book", {"instructions": "נוסח לדוגמה", "print": "old"})["print"] == "old"
+        assert api.call("set_book", {"pages": []}) == {"error": "bad_change"}
         assert api.call("show", page)["page"]["id"] == page
         assert api.scan(page).startswith("data:image/jpeg;base64,")
         assert api.call("close") == {"error": "bad_change"}
         assert api.call("export", "outside.docx") == {"error": "bad_change"}
         assert api.call("show", "unknown") == {"error": "bad_change"}
+        assert api.call("set_split", 0, .4, 0) == ["p0001r", "p0001l"]
         api._event(api._generation, "page", {"page": page})
         api._event(api._generation, "page", {"page": page})
         assert api.updates().count({"name": "page", "page": page}) == 1
@@ -50,7 +57,12 @@ def test_html_is_self_contained():
     assert "default-src 'none'" in html
     assert "connect-src" not in html
     assert f"'sha256-{script_hash}'" in html
-    assert "data:font/woff2;base64," in html
+    # Check the installed app's actual asset path, including wheel builds which
+    # currently omit UI subdirectories. The checkout still holds both originals.
+    assert html.count("data:font/woff2;base64,") == len(list((UI / "fonts").glob("*.woff2")))
+    source_fonts = Path(__file__).resolve().parents[2] / "src/heocr_proofreader/window/ui/fonts"
+    if source_fonts.is_dir():
+        assert len(list(source_fonts.glob("*.woff2"))) == 2
 
 
 def test_strings_cover_ui_and_architecture_codes_in_both_languages():

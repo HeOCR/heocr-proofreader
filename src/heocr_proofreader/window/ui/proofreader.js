@@ -6,8 +6,10 @@ const api = () => window.pywebview.api;
 const state = {
   language: "he", size: 26, book: null, page: null, view: null, selected: null,
   editor: null, zoom: 1, share: 50, busy: false, epoch: 0, refresh: false,
+  bookRefresh: false, updatedAt: 0, dropped: false, stripIndex: 0,
 };
 const kinds = ["text", "heading", "verse", "footnote", "running_head", "page_number", "caption"];
+const pageWidth = 134;
 
 function t(key, values = {}) {
   const value = STRINGS[state.language][key] ?? STRINGS[state.language].bug;
@@ -45,7 +47,8 @@ function translate() {
 }
 
 function status(key, values) {
-  $("status").textContent = key ? t(key, values) : "";
+  const target = document.querySelector("dialog[open] .dialog-status") ?? $("status");
+  target.textContent = key ? t(key, values) : "";
 }
 
 async function request(name, ...args) {
@@ -107,6 +110,9 @@ function drawPage(view) {
   $("text-status").textContent = t("pendingText");
   $("undo").disabled = !view.undo;
   $("note").disabled = $("next").disabled = $("confirm").disabled = $("done").disabled = !view.text;
+  const index = state.book.pages.findIndex(page => page.id === state.page);
+  if (index >= 0) state.book.pages[index] = {...view.page, strong, soft};
+  drawStrip();
 
   const list = lines();
   $("lines").replaceChildren(...list.map((line, index) => {
@@ -175,6 +181,7 @@ async function showPage(page, selected = null) {
   $("scan-status").hidden = false;
   $("scan-status").textContent = t("pendingScan");
   drawPage(await call("show", page));
+  revealPage(state.book.pages.findIndex(item => item.id === page));
   if (selected) selectWord(selected);
   try {
     $("image").src = await request("scan", page);
@@ -185,20 +192,165 @@ async function showPage(page, selected = null) {
   }
 }
 
-async function openBook(book) {
+async function openBook(book, fresh = false) {
   state.book = book;
+  state.stripIndex = 0;
+  state.refresh = state.bookRefresh = false;
   $("title").textContent = book.title;
   $("welcome").hidden = true;
   $("book").hidden = false;
+  $("library").hidden = $("book-details").hidden = false;
   await showPage(book.pages[0].id);
   $("text").focus();
+  if (fresh) showBookDetails();
 }
 
-function chooseFile() {
+function chooseFile(source = "files", fresh = true) {
   return act(async () => {
-    const book = await request("new_book");
-    if (book) await openBook(book);
+    const book = await request("new_book", source);
+    if (book) await openBook(book, fresh);
   });
+}
+
+async function showLibrary() {
+  closeEditor(false);
+  $("book").hidden = true;
+  $("library").hidden = $("book-details").hidden = true;
+  $("welcome").hidden = false;
+  state.book = state.view = state.page = null;
+  state.refresh = state.bookRefresh = false;
+  const books = await request("library");
+  $("no-books").hidden = books.length !== 0;
+  $("books").replaceChildren(...books.map(book => {
+    const row = el("li");
+    const open = button("", () => act(async () => openBook(await request("open_book", book.id))));
+    open.append(el("bdi", book.title));
+    row.append(open);
+    return row;
+  }));
+  ($("books").querySelector("button") ?? $("welcome-open")).focus();
+}
+
+function showBookDetails() {
+  closeEditor(false);
+  const book = state.book;
+  $("public-domain").value = book.public_domain;
+  $("scan-from").value = book.scan_from;
+  $("book-print").value = book.print;
+  $("instructions").value = book.instructions;
+  $("book-dialog").showModal();
+}
+
+function pageStatus(page) {
+  return t(({open: "inReview", done: "pageFinished"})[page.state] ?? page.state);
+}
+
+function drawStrip() {
+  if (!state.book) return;
+  const pages = state.book.pages;
+  const strip = $("page-strip");
+  const first = Math.max(0, Math.floor(Math.abs(strip.scrollLeft) / pageWidth) - 1);
+  const end = first + Math.ceil(strip.clientWidth / pageWidth) + 3;
+  const active = pages.findIndex(page => page.id === state.page);
+  const focused = document.activeElement.dataset.pageIndex;
+  const items = $("page-items");
+  items.style.width = `${pages.length * pageWidth}px`;
+  items.replaceChildren(...pages.slice(first, end).map((page, offset) => {
+    const index = first + offset;
+    const label = t("pageShort", {number: index + 1});
+    const count = t("pageMarks", {count: page.strong + page.soft});
+    const summary = `${pageStatus(page)} · ${count}`;
+    const item = button(label, () => gotoPage(index), "page-item");
+    item.append(el("span", summary));
+    item.style.insetInlineStart = `${index * pageWidth + 4}px`;
+    item.dataset.pageIndex = index;
+    item.tabIndex = index === state.stripIndex ? 0 : -1;
+    item.setAttribute("aria-label", `${label} · ${summary}`);
+    if (index === active) item.setAttribute("aria-current", "page");
+    return item;
+  }));
+  if (focused !== undefined) {
+    (items.querySelector(`[data-page-index="${focused}"]`) ?? $("previous-page")).focus({preventScroll: true});
+  }
+  $("previous-page").disabled = active <= 0;
+  $("next-page").disabled = active >= pages.length - 1;
+}
+
+function revealPage(index, focus = false) {
+  if (index < 0 || index >= state.book.pages.length) return;
+  state.stripIndex = index;
+  const strip = $("page-strip");
+  const left = Math.abs(strip.scrollLeft);
+  const start = index * pageWidth;
+  const target = start < left ? start : Math.max(left, start + pageWidth - strip.clientWidth);
+  strip.scrollLeft = root.dir === "rtl" ? -target : target;
+  drawStrip();
+  if (focus) strip.querySelector(`[data-page-index="${index}"]`)?.focus({preventScroll: true});
+}
+
+function gotoPage(index) {
+  const page = state.book?.pages[index];
+  if (page) return act(async () => {
+    await showPage(page.id);
+    $("text").focus();
+  });
+}
+
+function nearbyPage(offset) {
+  gotoPage(state.book.pages.findIndex(page => page.id === state.page) + offset);
+}
+
+function sourcePages() {
+  return state.book.pages.filter(page => page.source_index === state.view.page.source_index);
+}
+
+function updateCut() {
+  $("cut-line").style.left = `${$("cut-slider").value}%`;
+}
+
+async function drawSpread() {
+  const source = $("source-scan");
+  source.querySelectorAll("img").forEach(image => image.remove());
+  const pages = sourcePages();
+  const cut = pages.find(page => page.side === "left")?.crop[2] ?? .5;
+  $("cut-slider").value = Math.round(cut * 100);
+  updateCut();
+  const tiles = await Promise.all(pages.map(async page => {
+    const image = new Image();
+    image.alt = "";
+    image.src = await request("scan", page.id);
+    await image.decode();
+    const [x0, y0, x1, y1] = page.crop;
+    image.style.left = `${x0 * 100}%`;
+    image.style.top = `${y0 * 100}%`;
+    image.style.width = `${(x1 - x0) * 100}%`;
+    image.style.height = `${(y1 - y0) * 100}%`;
+    return {image, aspect: image.naturalWidth / (x1 - x0) / (image.naturalHeight / (y1 - y0))};
+  }));
+  const aspect = tiles[0].aspect;
+  const preview = $("split-preview");
+  const width = Math.min(preview.clientWidth, preview.clientHeight * aspect);
+  source.style.width = `${width}px`;
+  source.style.height = `${width / aspect}px`;
+  source.append(...tiles.map(tile => tile.image));
+}
+
+async function showSplit() {
+  closeEditor(false);
+  $("split-status").textContent = "";
+  $("split-dialog").showModal();
+  await drawSpread();
+  $("cut-slider").focus();
+}
+
+async function setCut(at, rotate = false) {
+  const page = state.view.page;
+  const rotation = rotate ? (page.rotation + 90) % 360 : page.rotation;
+  const ids = await call("set_split", page.source_index, at, rotation);
+  state.book = await call("book_view");
+  await showPage(ids[0]);
+  if (rotate) await drawSpread();
+  else $("split-dialog").close();
 }
 
 function selectWord(id, showEditor = true) {
@@ -438,10 +590,11 @@ function keyboard(event) {
   let handler;
   if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "z" && state.view?.undo) {
     handler = () => act(() => changeText({do: "undo"}));
-  } else if (word && key === "Enter") {
-    handler = () => act(() => moveNext(true));
-  } else if (word?.classList.contains("selected") && editor?.mode === "word" && key === "Tab" && !event.shiftKey) {
-    handler = () => act(() => moveNext(false));
+  } else if (word && (key === "Enter" || key === "Tab" && !event.shiftKey && word.matches(".soft, .strong"))) {
+    handler = () => act(() => {
+      if (state.selected !== word.dataset.token) selectWord(word.dataset.token, false);
+      return moveNext(key === "Enter");
+    });
   } else if (place && editor?.choices?.[Number(key) - 1] && /^[1-4]$/.test(key)) {
     handler = () => act(() => saveEditor(editor.choices[Number(key) - 1].text));
   } else if (place && key === "F2" && editor) {
@@ -465,14 +618,61 @@ function keyboard(event) {
   }
 }
 
-$("open").onclick = $("welcome-open").onclick = chooseFile;
+$("welcome-open").onclick = () => chooseFile();
+$("open-folder").onclick = () => chooseFile("folder");
+$("library").onclick = () => act(showLibrary);
+$("book-details").onclick = showBookDetails;
+$("cancel-book").onclick = () => $("book-dialog").close();
+$("book-form").onsubmit = event => {
+  event.preventDefault();
+  act(async () => {
+    state.book = await call("set_book", {
+      public_domain: $("public-domain").value, scan_from: $("scan-from").value,
+      print: $("book-print").value, instructions: $("instructions").value,
+    });
+    $("book-dialog").close();
+    drawStrip();
+  });
+};
+$("previous-page").onclick = () => nearbyPage(-1);
+$("next-page").onclick = () => nearbyPage(1);
+$("page-strip").addEventListener("scroll", drawStrip);
+$("page-strip").onkeydown = event => {
+  const index = Number(event.target.dataset.pageIndex);
+  if (!Number.isInteger(index) || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const direction = root.dir === "rtl" ? -1 : 1;
+  revealPage({ArrowLeft: index - direction, ArrowRight: index + direction, Home: 0, End: state.book.pages.length - 1}[event.key], true);
+};
+$("split").onclick = () => act(showSplit);
+$("cancel-split").onclick = () => $("split-dialog").close();
+$("cut-slider").oninput = updateCut;
+$("turn").onclick = () => act(() => setCut(sourcePages().find(page => page.side === "left")?.crop[2] ?? null, true));
+$("keep-whole").onclick = () => act(() => setCut(null));
+$("apply-cut").onclick = () => act(() => setCut(Number($("cut-slider").value) / 100));
+const sourceScan = $("source-scan");
+function dragCut(event) {
+  const rect = sourceScan.getBoundingClientRect();
+  $("cut-slider").value = Math.round(100 * (event.clientX - rect.left) / rect.width);
+  updateCut();
+}
+sourceScan.onpointerdown = event => {
+  sourceScan.setPointerCapture(event.pointerId);
+  dragCut(event);
+};
+sourceScan.onpointermove = event => {
+  if (sourceScan.hasPointerCapture(event.pointerId)) dragCut(event);
+};
 $("smaller").onclick = () => setSize(state.size - 2);
 $("larger").onclick = () => setSize(state.size + 2);
 $("language").onclick = () => {
   closeEditor(false);
   state.language = state.language === "he" ? "en" : "he";
   translate();
-  if (state.view) drawPage(state.view);
+  if (state.view) {
+    drawPage(state.view);
+    revealPage(state.stripIndex);
+  }
 };
 $("undo").onclick = () => act(() => changeText({do: "undo"}));
 $("note").onclick = () => openNote();
@@ -540,16 +740,31 @@ frame.onpointercancel = () => {
 
 async function poll() {
   try {
-    if (!state.busy && state.page) {
+    if (!state.busy) {
       const epoch = state.epoch;
       const page = state.page;
       const events = await request("updates");
-      state.refresh ||= events.some(event => event.name === "page" && event.page === page);
+      state.dropped ||= events.some(event => event.name === "drop");
+      if (state.dropped && state.epoch === epoch) {
+        state.dropped = false;
+        if (!$("welcome").hidden) await chooseFile("drop");
+      }
+      state.refresh ||= page !== null && events.some(event => event.name === "page" && event.page === page);
+      state.bookRefresh ||= page !== null && events.some(event => event.name === "page");
       if (state.refresh && state.epoch === epoch) {
         const view = await call("page_view", page);
         if (state.epoch === epoch) {
           drawPage(view);
           state.refresh = false;
+        }
+      }
+      if (state.bookRefresh && state.epoch === epoch && Date.now() - state.updatedAt > 1500) {
+        const book = await call("book_view");
+        if (state.epoch === epoch) {
+          state.book = book;
+          state.bookRefresh = false;
+          state.updatedAt = Date.now();
+          drawStrip();
         }
       }
     }
@@ -561,8 +776,20 @@ async function poll() {
 }
 
 document.addEventListener("keydown", keyboard);
-window.addEventListener("resize", positionEditor);
+document.addEventListener("dragover", event => {
+  if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+});
+document.addEventListener("drop", event => event.preventDefault());
+window.addEventListener("resize", () => {
+  positionEditor();
+  drawStrip();
+});
 translate();
 setSize(state.size);
-setTimeout(poll, 400);
-if (window.previewOpen) chooseFile();
+function ready() {
+  if (window.previewOpen) chooseFile("files", false);
+  else act(showLibrary);
+  setTimeout(poll, 400);
+}
+if (window.pywebview?.api?.library) ready();
+else window.addEventListener("pywebviewready", ready, {once: true});

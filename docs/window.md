@@ -8,6 +8,8 @@ The scan is on the left and the transcription is on the right. Select a word in 
 | Enter | On a word, confirm the displayed text if it is marked and go to the next mark. On the transcription pane, go to the first mark. |
 | Left / Right | Move through the words in the transcription. On the divider, change pane widths. |
 | Home / End | Move the focused divider to its limits. |
+| Left / Right, Home / End | With a page card focused, move between cards. Press Enter to open the focused page. |
+| Left / Right | Adjust the cut when the scan dialog’s slider has focus. |
 | 1–4 | Choose a numbered reading when the word’s choices are open. |
 | Printable character / F2 | Start typing a replacement, or focus the existing replacement field with F2. |
 | F4 / Alt+L | Open readings and options for the current word’s line. |

@@ -3,22 +3,31 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'sha256-SCRIPT_HASH'; PREVIEW_CONNECT">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'sha256-SCRIPT_HASH'DOM_EVAL; PREVIEW_CONNECT">
 <title></title>
 <style>INLINE_STYLE</style>
 </head>
 <body>
 <header class="top">
   <div class="identity"><span class="book-icon" aria-hidden="true">▤</span><strong data-t="app"></strong></div>
-  <button id="open" data-t="open"></button>
+  <button id="library" data-t="library" hidden></button>
+  <button id="book-details" data-t="bookDetails" hidden></button>
   <div class="spacer"></div>
   <button id="smaller" data-title="smallerText" aria-controls="text">א−</button>
   <button id="larger" data-title="largerText" aria-controls="text">א+</button>
   <button id="language" data-t="otherLanguage" lang="en"></button>
 </header>
 <main id="welcome" class="welcome">
-  <h1 data-t="welcome"></h1>
-  <button id="welcome-open" class="primary" data-t="open"></button>
+  <section id="library-panel" data-label="library">
+    <h1 data-t="library"></h1>
+    <ul id="books"></ul>
+    <p id="no-books" data-t="noBooks" hidden></p>
+  </section>
+  <section id="open-panel" data-label="open">
+    <button id="welcome-open" class="primary" data-t="open"></button>
+    <button id="open-folder" data-t="openFolder"></button>
+    <p class="quiet" data-t="dropFiles"></p>
+  </section>
 </main>
 <main id="book" hidden>
   <div class="book-bar">
@@ -30,11 +39,17 @@
     <button id="confirm" data-t="confirmNext"></button>
     <button id="done" class="primary" data-t="done"></button>
   </div>
+  <nav id="pages" data-label="pages">
+    <button id="previous-page" data-t="previousPage"></button>
+    <div id="page-strip" data-label="pages"><div id="page-items"></div></div>
+    <button id="next-page" data-t="nextPage"></button>
+  </nav>
   <div id="spread">
     <section id="scan-pane" class="pane" data-label="scan">
       <div class="pane-bar">
         <h2 data-t="scan"></h2>
         <div class="spacer"></div>
+        <button id="split" data-t="splitScan"></button>
         <button id="zoom-out" data-title="zoomOut">−</button>
         <button id="zoom-fit" data-t="fit"></button>
         <button id="zoom-in" data-title="zoomIn">+</button>
@@ -94,6 +109,46 @@
       <button value="done" class="primary" data-t="finishAnyway"></button>
     </div>
   </form>
+</dialog>
+<dialog id="book-dialog" aria-labelledby="book-dialog-title">
+  <form id="book-form" class="fields">
+    <h2 id="book-dialog-title" data-t="bookDetails"></h2>
+    <label for="public-domain" data-t="publicDomain"></label>
+    <select id="public-domain">
+      <option value="unknown" data-t="unknown"></option>
+      <option value="yes" data-t="yes"></option>
+      <option value="no" data-t="no"></option>
+    </select>
+    <label for="scan-from" data-t="scanFrom"></label>
+    <input id="scan-from" dir="auto">
+    <label for="book-print" data-t="printKind"></label>
+    <select id="book-print">
+      <option value="unknown" data-t="unknown"></option>
+      <option value="modern" data-t="modern"></option>
+      <option value="old" data-t="old"></option>
+      <option value="pointed" data-t="pointed"></option>
+    </select>
+    <label for="instructions" data-t="instructions"></label>
+    <textarea id="instructions" rows="3" dir="auto"></textarea>
+    <p class="dialog-status quiet" role="status"></p>
+    <div class="dialog-actions">
+      <button id="cancel-book" type="button" data-t="close"></button>
+      <button type="submit" class="primary" data-t="save"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="split-dialog" aria-labelledby="split-title">
+  <h2 id="split-title" data-t="splitScan"></h2>
+  <p data-t="splitHint"></p>
+  <div id="split-preview" dir="ltr"><div id="source-scan"><span id="cut-line"></span></div></div>
+  <input id="cut-slider" type="range" min="5" max="95" step="1" value="50" dir="ltr" data-label="cutPosition">
+  <p id="split-status" class="dialog-status" role="status"></p>
+  <div class="dialog-actions">
+    <button id="cancel-split" data-t="close"></button>
+    <button id="turn" data-t="turn"></button>
+    <button id="keep-whole" data-t="keepWhole"></button>
+    <button id="apply-cut" class="primary" data-t="applyCut"></button>
+  </div>
 </dialog>
 <footer id="status" role="status" aria-live="polite"></footer>
 <script>INLINE_SCRIPT</script>

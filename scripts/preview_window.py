@@ -15,7 +15,7 @@ from heocr_proofreader.window import Api, page_html
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from support import all_read, open_madeup, wait_for
 
-METHODS = {"new_book", "call", "scan", "updates"}
+METHODS = {"library", "open_book", "new_book", "call", "scan", "updates"}
 BRIDGE = """
 window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (...args) => {
   const response = await fetch("/bridge", {
@@ -28,13 +28,18 @@ window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (..
 
 
 class Preview(Api):
-    def new_book(self) -> dict:
+    def new_book(self, source: str = "files") -> dict:
         with self._lock:
             if not self._session:
                 self._session = open_madeup(self._settings.library_folder, self._settings,
                                             families=("heocr", "gemini", "claude"))
                 wait_for(lambda: all_read(self._session, 4))
             return self._session.book_view()
+
+    def open_book(self, name: str) -> dict:
+        if name not in {book["id"] for book in self.library()}:
+            return {"error": "unreadable"}
+        return self.new_book()
 
 
 def handler_for(api: Preview, html: str, origin: str):
@@ -88,6 +93,7 @@ def main() -> None:
     with TemporaryDirectory(prefix="heocr-window-", dir=args.work_dir) as folder:
         api = Preview(Settings(library=folder, consent="no"))
         try:
+            api.new_book()
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(api, page_html(bridge), origin)) as server:
                 print(origin, flush=True)
                 server.serve_forever()

@@ -6,7 +6,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock
 
 from heocr_proofreader import intake
 from heocr_proofreader.parts import PartError
@@ -15,7 +15,8 @@ from heocr_proofreader.store import Store
 from heocr_proofreader.workflow import Session
 
 UI = Path(__file__).resolve().parent / "ui"
-PAGE_CALLS = {"page_view", "show", "edit", "done", "next_place", "line_choices"}
+SESSION_CALLS = {"book_view", "page_view", "show", "edit", "done", "next_place", "line_choices", "set_book", "set_split"}
+BOOK_FIELDS = {"public_domain", "scan_from", "instructions", "print"}
 
 
 def page_html(bridge: str = "") -> str:
@@ -32,7 +33,9 @@ def page_html(bridge: str = "") -> str:
         if path.is_file():
             encoded = base64.b64encode(path.read_bytes()).decode("ascii")
             style = f"@font-face{{font-family:{family};font-weight:100 900;src:url(data:font/woff2;base64,{encoded})}}\n" + style
+    # pywebview's native DOM drop registration uses evaluate_js (which wraps eval).
     return (read("index.html").replace("SCRIPT_HASH", digest)
+            .replace("DOM_EVAL", "" if bridge else " 'unsafe-eval'")
             .replace("PREVIEW_CONNECT", "connect-src 'self';" if bridge else "")
             .replace("INLINE_STYLE", style).replace("INLINE_SCRIPT", script))
 
@@ -44,6 +47,9 @@ class Api:
         self._settings, self._window, self._session = settings, None, None
         self._lock = Lock()
         self._event_lock = Lock()
+        self._drop_setup = Lock()
+        self._closing = Event()
+        self._dropped: list[Path] = []
         self._generation = 0
         self._pending: dict[tuple, dict] = {}
 
@@ -74,12 +80,65 @@ class Api:
             self._pending.clear()
             return events
 
-    def new_book(self) -> dict | None:
+    def _register_drop(self) -> None:
+        from webview.dom import DOMEventHandler
+
+        with self._drop_setup:
+            if not self._closing.is_set():
+                target = self._window.dom.get_element("#welcome")
+                if target is not None:
+                    target.events.drop += DOMEventHandler(self._receive_drop, prevent_default=True)
+
+    def _begin_close(self) -> bool:
+        # A close request on the GUI thread must never block native DOM setup.
+        if not self._drop_setup.acquire(blocking=False):
+            return False
+        try:
+            self._closing.set()
+            return True
+        finally:
+            self._drop_setup.release()
+
+    def _receive_drop(self, event: dict) -> None:
+        files = event.get("dataTransfer", {}).get("files", [])
+        with self._event_lock:
+            if not self._closing.is_set():
+                self._dropped = [Path(file["pywebviewFullPath"]) for file in files if file.get("pywebviewFullPath")]
+                self._pending["drop", None, None] = {"name": "drop"}
+
+    def library(self) -> list[dict] | dict:
+        try:
+            return [{"id": path.name, "title": path.stem} for path in Store.books(self._settings.library_folder)]
+        except OSError:
+            return {"error": "unreadable"}
+
+    def open_book(self, name: str) -> dict:
+        with self._lock:
+            try:
+                for path in Store.books(self._settings.library_folder):
+                    if path.name == name:
+                        return self._open(Store(path))
+                return {"error": "unreadable"}
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
+
+    def new_book(self, source: str = "files") -> dict | None:
         import webview
 
-        chosen = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True)
+        if source == "drop":
+            with self._event_lock:
+                chosen, self._dropped = self._dropped, []
+            if not chosen:
+                return {"error": "unreadable"}
+        elif source in {"files", "folder"}:
+            mode = webview.FileDialog.FOLDER if source == "folder" else webview.FileDialog.OPEN
+            chosen = self._window.create_file_dialog(mode, allow_multiple=source == "files")
+        else:
+            return {"error": "bad_change"}
         if chosen:
             with self._lock:
+                if self._closing.is_set():
+                    return None
                 try:
                     return self._open(intake.create_book([Path(p) for p in chosen], self._settings.library_folder))
                 except PartError as error:
@@ -91,9 +150,20 @@ class Api:
     def call(self, name: str, *args) -> object:
         """The page-facing subset of Session's commands."""
         with self._lock:
-            if self._session is None or name not in PAGE_CALLS:
+            if self._session is None or name not in SESSION_CALLS:
                 return {"error": "bad_change"}
             try:
+                if name == "set_book":
+                    changes, = args
+                    if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS:
+                        return {"error": "bad_change"}
+                    if any(not isinstance(value, str) for value in changes.values()):
+                        return {"error": "bad_change"}
+                    if changes.get("public_domain", "unknown") not in {"yes", "no", "unknown"}:
+                        return {"error": "bad_change"}
+                    if changes.get("print", "unknown") not in {"unknown", "modern", "old", "pointed"}:
+                        return {"error": "bad_change"}
+                    return self._session.set_book(**changes)
                 return getattr(self._session, name)(*args)
             except PartError as error:
                 return {"error": error.code}
@@ -121,6 +191,8 @@ def run(settings: Settings) -> None:
     api = Api(settings)
     api._window = webview.create_window("HeOCR Proofreader", html=page_html(), js_api=api, width=1280,
                                         height=860, min_size=(900, 600), text_select=True)
+    api._window.events.loaded += api._register_drop
+    api._window.events.closing += api._begin_close
     try:
         webview.start(private_mode=True, http_server=False)
     finally:

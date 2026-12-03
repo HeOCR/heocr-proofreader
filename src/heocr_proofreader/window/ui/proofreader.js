@@ -981,11 +981,12 @@ function setShare(value) {
 function applyTextSize(size) {
   state.size = size;
   root.style.setProperty("--text-size", `${size}pt`);
-  $("text-smaller").disabled = size === 14;
+  $("text-smaller").disabled = size <= fitSizes.least;
   $("text-larger").disabled = state.textSize === 44;
 }
 
 let fitFrame = 0;
+const fitSizes = {least: 11, most: 24, prose: 16};  // points
 
 function scheduleFit() {
   if (state.textSize || fitFrame) return;
@@ -998,14 +999,24 @@ function scheduleFit() {
     const words = rows.map(row => row.querySelector(".words"));
     const style = getComputedStyle(pane);
     const available = pane.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-    const last = rows[Math.min(14, rows.length) - 1];
-    let low = 14;
-    let high = 24;
+    // What can't fit even in the smallest type wraps (a joined line, a reading with whole paragraphs) and doesn't count.
+    for (const row of rows) row.classList.remove("long");
+    applyTextSize(fitSizes.least);
+    const long = rows.filter((row, index) => words[index].scrollWidth > words[index].clientWidth);
+    for (const row of long) row.classList.add("long");
+    const printed = rows.filter(row => !long.includes(row));
+    if (!printed.length) {
+      applyTextSize(fitSizes.prose);
+      positionEditor();
+      return;
+    }
+    let low = fitSizes.least;
+    let high = fitSizes.most;
     while (low < high) {
       const size = Math.ceil((low + high) / 2);
       applyTextSize(size);
-      const widthFits = words.every(line => line.scrollWidth <= line.clientWidth);
-      const heightFits = !last || last.getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top <= available;
+      const widthFits = printed.every(row => row.lastChild.scrollWidth <= row.lastChild.clientWidth);
+      const heightFits = printed.slice(0, 14).reduce((sum, row) => sum + row.offsetHeight + parseFloat(getComputedStyle(row).marginBlockStart), 0) <= available;
       if (widthFits && heightFits) low = size;
       else high = size - 1;
     }
@@ -1029,7 +1040,7 @@ function setSize(value) {
 
 function changeSize(amount) {
   act(async () => {
-    const size = amount ? Math.max(14, Math.min(44, state.size + amount)) : 0;
+    const size = amount ? Math.max(fitSizes.least, Math.min(44, state.size + amount)) : 0;
     if (amount && size === state.size) return;
     setSize((await request("preference", "text_size", size)).text_size);
   });
@@ -1438,7 +1449,7 @@ document.addEventListener("dragover", event => {
 });
 document.addEventListener("drop", event => event.preventDefault());
 new ResizeObserver(scheduleFit).observe($("text"));
-document.fonts.ready.then(scheduleFit);
+document.fonts.addEventListener("loadingdone", scheduleFit);  // the Hebrew font loads only when the first page is drawn
 window.addEventListener("resize", () => {
   positionEditor();
   drawStrip();

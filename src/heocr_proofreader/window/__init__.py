@@ -386,7 +386,7 @@ class Api:
         allowed = (
             name == "consent" and value in ("yes", "no")
             or name == "language" and value in ("he", "en")
-            or name == "text_size" and type(value) is int and (value == 0 or 14 <= value <= 44)
+            or name == "text_size" and type(value) is int and (value == 0 or 11 <= value <= 44)
             or name == "scan_share" and type(value) is int and 25 <= value <= 75
         )
         if not allowed:

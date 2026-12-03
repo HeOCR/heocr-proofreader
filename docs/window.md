@@ -24,9 +24,10 @@ Readers shows how each reader did on the open page and offers retries. The cost 
 The first-launch donation question stays unanswered until you activate one of its two buttons. Close the desktop window to leave the question for next time. Open Settings to change your choice later. The language, transcription size and divider position are saved between launches.
 The transcription toolbar has its own −, + and **Fit** buttons. In the
 transcription, Ctrl/Cmd+− and Ctrl/Cmd++ change its size. Fit keeps the printed
-lines together, chooses 14–24 points, and keeps up to fourteen lines in view
-when they fit at fourteen points. The transcription scrolls sideways if a
-printed line is wider than the pane at that minimum. Use + to enlarge and wrap.
+lines together, chooses 11–24 points, and keeps up to fourteen lines in view
+when they fit. A line that is too long even at 11 points (two lines joined, a
+whole paragraph from a service) wraps and doesn't make the others smaller. Nothing
+scrolls sideways.
 
 Save as Word shows the number of unfinished pages and remaining strong marks before you pick a destination. The same dialog reports the counts from the saved file. In the preview the Word file is saved beside the temporary fixture book.
 

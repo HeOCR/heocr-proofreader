@@ -79,7 +79,7 @@ html[dir=rtl] .pane-bar { direction: rtl }
 #text { background: var(--paper); padding: .3rem .45rem; overscroll-behavior: contain; direction: rtl }
 #lines, .reading, #editor-input { font-family: noto-serif-hebrew, Georgia, serif; font-size: var(--text-size); line-height: 1.34 }
 .line { display: grid; grid-template-columns: 1.55rem minmax(0, 1fr); gap: .32rem; align-items: baseline }
-.text-fit .words { white-space: nowrap }
+.text-fit .line:not(.long) .words { white-space: nowrap }
 .line + .paragraph { margin-block-start: .28em }
 .line-number { font: .8rem noto-sans-hebrew, system-ui, sans-serif; padding: 0; min-height: 24px; color: var(--quiet) }
 .line-number[aria-pressed="true"] { border: 2px solid var(--ink); font-weight: 700 }

@@ -31,7 +31,8 @@ def test_madeup_book(tmp_path):
     assert export.export_docx(store, target) == {'pages': 3, 'undone': [], 'strong': 0}
     doc = read(target, 'document')
     body = ''.join(e.text or '' for e in doc.iter(W + 't'))
-    foot = ''.join(e.text or '' for e in read(target, 'footnotes').iter(W + 't'))
+    foot = ''.join('*' if e.tag == W + 'footnoteRef' else e.text or ''
+                   for e in read(target, 'footnotes').iter() if e.tag in (W + 'footnoteRef', W + 't'))
     for page, lines in truth().items():
         for line in lines:
             if line.kind not in ('running_head', 'page_number'):
@@ -69,7 +70,7 @@ def test_continuation_comments_and_unmatched_footnote(tmp_path):
     paragraphs = list(doc.iter(W + 'p'))
     assert len(paragraphs) == 1
     body = ''.join(e.text or '' for e in paragraphs[0].iter(W + 't'))
-    assert 'מִלָּה[6] שלמה' in body and '(Latin 123)' in body
+    assert 'מִלָּה[6] שלמה' in body and '(Latin 123)*' in body
     assert paragraphs[0].find('.//' + W + 'footnoteReference') is not None
     assert 'הערת שוליים' in ''.join(e.text or '' for e in read(path, 'footnotes').iter(W + 't'))
     assert 'הערה מומצאת' in ''.join(e.text or '' for e in read(path, 'comments').iter(W + 't'))

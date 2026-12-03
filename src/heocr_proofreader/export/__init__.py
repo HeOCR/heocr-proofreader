@@ -27,6 +27,13 @@ def page_number(number: str) -> str:
     return run(f'[{number}] ') if number else ''
 
 
+def footnote_reference(ident: int, mark: str | None) -> str:
+    if not mark:
+        return f'<w:r>{RPR}<w:footnoteReference w:id="{ident}"/></w:r>'
+    return (f'<w:r>{RPR}<w:footnoteReference w:id="{ident}" w:customMarkFollows="1"/>'
+            f'<w:t>{escape(mark)}</w:t></w:r>')
+
+
 def paragraph(content: str, kind: str = "text") -> str:
     style = '<w:pStyle w:val="Heading1"/>' if kind == "heading" else ''
     spacing = '<w:spacing w:after="200"/>' if kind == "verse" else ''
@@ -71,9 +78,13 @@ def export_docx(store: Store, target: Path) -> dict:
         for _, mark, contents in notes:
             ident = len(footnotes) + 1
             content = " ".join(contents)
-            if mark and not content.lstrip().startswith(mark):
-                content = f"{mark} {content}"
-            footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(run(content))}</w:footnote>')
+            # Word renders the note's reference mark. Keep the printed mark in the reference
+            # and remove its duplicate at the start of the note text.
+            if mark:
+                pattern = '^' + re.escape(mark) + (r'(?!\d)' if mark.isdigit() else '')
+                content = re.sub(pattern, '', content, count=1).lstrip()
+            note_body = f'<w:r>{RPR}<w:footnoteRef/></w:r>{run(" " + content)}'
+            footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(note_body)}</w:footnote>')
             refs.append([mark, ident, False])
         first = True
         page_last = None
@@ -126,10 +137,7 @@ def export_docx(store: Store, target: Path) -> dict:
                     if match:
                         if match.start():
                             parts.append(run(value[:match.start()]))
-                        parts.append(
-                            f'<w:r>{RPR}<w:footnoteReference w:id="{ident}" w:customMarkFollows="1"/>'
-                            f'<w:t>{escape(mark)}</w:t></w:r>'
-                        )
+                        parts.append(footnote_reference(ident, mark))
                         value = value[match.end():]
                         ref[2] = True
                 if value:
@@ -146,7 +154,7 @@ def export_docx(store: Store, target: Path) -> dict:
             page_last = paragraphs[-1][1]
         for mark, ident, used in refs:
             if not used:
-                page_last.append(f'<w:r>{RPR}<w:footnoteReference w:id="{ident}"/></w:r>')
+                page_last.append(footnote_reference(ident, mark))
         # Page-level notes have no word to anchor to; retain them at the page end.
         for note in (n for n in text.notes if n.id not in anchored):
             if page_last is None:

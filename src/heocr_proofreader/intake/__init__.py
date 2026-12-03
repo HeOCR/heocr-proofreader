@@ -14,6 +14,7 @@ from tempfile import NamedTemporaryFile
 from defusedxml import ElementTree
 from PIL import Image, ImageOps
 
+from heocr_proofreader.intake._fold import dark_fold
 from heocr_proofreader.model import Page, Source
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import Store
@@ -90,6 +91,8 @@ def _gutter(image: Image.Image) -> float | None:
     """Find a sustained blank or dark strip with print on both sides."""
     if image.width / image.height < 1.18:
         return None
+    if (fold := dark_fold(image)) is not None:
+        return fold
     small = image.convert('L')
     small.thumbnail((600, 600))
     width, height = small.size

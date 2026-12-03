@@ -27,6 +27,7 @@ Source = "https://github.com/HeOCR/heocr-proofreader"
 where = ["src"]
 
 [tool.setuptools.package-data]
+"heocr_proofreader.deciding" = ["hebrew_words.txt.gz", "LEXICON-LICENSE.md"]
 heocr_proofreader = ["window/ui/*", "window/ui/fonts/*", "resources/**/*"]
 
 [tool.pytest.ini_options]

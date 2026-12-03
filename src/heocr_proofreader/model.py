@@ -80,7 +80,8 @@ class Word:
     text: str  # exactly as read, with its punctuation and niqqud
     box: Box | None = None  # None: the reader gives no places (services, pasted text)
     exact: bool = False  # the place was measured on the scan, not estimated from the line's
-    sure: float | None = None  # 0 to 1, when the reader says so
+    sure: float | None = None  # 0 to 1, the weakest letter if the reader supplies a word score
+    letter_sure: tuple[float, ...] = ()  # individual letter scores, when available
 
 
 @dataclass
@@ -90,6 +91,7 @@ class Line:
     box: Box | None = None
     paragraph: int = 0  # lines with the same number belong together; verse: a stanza
     note: str | None = None  # a footnote's mark ("1", "*"), on its first line
+    sure: float | None = None  # 0 to 1, the weakest letter if only a line score is available
 
     @property
     def text(self) -> str:
@@ -182,6 +184,16 @@ class PageText:
     readings: list[str] = field(default_factory=list)  # the readers the draft was made from
     revision: int = 0  # up by one with every save
     schema: int = SCHEMA
+    reader_families: list[Family] | None = None  # None: saved by a version that only recorded reader IDs
+
+    @property
+    def reader_family_count(self) -> int:
+        """Count usable independent readings, including for drafts saved by older versions."""
+        if self.reader_families is not None:
+            return len(self.reader_families)
+        aliases = {"heocr-n2": "heocr", "gemini-pasted": "gemini"}
+        return len({aliases.get(reader, reader) for reader in self.readings})
+
 
     def tokens(self) -> typing.Iterator[Token]:
         for line in self.lines:

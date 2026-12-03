@@ -13,7 +13,7 @@ def keys() -> KeyStore:
 
 
 def service_readers() -> list[Reader]:
-    return [CloudReader("gemini", _keys)]
+    return [CloudReader("gemini", _keys), CloudReader("claude", _keys)]
 
 
 def check_key(service: str) -> str:

@@ -52,7 +52,7 @@ def clean(text):
     return text
 
 
-def request(host, path, method, headers, body, cancel, endpoint=None):
+def request(host, path, method, headers, body, cancel, endpoint=None, deadline=None):
     """Bound the entire operation, including DNS, while closing a live socket on cancellation."""
     if cancel.is_set():
         return "no_network"
@@ -83,9 +83,11 @@ def request(host, path, method, headers, body, cancel, endpoint=None):
                 connection.close()
             done.set()
 
+    until = deadline if deadline is not None else time.monotonic() + TIMEOUT
+    if time.monotonic() >= until:
+        return "slow"
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
-    until = time.monotonic() + TIMEOUT
     while not done.wait(0.1):
         if cancel.is_set() or time.monotonic() >= until:
             conn = state.get("connection")
@@ -124,53 +126,80 @@ class CloudReader:
         return Reading(reader=self.id, family=self.family, status=status, reason=reason, version=MODELS[self.id][0])
 
     def read(self, job, cancel):
+        deadline = time.monotonic() + TIMEOUT
         try:
+            if cancel.is_set():
+                return self._failure("no_network")
             key = self._store.get(self.id)
             if not key:
                 return self._failure("bad_key")
             image = jpeg(job.scan)
-            payload = {"contents": [{"parts": [{"text": prompt(job)}, {"inline_data": {"mime_type": "image/jpeg", "data": image}}]}],
-                       "generationConfig": {"temperature": 0, "maxOutputTokens": MAX_OUTPUT},
-                       "safetySettings": [{"category": category, "threshold": "OFF"} for category in (
-                           "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")]}
-            host = "generativelanguage.googleapis.com"
-            path = "/v1beta/models/" + MODELS[self.id][0] + ":generateContent"
-            headers = {"Content-Type": "application/json", "x-goog-api-key": key}
+            model = MODELS[self.id][0]
+            if self.id == "gemini":
+                payload = {"contents": [{"parts": [{"text": prompt(job)}, {"inline_data": {"mime_type": "image/jpeg", "data": image}}]}],
+                           "generationConfig": {"temperature": 0, "maxOutputTokens": MAX_OUTPUT},
+                           "safetySettings": [{"category": category, "threshold": "OFF"} for category in (
+                               "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")]}
+                host = "generativelanguage.googleapis.com"
+                path = "/v1beta/models/" + model + ":generateContent"
+                headers = {"Content-Type": "application/json", "x-goog-api-key": key}
+            else:
+                payload = {"model": model, "max_tokens": MAX_OUTPUT, "messages": [{"role": "user", "content": [
+                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
+                    {"type": "text", "text": prompt(job)}]}]}
+                host, path = "api.anthropic.com", "/v1/messages"
+                headers = {"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"}
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
             for attempt in range(3):
-                response = request(host, path, "POST", headers, body, cancel, self._endpoint)
+                response = request(host, path, "POST", headers, body, cancel, self._endpoint, deadline)
                 if isinstance(response, str):
                     return self._failure(response)
                 status, data = response
                 error = data.decode("utf-8", "replace").lower()
                 if status in (401, 403) or "api key not valid" in error:
                     return self._failure("bad_key")
-                if status == 402 or any(s in error for s in ("billing", "per day", "per_day", "daily quota", "spend_limit")):
+                if status == 402 or any(s in error for s in ("billing", "per day", "per_day", "daily quota", "spend_limit", "credit balance")):
                     return self._failure("no_quota")
                 if status == 429 or status >= 500:
-                    if attempt < 2 and not cancel.wait(2 ** attempt):
+                    delay = 2 ** attempt
+                    if attempt < 2 and time.monotonic() + delay < deadline and not cancel.wait(delay):
                         continue
-                    return self._failure("busy")
+                    return self._failure("slow" if time.monotonic() + delay >= deadline else "busy")
                 if status != 200:
                     return self._failure("bad_answer")
                 answer = json.loads(data)
-                candidates = answer.get("candidates") or []
-                candidate = candidates[0] if candidates else {}
-                stop = candidate.get("finishReason", answer.get("promptFeedback", {}).get("blockReason", ""))
-                if stop in ("SAFETY", "RECITATION"):
-                    return self._failure(stop.lower(), "refused")
-                if stop == "MAX_TOKENS":
-                    return self._failure("bad_answer")
-                raw = "".join(part.get("text", "") for part in candidate.get("content", {}).get("parts", []) if not part.get("thought"))
-                if not raw:
-                    return self._failure("refused", "refused")
-                if key in raw:
-                    return self._failure("bad_answer")
-                usage = answer.get("usageMetadata", {})
-                _, inp, out = MODELS[self.id]
-                cost = (usage.get("promptTokenCount", 0) * inp + (usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)) * out) / 1_000_000
-                reading = reading_from_text(clean(raw), self.id, self.family, version=MODELS[self.id][0], cost_usd=cost)
-                reading.raw = raw
-                return reading
+                return self._answer(answer, key)
         except Exception:
             return self._failure("bad_answer")
+
+    def _answer(self, answer, key):
+        if self.id == "gemini":
+            candidates = answer.get("candidates") or []
+            candidate = candidates[0] if candidates else {}
+            stop = candidate.get("finishReason", answer.get("promptFeedback", {}).get("blockReason", ""))
+            if stop in ("SAFETY", "RECITATION"):
+                return self._failure(stop.lower(), "refused")
+            if stop == "MAX_TOKENS":
+                return self._failure("bad_answer")
+            raw = "".join(part.get("text", "") for part in candidate.get("content", {}).get("parts", []) if not part.get("thought"))
+            usage = answer.get("usageMetadata", {})
+            input_tokens = usage.get("promptTokenCount", 0)
+            output_tokens = usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)
+        else:
+            stop = answer.get("stop_reason", "")
+            if stop == "refusal":
+                return self._failure("refused", "refused")
+            if stop in ("max_tokens", "model_context_window_exceeded"):
+                return self._failure("bad_answer")
+            raw = "".join(part.get("text", "") for part in answer.get("content", []) if part.get("type") == "text")
+            usage = answer.get("usage", {})
+            input_tokens, output_tokens = usage.get("input_tokens", 0), usage.get("output_tokens", 0)
+        if not raw:
+            return self._failure("refused", "refused")
+        if key in raw:
+            return self._failure("bad_answer")
+        _, inp, out = MODELS[self.id]
+        cost = (input_tokens * inp + output_tokens * out) / 1_000_000
+        reading = reading_from_text(clean(raw), self.id, self.family, version=MODELS[self.id][0], cost_usd=cost)
+        reading.raw = raw
+        return reading

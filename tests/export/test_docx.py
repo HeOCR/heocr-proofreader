@@ -2,7 +2,7 @@ import zipfile
 import re
 from xml.etree import ElementTree as ET
 
-from heocr_proofreader import export
+from heocr_proofreader import editing, export
 from heocr_proofreader.model import Note, Page, PageText, TextLine, Token
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import Store
@@ -116,23 +116,30 @@ def test_page_boundaries_and_confirmed_hyphen(tmp_path):
     assert len(list(read(target, 'document').iter(W + 'p'))) == 3
 
 
-def test_protected_running_heads_and_page_end_comments(tmp_path):
+def test_omit_running_heads_and_keep_page_end_comments(tmp_path):
     store = Store.create(tmp_path, 'ספר')
     store.change_book(pages=['p1'])
     store.save_page(Page('p1'))
-    store.save_text(PageText('p1', [
-        TextLine('a', [Token('a', 'נמחק')], kind='running_head'),
-        TextLine('b', [Token('b', 'עריכה', by='user')], kind='running_head'),
-        TextLine('c', [Token('c', 'מוער')], kind='running_head'),
+    page = PageText('p1', [
+        TextLine('a', [Token('a', 'כותרת שסומנה')]),
+        TextLine('b', [Token('b', 'כותרת שאושרה')], kind='running_head'),
+        TextLine('c', [Token('c', 'כותרת עם הערה')], kind='running_head'),
         TextLine('d', [Token('d', 'מילה')]),
         TextLine('f', [Token('f', 'שוליים')], kind='footnote'),
         TextLine('n', [Token('n', '5')], kind='page_number'),
-    ], [Note('c', 'הערה בכותרת', 'c'), Note('f', 'הערה בשוליים', 'f'), Note('n', 'הערה במספר', 'n')]))
+    ], [Note('c', 'הערה בכותרת', 'c'), Note('f', 'הערה בשוליים', 'f'), Note('n', 'הערה במספר', 'n')])
+    page = editing.apply(page, {'do': 'confirm', 'token': 'b'})
+    page = editing.apply(page, {'do': 'kind', 'line': 'a', 'kind': 'running_head'})
+    store.save_text(page)
     target = tmp_path / 'book.docx'
     export.export_docx(store, target)
     doc = read(target, 'document')
     paragraphs = list(doc.iter(W + 'p'))
     body = ''.join(n.text or '' for n in doc.iter(W + 't'))
-    assert 'עריכה' in body and 'מוער' in body and 'נמחק' not in body
+    assert 'מילה' in body
+    assert all(line.text not in body for line in page.lines if line.kind == 'running_head')
     assert len(list(paragraphs[-1].iter(W + 'commentReference'))) == 3
-    assert len(list(read(target, 'comments').iter(W + 'comment'))) == 3
+    comments = list(read(target, 'comments').iter(W + 'comment'))
+    assert [''.join(n.text for n in c.iter(W + 't')) for c in comments] == [
+        'הערה בכותרת', 'הערה בשוליים', 'הערה במספר',
+    ]

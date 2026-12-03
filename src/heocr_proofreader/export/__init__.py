@@ -57,15 +57,8 @@ def export_docx(store: Store, target: Path) -> dict:
             continue
         strong += sum(t.mark == "strong" for t in text.tokens())
         number = ' '.join(line.text for line in text.lines if line.kind == 'page_number')
-        noted = {note.token for note in text.notes}
         anchored = set()
-        lines = [
-            line for line in text.lines
-            if line.kind not in ('page_number', 'footnote')
-            and (line.kind != 'running_head' or line.by == 'user'
-                 or line.starts is not None
-                 or any(token.by == 'user' or token.id in noted for token in line.tokens))
-        ]
+        lines = [line for line in text.lines if line.kind not in ('running_head', 'page_number', 'footnote')]
         # Keep all footnote text, including its printed mark, in the footnote part.
         notes = []
         for line in text.lines:
@@ -121,8 +114,7 @@ def export_docx(store: Store, target: Path) -> dict:
             for index, token in enumerate(nonempty):
                 if index:
                     parts.append(run(' '))
-                # Running heads kept by the safeguard still use the page-end comment anchor.
-                attached = [n for n in text.notes if n.token == token.id] if line.kind != 'running_head' else []
+                attached = [n for n in text.notes if n.token == token.id]
                 first_comment = len(comments)
                 anchored.update(n.id for n in attached)
                 for note in attached:
@@ -155,7 +147,7 @@ def export_docx(store: Store, target: Path) -> dict:
         for mark, ident, used in refs:
             if not used:
                 page_last.append(footnote_reference(ident, mark))
-        # Page-level notes have no word to anchor to; retain them at the page end.
+        # Keep notes without a surviving word anchor at the end of the page.
         for note in (n for n in text.notes if n.id not in anchored):
             if page_last is None:
                 paragraphs.append(('text', []))

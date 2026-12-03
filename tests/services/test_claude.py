@@ -21,9 +21,12 @@ def test_claude_page(server, tmp_path, caplog):
     reading = reader.read(PageJob("p1", scan), threading.Event())
     assert reading.text == "מילה מומצאת" and reading.cost_usd == pytest.approx(0.0012)
     path, headers, body = server.calls[0]
-    assert path == "/v1/messages" and headers["x-api-key"] == key
+    assert path == "/v1/messages"
+    if headers["x-api-key"] != key:
+        raise AssertionError("credential header is incorrect")
     assert body["messages"][0]["content"][0]["source"]["media_type"] == "image/jpeg"
-    assert key not in repr(reading) and key not in caplog.text and key not in path
+    if key in repr(reading) or key in caplog.text or key in path:
+        raise AssertionError("credential was exposed")
 
 
 @pytest.mark.parametrize(("stop", "status", "reason"), [("refusal", "refused", "refused"), ("max_tokens", "failed", "bad_answer"),

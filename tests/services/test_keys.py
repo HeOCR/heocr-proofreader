@@ -11,8 +11,10 @@ def exercise(store):
     assert not store.has("gemini")
     store.set("gemini", value)
     assert store.has("gemini")
-    assert store.get("gemini") == value
-    assert value not in repr(store)
+    if store.get("gemini") != value:
+        raise AssertionError("credential did not round trip")
+    if value in repr(store):
+        raise AssertionError("credential appeared in representation")
     store.set("gemini", "replacement")
     assert store.get("gemini") == "replacement"
     store.forget("gemini")

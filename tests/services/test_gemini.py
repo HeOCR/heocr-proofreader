@@ -48,8 +48,14 @@ def test_read_page(server, tmp_path, caplog):
     assert reading.raw == answer
     assert reading.cost_usd == pytest.approx((100 * 4 + 15 * 20) / 1_000_000)
     path, headers, body = server.calls[0]
-    assert secret not in path and headers["x-goog-api-key"] == secret
-    assert secret not in repr(reading) and secret not in caplog.text
+    if secret in path or headers["x-goog-api-key"] != secret:
+        raise AssertionError("credential header or path is incorrect")
+    if secret in repr(reading) or secret in caplog.text:
+        raise AssertionError("credential was exposed")
+    import base64
+    import io
+    image = Image.open(io.BytesIO(base64.b64decode(body["contents"][0]["parts"][1]["inline_data"]["data"])))
+    assert image.format == "JPEG" and max(image.size) == 3072
     assert body["generationConfig"]["temperature"] == 0
     assert "הוראה מומצאת" in body["contents"][0]["parts"][0]["text"]
 
@@ -176,7 +182,8 @@ def test_check_key_lists_models(server, service):
     assert check_service_key(service, store, endpoint) == ""
     path, headers, body = server.calls[0]
     assert path in ("/v1/models", "/v1beta/models") and body is None
-    assert "invented-secret-for-test" not in path
+    if "invented-secret-for-test" in path:
+        raise AssertionError("credential appeared in the path")
     server.answers.append((401, {}))
     assert check_service_key(service, store, endpoint) == "bad_key"
     server.answers.append((429, {"error": "billing limit"}))
@@ -207,3 +214,16 @@ def test_cancel_during_picture_preparation(tmp_path, monkeypatch):
     release.set()
     assert not call.is_alive() and time.monotonic() - start < 2
     assert results[0].status == "failed"
+
+
+def test_echoed_credential_is_never_saved(server, tmp_path, caplog):
+    secret = "invented-secret-for-test"
+    store = Memory()
+    store.set("gemini", secret)
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (10, 10)).save(scan)
+    server.answers.append((200, {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": secret}]}}]}))
+    reading = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False)).read(PageJob("p1", scan), threading.Event())
+    assert (reading.status, reading.reason) == ("failed", "bad_answer")
+    if secret in repr(reading) or secret in caplog.text:
+        raise AssertionError("credential was exposed")

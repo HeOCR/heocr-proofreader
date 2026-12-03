@@ -89,6 +89,10 @@ def test_permissions(book):
 
 def test_wire_privacy_title_and_replacement(book, consent, receiver, monkeypatch):
     received = []
+    page = book.text('p1')
+    page.lines.insert(1, TextLine('confirmed-empty', [Token('empty', '', by='user')]))
+    page.lines.append(TextLine('empty-footnote', kind='footnote', paragraph=2, note='1'))
+    book.save_text(page)
 
     def record(path, headers, body):
         received.append((path, headers, body))

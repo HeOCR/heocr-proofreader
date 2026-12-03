@@ -43,7 +43,8 @@ def test_every_arrival_order_keeps_user_words_and_ids():
         token.text, token.by = 'מילהשלי', 'user'
         current.lines[0].tokens.insert(1, Token('added', 'נוסףשלי', by='user'))
         current.lines[0].kind = 'heading'
-        current.lines[0].paragraph = 17
+        current.lines[0].by = 'user'
+        current.lines[0].starts = False
         current.notes = [Note('note', 'בדיקה', token.id)]
         original_id = token.id
         for name in order[1:]:
@@ -54,7 +55,7 @@ def test_every_arrival_order_keeps_user_words_and_ids():
             assert found['added'].text == 'נוסףשלי'
             assert len(found) == len(list(current.tokens()))
             assert current.notes[0].token == original_id
-            assert current.lines[0].kind == 'heading' and current.lines[0].paragraph == 17
+            assert current.lines[0].kind == 'heading' and current.lines[0].starts is False
 
 
 def test_line_choices_and_replacement_keep_matching_tokens():

@@ -96,8 +96,9 @@ def merge_current(draft: PageText, current: PageText) -> PageText:
 
 
 def _keep_line(line, prior):
-    # The model does not yet distinguish user changes from reader attributes.
     line.id = prior.id
-    line.kind = prior.kind
-    line.paragraph = prior.paragraph
-    line.note = prior.note
+    line.starts = prior.starts
+    if prior.by == 'user':
+        line.by = prior.by
+        line.kind = prior.kind
+        line.note = prior.note

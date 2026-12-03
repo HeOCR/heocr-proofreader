@@ -8,7 +8,7 @@ from collections import defaultdict
 from functools import cache
 
 from heocr_proofreader.deciding._refresh import merge_current
-from heocr_proofreader.model import Choice, PageText, Print, Reading, TextLine, Token, Weights
+from heocr_proofreader.model import Choice, PageText, Print, Reading, TextLine, Token, Weights, renumber
 from heocr_proofreader.parts import Pasted
 
 ORDER = ("gemini", "claude", "heocr")
@@ -225,7 +225,10 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 token.box = tuple((a+b)/2 for a, b in zip(left, right))
             else:
                 token.box = left or right
-    return merge_current(text, current) if current is not None else text
+    if current is not None:
+        text = merge_current(text, current)
+    renumber(text.lines)
+    return text
 
 
 def line_choices(text: PageText, line: str, readings: dict[str, Reading]) -> list[Choice]:

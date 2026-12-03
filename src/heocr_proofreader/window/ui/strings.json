@@ -1,5 +1,14 @@
 {
   "he": {
+    "addLine": "הוספת שורה",
+    "unread_line": "שורה שלא נקראה",
+    "lineStructure": "הוספה, פיצול וחיבור שורות",
+    "insertAbove": "הוספת שורה מעל",
+    "insertBelow": "הוספת שורה מתחת",
+    "joinNext": "חיבור לשורה הבאה",
+    "splitAfter": "אחרי איזו מילה לפצל?",
+    "splitLine": "פיצול שורה",
+    "unreadLineHint": "הקלידו את השורה לפי הסריקה ולחצו Enter לשמירה.",
     "app": "HeOCR Proofreader",
     "welcome": "הגהת ספרים סרוקים",
     "open": "פתיחת ספר",
@@ -185,6 +194,15 @@
     "markedWordHint": "Enter מאשר וממשיך. כשהחלון פתוח, Tab ממשיך בלי להחליט."
   },
   "en": {
+    "addLine": "Add a line",
+    "unread_line": "A line that wasn’t read",
+    "lineStructure": "Add, split and join lines",
+    "insertAbove": "Add a line above",
+    "insertBelow": "Add a line below",
+    "joinNext": "Join with the next line",
+    "splitAfter": "Split after which word?",
+    "splitLine": "Split line",
+    "unreadLineHint": "Type the line from the scan, then press Enter to save.",
     "app": "HeOCR Proofreader",
     "welcome": "Proofread scanned books",
     "open": "Open a book",

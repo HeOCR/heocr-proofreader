@@ -78,6 +78,7 @@
       <div id="text" tabindex="0" data-label="transcription" aria-describedby="reading-hint">
         <div id="lines" dir="rtl"></div>
         <p id="text-status"></p>
+        <button id="first-line" type="button" data-t="addLine" hidden></button>
       </div>
     </section>
   </div>
@@ -95,6 +96,17 @@
       <label><span data-t="lineKind"></span> <select id="line-kind"></select></label>
       <label><input type="checkbox" id="paragraph"> <span data-t="paragraph"></span></label>
     </div>
+    <details id="line-structure" hidden>
+      <summary data-t="lineStructure"></summary>
+      <div class="editor-actions">
+        <button id="insert-above" type="button" data-t="insertAbove"></button>
+        <button id="insert-below" type="button" data-t="insertBelow"></button>
+        <button id="join-next" type="button" data-t="joinNext"></button>
+      </div>
+      <label for="split-after" data-t="splitAfter"></label>
+      <select id="split-after" dir="rtl"></select>
+      <button id="split-line" type="button" data-t="splitLine"></button>
+    </details>
     <div class="editor-actions">
       <button id="word-note" data-t="wordNote"></button>
       <button id="editor-confirm" data-t="confirmNext"></button>

@@ -29,3 +29,12 @@ Save as Word shows the number of unfinished pages and remaining strong marks bef
 From an installed checkout run `python scripts/preview_window.py`, then open the printed loopback URL in a browser. It opens the invented fixture through `tests/support.py`. Use `--home` to see the opening screen or `--consent unasked` to see the first-start donation question. The preview keeps its preferences in memory and uses no real service keys or donation. Stop it with Ctrl+C to close the session and remove its temporary book. The desktop window embeds the same HTML, CSS and JavaScript in the system web view.
 
 The bundled Hebrew WOFF2 files are the weight-axis Hebrew subsets of the Noto Sans Hebrew and Noto Serif Hebrew Fontsource variable packages, both version 5.3.0. The bundled SIL Open Font License files are in `window/ui/fonts`.
+
+A marked unread line opens a line field and enlarges its place on the scan.
+Enter saves the line. Escape closes the field, and Ctrl/Cmd+Z undoes a saved edit.
+
+When line structure editing is available, open a line by its number. Use
+**Add, split and join lines** for the controls. With focus on a line or word,
+Alt+Up inserts above and Alt+Down inserts below. Alt+Enter splits after the
+focused word. Alt+J joins the line with the next line. On an empty page, use
+**Add a line**, or focus the transcription pane and press Alt+Down.

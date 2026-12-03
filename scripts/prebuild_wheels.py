@@ -3,12 +3,14 @@
 
 - proxy_tools (MIT), a pywebview dependency, publishes only an sdist, and Briefcase installs wheels only.
 - heocr, only while tesseract/pins.json names it by ``commit`` (a version not on PyPI yet): the wheel is
-  built here from that commit, with the model files heocr's own release build puts in it. With a PyPI
+  built here from that commit, with the model files heocr's own release build puts in it. Its version says so
+  (``0.4.1+g5441d1e``), in the pins and in pyproject.toml, so that pip can't take a published wheel in its place. With a PyPI
   pin (``url`` and ``sha256``) nothing is built, and the release builds pass ``--release``, which refuses
   a commit pin: a release contains the published heocr and nothing else.
 """
 
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -24,10 +26,18 @@ def build_heocr(out: Path) -> None:
     if source.exists():
         shutil.rmtree(source, onexc=lambda f, p, _: (Path(p).chmod(0o700), f(p)))
     source.mkdir(parents=True)
+    if f"+g{PIN['commit'][:7]}" not in PIN["version"]:
+        sys.exit(f"heocr pinned by commit needs a version of its own, such as 0.4.1+g{PIN['commit'][:7]}: "
+                 "with a published version's number pip takes the published wheel")
     for command in (
         ["git", "init", "-q"],
         ["git", "fetch", "-q", "--depth", "1", "https://github.com/HeOCR/heocr", PIN["commit"]],
         ["git", "checkout", "-q", "FETCH_HEAD"],
+    ):
+        subprocess.run(command, cwd=source, check=True)
+    project = source / "pyproject.toml"
+    project.write_text(re.sub(r'(?m)^version = ".*"$', f'version = "{PIN["version"]}"', project.read_text("utf-8"), count=1), "utf-8")
+    for command in (
         [sys.executable, "scripts/fetch_models.py"],
         [sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", str(out), "."],
     ):

@@ -79,10 +79,10 @@ def test_n2_requires_the_new_heocr_crnn_runtime(monkeypatch):
     monkeypatch.setattr(reading, 'tesseract', lambda: 'tesseract')
     monkeypatch.setattr(reading.importlib.util, 'find_spec', lambda name: True)
     try:
-        monkeypatch.delattr(crnn, 'display', raising=False)
+        monkeypatch.delattr(crnn, 'logical_with_order', raising=False)
         reading._n2_runtime_available.cache_clear()
         assert reading.HeocrN2().ready() == 'no_model'
-        monkeypatch.setattr(crnn, 'display', lambda text: text, raising=False)
+        monkeypatch.setattr(crnn, 'logical_with_order', lambda text: (text, list(range(len(text)))), raising=False)
         reading._n2_runtime_available.cache_clear()
         assert reading.HeocrN2().ready() == ''
     finally:

@@ -85,23 +85,25 @@
     <h2 id="editor-title"></h2><div class="spacer"></div>
     <button id="close-editor" data-title="close">×</button>
   </div>
-  <p id="editor-reason" class="quiet"></p>
-  <div id="choices"></div>
+  <div id="editor-content">
+    <p id="editor-reason" class="quiet"></p>
+    <div id="choices"></div>
+    <div id="line-options" hidden>
+      <label><span data-t="lineKind"></span> <select id="line-kind"></select></label>
+      <label><input type="checkbox" id="paragraph"> <span data-t="paragraph"></span></label>
+    </div>
+    <div class="editor-actions">
+      <button id="word-note" data-t="wordNote"></button>
+      <button id="editor-confirm" data-t="confirmNext"></button>
+      <button id="editor-next" data-t="skip"></button>
+    </div>
+    <ul id="notes"></ul>
+  </div>
   <form id="editor-form">
     <label for="editor-input" id="editor-label"></label>
     <input id="editor-input" dir="auto" autocomplete="off" spellcheck="false">
     <button type="submit" class="primary" data-t="save"></button>
   </form>
-  <div id="line-options" hidden>
-    <label><span data-t="lineKind"></span> <select id="line-kind"></select></label>
-    <label><input type="checkbox" id="paragraph"> <span data-t="paragraph"></span></label>
-  </div>
-  <div class="editor-actions">
-    <button id="word-note" data-t="wordNote"></button>
-    <button id="editor-confirm" data-t="confirmNext"></button>
-    <button id="editor-next" data-t="skip"></button>
-  </div>
-  <ul id="notes"></ul>
 </section>
 <dialog id="done-dialog" aria-labelledby="done-title">
   <form method="dialog">

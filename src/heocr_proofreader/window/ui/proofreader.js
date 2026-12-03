@@ -652,7 +652,7 @@ function openEditor(editor) {
     return row;
   }));
   $("editor").hidden = false;
-  $("editor").scrollTop = 0;
+  $("editor-content").scrollTop = 0;
   positionEditor();
 }
 
@@ -680,7 +680,9 @@ function positionEditor() {
   const below = bottom - belowStart;
   const above = anchorTop - top - 6;
   const best = Math.max(above, below);
-  const wholePane = !beside && best < Math.min(editor.scrollHeight, 300);
+  const content = $("editor-content");
+  const needed = editor.offsetHeight - content.offsetHeight + Math.min(content.scrollHeight, 180);
+  const wholePane = !beside && best < needed;
   const openBelow = below >= above;
   const space = beside || wholePane ? bottom - top : best;
   editor.style.maxHeight = `${space}px`;
@@ -734,7 +736,7 @@ async function finishPage() {
 }
 
 function setShare(value) {
-  state.share = Math.round(Math.max(25, Math.min(75, value)));
+  state.share = Math.round(Math.max(25, Math.min(75, Number.isFinite(value) ? value : 50)));
   $("divider").setAttribute("aria-valuenow", state.share);
   root.style.setProperty("--scan-share", `${state.share}%`);
   positionEditor();
@@ -984,6 +986,11 @@ $("image").onload = paintWordsOnScan;
 
 const divider = $("divider");
 const moveDivider = event => setShare(100 * (event.clientX - $("spread").getBoundingClientRect().left) / $("spread").clientWidth);
+let shareSave = Promise.resolve();
+function saveShare() {
+  const share = state.share;
+  shareSave = shareSave.then(() => request("preference", "scan_share", share)).catch(error => status(error.message));
+}
 divider.onpointerdown = event => {
   divider.setPointerCapture(event.pointerId);
   moveDivider(event);
@@ -991,10 +998,15 @@ divider.onpointerdown = event => {
 divider.onpointermove = event => {
   if (divider.hasPointerCapture(event.pointerId)) moveDivider(event);
 };
+divider.onlostpointercapture = saveShare;
+const dividerKeys = {ArrowLeft: -3, ArrowRight: 3, Home: -50, End: 50};
 divider.onkeydown = event => {
-  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  if (!Object.hasOwn(dividerKeys, event.key)) return;
   event.preventDefault();
-  setShare({ArrowLeft: state.share - 3, ArrowRight: state.share + 3, Home: 25, End: 75}[event.key]);
+  setShare(state.share + dividerKeys[event.key]);
+};
+divider.onkeyup = event => {
+  if (Object.hasOwn(dividerKeys, event.key)) saveShare();
 };
 
 const frame = $("image-frame");
@@ -1089,6 +1101,7 @@ async function ready() {
     state.consent = settings.consent;
     translate();
     setSize(settings.text_size);
+    setShare(settings.scan_share);
     if (window.previewOpen && state.consent !== "unasked") {
       const books = await request("library");
       await openBook(await request("open_book", books[0].id));

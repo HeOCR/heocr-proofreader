@@ -1,0 +1,81 @@
+"""Turn the draft's verse segments into printed rows for Word."""
+from dataclasses import replace
+import re
+from statistics import median
+
+from heocr_proofreader.model import TextLine
+
+
+_MARKER = re.compile(r'(?:(?:\d{1,3}|[א-ת])[.׳״\'):]?|\((?:\d{1,3}|[א-ת])\))')
+_GUTTER = .045  # fraction of the scanned page width
+
+
+def _same_row(a: TextLine, b: TextLine) -> bool:
+    if not a.box or not b.box:
+        return False
+    ax, ay, ar, ab = a.box
+    bx, by, br, bb = b.box
+    overlap = min(ab, bb) - max(ay, by)
+    return (overlap >= .5 * min(ab - ay, bb - by)
+            and max(ax - br, bx - ar) >= _GUTTER)
+
+
+def _split_at(line: TextLine) -> int | None:
+    tokens = [token for token in line.tokens if token.text.strip()]
+    gaps = [(right.box[0] - left.box[2], i)
+            for i, (right, left) in enumerate(zip(tokens, tokens[1:]), 1)
+            if right.box and left.box]
+    if not gaps:
+        return None
+    gap, index = max(gaps)
+    spaces = [size for size, i in gaps if i != index and size > 0]
+    typical = median(spaces) if spaces else 0
+    return index if gap >= max(_GUTTER, 3 * typical) else None
+
+
+def _marker(line: TextLine, following: TextLine | None) -> bool:
+    if not _MARKER.fullmatch(line.text.strip()):
+        return False
+    if line.kind == 'verse':
+        return True
+    if (line.kind not in ('text', 'heading') or line.by == 'user'
+            or not line.box or not following or following.kind != 'verse' or not following.box):
+        return False
+    left, top, right, bottom = line.box
+    return right - left < .075 and (0 <= following.box[1] - top <= 3 * (bottom - top)
+                                    or _same_row(line, following))
+
+
+def printed_rows(lines: list[TextLine]) -> tuple[list[TextLine], dict[str, int], set[str]]:
+    """Preserve each verse row, including labels and the gap between halves."""
+    rows = []
+    splits = {}
+    markers = set()
+    marker_pending = False
+    for i, line in enumerate(lines):
+        following = lines[i + 1] if i + 1 < len(lines) else None
+        if _marker(line, following):
+            markers.add(line.id)
+            if following and following.kind == 'verse':
+                line = replace(line, kind='verse', paragraph=following.paragraph,
+                               starts=line.starts if line.starts is not None else True)
+                marker_pending = True
+            rows.append(line)
+            continue
+        if marker_pending:
+            line = replace(line, starts=None)
+            marker_pending = False
+        if line.kind == 'verse':
+            previous = rows[-1] if rows else None
+            if (previous and previous.kind == 'verse' and previous.id not in splits
+                    and line.starts is not True and _same_row(previous, line)):
+                right, left = sorted((previous, line), key=lambda part: part.box[2], reverse=True)
+                # Keep the first source line's paragraph metadata and token IDs.
+                rows[-1] = replace(previous, tokens=right.tokens + left.tokens)
+                splits[previous.id] = sum(bool(token.text.strip()) for token in right.tokens)
+                markers.discard(previous.id)
+                continue
+            if (index := _split_at(line)) is not None:
+                splits[line.id] = index
+        rows.append(line)
+    return rows, splits, markers

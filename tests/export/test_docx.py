@@ -70,7 +70,7 @@ def test_continuation_comments_and_unmatched_footnote(tmp_path):
         TextLine('num', [Token('n', '5')], kind='page_number'),
     ], notes=[Note('note', 'הערה מומצאת', 'a')]))
     store.save_text(PageText('p2', [
-        TextLine('b', [Token('b', 'שלמה'), Token('c', '(Latin 123)')], box=(.1, .1, .9, .2)),
+        TextLine('b', [Token('b', 'שלמה'), Token('c', '(Latin 123)')], box=(.1, .1, .9, .2), starts=False),
         TextLine('c', [Token('word', 'מִלָּהשלמה', by='user')], box=(.1, .2, .9, .3)),
         TextLine('f', [Token('f', 'הערת שוליים')], kind='footnote', note='*'),
         TextLine('n', [Token('n', '6')], kind='page_number'),
@@ -104,7 +104,7 @@ def test_open_file_keeps_old_document(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(('ending', 'left_edge', 'right_edge', 'kind', 'starts', 'joins'), [
-    ('והנה', .10, .90, 'text', None, True),
+    ('והנה', .10, .90, 'text', None, False),  # #20: both align with their columns
     ('והנה', .65, .90, 'text', None, False),  # #20: short closing line, flush next opening
     ('והנה', None, .90, 'text', None, False),
     ('והנה', .10, .88, 'text', None, False),
@@ -147,6 +147,7 @@ def test_verse_rows_stanzas_title_and_footnote(tmp_path):
     store.save_text(PageText('p1', [
         TextLine('section', [Token('section', 'פרק')], kind='heading'),
         TextLine('title', [Token('title', 'שירי הגן')], kind='heading'),
+        TextLine('subtitle', [Token('subtitle', '[פתיחה]')], kind='heading'),
         TextLine('a', [Token('a', 'א׳')], kind='heading', box=(.49, .20, .51, .22)),
         TextLine('left', [Token('left', 'עַל הַגָּדֵר')], kind='verse', box=(.12, .24, .40, .26), paragraph=1),
         TextLine('right', [Token('right', 'יָשַׁב צִפּוֹר*')], kind='verse', box=(.62, .241, .90, .261), paragraph=1),
@@ -163,9 +164,10 @@ def test_verse_rows_stanzas_title_and_footnote(tmp_path):
     ], notes=[Note('note', 'הערת הגהה', 'left')]))
     target = tmp_path / 'verse.docx'
     export.export_docx(store, target)
-    section, title, stanza, second = read(target, 'document').iter(W + 'p')
+    section, title, subtitle, stanza, second = read(target, 'document').iter(W + 'p')
     assert section.find('.//' + W + 'pStyle').get(W + 'val') == 'Heading1'
     assert title.find('.//' + W + 'pStyle').get(W + 'val') == 'Heading2'
+    assert subtitle.find('.//' + W + 'pStyle') is None
     styles = read(target, 'styles')
     assert styles.find(f'.//{W}style[@{W}styleId="Heading2"]//{W}outlineLvl').get(W + 'val') == '1'
 

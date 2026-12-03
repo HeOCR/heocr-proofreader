@@ -58,26 +58,18 @@ def _heading(level: int, size: int) -> str:
 
 
 _BODY_KINDS = ('text', 'verse')
-_SENTENCE_END = re.compile(r'''[.?!:…]["'”’״»)\]]*$''')
-_MARGIN_TOLERANCE = .01  # allow small differences in measured right edges
 
 
-def _same_paragraph(before: TextLine | None, after: TextLine,
-                    previous_page: list[TextLine], next_page: list[TextLine] | None) -> bool:
+def _same_paragraph(before: TextLine | None, after: TextLine, *, page_start: bool = False) -> bool:
     if before is None or before.kind != after.kind or after.kind not in _BODY_KINDS or after.starts is True:
         return False
-    if next_page is None:
-        return before.paragraph == after.paragraph
-    if after.starts is False:
-        return True
-    if after.kind != 'text' or not before.box or not after.box or _SENTENCE_END.search(before.text.rstrip()):
-        return False
-    # Each page supplies its own column edges. A short last line is evidence
-    # that the paragraph ended even if the printer used no punctuation.
-    lefts = [line.box[0] for line in previous_page[:-1] if line.kind == 'text' and line.box]
-    rights = [line.box[2] for line in next_page[1:] if line.kind == 'text' and line.box]
-    return (bool(lefts and rights) and before.box[0] <= min(lefts) + _MARGIN_TOLERANCE
-            and after.box[2] >= max(rights) - _MARGIN_TOLERANCE)
+    # Page-local numbering and alignment cannot establish continuation.
+    return after.starts is False if page_start else before.paragraph == after.paragraph
+
+
+def _verse_subtitle(line: TextLine | None, following: TextLine | None) -> bool:
+    return bool(line and following and following.kind == 'verse' and line.kind in ('text', 'heading')
+                and line.by != 'user' and re.fullmatch(r'\[[^\[\]]{1,60}\]', line.text.strip()))
 
 
 def _word(text: str) -> str:
@@ -159,13 +151,17 @@ def export_docx(store: Store, target: Path) -> dict:
         first = True
         page_last = None
         _, splits, markers = layouts[page_index]
-        previous_page = body_lines[page_index - 1] if page_index else []
         next_page = body_lines[page_index + 1] if page_index + 1 < len(body_lines) else []
         for line_index, line in enumerate(lines):
             following = lines[line_index + 1] if line_index + 1 < len(lines) else (next_page[0] if next_page else None)
-            same = _same_paragraph(previous_line, line, previous_page, lines if first else None)
+            same = _same_paragraph(previous_line, line, page_start=first)
             if not same:
-                kind = 'poem_title' if line.kind == 'heading' and following and following.kind == 'verse' else line.kind
+                kind = line.kind
+                after_following = lines[line_index + 2] if line_index + 2 < len(lines) else None
+                if previous_line and previous_line.kind == 'heading' and _verse_subtitle(line, following):
+                    kind = 'text'
+                elif kind == 'heading' and following and (following.kind == 'verse' or _verse_subtitle(following, after_following)):
+                    kind = 'poem_title'
                 paragraphs.append((kind, []))
             parts = paragraphs[-1][1]
             if same and parts:
@@ -182,8 +178,7 @@ def export_docx(store: Store, target: Path) -> dict:
                 parts.append(TAB)
             joined_next = review_end = False
             if line.kind == 'text' and nonempty:
-                boundary = next_page if line_index + 1 == len(lines) else None
-                if following is not None and not _same_paragraph(line, following, lines, boundary):
+                if following is not None and not _same_paragraph(line, following, page_start=line_index + 1 == len(lines)):
                     following = None
                 joined_next, review_end = _hyphen_action(nonempty[-1], following, known_words)
             for index, token in enumerate(nonempty):

@@ -6,7 +6,7 @@ from statistics import median
 from heocr_proofreader.model import TextLine
 
 
-_MARKER = re.compile(r'(?:(?:\d{1,3}|[א-ת])[.׳״\'):]?|\((?:\d{1,3}|[א-ת])\))')
+_MARKER = re.compile(r"(?:\d{1,3}|[א-ת])[.׳״'):]?|[א-ת]{2,3}[.:)]|\((?:\d{1,3}|[א-ת]{1,3})\)")
 _GUTTER = .045  # fraction of the scanned page width
 
 
@@ -17,7 +17,7 @@ def _same_row(a: TextLine, b: TextLine) -> bool:
     bx, by, br, bb = b.box
     overlap = min(ab, bb) - max(ay, by)
     return (overlap >= .5 * min(ab - ay, bb - by)
-            and max(ax - br, bx - ar) >= _GUTTER)
+            and max(ax - br, bx - ar) >= .015)
 
 
 def _split_at(line: TextLine) -> int | None:

@@ -45,7 +45,8 @@ class Preview(Api):
         self._large_book: Path | None = None
 
     def _make_session(self, store: Store, notify: Notify) -> Session:
-        donation = SimpleNamespace(page_done=lambda *_: False, send_waiting=lambda *_: 0, forget=lambda: None)
+        donation = SimpleNamespace(page_done=lambda *_: False, page_reopened=lambda *_: None,
+                                   send_waiting=lambda *_: 0, forget=lambda: None)
         fixture = parts(donation=donation)
         if store.folder == self._large_book:
             fixture.reading = SimpleNamespace(local_readers=lambda: [])

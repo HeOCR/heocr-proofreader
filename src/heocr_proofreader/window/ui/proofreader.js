@@ -16,6 +16,7 @@ const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_h
 const services = ["gemini", "claude"];
 const pageWidth = 62;
 const pageStateMark = {new: "○", reading: "…", ready: "●", open: "◐", done: "✓"};
+let lookedSave = Promise.resolve();
 
 function t(key, values = {}) {
   const value = STRINGS[state.language][key] ?? STRINGS[state.language].bug;
@@ -127,7 +128,13 @@ function drawPage(view) {
   $("text-status").hidden = Boolean(view.text);
   $("text-status").textContent = t("pendingText");
   $("undo").disabled = !view.undo;
-  $("note").disabled = $("next").disabled = $("done").disabled = !view.text;
+  $("note").disabled = $("next").disabled = !view.text;
+  $("done").disabled = !view.text || view.page.state === "done";
+  const unread = new Set((view.review?.places ?? []).filter(place => place.kind === "unread_line").map(place => place.line)).size;
+  const unseen = view.review?.unseen ?? 0;
+  const reviewStatus = $("page-review-status");
+  reviewStatus.hidden = !unread && !unseen;
+  reviewStatus.textContent = unread ? t("unreadLinesLeft", {count: unread}) : unseen ? t("unseenWords", {count: unseen}) : "";
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, reader_family_count: families};
   state.dirtyCards.delete(state.page);
@@ -723,7 +730,18 @@ function selectWord(id, showEditor = true) {
 }
 
 function changeText(change) {
-  return call("edit", state.page, change).then(drawPage);
+  return lookedSave.then(() => call("edit", state.page, change)).then(drawPage);
+}
+
+function reportLooked(token) {
+  if (!state.view?.review?.places.some(place => place.token === token && !place.looked)) return;
+  const page = state.page;
+  lookedSave = lookedSave.then(async () => {
+    const view = state.view;
+    if (page !== state.page || !view.review?.places.some(place => place.token === token && !place.looked)) return;
+    const seen = await call("looked", page, [token], view.text.revision);
+    if (page === state.page && view === state.view) drawPage(seen);
+  }).catch(error => status(error.message));
 }
 
 async function moveNext(confirm) {
@@ -976,30 +994,18 @@ async function dismissUnread() {
   closeEditor();
 }
 
-function pageDone() {
-  const strong = tokens().filter(token => token.mark === "strong").length;
-  if (strong) {
-    $("done-question").textContent = t("finishQuestion", {count: strong});
-    $("done-dialog").returnValue = "cancel";
-    $("done-dialog").showModal();
-  } else {
-    act(finishPage);
-  }
-}
-
 async function finishPage() {
-  const finished = state.page;
-  const next = await call("done", finished);
-  const card = state.book.pages.find(page => page.id === finished);
-  if (card) card.state = "done";
-  if (next) {
-    await showPage(next);
-    $("text").focus();
-  } else {
-    closeEditor();
-    drawPage(await call("page_view", state.page));
-    status("finished");
+  await lookedSave;
+  const review = state.view.review.places;
+  const first = review.find(place => place.kind === "unread_line") ?? review.find(place => place.required);
+  if (first) {
+    selectWord(first.token);
+    return;
   }
+  await changeText({do: "read_page", revision: state.view.text.revision});
+  closeEditor(false);
+  $("undo").focus();
+  status("finished");
 }
 
 function setShare(value) {
@@ -1177,7 +1183,8 @@ function keyboard(event) {
   } else if (word && !event.altKey && (key === "Enter" || key === "Tab" && !event.shiftKey && editor?.mode === "word" && word.matches(".soft, .strong"))) {
     handler = () => act(() => {
       if (state.selected !== word.dataset.token) selectWord(word.dataset.token, false);
-      return moveNext(key === "Enter");
+      reportLooked(word.dataset.token);
+      return moveNext(false);
     });
   } else if (place && editor?.choices?.[Number(key) - 1] && /^[1-4]$/.test(key)) {
     handler = () => act(() => saveEditor(editor.choices[Number(key) - 1].text));
@@ -1337,10 +1344,11 @@ $("review-page").onclick = () => {
 };
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
 $("confirm").onclick = $("editor-confirm").onclick = () => act(() => moveNext(true));
-$("done").onclick = pageDone;
-$("done-dialog").onclose = () => {
-  if ($("done-dialog").returnValue === "done") act(finishPage);
-};
+$("done").onclick = () => act(finishPage);
+$("lines").addEventListener("focusin", event => {
+  const word = event.target.closest(".word");
+  if (word) reportLooked(word.dataset.token);
+});
 $("close-editor").onclick = () => closeEditor();
 $("dismiss-unread").onclick = () => act(dismissUnread);
 $("word-note").onclick = () => openNote(state.editor.id);

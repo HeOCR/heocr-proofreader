@@ -43,7 +43,8 @@
     </button>
     <button id="next" data-t="skip"></button>
     <button id="confirm" data-t="confirmNext"></button>
-    <button id="done" class="primary" data-t="done"></button>
+    <button id="done" class="primary" data-t="done" aria-describedby="page-review-status"></button>
+    <span id="page-review-status" class="quiet" role="status" hidden></span>
   </div>
   <nav id="pages" data-label="pages">
     <button id="previous-page" data-t="previousPage"></button>
@@ -151,16 +152,6 @@
     <button type="submit" class="primary" data-t="save"></button>
   </form>
 </section>
-<dialog id="done-dialog" aria-labelledby="done-title">
-  <form method="dialog">
-    <h2 id="done-title" data-t="done"></h2>
-    <p id="done-question"></p>
-    <div class="dialog-actions">
-      <button value="cancel" autofocus data-t="backToPage"></button>
-      <button value="done" class="primary" data-t="finishAnyway"></button>
-    </div>
-  </form>
-</dialog>
 <dialog id="book-dialog" aria-labelledby="book-dialog-title">
   <form id="book-form" class="fields">
     <h2 id="book-dialog-title" data-t="bookDetails"></h2>

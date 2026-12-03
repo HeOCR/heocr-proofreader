@@ -181,3 +181,29 @@ def test_check_key_lists_models(server, service):
     assert check_service_key(service, store, endpoint) == "bad_key"
     server.answers.append((429, {"error": "billing limit"}))
     assert check_service_key(service, store, endpoint) == "no_quota"
+
+
+def test_cancel_during_picture_preparation(tmp_path, monkeypatch):
+    import time
+    from heocr_proofreader.services import readers
+    entered = threading.Event()
+    release = threading.Event()
+    def slow_picture(path):
+        entered.set()
+        release.wait(3)
+        return ""
+    monkeypatch.setattr(readers, "jpeg", slow_picture)
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    cancel = threading.Event()
+    results = []
+    reader = CloudReader("gemini", store)
+    call = threading.Thread(target=lambda: results.append(reader.read(PageJob("p1", tmp_path / "page.jpg"), cancel)))
+    call.start()
+    assert entered.wait(1)
+    start = time.monotonic()
+    cancel.set()
+    call.join(1.5)
+    release.set()
+    assert not call.is_alive() and time.monotonic() - start < 2
+    assert results[0].status == "failed"

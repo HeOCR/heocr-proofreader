@@ -76,6 +76,7 @@ def request(host, path, method, headers, body, cancel, endpoint=None, deadline=N
                     result.append("no_network" if cancel.is_set() else "slow")
                     return
                 connection.request(method, path, body=body, headers=headers)
+                state["socket"] = connection.sock
                 response = connection.getresponse()
                 result.append((response.status, response.read()))
         except TimeoutError:
@@ -95,11 +96,13 @@ def request(host, path, method, headers, body, cancel, endpoint=None, deadline=N
     while not done.wait(0.1):
         if cancel.is_set() or time.monotonic() >= until:
             conn = state.get("connection")
-            if conn and conn.sock:
+            sock = state.get("socket") or (conn.sock if conn else None)
+            if sock:
                 try:
-                    conn.sock.shutdown(socket.SHUT_RDWR)
+                    sock.shutdown(socket.SHUT_RDWR)
                 except OSError:
                     pass
+            if conn:
                 conn.close()
             return "slow" if not cancel.is_set() else "no_network"
     if not result or result[0] is None:
@@ -134,6 +137,26 @@ class CloudReader:
 
     def read(self, job, cancel):
         deadline = time.monotonic() + TIMEOUT
+        result = []
+        done = threading.Event()
+
+        def run():
+            try:
+                result.append(self._read(job, cancel, deadline))
+            finally:
+                done.set()
+
+        if cancel.is_set():
+            return self._failure("no_network")
+        threading.Thread(target=run, daemon=True).start()
+        while not done.wait(0.1):
+            if cancel.is_set():
+                return self._failure("no_network")
+            if time.monotonic() >= deadline:
+                return self._failure("slow")
+        return result[0] if result else self._failure("bad_answer")
+
+    def _read(self, job, cancel, deadline):
         try:
             if cancel.is_set():
                 return self._failure("no_network")

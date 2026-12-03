@@ -8,7 +8,7 @@
     python scripts/smoke_app.py path/to/executable
 
 The app reads ``tests/fixtures`` (invented text only) with its bundled Tesseract, exactly as
-the window does, and writes ``smoke-report.json``. No window opens.
+the window does, and writes ``smoke-report.json``. Then the window is loaded, but never shown.
 """
 
 from __future__ import annotations
@@ -62,7 +62,17 @@ def main(where: str) -> int:
     out = ROOT / "build" / f"smoke-report-{where if os.sep not in where else 'custom'}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, ensure_ascii=False, indent=2), "utf-8")
-    return 0 if report.get("ok") and proc.returncode == 0 else 1
+    return 0 if report.get("ok") and proc.returncode == 0 and window_works(argv, work) else 1
+
+
+def window_works(argv: list[str], work: Path) -> bool:
+    """The window loads in the packaged app. It stays hidden and never comes to the front: somebody may be working here."""
+    result = work / "window.json"
+    env = dict(os.environ, HEOCR_PROOFREADER_WINDOW_CHECK=str(result), HEOCR_PROOFREADER_HOME=str(work / "home"))
+    proc = subprocess.run(argv, env=env, timeout=180, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    found = json.loads(result.read_text("utf-8")) if result.is_file() else {"ok": False, "problem": f"no result, exit code {proc.returncode}: {proc.stderr[-600:]}"}
+    print("window:", json.dumps(found, ensure_ascii=False))
+    return bool(found["ok"]) and proc.returncode == 0
 
 
 if __name__ == "__main__":

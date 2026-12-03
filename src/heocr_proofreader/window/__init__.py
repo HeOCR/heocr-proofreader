@@ -536,16 +536,23 @@ class Api:
                 return {"error": "unreadable"}
 
 
-def run(settings: Settings) -> None:
+def run(settings: Settings, check_into: Path | None = None) -> None:
+    """``check_into``: don't show the window, only see that it works (``check.py``)."""
     import webview
 
     api = Api(settings)
     strings = _strings()
     title = strings.get(settings.language, strings["he"])["app"]
     api._window = webview.create_window(title, html=page_html(), js_api=api, width=1280,
-                                        height=860, min_size=(900, 600), text_select=True)
+                                        height=860, min_size=(900, 600), text_select=True,
+                                        hidden=check_into is not None)
     api._window.events.loaded += api._register_drop
     api._window.events.closing += api._begin_close
+    if check_into is not None:
+        from . import check
+
+        check.stay_behind()
+        check.watch(api._window, check_into)
     try:
         webview.start(private_mode=True, http_server=False)
     finally:

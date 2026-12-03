@@ -129,12 +129,44 @@ def _line_words(line: Line) -> list[Word]:
             for word in line.words]
 
 
+def _review_unread(text, local):
+    """Turn uncovered scan regions into editable, strong review places."""
+    def covers(outer, inner):
+        if not outer:
+            return False
+        horizontal = max(0, min(outer[2], inner[2]) - max(outer[0], inner[0]))
+        vertical = max(0, min(outer[3], inner[3]) - max(outer[1], inner[1]))
+        return horizontal * vertical >= .60 * (inner[2]-inner[0]) * (inner[3]-inner[1])
+
+    found = [line.box for line in text.lines if line.box and any(token.text for token in line.tokens)]
+    marks = []
+    for reading in local:
+        for candidate in reading.lines:
+            box = candidate.box
+            if candidate.words or not box or any(covers(other, box) for other in found + marks):
+                continue
+            line = next((line for line in text.lines if not line.tokens and line.box == box), None)
+            if line is None:
+                line = TextLine(f'l-unread-{len(marks)}', box=box)
+                index = next((i for i, prior in enumerate(text.lines) if prior.box and
+                              (prior.box[1], -prior.box[2]) > (box[1], -box[2])), len(text.lines))
+                text.lines.insert(index, line)
+            line.tokens.append(Token(f't-unread-{len(marks)}', '', [Choice('', [])],
+                                     'strong', 'unread_line', box))
+            marks.append(box)
+    text.lines[:] = [line for line in text.lines if line.tokens or not line.box]
+
+
 def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:
-    ordered = _lead({k: r for k, r in readings.items() if r.status == 'ok' and any(l.words for l in r.lines)})
+    ordered = _lead({k: r for k, r in readings.items() if r.status == 'ok' and any(l.words or (r.family == 'heocr' and l.box) for l in r.lines)})
     if not ordered:
         return merge_current(PageText(page), current) if current is not None else PageText(page)
     local = [r for r in ordered if r.family == 'heocr']
-    anchor = max(local, key=lambda r: (sum(w.box is not None for line in r.lines for w in line.words), r.reader == 'heocr-n2')) if local else ordered[0]
+    with_words = [r for r in ordered if any(line.words for line in r.lines)]
+    boxed = [r for r in with_words if r.family == 'heocr']
+    anchor = (max(boxed, key=lambda r: (sum(w.box is not None for line in r.lines for w in line.words),
+                                        r.reader == 'heocr-n2'))
+              if boxed else (with_words or ordered)[0])
     # Each slot holds each reader's text and its original word objects.
     slots = []
     for li, line in enumerate(anchor.lines):
@@ -258,6 +290,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 token.box = tuple((a+b)/2 for a, b in zip(left, right))
             else:
                 token.box = left or right
+    _review_unread(text, local)
     if current is not None:
         text = merge_current(text, current)
     renumber(text.lines)

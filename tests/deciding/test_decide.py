@@ -1,6 +1,6 @@
 import pytest
 
-from heocr_proofreader.deciding import decide
+from heocr_proofreader.deciding import decide, learn, line_choices
 from heocr_proofreader.model import Weights, reading_from_text
 from support import PAGES, canned
 
@@ -121,6 +121,63 @@ def test_point_comparison_distinguishes_printed_meteg_and_holam():
     assert [token.why for token in tokens] == ['points', 'points']
 
 
+def test_gemini_letters_keep_their_signs_with_n2_points_on_matching_words():
+    readers = {
+        'gemini': reading('gemini', 'gemini', 'שֵׁם-כָּאן בַּיִת'),
+        'heocr-n2': reading('heocr-n2', 'heocr', 'שָׁם־כַּאן דֶּלֶת'),
+    }
+    draft = decide('p', readers, 'pointed', Weights())
+    matched, mismatched = draft.tokens()
+    assert (matched.text, matched.why) == ('שָׁם-כַּאן', 'points')
+    assert (mismatched.text, mismatched.why) == ('בַּיִת', 'letters')
+    assert matched.mark and mismatched.mark
+    assert [(c.text, c.readers) for c in matched.choices] == [
+        ('שָׁם-כַּאן', []), ('שֵׁם-כָּאן', ['gemini']), ('שָׁם־כַּאן', ['heocr-n2']),
+    ]
+    assert {choice.text for choice in line_choices(draft, draft.lines[0].id, readers)} == {
+        reader.text for reader in readers.values()
+    }
+    learned = learn(Weights(), 'pointed', readers, draft)
+    assert learned.points['pointed'] == {'gemini': [0, 1], 'heocr-n2': [1, 1]}
+
+
+def test_transferred_points_match_hebrew_presentation_forms_and_keep_direction():
+    readers = {
+        'gemini': reading('gemini', 'gemini', 'שׁ\u200fֵם'),
+        'heocr-n2': reading('heocr-n2', 'heocr', 'שָׁם'),
+    }
+    token, = decide('p', readers, 'pointed', Weights()).tokens()
+    assert token.text == 'שָׁ\u200fם'
+    assert token.why == 'points'
+
+
+def test_when_the_points_winner_read_other_letters_keep_the_letter_winners_points():
+    readers = {
+        'gemini': reading('gemini', 'gemini', 'שֵׁם'),
+        'heocr-n2': reading('heocr-n2', 'heocr', 'שָׁר'),
+        'heocr': reading('heocr', 'heocr', 'שָׁם'),
+    }
+    learned = Weights(points={'pointed': {'heocr': [19, 25]}})
+    token, = decide('p', readers, 'pointed', learned).tokens()
+    assert token.text == 'שֵׁם'
+    assert token.why == 'letters'
+
+
+@pytest.mark.parametrize(('gemini', 'n2', 'expected'), [
+    ('הַגָּדוֹל', 'הגדול', 'הַגָּדוֹל'),
+    ('הגדול', 'הַגָּדוֹל', 'הַגָּדוֹל'),
+    ('הגדול', 'הַקָּטָן', 'הגדול'),
+    ('הגדול', 'הגדול', 'הגדול'),
+])
+def test_draft_keeps_available_niqqud_only_when_letters_match(gemini, n2, expected):
+    readers = {
+        'gemini': reading('gemini', 'gemini', gemini),
+        'heocr-n2': reading('heocr-n2', 'heocr', n2),
+    }
+    token, = decide('p', readers, 'pointed', Weights()).tokens()
+    assert token.text == expected
+
+
 def test_long_page_can_be_decided_again_promptly():
     from time import perf_counter
 
@@ -146,8 +203,6 @@ def test_long_page_can_be_decided_again_promptly():
 
 
 def test_two_family_lead_varies_by_print_and_learning():
-    from heocr_proofreader.deciding import learn
-
     readers = {r.reader: r for r in [reading('heocr-n2', 'heocr', 'ראשון'),
                                        reading('gemini', 'gemini', 'אחרון')]}
     weights = Weights()

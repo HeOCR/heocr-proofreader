@@ -100,3 +100,15 @@ def test_refresh_renumbers_reader_paragraphs_with_user_overrides():
         assert [line.id for line in current.lines] == ids
         assert [line.starts for line in current.lines] == [None, False, True, None]
         assert [line.paragraph for line in current.lines] == [0, 0, 1, 2]
+
+
+def test_refresh_prefers_a_user_line_when_the_reading_joins_lines():
+    remote = reading_from_text('אחד שני שלישי\nכותרת', 'gemini', 'gemini')
+    local = reading_from_text('אחד שני שלישי כותרת', 'heocr', 'heocr')
+    current = decide('p', {'gemini': remote}, 'unknown', Weights())
+    edited = current.lines[1]
+    edited.kind, edited.by, edited.starts = 'heading', 'user', False
+
+    refreshed = decide('p', {'gemini': remote, 'heocr': local}, 'unknown', Weights(), current)
+    line, = refreshed.lines
+    assert (line.id, line.kind, line.by, line.starts) == (edited.id, 'heading', 'user', False)

@@ -72,9 +72,11 @@ def merge_current(draft: PageText, current: PageText) -> PageText:
     draft.lines[tail_line].tokens.extend(pending)
 
     # A late reading can insert or split a line. Use token overlap to move
-    # the old ID and line attributes to the matching text.
+    # the old ID and edits. If lines join, give an edited line first claim.
+    edited = {i for i, line in enumerate(current.lines) if line.by == 'user' or line.starts is not None}
+    line_matches = sorted(line_overlap, key=lambda pair: (pair[0] in edited, line_overlap[pair]), reverse=True)
     assigned_old, assigned_new = set(), set()
-    for (i, j), _ in line_overlap.most_common():
+    for i, j in line_matches:
         if i in assigned_old or j in assigned_new:
             continue
         _keep_line(draft.lines[j], current.lines[i])

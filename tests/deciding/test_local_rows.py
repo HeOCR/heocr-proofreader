@@ -35,6 +35,33 @@ def test_disjoint_verse_halves_can_repeat_words():
     assert [line.text for line in out.lines] == [right.text, left.text]
 
 
+def test_split_verse_rows_follow_the_boxes_when_the_peer_joins_them():
+    from heocr_proofreader.model import reading_from_text
+
+    a = printed('רוח טובה', .59, .90, .20)
+    b = printed('נשבה בלילה', .16, .47, .203)
+    c = printed('כוכב קטן', .56, .90, .24)
+    d = printed('זרח מעלינו', .14, .48, .241)
+    whole = [printed(f'{a.text} {b.text}', .16, .90, .20),
+             printed(f'{c.text} {d.text}', .14, .90, .24)]
+    cloud = reading_from_text('\n'.join(row.text for row in whole), 'gemini', 'gemini')
+    neural = Reading('heocr-n2', 'heocr', lines=[a, c, b, d])
+    local = Reading('heocr', 'heocr', lines=whole)
+    out = decide('p', {r.reader: r for r in (cloud, local, neural)}, 'pointed', Weights())
+    assert [line.text for line in out.lines] == [line.text for line in [a, b, c, d]]
+    assert not any(token.mark for token in out.tokens())
+    assert neural.lines == [a, c, b, d]
+
+
+def test_parallel_columns_keep_the_source_order_without_joined_peer_rows():
+    a = printed('רוח טובה', .59, .90, .20)
+    b = printed('נשבה בלילה', .16, .47, .203)
+    c = printed('כוכב קטן', .56, .90, .24)
+    d = printed('זרח מעלינו', .14, .48, .241)
+    columns = [a, c, b, d]
+    assert [line.text for line in draft(columns, columns).lines] == [line.text for line in columns]
+
+
 def test_local_reading_fills_unread_first_row_and_marks_only_its_words():
     opening = printed('הסירה הפליגה מעבר לגשר עם אור ראשון של בוקר', .10, .90, .20)
     following = printed('הרוח עוד נשבה מעבר לים', .20, .90, .24)

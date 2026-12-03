@@ -8,6 +8,7 @@ import unicodedata
 from collections import defaultdict
 from dataclasses import replace
 from functools import cache
+from itertools import groupby
 
 from heocr_proofreader.deciding._doubt import SOFT_CONFIDENCE, doubt, n2_margin, prefer_known, weakest, word_evidence
 from heocr_proofreader.deciding._margin import folio_value, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins
@@ -222,6 +223,41 @@ def _same_place(a, b):
     return _same_row(a, b) and _overlap(a, b, 0) >= .55 * min(a[2]-a[0], b[2]-b[0])
 
 
+def _restore_fragment_order(lines, peer_rows):
+    """Read split scan rows across when a boxed peer joins the fragments."""
+    def body(line):
+        return line.box is not None and line.kind in ('text', 'verse')
+
+    result = []
+    for is_body, group in groupby(lines, key=body):
+        section = list(group)
+        if not is_body:
+            result.extend(section)
+            continue
+        bands = []
+        for line in sorted(section, key=lambda line: line.box[1] + line.box[3]):
+            if bands and _same_row(bands[-1][0].box, line.box):
+                bands[-1].append(line)
+            else:
+                bands.append([line])
+        joined = 0
+        for band in bands:
+            band.sort(key=lambda line: -line.box[2])
+            fragments = [line for line in band if line.words]
+            if len(fragments) < 2:
+                continue
+            right, left = fragments[0].box, fragments[-1].box
+            if right[0] >= left[2] and any(
+                body(peer) and _same_row(peer.box, right) and _same_row(peer.box, left)
+                and all(_overlap(peer.box, box, 0) >= .85 * (box[2] - box[0]) for box in (right, left))
+                for peer in peer_rows
+            ):
+                joined += 1
+        # One spanning box can be a heading. Repeated joined rows identify a shared reading flow.
+        result.extend([line for band in bands for line in band] if joined >= 2 else section)
+    return result
+
+
 def _overlapping_words(right, left, whole, overlap):
     def spelling(words):
         return ' '.join(_letters(word.text) for word in words)
@@ -410,7 +446,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             aligned = r
             for other in peers:
                 aligned = restore_local_margins(aligned, other)
-            lines = _coalesce_fragments(aligned.lines, [line for other in peers for line in other.lines if line.words])
+            peer_rows = [line for other in peers for line in other.lines if line.words]
+            lines = _coalesce_fragments(_restore_fragment_order(aligned.lines, peer_rows), peer_rows)
             merged[r.reader] = replace(aligned, lines=lines)
         ordered = [merged.get(r.reader, r) for r in ordered]
         local = [merged[r.reader] for r in local]

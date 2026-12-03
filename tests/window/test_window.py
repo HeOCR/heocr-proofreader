@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from heocr_proofreader.settings import Settings
-from heocr_proofreader.window import UI, Api, page_html
+from heocr_proofreader.window import UI, Api, _window_settings, page_html
 
 
 def test_only_expected_bridge_methods_are_public():
@@ -83,6 +83,20 @@ def test_consent_stays_unasked_until_an_explicit_choice(tmp_path, monkeypatch):
     assert Settings.read().consent == "no"
     assert api.preference("consent", "yes")["consent"] == "yes"
     assert Settings.read().consent == settings.consent == "yes"
+
+
+def test_window_restores_layout_preferences(tmp_path, monkeypatch):
+    monkeypatch.setenv("HEOCR_PROOFREADER_HOME", str(tmp_path))
+    Settings(language="en", text_size=34).save()
+    api = Api(_window_settings(Settings.read()))
+    assert api.preferences()["scan_share"] == 50
+    assert api.preference("scan_share", 76) == {"error": "bad_change"}
+    assert api.preference("scan_share", 63)["scan_share"] == 63
+    assert api.preference("text_size", 36)["text_size"] == 36
+    reopened = Api(_window_settings(Settings.read()))
+    assert reopened.preferences() == {
+        "language": "en", "text_size": 36, "consent": "unasked", "scan_share": 63,
+    }
 
 
 def test_html_is_self_contained():

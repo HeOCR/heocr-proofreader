@@ -7,7 +7,7 @@ import hashlib
 import json
 import math
 import re
-from dataclasses import replace
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from threading import Event, Lock
 
@@ -26,6 +26,20 @@ BOOK_FIELDS = {"public_domain", "scan_from", "instructions", "print", "families"
 PAID = {"gemini", "claude"}
 READERS = {"heocr", "heocr-n2"} | PAID
 KEY_CODES = {"bad_key", "no_network", "no_quota", "slow", "busy", "bad_answer", "bug", "no_key"}
+
+
+@dataclass
+class _WindowSettings(Settings):
+    scan_share: int = 50
+
+
+def _window_settings(settings: Settings) -> Settings:
+    if hasattr(settings, "scan_share"):
+        return settings
+    window_settings = _WindowSettings.read()
+    for field in fields(Settings):
+        setattr(window_settings, field.name, getattr(settings, field.name))
+    return window_settings
 
 
 def _strings() -> dict:
@@ -266,6 +280,7 @@ class Api:
             "language": self._settings.language,
             "text_size": self._settings.text_size,
             "consent": self._settings.consent,
+            "scan_share": getattr(self._settings, "scan_share", 50),
         }
 
     def preference(self, name: str, value: str | int) -> dict:
@@ -273,6 +288,8 @@ class Api:
             name == "consent" and value in ("yes", "no")
             or name == "language" and value in ("he", "en")
             or name == "text_size" and type(value) is int and 18 <= value <= 44
+            or name == "scan_share" and type(value) is int and 25 <= value <= 75
+            and hasattr(self._settings, "scan_share")
         )
         if not allowed:
             return {"error": "bad_change"}
@@ -320,7 +337,7 @@ class Api:
 def run(settings: Settings) -> None:
     import webview
 
-    api = Api(settings)
+    api = Api(_window_settings(settings))
     strings = _strings()
     title = strings.get(settings.language, strings["he"])["app"]
     api._window = webview.create_window(title, html=page_html(), js_api=api, width=1280,
@@ -332,3 +349,6 @@ def run(settings: Settings) -> None:
     finally:
         with api._lock:
             api._stop()
+            settings.language = api._settings.language
+            settings.text_size = api._settings.text_size
+            settings.consent = api._settings.consent

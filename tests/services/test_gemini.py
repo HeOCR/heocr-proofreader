@@ -1,0 +1,283 @@
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+from PIL import Image
+
+from heocr_proofreader.parts import PageJob
+from heocr_proofreader.services.keys import Memory
+from heocr_proofreader.services.readers import CloudReader
+
+
+@pytest.fixture
+def server():
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.server.calls.append((self.path, dict(self.headers), json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            status, body = self.server.answers.pop(0)
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+
+        def log_message(self, *args):
+            pass
+
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    http.calls, http.answers = [], []
+    thread = threading.Thread(target=http.serve_forever, daemon=True)
+    thread.start()
+    yield http
+    http.shutdown()
+    http.server_close()
+    thread.join()
+
+
+def test_read_page(server, tmp_path, caplog):
+    store = Memory()
+    secret = "invented-secret-for-test"
+    store.set("gemini", secret)
+    reader = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False))
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (3200, 100), "white").save(scan)
+    printed = "מילה מומצאת: billing per day, API key not valid."
+    answer = f"```text\n{printed}\n```"
+    server.answers.append((200, {"candidates": [{"content": {"parts": [{"text": answer}]}, "finishReason": "STOP"}],
+                                 "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 10, "thoughtsTokenCount": 5}}))
+    reading = reader.read(PageJob("p1", scan, instructions="הוראה מומצאת"), threading.Event())
+    assert reading.status == "ok" and reading.text == printed
+    assert reading.raw == answer
+    assert reading.cost_usd == pytest.approx((100 * 4 + 15 * 20) / 1_000_000)
+    path, headers, body = server.calls[0]
+    if secret in path or headers["x-goog-api-key"] != secret:
+        raise AssertionError("credential header or path is incorrect")
+    if secret in repr(reading) or secret in caplog.text:
+        raise AssertionError("credential was exposed")
+    import base64
+    import io
+    image = Image.open(io.BytesIO(base64.b64decode(body["contents"][0]["parts"][1]["inline_data"]["data"])))
+    assert image.format == "JPEG" and max(image.size) == 3072
+    assert body["generationConfig"]["temperature"] == 0
+    assert "הוראה מומצאת" in body["contents"][0]["parts"][0]["text"]
+
+
+@pytest.mark.parametrize(("reply", "status", "reason"), [
+    ({"candidates": [{"finishReason": "SAFETY"}]}, "refused", "safety"),
+    ({"candidates": [{"finishReason": "RECITATION"}]}, "refused", "recitation"),
+    ({"candidates": [{"finishReason": "OTHER"}]}, "refused", "refused"),
+    ({"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "חלק"}]}}]}, "failed", "bad_answer"),
+    ({"promptFeedback": {"blockReason": "SAFETY"}}, "refused", "safety"),
+])
+def test_stops(server, tmp_path, reply, status, reason):
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    server.answers.append((200, reply))
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (20, 20)).save(scan)
+    reader = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False))
+    reading = reader.read(PageJob("p1", scan), threading.Event())
+    assert (reading.status, reading.reason) == (status, reason)
+
+
+@pytest.mark.parametrize(("http_status", "body", "reason"), [
+    (401, {}, "bad_key"), (403, {}, "bad_key"), (400, {"error": "API key not valid"}, "bad_key"),
+    (400, {"error": "billing"}, "no_quota"),
+    (400, {}, "bad_answer"),
+])
+def test_errors(server, tmp_path, http_status, body, reason):
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    server.answers.append((http_status, body))
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (20, 20)).save(scan)
+    reading = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False)).read(PageJob("p1", scan), threading.Event())
+    assert (reading.status, reading.reason) == ("failed", reason)
+
+
+def quota_reply(limit_name="RequestsPerMinute", limit="60", retry="5.25s"):
+    return {"error": {"message": "Check your quota and billing details.",
+                      "details": [
+                          {"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                           "violations": [{"quotaId": limit_name, "quotaValue": limit}]},
+                          {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": retry},
+                      ]}}
+
+
+@pytest.mark.parametrize(("limit_name", "limit"), [("RequestsPerDay", "60"), ("RequestsPerMinute", 0)])
+def test_gemini_quota_is_not_retried(server, tmp_path, limit_name, limit):
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (20, 20)).save(scan)
+    server.answers.append((429, quota_reply(limit_name, limit)))
+    reader = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False))
+    reading = reader.read(PageJob("p1", scan), threading.Event())
+    assert (reading.status, reading.reason) == ("failed", "no_quota")
+    assert len(server.calls) == 1
+
+
+def test_retries(server, tmp_path):
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    server.answers.extend([(503, {}), (429, quota_reply()),
+                           (200, {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "א"}]}}]})])
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (20, 20)).save(scan)
+    waits = []
+    class Cancel:
+        def is_set(self): return False
+        def wait(self, delay): waits.append(delay); return False
+    reading = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False)).read(PageJob("p1", scan), Cancel())
+    assert reading.status == "ok" and waits == [1, 5.25] and len(server.calls) == 3
+
+
+def test_retry_delay_past_deadline_is_not_attempted(server, tmp_path):
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (20, 20)).save(scan)
+    server.answers.append((429, quota_reply(retry="241s")))
+    reader = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False))
+    reading = reader.read(PageJob("p1", scan), threading.Event())
+    assert (reading.status, reading.reason) == ("failed", "slow")
+    assert len(server.calls) == 1
+
+
+def test_gemini_estimate_includes_picture_prompt_output_and_margin(tmp_path):
+    from heocr_proofreader.services.readers import prompt
+
+    job = PageJob("p1", tmp_path / "scan.jpg", instructions="הוראה מומצאת")
+    estimate = CloudReader("gemini", Memory()).estimate(job)
+    prompt_bytes = len(prompt(job).encode("utf-8"))
+    assert estimate == pytest.approx(2 * ((1120 + prompt_bytes) * 4 + 16_384 * 20) / 1_000_000)
+    assert estimate * 3 < 5
+
+
+def test_cancel_and_timeout_during_response(monkeypatch):
+    import time
+    from heocr_proofreader.services import readers
+    entered = threading.Event()
+    release = threading.Event()
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            entered.set()
+            release.wait(3)
+        def log_message(self, *args): pass
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=http.serve_forever, daemon=True)
+    thread.start()
+    endpoint = ("127.0.0.1", http.server_port, False)
+    try:
+        cancel = threading.Event()
+        result = []
+        call = threading.Thread(target=lambda: result.append(readers.request("example.invalid", "/", "GET", {}, None, cancel, endpoint)))
+        call.start()
+        assert entered.wait(1)
+        start = time.monotonic()
+        cancel.set()
+        call.join(1.5)
+        assert not call.is_alive() and time.monotonic() - start < 2
+        assert result == ["no_network"]
+        monkeypatch.setattr(readers, "TIMEOUT", 0.2)
+        assert readers.request("example.invalid", "/", "GET", {}, None, threading.Event(), endpoint) == "slow"
+    finally:
+        release.set()
+        http.shutdown()
+        http.server_close()
+        thread.join()
+
+
+def test_connection_closed_mid_answer():
+    from heocr_proofreader.services.readers import request
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"partial")
+            self.close_connection = True
+        def log_message(self, *args): pass
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=http.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert request("example.invalid", "/", "GET", {}, None, threading.Event(), ("127.0.0.1", http.server_port, False)) == "no_network"
+    finally:
+        http.shutdown()
+        http.server_close()
+        thread.join()
+
+
+@pytest.mark.parametrize("service", ["gemini", "claude"])
+def test_check_key_lists_models(server, service):
+    from heocr_proofreader.services.readers import check_service_key
+    # Use the same fake server and assert no page or prompt is sent.
+    store = Memory()
+    store.set(service, "invented-secret-for-test")
+    endpoint = ("127.0.0.1", server.server_port, False)
+    server.answers.append((200, {"models": [{"displayName": "billing"}]}))
+    # Provide a GET handler on the fixture's server for this request.
+    def get(handler):
+        handler.server.calls.append((handler.path, dict(handler.headers), None))
+        status, body = handler.server.answers.pop(0)
+        handler.send_response(status)
+        handler.end_headers()
+        handler.wfile.write(json.dumps(body).encode())
+    server.RequestHandlerClass.do_GET = get
+    assert check_service_key(service, store, endpoint) == ""
+    path, headers, body = server.calls[0]
+    assert path in ("/v1/models", "/v1beta/models") and body is None
+    if "invented-secret-for-test" in path:
+        raise AssertionError("credential appeared in the path")
+    server.answers.append((401, {}))
+    assert check_service_key(service, store, endpoint) == "bad_key"
+    server.answers.append((429, quota_reply("RequestsPerDay") if service == "gemini" else {"error": "billing limit"}))
+    assert check_service_key(service, store, endpoint) == "no_quota"
+
+
+def test_cancel_during_picture_preparation(tmp_path, monkeypatch):
+    import time
+    from heocr_proofreader.services import readers
+    entered = threading.Event()
+    release = threading.Event()
+    def slow_picture(path):
+        entered.set()
+        release.wait(3)
+        return ""
+    monkeypatch.setattr(readers, "jpeg", slow_picture)
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    cancel = threading.Event()
+    results = []
+    reader = CloudReader("gemini", store)
+    call = threading.Thread(target=lambda: results.append(reader.read(PageJob("p1", tmp_path / "page.jpg"), cancel)))
+    call.start()
+    assert entered.wait(1)
+    start = time.monotonic()
+    cancel.set()
+    call.join(1.5)
+    release.set()
+    assert not call.is_alive() and time.monotonic() - start < 2
+    assert results[0].status == "failed"
+
+
+def test_echoed_credential_is_never_saved(server, tmp_path, caplog):
+    secret = "invented-secret-for-test"
+    store = Memory()
+    store.set("gemini", secret)
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (10, 10)).save(scan)
+    server.answers.append((200, {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": secret}]}}]}))
+    reading = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False)).read(PageJob("p1", scan), threading.Event())
+    assert (reading.status, reading.reason) == ("failed", "bad_answer")
+    if secret in repr(reading) or secret in caplog.text:
+        raise AssertionError("credential was exposed")
+
+
+def test_cached_input_is_billed_at_cached_price():
+    reader = CloudReader("gemini", Memory())
+    answer = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "א"}]}}],
+              "usageMetadata": {"promptTokenCount": 5000, "cachedContentTokenCount": 4500,
+                                "candidatesTokenCount": 10, "thoughtsTokenCount": 5}}
+    reading = reader._answer(answer, "invented-secret-for-test")
+    assert reading.cost_usd == pytest.approx((500 * 4 + 4500 * 0.2 + 15 * 20) / 1_000_000)

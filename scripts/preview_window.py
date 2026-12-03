@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from support import SCANS, all_read, parts, wait_for
 
 METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key",
-           "preferences", "preference", "export_word", "paste_word", "remember"}
+           "preferences", "preference", "export_word", "paste_word", "remember", "page_summaries", "search"}
 BRIDGE = """
 window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (...args) => {
   const response = await fetch("/bridge", {
@@ -41,10 +42,28 @@ class PreviewSettings(Settings):
 class Preview(Api):
     def __init__(self, settings: Settings) -> None:
         super().__init__(settings, position_file=settings.library_folder / "positions.json")
+        self._large_book: Path | None = None
 
     def _make_session(self, store: Store, notify: Notify) -> Session:
         donation = SimpleNamespace(page_done=lambda *_: False, send_waiting=lambda *_: 0, forget=lambda: None)
-        return Session(store, Settings(consent="no"), notify, parts(donation=donation))
+        fixture = parts(donation=donation)
+        if store.folder == self._large_book:
+            fixture.reading = SimpleNamespace(local_readers=lambda: [])
+            fixture.services = SimpleNamespace(service_readers=lambda: [])
+        return Session(store, Settings(consent="no"), notify, fixture)
+
+    def extend_fixture(self, pages: int) -> None:
+        store = self._session.store
+        self._stop()
+        ids = store.book().pages
+        model, draft = store.page(ids[-1]), store.text(ids[-1])
+        for number in range(len(ids) + 1, pages + 1):
+            page_id = f"p{number:04}"
+            store.save_page(replace(model, id=page_id))
+            store.save_text(replace(draft, page=page_id))
+            ids.append(page_id)
+        store.change_book(pages=ids)
+        self._large_book = store.folder
 
     def new_book(self, source: str = "files") -> dict:
         with self._lock:
@@ -112,15 +131,20 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--work-dir", type=Path, help="Parent of the temporary fixture book")
     parser.add_argument("--home", action="store_true", help="Start on the opening screen")
+    parser.add_argument("--pages", type=int, default=3, help="Pages in the invented book, using already-read repeats after page 3")
     parser.add_argument("--consent", choices=("unasked", "no", "yes"), default="no",
                         help="Starting consent for the preview UI")
     args = parser.parse_args()
+    if args.pages < 3:
+        parser.error("--pages must be at least 3")
     origin = f"http://127.0.0.1:{args.port}"
     bridge = f"const METHODS = {json.dumps(sorted(METHODS))}; window.previewOpen = {json.dumps(not args.home)};" + BRIDGE
     with TemporaryDirectory(prefix="heocr-window-", dir=args.work_dir) as folder:
         api = Preview(PreviewSettings(library=folder, consent=args.consent))
         try:
             api.new_book()
+            if args.pages > 3:
+                api.extend_fixture(args.pages)
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(api, page_html(bridge), origin)) as server:
                 print(origin, flush=True)
                 server.serve_forever()

@@ -9,6 +9,7 @@ The scan is on the left and the transcription is on the right. Select a word in 
 | Left / Right | Move through the words in the transcription. On the divider, change pane widths. |
 | Home / End | Move the focused divider to its limits. |
 | Left / Right, Home / End | With a page card focused, move between cards. Press Enter to open the focused page. |
+| Ctrl+F / Cmd+F | Open book search and page-number navigation. |
 | Left / Right | Adjust the cut when the scan dialog’s slider has focus. |
 | 1–4 | Choose a numbered reading when the word’s choices are open. |
 | Printable character / F2 | Start typing a replacement, or focus the existing replacement field with F2. |
@@ -29,3 +30,17 @@ Save as Word shows the number of unfinished pages and remaining strong marks bef
 From an installed checkout run `python scripts/preview_window.py`, then open the printed loopback URL in a browser. It opens the invented fixture through `tests/support.py`. Use `--home` to see the opening screen or `--consent unasked` to see the first-start donation question. The preview keeps its preferences in memory and uses no real service keys or donation. Stop it with Ctrl+C to close the session and remove its temporary book. The desktop window embeds the same HTML, CSS and JavaScript in the system web view.
 
 The bundled Hebrew WOFF2 files are the weight-axis Hebrew subsets of the Noto Sans Hebrew and Noto Serif Hebrew Fontsource variable packages, both version 5.3.0. The bundled SIL Open Font License files are in `window/ui/fonts`.
+
+## Large-book preview
+
+Run `python scripts/preview_window.py --home --pages 300` to try 300 already-read pages. Pages after the third repeat the invented poem. Search finds words in the available text with or without niqqud and opens the matching word.
+
+Five repetitions on an Apple silicon Mac in Chromium at 900 × 600 gave these medians. Opening and jumping were measured from the action through image load. The strip was measured for two animation frames after scrolling to page 250. The previous layout used the page card for the jump, and the new layout used the page-number form.
+
+| Action | Before | After |
+| --- | ---: | ---: |
+| Open the book | 1,325 ms | 1,327 ms |
+| Jump to page 250 | 60 ms | 55 ms |
+| Scroll the strip to page 250 | 17 ms, 9 cards rendered | 1 ms, 7 cards rendered |
+| Search the whole book, first query | — | 1,170 ms |
+| Search again with the same book open | — | 44 ms |

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from heocr_proofreader.parts import KeyStore, Reader
 from heocr_proofreader.services.keys import system_store
-from heocr_proofreader.services.readers import CloudReader
+from heocr_proofreader.services.readers import CloudReader, check_service_key
 
 _keys = system_store()
 
@@ -17,4 +17,4 @@ def service_readers() -> list[Reader]:
 
 
 def check_key(service: str) -> str:
-    return "no_network"
+    return check_service_key(service, _keys)

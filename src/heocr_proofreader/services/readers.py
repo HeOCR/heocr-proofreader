@@ -203,3 +203,29 @@ class CloudReader:
         reading = reading_from_text(clean(raw), self.id, self.family, version=MODELS[self.id][0], cost_usd=cost)
         reading.raw = raw
         return reading
+
+
+def check_service_key(service, store, endpoint=None):
+    if service not in MODELS:
+        return "bad_key"
+    try:
+        key = store.get(service)
+        if not key:
+            return "bad_key"
+        if service == "gemini":
+            host, path = "generativelanguage.googleapis.com", "/v1beta/models"
+            headers = {"x-goog-api-key": key}
+        else:
+            host, path = "api.anthropic.com", "/v1/models"
+            headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        response = request(host, path, "GET", headers, None, threading.Event(), endpoint)
+        if isinstance(response, str):
+            return "no_network"
+        status, data = response
+        if status in (401, 403) or b"api key not valid" in data.lower():
+            return "bad_key"
+        if status == 402 or any(word in data.lower() for word in (b"billing", b"daily quota", b"spend_limit", b"credit balance")):
+            return "no_quota"
+        return "" if status == 200 else "no_network"
+    except Exception:
+        return "no_network"

@@ -155,3 +155,29 @@ def test_connection_closed_mid_answer():
         http.shutdown()
         http.server_close()
         thread.join()
+
+
+@pytest.mark.parametrize("service", ["gemini", "claude"])
+def test_check_key_lists_models(server, service):
+    from heocr_proofreader.services.readers import check_service_key
+    # Use the same fake server and assert no page or prompt is sent.
+    store = Memory()
+    store.set(service, "invented-secret-for-test")
+    endpoint = ("127.0.0.1", server.server_port, False)
+    server.answers.append((200, {}))
+    # Provide a GET handler on the fixture's server for this request.
+    def get(handler):
+        handler.server.calls.append((handler.path, dict(handler.headers), None))
+        status, body = handler.server.answers.pop(0)
+        handler.send_response(status)
+        handler.end_headers()
+        handler.wfile.write(json.dumps(body).encode())
+    server.RequestHandlerClass.do_GET = get
+    assert check_service_key(service, store, endpoint) == ""
+    path, headers, body = server.calls[0]
+    assert path in ("/v1/models", "/v1beta/models") and body is None
+    assert "invented-secret-for-test" not in path
+    server.answers.append((401, {}))
+    assert check_service_key(service, store, endpoint) == "bad_key"
+    server.answers.append((429, {"error": "billing limit"}))
+    assert check_service_key(service, store, endpoint) == "no_quota"

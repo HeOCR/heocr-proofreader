@@ -37,13 +37,13 @@ def test_weakest_letter_and_fallback_line_confidence():
     assert [token.mark for token in result.tokens()] == ['strong', '', 'strong']
 
 
-def test_agreement_within_a_family_is_not_independent_review():
+def test_two_local_voices_compare_without_changing_the_family_count():
     reader = reading_from_text('קרפנטזב', 'heocr-n2', 'heocr')
     same_family = replace(reader, reader='heocr')
     compared = replace(reader, reader='gemini', family='gemini')
     single = decide('p', {'n2': reader, 'h': same_family}, 'unknown', Weights())
     assert single.reader_family_count == 1
-    assert next(single.tokens()).mark == 'soft'
+    assert not next(single.tokens()).mark
     two = decide('p', {'n2': reader, 'h': same_family, 'gemini': compared}, 'unknown', Weights())
     assert two.reader_family_count == 2
     assert not next(two.tokens()).mark
@@ -108,3 +108,15 @@ def test_unscored_words_keep_the_fallback_and_alternatives_are_not_votes():
     result = decide('p', {'heocr-n2': reading, 'gemini': other}, 'old', Weights())
     assert all(not t.mark for t in result.tokens())
     assert result.text == 'ש2לם שלום'
+
+
+def test_local_disagreement_marks_the_n2_word_without_changing_it():
+    new = reading_from_text('קשר שלום אחרון', 'heocr-n2', 'heocr')
+    old = reading_from_text('כתר שלום', 'heocr', 'heocr')
+    new.lines[0].words[0].letter_margins = (99, 99, 99)
+    result = decide('p', {'heocr-n2': new, 'heocr': old}, 'old', Weights())
+    first, second, third = result.lines[0].tokens
+    assert (first.text, first.mark, first.why) == ('קשר', 'soft', 'letters')
+    assert not second.mark
+    assert (third.text, third.mark, third.why) == ('אחרון', 'soft', 'missing')
+    assert result.reader_family_count == 1

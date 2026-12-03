@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import copy
 import difflib
+import re
 import unicodedata
 from collections import defaultdict
 from dataclasses import replace
 from functools import cache
 
 from heocr_proofreader.deciding._doubt import doubt, n2_margin, prefer_known, weakest, word_evidence
-from heocr_proofreader.deciding._refresh import merge_current
+from heocr_proofreader.deciding._refresh import _covered, merge_current
+from heocr_proofreader.deciding._unread import RESERVED_KINDS, box_cloud_words, covers_word_line, place_cloud_lines
 from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, TextLine, Token, Weights, Word, renumber
 from heocr_proofreader.parts import Pasted
 
@@ -74,7 +76,10 @@ def _score(reader, kind, weights, print):
 
 def _align(a, b):
     """Pin equal words, then align changes between them."""
-    left, right = [_letters(word) for word in a], [_letters(word) for word in b]
+    return _align_keys([_letters(word) for word in a], [_letters(word) for word in b])
+
+
+def _align_keys(left, right):
     matches = difflib.SequenceMatcher(None, left, right, autojunk=False).get_matching_blocks()
 
     @cache
@@ -99,8 +104,11 @@ def _align_gap(left, right, similarity):
     if not m:
         return [(i, i+1, 0, 0) for i in range(n)]
 
-    left_pairs = [a+b for a, b in zip(left, left[1:])]
-    right_pairs = [a+b for a, b in zip(right, right[1:])]
+    def pairs(words):
+        return [a+b if isinstance(a, str) and isinstance(b, str) else None
+                for a, b in zip(words, words[1:])]
+
+    left_pairs, right_pairs = pairs(left), pairs(right)
     steps = ((1, 0), (0, 1), (1, 1), (2, 1), (1, 2))
     costs = {(0, 0): 0.0}
     back = {}
@@ -119,6 +127,12 @@ def _align_gap(left, right, similarity):
                 if x and y:
                     a = left[i-1] if x == 1 else left_pairs[i-2]
                     b = right[j-1] if y == 1 else right_pairs[j-2]
+                    if a is None or b is None:
+                        continue
+                    if isinstance(a, tuple) or isinstance(b, tuple):
+                        if not (isinstance(a, tuple) and isinstance(b, tuple) and a[0] == b[0]):
+                            continue
+                        a, b = a[1], b[1]
                     # A split below this bound cannot reach the threshold.
                     if x != y and 2*min(len(a), len(b)) < .8*(len(a)+len(b)):
                         continue
@@ -244,7 +258,44 @@ def _draft_rows(anchor, local):
             for line, reader, review in rows]
 
 
-def _review_unread(text, local):
+_FOLIO = re.compile(r"""(?:\d{1,4}|[א-ת]['׳]|[א-ת]{1,3}["״][א-ת])""")
+
+
+def _line_guards(rows, reading):
+    """A reserved scan line only aligns with a whole corresponding reader line."""
+    guards = {}
+    texts = [_letters(line.text) for line in reading.lines]
+    for i, (line, _, _) in enumerate(rows):
+        if line.kind not in RESERVED_KINDS or not line.words:
+            continue
+        exact = [j for j, candidate in enumerate(reading.lines)
+                 if j not in guards and candidate.kind == line.kind and candidate.words
+                 and _same_place(line.box, candidate.box)]
+        if not exact:
+            exact = [j for j, text in enumerate(texts) if text == _letters(line.text) and j not in guards]
+        if not exact and line.kind == 'page_number':
+            candidates = [j for j, candidate in enumerate(reading.lines)
+                          if j not in guards and (candidate.kind == 'page_number' or _FOLIO.fullmatch(candidate.text))]
+            exact = [j for j in candidates if (j < 2 if i < len(rows)/2 else j >= len(texts)-2)]
+        if len(exact) == 1:
+            guards[exact[0]] = i
+    return guards
+
+
+def _key_in_line(text, guard):
+    letters = _letters(text)
+    return letters if guard is None else (guard, letters)
+
+
+def _insertion_home(slots, at, overflow):
+    for side in (range(at-1, -1, -1), range(at, len(slots))):
+        for i in side:
+            if slots[i]['guard'] is None:
+                return slots[i]['line']
+    return overflow
+
+
+def _review_unread(text, local, rows):
     """Turn uncovered scan regions into editable, strong review places."""
     def covers(outer, inner):
         if not outer:
@@ -253,7 +304,7 @@ def _review_unread(text, local):
         vertical = max(0, min(outer[3], inner[3]) - max(outer[1], inner[1]))
         return horizontal * vertical >= .60 * (inner[2]-inner[0]) * (inner[3]-inner[1])
 
-    found = [line.box for line in text.lines if line.box and any(token.text for token in line.tokens)]
+    found = [line.box for line, _, _ in rows if line.words and line.box]
     marks = []
     for reading in local:
         for candidate in reading.lines:
@@ -262,31 +313,14 @@ def _review_unread(text, local):
                 continue
             line = next((line for line in text.lines if not line.tokens and line.box == box), None)
             if line is None:
-                line = TextLine(f'l-unread-{len(marks)}', box=box)
+                line = TextLine(f'l-unread-{len(marks)}', kind=candidate.kind, box=box,
+                                paragraph=candidate.paragraph, note=candidate.note)
                 index = next((i for i, prior in enumerate(text.lines) if prior.box and
                               (prior.box[1], -prior.box[2]) > (box[1], -box[2])), len(text.lines))
                 text.lines.insert(index, line)
             line.tokens.append(Token(f't-unread-{len(marks)}', '', [Choice('', [])],
                                      'strong', 'unread_line', box))
             marks.append(box)
-    text.lines[:] = [line for line in text.lines if line.tokens or not line.box]
-
-
-def _align_slots(old, words, reader):
-    slots = []
-    for a, b, c, d in _align([next(iter(s['values'].values()))[1] for s in old], [w.text for w in words]):
-        if b > a:
-            slot = copy.deepcopy(old[a])
-            for extra in old[a+1:b]:
-                for rid, (ws, value) in extra['values'].items():
-                    prev, pv = slot['values'].get(rid, ([], ''))
-                    slot['values'][rid] = (prev + ws, (pv + ' ' + value).strip())
-        else:
-            slot = {'line': old[a-1]['line'] if a else (old[0]['line'] if old else 0), 'values': {}}
-        if d > c:
-            slot['values'][reader] = (words[c:d], ' '.join(w.text for w in words[c:d]))
-        slots.append(slot)
-    return slots
 
 
 def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:
@@ -311,55 +345,82 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     slots = []
     for li, (line, reader, _) in enumerate(rows):
         for word in _line_words(line):
-            slots.append({'line': li, 'values': {reader: ([word], word.text)}})
+            slots.append({'line': li, 'guard': li if line.kind in RESERVED_KINDS else None,
+                          'values': {reader: ([word], word.text)},
+                          'cloud_lines': set(), 'local_boxes': set()})
     for reading in ordered:
         if reading is anchor:
             continue
-        words = [w for line in reading.lines for w in _line_words(line)]
-        folios = [(i, line) for i, (line, _, _) in enumerate(rows) if line.kind == 'page_number']
-        partners = {}
-        if anchor.family == reading.family == 'heocr':
-            for number in reading.lines:
-                if number.kind != 'page_number' or not number.words:
-                    continue
-                match = next((i for i, folio in folios if _same_place(folio.box, number.box)), None)
-                if match is not None:
-                    partners[match] = number
-        if not partners:
-            slots = _align_slots(slots, words, reading.reader)
-            continue
-        # A split or insertion next to a folio must stay in its printed row.
-        body = [word for line in reading.lines if all(line is not folio for folio in partners.values())
-                for word in _line_words(line)]
-        new = _align_slots([slot for slot in slots if slot['line'] not in partners], body, reading.reader)
-        for i, line in partners.items():
-            separate = _align_slots([slot for slot in slots if slot['line'] == i],
-                                    _line_words(line), reading.reader)
-            new.extend(separate)
-        slots = sorted(new, key=lambda slot: slot['line'])
+        indexed_words = [(li, w) for li, line in enumerate(reading.lines) for w in _line_words(line)]
+        words = [word for _, word in indexed_words]
+        old = slots
+        slots = []
+        guards = _line_guards(rows, reading)
+        before = [_key_in_line(next(iter(s['values'].values()))[1], s['guard']) for s in old]
+        after = [_key_in_line(w.text, guards.get(li)) for li, w in indexed_words]
+        for a, b, c, d in _align_keys(before, after):
+            if b > a:
+                slot = copy.deepcopy(old[a])
+                for extra in old[a+1:b]:
+                    slot['cloud_lines'].update(extra['cloud_lines'])
+                    slot['local_boxes'].update(extra['local_boxes'])
+                    for rid, (ws, value) in extra['values'].items():
+                        prev, pv = slot['values'].get(rid, ([], ''))
+                        slot['values'][rid] = (prev + ws, (pv + ' ' + value).strip())
+            else:
+                guard = guards.get(indexed_words[c][0])
+                slot = {'line': guard if guard is not None else _insertion_home(old, a, len(rows)), 'guard': guard,
+                        'values': {}, 'cloud_lines': set(), 'local_boxes': set()}
+            if d > c:
+                slot['values'][reading.reader] = (words[c:d], ' '.join(w.text for w in words[c:d]))
+                if reading.family == 'gemini':
+                    slot['cloud_lines'].update((reading.reader, li) for li, _ in indexed_words[c:d])
+                elif reading.family == 'heocr':
+                    slot['local_boxes'].update(reading.lines[li].box for li, _ in indexed_words[c:d]
+                                               if reading.lines[li].box)
+            slots.append(slot)
     text = PageText(page=page, readings=[r.reader for r in ordered])
-    text.lines = [TextLine(f'l{i}', [], l.kind, l.box, l.paragraph, l.note) for i, (l, _, _) in enumerate(rows)]
+    if any(slot['line'] == len(rows) for slot in slots):
+        rows.append((Line(), anchor.reader, False))
+    anchor_lines = [TextLine(f'l{i}', [], l.kind, l.box, l.paragraph, l.note) for i, (l, _, _) in enumerate(rows)]
+    text.lines = anchor_lines.copy()
+    _review_unread(text, local, rows)
+    recovered = (place_cloud_lines(text.lines, anchor_lines, slots, [reader for _, reader, _ in rows])
+                 if anchor in local else {})
     accuracy = {r.reader: _score(r.reader, 'letters', weights, print) for r in ordered}
     representatives = {}
     for r in ordered:
         family = r.family
         if family not in representatives or accuracy[r.reader] > accuracy[representatives[family]]:
             representatives[family] = r.reader
-    families = representatives.keys()
-    text.reader_families = list(families)
-    two_family = families == {'gemini', 'heocr'}
+    text.reader_families = list(representatives)
     has_paste_and_api = 'gemini-pasted' in accuracy and 'gemini' in accuracy
     # Both local engines can disagree, even though heocr still has one family vote.
     local_voices = {r.reader for r in local if any(line.words for line in r.lines)}
-    single_voice = len(families) == 1 and not {'heocr', 'heocr-n2'} <= local_voices
+    two_local = {'heocr', 'heocr-n2'} <= local_voices
     n2_only = len(ordered) == 1 and ordered[0].reader == 'heocr-n2'
+    unread_boxes = {r.reader: [line.box for line in r.lines if not line.words and line.box] for r in local}
     review = []
     for index, slot in enumerate(slots):
         vals = slot['values']
         rank = None
         warning = ''
+        line, cloud_readers = recovered.get(index, (anchor_lines[slot['line']], None))
+        _, row_reader, review_row = rows[slot['line']]
+        review_row = review_row and cloud_readers is None
+        scoped = cloud_readers if cloud_readers is not None else (vals.keys() if slot['guard'] is not None else None)
+        if scoped is None:
+            # A boxed local word may already be in the right line. A second
+            # local engine's explicit unread region does not vote to erase it.
+            anchor_words = vals.get(row_reader, ([], ''))[0]
+            position = next((w.box for w in anchor_words if w.box), line.box if anchor_words else None)
+            absent = {reader for reader, boxes in unread_boxes.items()
+                      if reader not in vals and any(_covered(position, box) for box in boxes)}
+            if absent:
+                scoped = accuracy.keys() - absent
+        readers = ordered if scoped is None else [r for r in ordered if r.reader in scoped]
         choices = []
-        for r in ordered:
+        for r in readers:
             val = vals.get(r.reader, ([], ''))[1]
             choice = next((c for c in choices if c.text == val), None)
             if choice is None:
@@ -369,13 +430,24 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         def read(reader):
             return vals.get(reader, ([], ''))[1]
 
-        votes = {family: (read(reader), reader) for family, reader in representatives.items()}
-        paste_conflict = has_paste_and_api and _form(read('gemini-pasted')) != _form(read('gemini'))
+        # A whole unread region supplies no local vote. Among the cloud
+        # readers, only engines that read part of this line can omit a word.
+        selected = representatives
+        if scoped is not None:
+            selected = {}
+            for r in readers:
+                if r.family not in selected or accuracy[r.reader] > accuracy[selected[r.family]]:
+                    selected[r.family] = r.reader
+        votes = {family: (read(reader), reader) for family, reader in selected.items()}
+        families = votes.keys()
+        paste_conflict = (has_paste_and_api
+                          and (scoped is None or {'gemini', 'gemini-pasted'} <= scoped)
+                          and _form(read('gemini-pasted')) != _form(read('gemini')))
         if paste_conflict and len(votes) > 1:
             deciding_votes = [vote for family, vote in votes.items() if family != 'gemini']
         else:
             deciding_votes = list(votes.values())
-        if two_family:
+        if families == {'gemini', 'heocr'}:
             winner = max(deciding_votes, key=lambda vote: accuracy[vote[1]])[0]
         else:
             groups = defaultdict(float)
@@ -392,13 +464,12 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                     winner = max(pointed, key=lambda vote: _score(vote[1], 'points', weights, print))[0]
         if len(families) == len(deciding_votes) == 2 and not paste_conflict:
             winner = prefer_known(winner, deciding_votes, accuracy)
-        _, row_reader, review_row = rows[slot['line']]
         if review_row and read(row_reader):
             winner = read(row_reader)
         if print == 'pointed' and winner:
             # Point weights choose an original form of the winning letters.
             letters = _letters(winner)
-            forms = [(read(r.reader), r.reader) for r in ordered
+            forms = [(read(r.reader), r.reader) for r in readers
                      if not (paste_conflict and len(votes) > 1 and r.family == 'gemini')
                      and _letters(read(r.reader)) == letters]
             winner = max(forms, key=lambda vote: (_score(vote[1], 'points', weights, print), vote[0] == winner))[0]
@@ -415,12 +486,12 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             if why == 'missing' and not winner:
                 why = 'extra'
             mark = 'soft' if why else ''
+            single_voice = len(families) == 1 and (cloud_readers is not None or not two_local)
             if single_voice and winner:
                 displayed = [w for words, value in vals.values() if value == winner for w in words]
                 confidence = weakest(displayed)
                 if n2_only and len(displayed) == 1:
                     rank = n2_margin(displayed[0])
-                line = text.lines[slot['line']]
                 label = line.kind == 'page_number' or (line.kind == 'footnote' and winner == line.note)
                 warning = doubt(winner, confidence, label=label)
                 obvious = rank is not None and word_evidence(winner, label=label) == 'signs'
@@ -428,9 +499,13 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                     mark, why = warning, why or 'one_family'
         if review_row and winner:
             mark, why = 'strong', why or 'missing'
-        anchor_words = vals.get(row_reader, ([], ''))[0]
-        box = anchor_words[0].box if anchor_words else None
-        exact = bool(anchor_words and anchor_words[0].exact)
+        source_words = vals.get(row_reader, ([], ''))[0]
+        if cloud_readers is not None:
+            source_words = [w for r in local for w in vals.get(r.reader, ([], ''))[0] if w.box]
+            if line.box is None and not source_words:
+                why, mark = why or 'extra', mark or 'soft'
+        box = source_words[0].box if source_words else None
+        exact = bool(source_words and source_words[0].exact)
         n2_words = vals.get('heocr-n2', ([], ''))[0]
         if len(n2_words) == 1:
             alternative = n2_words[0].alternative
@@ -439,13 +514,28 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         token = Token(f't{index}', winner, choices, mark, why, box, exact)
         if rank is not None:
             review.append((rank, index, token, warning))
-        text.lines[slot['line']].tokens.append(token)
+        line.tokens.append(token)
     # Use reading order for ties. Unscored fallback words retain their normal marks.
     # Obvious sign marks do not consume the confidence budget.
     unresolved = [item for item in review if not item[2].mark]
     for _, _, token, warning in sorted(unresolved)[:len(review) * 6 // 100]:
         token.mark = 'strong' if warning == 'strong' else 'soft'
         token.why = 'one_family'
+    typed = []
+    if current is not None and current.shaped and current.page == page:
+        for line in current.lines:
+            words = [token for token in line.tokens if token.text]
+            if words and all(token.by == 'user' for token in words):
+                typed.append(line.box)
+    restored = {id(line) for line, _ in recovered.values()}
+    for line in text.lines:
+        from_unread = id(line) in restored or (typed and any(_covered(line.box, box)
+                                                  for boxes in unread_boxes.values() for box in boxes))
+        if from_unread and any(covers_word_line(box, line.box) for box in typed):
+            line.tokens.clear()  # A typed-in line already occupies this box.
+        elif id(line) in restored and line.box:
+            box_cloud_words(line)
+    text.lines[:] = [line for line in text.lines if line.tokens or not line.box]
     # Estimate unlocated insertions from adjacent scan positions.
     flat = list(text.tokens())
     for i, token in enumerate(flat):
@@ -456,7 +546,6 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 token.box = tuple((a+b)/2 for a, b in zip(left, right))
             else:
                 token.box = left or right
-    _review_unread(text, local)
     if current is not None:
         text = merge_current(text, current)
     renumber(text.lines)

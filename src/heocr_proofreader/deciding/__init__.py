@@ -64,7 +64,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     ordered = _lead({k: r for k, r in readings.items() if r.status == 'ok' and any(l.words for l in r.lines)})
     if not ordered:
         return copy.deepcopy(current) if current else PageText(page=page)
-    anchor = next((r for name in ('heocr-n2', 'heocr') for r in ordered if r.reader == name), ordered[0])
+    local = [r for r in ordered if r.family == 'heocr']
+    anchor = max(local, key=lambda r: (sum(w.box is not None for line in r.lines for w in line.words), r.reader == 'heocr-n2')) if local else ordered[0]
     # Each slot holds each reader's text and its original word objects.
     slots = []
     for li, line in enumerate(anchor.lines):
@@ -267,9 +268,19 @@ def split_pasted(text: str, pages: list[tuple[str, Reading]]) -> Pasted:
             blocks = [b for b in matcher.get_matching_blocks() if b.size]
             if not blocks:
                 continue
-            count = sum(b.size for b in blocks)
-            first = start + blocks[0].b
-            last = start + blocks[-1].b + blocks[-1].size
+            # A long unrelated insertion can be another page before a moved
+            # footnote. Do not let that distant match swallow the next page.
+            clusters = [[blocks[0]]]
+            gap_limit = max(3, len(reference) // 12)
+            for block in blocks[1:]:
+                previous = clusters[-1][-1]
+                if block.b - (previous.b + previous.size) > gap_limit:
+                    clusters.append([])
+                clusters[-1].append(block)
+            cluster = max(clusters, key=lambda group: sum(b.size for b in group))
+            count = sum(b.size for b in cluster)
+            first = start + cluster[0].b
+            last = start + cluster[-1].b + cluster[-1].size
             candidates.append((count / len(reference), count, -first, first, last))
         if not candidates:
             result.unsure.append(page)

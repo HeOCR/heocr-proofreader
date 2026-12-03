@@ -30,3 +30,14 @@ def test_three_hundred_pages_are_practical():
     result = split_pasted(text, pages)
     assert len(result.pages) == 300
     assert time.monotonic() - start < 30
+
+
+def test_moved_footnote_is_left_over():
+    first = 'אחד שני שלישי רביעי חמישי'
+    note = 'כוכב הערה שולית מיוחדת'
+    second = 'תפוח בננה אגס אפרסק שזיף'
+    pages = [('a', reading_from_text(first + ' ' + note, 'heocr', 'heocr')),
+             ('b', reading_from_text(second, 'heocr', 'heocr'))]
+    result = split_pasted(first + '\n' + second + '\n' + note, pages)
+    assert result.pages['b'] == second
+    assert any(note in part for part in result.left)

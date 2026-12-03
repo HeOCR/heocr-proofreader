@@ -74,6 +74,11 @@ html[dir=rtl] .pane-bar { direction: rtl }
 .line { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: .6rem; align-items: baseline }
 .line + .paragraph { margin-block-start: .8em }
 .line-number { font: .8rem noto-sans-hebrew, system-ui, sans-serif; padding: 0; min-height: 30px; color: var(--quiet) }
+.line-number[aria-pressed="true"] { border: 2px solid var(--ink); font-weight: 700 }
+.kind-panel { margin: .25rem .7rem }
+.kind-panel p, .kind-hint { margin: 0 0 .2rem }
+.kind-buttons { display: flex; flex-wrap: wrap; gap: .25rem; margin-block-end: .3rem }
+.kind-buttons button { min-height: 32px; padding: .15rem .5rem }
 .line-heading .words { font-weight: 700 }
 .line-footnote .words, .line-caption .words { font-size: .85em }
 .word {

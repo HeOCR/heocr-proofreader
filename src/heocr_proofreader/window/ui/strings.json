@@ -182,7 +182,11 @@
     "firstCheck": "המקום הראשון לבדיקה",
     "startCheckingHint": "לחצו על ״המקום הראשון לבדיקה״ כדי להתחיל, או על מילה כדי לתקן אותה.",
     "editWordHint": "אפשר ללחוץ על מילה כדי לתקן אותה לפי הסריקה.",
-    "markedWordHint": "Enter מאשר וממשיך. כשהחלון פתוח, Tab ממשיך בלי להחליט."
+    "markedWordHint": "Enter מאשר וממשיך. כשהחלון פתוח, Tab ממשיך בלי להחליט.",
+    "selectLines": "בחירת שורות",
+    "selectLinesHint": "לחצו על מספרי השורות שתרצו לשנות.",
+    "linesSelected": "שורות שנבחרו: {count}",
+    "kindKeys": "אפשר לבחור סוג שורה גם ב־Alt ומספר (1–7)."
   },
   "en": {
     "app": "HeOCR Proofreader",
@@ -367,6 +371,10 @@
     "firstCheck": "First place to check",
     "startCheckingHint": "Choose First place to check to begin, or select a word to correct it.",
     "editWordHint": "Select a word to correct it using the scan.",
-    "markedWordHint": "Enter confirms and moves on. With choices open, Tab moves on without deciding."
+    "markedWordHint": "Enter confirms and moves on. With choices open, Tab moves on without deciding.",
+    "selectLines": "Select lines",
+    "selectLinesHint": "Select the numbers of the lines you want to change.",
+    "linesSelected": "Lines selected: {count}",
+    "kindKeys": "You can also choose a line kind with Alt and a number (1–7)."
   }
 }

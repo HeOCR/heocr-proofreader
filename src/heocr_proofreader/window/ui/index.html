@@ -73,8 +73,13 @@
         <h2 data-t="transcription"></h2>
         <div class="spacer"></div>
         <span id="marks"></span>
+        <button id="select-lines" type="button" aria-pressed="false" data-t="selectLines"></button>
       </div>
       <p id="reading-hint" hidden></p>
+      <div id="bulk-kinds" class="kind-panel" hidden>
+        <p id="selected-lines" class="quiet" role="status"></p>
+        <div id="bulk-kind-buttons" class="kind-buttons" role="group" data-label="lineKind"></div>
+      </div>
       <div id="text" tabindex="0" data-label="transcription" aria-describedby="reading-hint">
         <div id="lines" dir="rtl"></div>
         <p id="text-status"></p>
@@ -92,7 +97,8 @@
   <div id="editor-content">
     <div id="choices"></div>
     <div id="line-options" hidden>
-      <label><span data-t="lineKind"></span> <select id="line-kind"></select></label>
+      <div id="line-kind-buttons" class="kind-buttons" role="group" data-label="lineKind"></div>
+      <p class="quiet kind-hint" data-t="kindKeys"></p>
       <label><input type="checkbox" id="paragraph"> <span data-t="paragraph"></span></label>
     </div>
     <div class="editor-actions">

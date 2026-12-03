@@ -29,3 +29,10 @@ Save as Word shows the number of unfinished pages and remaining strong marks bef
 From an installed checkout run `python scripts/preview_window.py`, then open the printed loopback URL in a browser. It opens the invented fixture through `tests/support.py`. Use `--home` to see the opening screen or `--consent unasked` to see the first-start donation question. The preview keeps its preferences in memory and uses no real service keys or donation. Stop it with Ctrl+C to close the session and remove its temporary book. The desktop window embeds the same HTML, CSS and JavaScript in the system web view.
 
 The bundled Hebrew WOFF2 files are the weight-axis Hebrew subsets of the Noto Sans Hebrew and Noto Serif Hebrew Fontsource variable packages, both version 5.3.0. The bundled SIL Open Font License files are in `window/ui/fonts`.
+
+Choose a line type by opening its line number and clicking the type. You can
+also use Alt+1 through Alt+7 from the line or a word on it, in this order:
+text, heading, verse, footnote, page number, running head, caption.
+To apply a type to several lines, turn on **Select lines**, choose their
+numbers with the mouse or with Tab and Space, then choose the type once.
+Undo steps back through the changed lines one at a time.

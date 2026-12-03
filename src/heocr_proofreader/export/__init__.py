@@ -53,6 +53,8 @@ def _same_paragraph(before: TextLine | None, after: TextLine, page_start: list[T
         return False
     if page_start is None:
         return before.paragraph == after.paragraph
+    if after.starts is False:
+        return True
     if not before.text.strip() or not after.text.strip() or _SENTENCE_END.search(before.text.rstrip()) or not after.box:
         return False
     # Use the opening page's margin, which can shift across a scanned spread.

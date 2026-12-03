@@ -103,8 +103,10 @@ def test_open_file_keeps_old_document(tmp_path, monkeypatch):
     ('והנה', .90, 'text', None, True),
     ('והנה', .88, 'text', None, False),  # #20: opening paragraph still numbered zero
     ('והנה', None, 'text', None, False),  # no reliable indentation evidence
-    ('והנה.״', .90, 'text', False, False),
-    ('והנה', .80, 'text', False, False),
+    ('והנה.״', .90, 'text', None, False),
+    ('והנה.״', .90, 'text', False, True),
+    ('והנה', .80, 'text', False, True),
+    ('והנה', None, 'text', False, True),
     ('והנה', .90, 'text', True, False),
     ('והנה', .90, 'verse', False, False),
 ])

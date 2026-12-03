@@ -100,6 +100,17 @@ def _verse_subtitle(title: TextLine, line: TextLine | None, following: TextLine 
             and 0 < top - title_top <= .10)
 
 
+def _printed_mark(note: TextLine, body: list[TextLine]) -> str | None:
+    """The mark a footnote begins with, when nobody noted it apart (the proofreader said that the line is a footnote) and a
+    word of the page carries the same mark."""
+    found = re.match(r'\(?(\*+|\d{1,3})[).\]]?\s*\S', note.text.strip())
+    if not found:
+        return None
+    mark = found[1]
+    carried = re.compile(r'[^\W\d]\W{0,2}(?<![\d*])' + re.escape(mark) + r'(?![\d*])')
+    return mark if any(carried.search(token.text) for line in body for token in line.tokens) else None
+
+
 def _word(text: str) -> str:
     word = text.strip('.,?!:;()[]{}"\'“”‘’״׳*…«»')
     if word and word[0].isalpha() and all(ch.isalpha() or category(ch).startswith('M') for ch in word):
@@ -160,10 +171,11 @@ def export_docx(store: Store, target: Path) -> dict:
         notes = []
         for line in page_lines:
             if line.kind == 'footnote':
-                if notes and line.note is None and notes[-1][0] == line.paragraph:
+                mark = line.note or _printed_mark(line, lines)
+                if notes and mark is None and notes[-1][0] == line.paragraph:
                     notes[-1][2].append(line.text)
                 else:
-                    notes.append([line.paragraph, line.note, [line.text]])
+                    notes.append([line.paragraph, mark, [line.text]])
         refs = []
         for _, mark, contents in notes:
             ident = len(footnotes) + 1
@@ -171,7 +183,7 @@ def export_docx(store: Store, target: Path) -> dict:
             # Word renders the note's reference mark. Keep the printed mark in the reference
             # and remove its duplicate at the start of the note text.
             if mark:
-                pattern = '^' + re.escape(mark) + (r'(?!\d)' if mark.isdigit() else '')
+                pattern = r'^\(?' + re.escape(mark) + (r'(?!\d)' if mark.isdigit() else '') + r'[)\]]?'
                 content = re.sub(pattern, '', content, count=1).lstrip()
             note_body = f'<w:r>{RPR}<w:footnoteRef/></w:r>{run(" " + content)}'
             footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(note_body)}</w:footnote>')

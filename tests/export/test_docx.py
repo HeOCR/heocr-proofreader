@@ -279,3 +279,25 @@ def test_omit_running_heads_and_keep_page_end_comments(tmp_path):
     assert [''.join(n.text for n in c.iter(W + 't')) for c in comments] == [
         'הערה בכותרת', 'הערה בשוליים', 'הערה במספר',
     ]
+
+
+@pytest.mark.parametrize(('word', 'note', 'anchored', 'left'), [
+    ('שם*,', '* במפות הישנות', True, 'במפות הישנות'),
+    ('אמר.1', '1) ראו להלן', True, 'ראו להלן'),
+    ('1492', '1 ראו להלן', False, '1 ראו להלן'),
+    ('שם**', '* במפות', False, '* במפות'),
+])
+def test_a_line_marked_as_a_footnote_by_hand_finds_its_word(tmp_path, word, note, anchored, left):
+    store = Store.create(tmp_path, 'ספר')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1'))
+    page = PageText('p1', [TextLine('a', [Token('w', word), Token('x', 'והלך')]), TextLine('f', [Token('f', note)])])
+    store.save_text(editing.apply(page, {'do': 'kind', 'line': 'f', 'kind': 'footnote'}))
+    target = tmp_path / 'book.docx'
+    export.export_docx(store, target)
+    runs = list(read(target, 'document').iter(W + 'r'))
+    place = next(i for i, run in enumerate(runs) if run.find(W + 'footnoteReference') is not None)
+    after = ''.join(node.text or '' for run in runs[place + 1:] for node in run.iter(W + 't'))
+    assert ('והלך' in after) is anchored
+    assert ''.join(node.text or '' for node in read(target, 'footnotes').iter(W + 't')).strip() == left
+

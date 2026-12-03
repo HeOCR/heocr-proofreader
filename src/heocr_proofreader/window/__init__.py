@@ -14,10 +14,11 @@ from threading import Event, Lock
 
 from heocr_proofreader import intake, services
 from heocr_proofreader.parts import Notify, PartError
-from heocr_proofreader.settings import Settings, app_folder
+from heocr_proofreader.settings import CONSENT_VERSION, Settings, app_folder
 from heocr_proofreader.store import Store
 from heocr_proofreader.workflow import Session, set_consent
 
+from .search import BookSearch
 from .word import read_word
 
 UI = Path(__file__).resolve().parent / "ui"
@@ -25,7 +26,7 @@ SESSION_CALLS = {
     "book_view", "page_view", "show", "edit", "done", "next_place", "line_choices",
     "set_book", "set_split", "read_all", "read_again", "paste",
 }
-BOOK_FIELDS = {"public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}
+BOOK_FIELDS = {"title", "public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}
 PAID = {"gemini", "claude"}
 READERS = {"heocr", "heocr-n2"} | PAID
 KEY_CODES = {"bad_key", "no_network", "no_quota", "slow", "busy", "bad_answer", "bug", "no_key"}
@@ -71,6 +72,9 @@ class Api:
         self._position_file = position_file or app_folder() / "window-positions.json"
         self._book_id: str | None = None
         self._shown_page: str | None = None
+        self._page_ids: tuple[str, ...] = ()
+        self._search = BookSearch()
+        self._changed_transcripts: set[str] = set()
         try:
             saved = json.loads(self._position_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -82,12 +86,17 @@ class Api:
         with self._event_lock:
             if generation == self._generation:
                 self._pending[name, data.get("page"), data.get("reader")] = {"name": name, **data}
+                if name == "page":
+                    self._changed_transcripts.add(data["page"])
 
     def _stop(self) -> None:
         self._book_id = self._shown_page = None
+        self._page_ids = ()
+        self._search = BookSearch()
         with self._event_lock:
             self._generation += 1
             self._pending.clear()
+            self._changed_transcripts.clear()
         if self._session:
             self._session.close()
             self._session = None
@@ -98,6 +107,7 @@ class Api:
         self._session = self._make_session(store, lambda name, data: self._event(generation, name, data))
         book = self._session.book_view()
         self._book_id = book["id"]
+        self._page_ids = tuple(page["id"] for page in book["pages"])
         saved = self._positions.get(self._book_id)
         pages = book["pages"]
         if (isinstance(saved, dict) and any(page["id"] == saved.get("page") for page in pages)
@@ -139,6 +149,41 @@ class Api:
             self._positions = saved
         return None
 
+    def page_summaries(self, pages: list[str]) -> list[dict] | dict:
+        """Refresh the strip's visible cards without reading every page."""
+        if not isinstance(pages, list) or len(pages) > 20 or not all(isinstance(page, str) for page in pages):
+            return {"error": "bad_change"}
+        with self._lock:
+            if self._session is None:
+                return []
+            rows = []
+            for page in pages:
+                if page not in self._page_ids:
+                    continue
+                try:
+                    view = self._session.page_view(page)
+                except OSError:
+                    continue
+                marks = [token["mark"] for line in (view["text"] or {}).get("lines", []) for token in line["tokens"]]
+                rows.append({**view["page"], "strong": marks.count("strong"), "soft": marks.count("soft"),
+                             "reader_family_count": view["reader_family_count"]})
+            return rows
+
+    def search(self, query: str) -> dict:
+        if not isinstance(query, str):
+            return {"error": "bad_change"}
+        with self._lock:
+            if self._session is None:
+                return {"error": "bad_change"}
+            with self._event_lock:
+                dirty, self._changed_transcripts = self._changed_transcripts, set()
+            for page in dirty:
+                self._search.invalidate(page)
+            try:
+                return self._search.find(query, self._page_ids, self._session.page_view)
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
+
     def _register_drop(self) -> None:
         from webview.dom import DOMEventHandler
 
@@ -167,7 +212,14 @@ class Api:
 
     def library(self) -> list[dict] | dict:
         try:
-            return [{"id": path.name, "title": path.stem} for path in Store.books(self._settings.library_folder)]
+            books = []
+            for path in Store.books(self._settings.library_folder):
+                try:
+                    title = Store(path).book().title
+                except (OSError, ValueError):
+                    title = path.stem
+                books.append({"id": path.name, "title": title})
+            return books
         except OSError:
             return {"error": "unreadable"}
 
@@ -211,6 +263,8 @@ class Api:
     def _set_book(self, changes: dict) -> dict:
         if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS:
             return {"error": "bad_change"}
+        if "title" in changes and (not isinstance(changes["title"], str) or not changes["title"].strip()):
+            return {"error": "bad_change"}
         if any(not isinstance(changes.get(field, ""), str) for field in ("scan_from", "instructions")):
             return {"error": "bad_change"}
         if changes.get("public_domain", "unknown") not in {"yes", "no", "unknown"}:
@@ -243,6 +297,15 @@ class Api:
                     view = self._session.show(page)
                     self._shown_page = page
                     return view
+                if name == "book_view":
+                    book = self._session.book_view()
+                    self._page_ids = tuple(page["id"] for page in book["pages"])
+                    return book
+                if name == "edit":
+                    page, change = args
+                    view = self._session.edit(page, change)
+                    self._search.invalidate(page)
+                    return view
                 if name == "read_again":
                     page, reader = args
                     if reader not in READERS:
@@ -255,6 +318,9 @@ class Api:
                             or at is not None and (type(at) not in (int, float) or not 0 < at < 1)
                             or rotation not in (None, 0, 90, 180, 270)):
                         return {"error": "bad_change"}
+                    cut = self._session.set_split(source, at, rotation)
+                    self._search = BookSearch()
+                    return cut
                 return getattr(self._session, name)(*args)
             except PartError as error:
                 return {"error": error.code}
@@ -303,10 +369,13 @@ class Api:
             return {"error": "key_access"}
 
     def preferences(self) -> dict:
+        consent = self._settings.consent
+        if consent == "yes" and self._settings.consent_version != CONSENT_VERSION:
+            consent = "unasked"
         return {
             "language": self._settings.language,
             "text_size": self._settings.text_size,
-            "consent": self._settings.consent,
+            "consent": consent,
             "scan_share": self._settings.scan_share,
         }
 

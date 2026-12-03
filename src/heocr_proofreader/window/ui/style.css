@@ -71,10 +71,18 @@ html[dir=rtl] .pane-bar { direction: rtl }
 #reading-hint { padding: .4rem .75rem; color: var(--quiet); background: var(--paper); border-bottom: 1px solid var(--edge) }
 #reader-status { padding: .3rem 1rem; color: var(--quiet); background: #f5f1e7; border-bottom: 1px solid var(--edge) }
 #text { background: var(--paper); padding: 1rem clamp(.65rem, 2vw, 2rem); overscroll-behavior: contain }
+#one-reader { margin: .2rem .7rem .5rem }
+#one-reader p { margin: 0 0 .25rem }
+#review-page { min-height: 32px }
 #lines, .reading, #editor-input { font-family: noto-serif-hebrew, Georgia, serif; font-size: var(--text-size); line-height: 1.85 }
 .line { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: .6rem; align-items: baseline }
 .line + .paragraph { margin-block-start: .8em }
 .line-number { font: .8rem noto-sans-hebrew, system-ui, sans-serif; padding: 0; min-height: 30px; color: var(--quiet) }
+.line-number[aria-pressed="true"] { border: 2px solid var(--ink); font-weight: 700 }
+.kind-panel { margin: .25rem .7rem }
+.kind-panel p, .kind-hint { margin: 0 0 .2rem }
+.kind-buttons { display: flex; flex-wrap: wrap; gap: .25rem; margin-block-end: .3rem }
+.kind-buttons button { min-height: 32px; padding: .15rem .5rem }
 .line-heading .words { font-weight: 700 }
 .line-footnote .words, .line-caption .words { font-size: .85em }
 .word {
@@ -154,6 +162,10 @@ dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
   background: #eeeae1;
 }
 #page-strip { flex: 1; overflow: auto hidden; min-width: 0; scrollbar-width: thin }
+#find-form { margin-block: .85rem }
+#find-results { list-style: none; padding: 0; margin-block: .5rem }
+#find-results button { width: 100%; text-align: start; margin-block-end: .3rem }
+#find-results bdi { display: block }
 #page-items { position: relative; height: 68px }
 .page-item {
   position: absolute;
@@ -169,6 +181,9 @@ dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
 .fields { display: grid; gap: .35rem }
 .fields input, .fields select, .fields textarea { width: 100%; padding: .35rem .5rem }
 .fields label:not(:first-child) { margin-top: .35rem }
+#book-form { gap: .25rem }
+#book-form label:not(:first-child) { margin-top: .2rem }
+#book-form .dialog-actions { margin-top: .65rem }
 #split-dialog { width: min(41rem, calc(100vw - 32px)) }
 #split-preview {
   display: grid;

@@ -8,8 +8,11 @@ const state = {
   editor: null, zoom: 1, share: 50, busy: false, epoch: 0, refresh: false,
   bookRefresh: false, updatedAt: 0, dropped: false, stripIndex: 0,
   overCap: new Map(),
+  stripPages: [], dirtyCards: new Set(),
+  reviewAll: false,
+  selectingLines: false, kindLines: new Set(),
 };
-const kinds = ["text", "heading", "verse", "footnote", "running_head", "page_number", "caption"];
+const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const services = ["gemini", "claude"];
 const pageWidth = 134;
 
@@ -45,7 +48,14 @@ function translate() {
     }
   }
   $("language").lang = state.language === "he" ? "en" : "he";
-  $("line-kind").replaceChildren(...kinds.map(kind => new Option(t(kind), kind)));
+  for (const [id, bulk] of [["line-kind-buttons", false], ["bulk-kind-buttons", true]]) {
+    $(id).replaceChildren(...kinds.map((kind, index) => {
+      const action = button(t(kind), () => act(() => setLineKinds(kind, bulk ? state.kindLines : [state.editor.id])));
+      action.dataset.kind = kind;
+      action.setAttribute("aria-keyshortcuts", `Alt+${index + 1}`);
+      return action;
+    }));
+  }
 }
 
 function status(key, values) {
@@ -103,7 +113,14 @@ function drawPage(view) {
   const all = tokens();
   const strong = all.filter(word => word.mark === "strong").length;
   const soft = all.filter(word => word.mark === "soft").length;
-  $("marks").textContent = view.text ? t("markCount", {strong, soft}) : "";
+  const families = view.reader_family_count;
+  const oneReader = Boolean(view.text) && families === 1;
+  $("marks").textContent = view.text && !oneReader ? t("markCount", {strong, soft}) : "";
+  $("one-reader").hidden = !oneReader;
+  $("one-reader-notice").textContent = oneReader
+    ? t(strong + soft ? "oneReaderMarks" : "oneReaderNoMarks", {count: strong + soft}) : "";
+  $("review-page").disabled = !all.length;
+  if (!oneReader) state.reviewAll = false;
   $("position").textContent = t("position", {
     number: state.book.pages.findIndex(page => page.id === state.page) + 1,
     total: state.book.pages.length,
@@ -113,23 +130,29 @@ function drawPage(view) {
   $("undo").disabled = !view.undo;
   $("note").disabled = $("next").disabled = $("done").disabled = !view.text;
   const index = state.book.pages.findIndex(page => page.id === state.page);
-  if (index >= 0) state.book.pages[index] = {...view.page, strong, soft};
+  if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, reader_family_count: families};
+  state.dirtyCards.delete(state.page);
   drawStrip();
 
   const list = lines();
+  $("first-line").hidden = !view.line_edits || list.length > 0;
   $("lines").replaceChildren(...list.map((line, index) => {
     const row = el("div", "", `line line-${line.kind}`);
     if (index && line.paragraph !== list[index - 1].paragraph) row.classList.add("paragraph");
-    const number = button(String(index + 1), () => act(() => openLine(line.id)), "line-number");
+    const number = button(String(index + 1), () => {
+      if (state.selectingLines) toggleKindLine(line.id);
+      else act(() => openLine(line.id));
+    }, "line-number");
     number.dataset.line = line.id;
     number.title = t("line", {number: index + 1});
     number.setAttribute("aria-label", number.title);
     const words = el("div", "", "words");
     for (const token of line.tokens) {
-      const label = token.text || t("missingWord");
+      const unread = isUnread(token);
+      const label = token.text || t(unread ? "unread_line" : "missingWord");
       const word = button("", () => selectWord(token.id), `word ${token.mark}`);
       word.dataset.token = token.id;
-      word.append(el("bdi", token.text || "□"));
+      word.append(el("bdi", unread ? label : token.text || "□"));
       word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
       if (token.mark && token.why) word.title = t(token.why);
       words.append(word, " ");
@@ -138,6 +161,7 @@ function drawPage(view) {
     return row;
   }));
   if (state.selected && !currentToken()) state.selected = null;
+  drawKindSelection();
   paintSelection();
   if (focusedWord || focusedLine) {
     (wordNode(focusedWord) ?? lineNode(focusedLine) ?? $("text")).focus({preventScroll: true});
@@ -157,10 +181,10 @@ function paintSelection() {
   const token = currentToken();
   const hint = $("reading-hint");
   hint.hidden = !state.view?.text;
-  hint.textContent = hint.hidden ? "" : t(token?.mark ? "markedWordHint"
+  hint.textContent = hint.hidden ? "" : t(isUnread(token) ? "unreadLineHint" : token?.mark ? "markedWordHint"
     : $("lines").querySelector(".word.soft, .word.strong") ? "startCheckingHint" : "editWordHint");
-  $("next").textContent = t(token ? "skip" : "firstCheck");
-  $("confirm").disabled = !token?.mark;
+  $("next").textContent = t(state.reviewAll ? "nextWord" : token ? "skip" : "firstCheck");
+  $("confirm").disabled = !token?.mark || isUnread(token);
   markScan();
 }
 
@@ -179,7 +203,10 @@ function markScan(scroll = false) {
   mark.style.top = `calc(${y0 * 100}% - 3px)`;
   mark.style.width = `calc(${(x1 - x0) * 100}% + 6px)`;
   mark.style.height = `calc(${(y1 - y0) * 100}% + 6px)`;
-  if (scroll) mark.scrollIntoView({block: "nearest", inline: "nearest"});
+  if (scroll) {
+    const align = state.editor?.mode === "unread_line" ? "center" : "nearest";
+    mark.scrollIntoView({block: align, inline: align});
+  }
 }
 
 let positionSave = Promise.resolve();
@@ -196,6 +223,9 @@ async function showPage(page, selected = null, showChoices = true) {
   state.page = page;
   state.selected = selected;
   $("reader-status").hidden = true;
+  state.reviewAll = false;
+  state.selectingLines = false;
+  state.kindLines.clear();
   $("text").scrollTop = 0;
   $("scan").scrollTo(0, 0);
   $("image-frame").hidden = true;
@@ -217,6 +247,7 @@ async function showPage(page, selected = null, showChoices = true) {
 async function openBook(book, fresh = false) {
   state.book = book;
   state.overCap.clear();
+  state.dirtyCards.clear();
   state.stripIndex = 0;
   state.refresh = state.bookRefresh = false;
   $("title").textContent = book.title;
@@ -258,6 +289,10 @@ async function showLibrary() {
 function showBookDetails(first = false) {
   closeEditor(false);
   const book = state.book;
+  const title = $("book-title-input");
+  title.value = book.donation_title;
+  title.required = Boolean(book.donation_title);
+  $("book-title-label").textContent = t(title.required ? "bookTitle" : "bookTitleOptional");
   $("public-domain").value = book.public_domain;
   $("scan-from").value = book.scan_from;
   $("book-print").value = book.print;
@@ -280,11 +315,14 @@ function drawStrip() {
   const active = pages.findIndex(page => page.id === state.page);
   const focused = document.activeElement.dataset.pageIndex;
   const items = $("page-items");
+  const visible = pages.slice(first, end);
+  state.stripPages = visible.map(page => page.id);
   items.style.width = `${pages.length * pageWidth}px`;
-  items.replaceChildren(...pages.slice(first, end).map((page, offset) => {
+  items.replaceChildren(...visible.map((page, offset) => {
     const index = first + offset;
     const label = t("pageShort", {number: index + 1});
-    const count = t("pageMarks", {count: page.strong + page.soft});
+    const marks = page.strong + page.soft;
+    const count = t(page.reader_family_count === 1 && !marks ? "oneReaderShort" : "pageMarks", {count: marks});
     const summary = pageStatus(page);
     const item = button(label, () => gotoPage(index), "page-item");
     item.append(el("span", summary), el("span", count));
@@ -314,11 +352,11 @@ function revealPage(index, focus = false) {
   if (focus) strip.querySelector(`[data-page-index="${index}"]`)?.focus({preventScroll: true});
 }
 
-function gotoPage(index) {
+function gotoPage(index, token = null) {
   const page = state.book?.pages[index];
   if (page) return act(async () => {
-    await showPage(page.id);
-    $("text").focus();
+    await showPage(page.id, token, false);
+    if (!state.selected) $("text").focus();
   });
 }
 
@@ -441,11 +479,13 @@ function drawReaders() {
       input.dataset.readerControl = `enable-${id}`;
       input.disabled = reader.ready === "readerUnavailable";
       input.setAttribute("aria-label", t("readerEnabled", {reader: title}));
-      input.onchange = () => act(() => {
+      input.onchange = () => act(async () => {
         const families = new Set(state.book.families);
+        const turnedOff = !input.checked && families.has(reader.family);
         if (input.checked) families.add(reader.family);
         else families.delete(reader.family);
-        return setReaderBook({families: Array.from(families)});
+        await setReaderBook({families: Array.from(families)});
+        if (turnedOff && $("readers-dialog").open) status("noticeOff", {reader: title});
       });
       label.append(input, " ", t("readerOn"));
       controls.append(label);
@@ -523,8 +563,9 @@ function keyForm(service) {
   return form;
 }
 
-function showReaders() {
+async function showReaders() {
   closeEditor(false);
+  state.book = await call("book_view");
   $("cap").value = state.book.cap_usd;
   $("gemini-with-paste").checked = state.book.api_despite_paste;
   $("readers-dialog").querySelector(".dialog-status").textContent = "";
@@ -566,6 +607,41 @@ function pasteTarget() {
   return $("paste-scope").value === "page" ? state.page : null;
 }
 
+function showFind() {
+  closeEditor(false);
+  $("jump-number").max = state.book.pages.length;
+  $("jump-number").value = state.book.pages.findIndex(page => page.id === state.page) + 1;
+  $("find-text").value = "";
+  $("find-report").textContent = "";
+  $("find-results").replaceChildren();
+  $("find-dialog").showModal();
+  $("find-text").focus();
+}
+
+async function runFind() {
+  $("find-results").replaceChildren();
+  $("find-report").textContent = t("searching");
+  try {
+    const report = await request("search", $("find-text").value);
+    const key = !report.total ? "searchEmpty" : report.total > report.matches.length ? "searchPartial" : "searchFound";
+    $("find-report").textContent = t(key, {count: report.total, shown: report.matches.length});
+    const numbers = new Map(state.book.pages.map((page, index) => [page.id, index]));
+    $("find-results").replaceChildren(...report.matches.map(match => {
+      const row = el("li");
+      const index = numbers.get(match.page);
+      const result = button(t("pageShort", {number: index + 1}), () => {
+        $("find-dialog").close();
+        gotoPage(index, match.token);
+      });
+      result.append(el("bdi", match.line));
+      row.append(result);
+      return row;
+    }));
+  } catch (error) {
+    $("find-report").textContent = t(error.message);
+  }
+}
+
 async function showPasteReport(report) {
   if (!report) return;
   drawPage(await call("page_view", state.page));
@@ -590,17 +666,32 @@ async function showExport() {
   $("export-dialog").showModal();
 }
 
+function isUnread(token) {
+  return token?.why === "unread_line" && !token.text;
+}
+
 function selectWord(id, showEditor = true) {
   const token = tokens().find(word => word.id === id);
   if (!token) return;
+  closeEditor(false);
   state.selected = id;
   paintSelection();
   const node = wordNode(id);
   node.focus({preventScroll: true});
   node.scrollIntoView({block: "nearest", inline: "nearest"});
   markScan(true);
-  if (showEditor) openEditor({mode: "word", id, choices: token.choices, text: token.text, reason: token.mark && token.why});
-  else closeEditor(false);
+  if (showEditor && isUnread(token)) {
+    const line = lines().find(row => row.tokens.some(word => word.id === id));
+    openEditor({mode: "unread_line", id: line.id, text: "", previousZoom: state.zoom});
+    if (token.box) {
+      const [left, , right] = token.box;
+      state.zoom = Math.max(state.zoom, Math.min(4, .94 / (right - left)));
+      paintWordsOnScan();
+    }
+    $("editor-input").focus();
+  } else if (showEditor) {
+    openEditor({mode: "word", id, choices: token.choices, text: token.text, reason: token.mark && token.why});
+  }
   rememberPosition();
 }
 
@@ -610,7 +701,14 @@ function changeText(change) {
 
 async function moveNext(confirm) {
   const token = currentToken();
-  if (confirm && token?.mark) await changeText({do: "type", token: token.id, text: token.text});
+  if (confirm && token?.mark && !isUnread(token)) await changeText({do: "type", token: token.id, text: token.text});
+  if (state.reviewAll) {
+    const words = tokens();
+    const next = words[words.findIndex(word => word.id === token?.id) + 1];
+    if (next) selectWord(next.id, isUnread(next));
+    else status("reviewEnd");
+    return;
+  }
   const target = await call("next_place", state.page, token?.id ?? null);
   closeEditor(false);
   if (!target) {
@@ -621,6 +719,10 @@ async function moveNext(confirm) {
   } else {
     await showPage(target.page, target.token);
   }
+}
+
+function splitPoints(line) {
+  return line?.tokens.filter(word => word.text).slice(0, -1) ?? [];
 }
 
 function openLine(id) {
@@ -635,11 +737,74 @@ function openLine(id) {
       markScan(true);
     }
     openEditor({mode: "line", id, number: index + 1, choices, text: line.tokens.map(word => word.text).filter(Boolean).join(" ")});
-    $("line-kind").value = line.kind;
+    drawCurrentKind(line.kind);
     $("paragraph").checked = index === 0 || line.paragraph !== lines()[index - 1].paragraph;
     $("paragraph").disabled = index === 0;
+    $("join-next").disabled = index === lines().length - 1;
+    const points = splitPoints(line);
+    $("split-after").replaceChildren(...points.map(word => new Option(word.text, word.id)));
+    if (points.some(word => word.id === state.selected)) $("split-after").value = state.selected;
+    $("split-line").disabled = $("split-after").options.length === 0;
     lineNode(id)?.focus({preventScroll: true});
   });
+}
+
+function insertLine(line, where) {
+  closeEditor(false);
+  openEditor({mode: "addLine", id: line, where, text: ""});
+  $("editor-input").focus();
+}
+
+async function reshapeLine(change) {
+  await changeText(change);
+  const current = lines().findIndex(line => line.id === change.line);
+  const edited = change.do === "insert_line"
+    ? change.line === null ? 0 : current + (change.where === "above" ? -1 : 1)
+    : current;
+  closeEditor(false);
+  (lineNode(lines()[edited]?.id) ?? $("text")).focus();
+}
+
+function drawCurrentKind(kind) {
+  for (const control of $("line-kind-buttons").children) {
+    control.setAttribute("aria-pressed", String(control.dataset.kind === kind));
+  }
+}
+
+function drawKindSelection() {
+  const list = lines();
+  const ids = new Set(list.map(line => line.id));
+  for (const id of state.kindLines) if (!ids.has(id)) state.kindLines.delete(id);
+  $("select-lines").disabled = !list.length;
+  $("select-lines").setAttribute("aria-pressed", String(state.selectingLines));
+  $("bulk-kinds").hidden = !state.selectingLines;
+  const count = state.kindLines.size;
+  if (state.selectingLines) {
+    $("selected-lines").textContent = t(count ? "linesSelected" : "selectLinesHint", {count});
+    for (const button of $("bulk-kind-buttons").children) button.disabled = !count;
+  }
+  for (const number of $("lines").querySelectorAll(".line-number")) {
+    if (state.selectingLines) number.setAttribute("aria-pressed", String(state.kindLines.has(number.dataset.line)));
+    else number.removeAttribute("aria-pressed");
+  }
+}
+
+function toggleKindLine(id) {
+  if (state.kindLines.has(id)) state.kindLines.delete(id);
+  else state.kindLines.add(id);
+  drawKindSelection();
+}
+
+async function setLineKinds(kind, ids) {
+  const selected = new Set(ids);
+  const pending = lines().filter(line => selected.has(line.id) && (line.kind !== kind || line.by !== "user"));
+  let view;
+  try {
+    for (const line of pending) view = await call("edit", state.page, {do: "kind", line: line.id, kind});
+  } finally {
+    if (view) drawPage(view);
+    if (state.editor?.mode === "line") drawCurrentKind(lines().find(line => line.id === state.editor.id)?.kind);
+  }
 }
 
 function openNote(token = null) {
@@ -684,13 +849,15 @@ function openEditor(editor) {
   const {mode, id, number, choices, text, reason} = editor;
   $("editor").dataset.mode = mode;
   $("editor-title").textContent = t(mode === "note" ? id ? "wordNote" : "pageNote" : mode, {number});
-  $("editor-label").textContent = t({word: "wordText", line: "lineText", note: "noteText"}[mode]);
+  $("editor-label").textContent = t({word: "wordText", note: "noteText"}[mode] ?? "lineText");
   $("editor-reason").textContent = reason ? t(reason) : "";
   $("editor-input").value = text;
   drawChoices(choices ?? []);
   $("line-options").hidden = mode !== "line";
+  $("line-structure").hidden = mode !== "line" || !state.view.line_edits;
+  $("line-structure").open = false;
   for (const name of ["word-note", "editor-confirm", "editor-next"]) $(name).hidden = mode !== "word";
-  const notes = state.view.text.notes.filter(note => note.token === (id ?? null));
+  const notes = (state.view.text?.notes ?? []).filter(note => note.token === (id ?? null));
   $("notes").replaceChildren(...notes.map(note => {
     const row = el("li");
     const text = el("bdi", note.text);
@@ -705,7 +872,7 @@ function openEditor(editor) {
 function editorAnchor() {
   const editor = state.editor;
   if (!editor) return null;
-  if (editor.mode === "line") return lineNode(editor.id);
+  if (["line", "unread_line", "addLine"].includes(editor.mode)) return lineNode(editor.id) ?? $("text");
   return wordNode(editor.id) ?? $("note");
 }
 
@@ -742,19 +909,32 @@ function positionEditor() {
 function closeEditor(focus = true) {
   if (!state.editor) return;
   if (focus) (editorAnchor() ?? $("text")).focus({preventScroll: true});
+  const {previousZoom} = state.editor;
   $("editor").hidden = true;
   state.editor = null;
+  if (previousZoom !== undefined) {
+    state.zoom = previousZoom;
+    paintWordsOnScan();
+  }
 }
 
 async function saveEditor(text) {
   const editor = state.editor;
   if (!editor) return;
   const {mode, id} = editor;
-  const change = mode === "line" ? {do: "line", line: id, text}
+  if (mode === "addLine") {
+    if (text.trim()) await reshapeLine({do: "insert_line", line: id, where: editor.where, text});
+    return;
+  }
+  const change = mode === "line" || mode === "unread_line" ? {do: "line", line: id, text}
     : {do: mode === "note" ? "note" : "type", token: id, text};
-  if (mode === "note" && !text.trim()) return;
+  if (["note", "unread_line"].includes(mode) && !text.trim()) return;
   await changeText(change);
   closeEditor();
+  if (mode === "unread_line") {
+    const first = lines().find(line => line.id === id)?.tokens[0];
+    if (first) selectWord(first.id, false);
+  }
   if (mode === "note") status("noteSaved");
 }
 
@@ -868,10 +1048,28 @@ function keyboard(event) {
   const line = node.closest(".line-number");
   const place = word || line || node === $("text") || editor && $("editor").contains(node);
   const key = event.key;
+  const row = line?.dataset.line ?? (word && lines().find(item => item.tokens.some(token => token.id === word.dataset.token))?.id);
+  const index = lines().findIndex(item => item.id === row);
+  const kind = event.altKey && !event.ctrlKey && !event.metaKey && /^Digit[1-7]$/.test(event.code)
+    ? kinds[Number(event.code.at(-1)) - 1] : null;
   let handler;
-  if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "z" && state.view?.undo) {
+  if (kind && place) {
+    const id = row ?? (editor?.mode === "line" ? editor.id : null);
+    if (state.selectingLines && state.kindLines.size) handler = () => act(() => setLineKinds(kind, state.kindLines));
+    else if (id) handler = () => act(() => setLineKinds(kind, [id]));
+  } else if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "f") {
+    handler = showFind;
+  } else if (state.view?.line_edits && event.altKey && !event.ctrlKey && !event.metaKey
+      && ["ArrowUp", "ArrowDown"].includes(key) && (row || node === $("text") && !lines().length)) {
+    handler = () => insertLine(row || null, key === "ArrowUp" ? "above" : "below");
+  } else if (state.view?.line_edits && event.altKey && key === "Enter" && word
+      && splitPoints(lines()[index]).some(token => token.id === word.dataset.token)) {
+    handler = () => act(() => reshapeLine({do: "split_line", line: row, after: word.dataset.token}));
+  } else if (state.view?.line_edits && event.altKey && event.code === "KeyJ" && row && index < lines().length - 1) {
+    handler = () => act(() => reshapeLine({do: "join_line", line: row}));
+  } else if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "z" && state.view?.undo) {
     handler = () => act(() => changeText({do: "undo"}));
-  } else if (word && (key === "Enter" || key === "Tab" && !event.shiftKey && editor?.mode === "word" && word.matches(".soft, .strong"))) {
+  } else if (word && !event.altKey && (key === "Enter" || key === "Tab" && !event.shiftKey && editor?.mode === "word" && word.matches(".soft, .strong"))) {
     handler = () => act(() => {
       if (state.selected !== word.dataset.token) selectWord(word.dataset.token, false);
       return moveNext(key === "Enter");
@@ -903,7 +1101,7 @@ $("welcome-open").onclick = () => chooseFile();
 $("open-folder").onclick = () => chooseFile("folder");
 $("library").onclick = () => act(showLibrary);
 $("book-details").onclick = () => showBookDetails();
-$("readers").onclick = showReaders;
+$("readers").onclick = () => act(showReaders);
 $("export").onclick = () => act(showExport);
 $("close-export").onclick = () => $("export-dialog").close();
 $("save-export").onclick = () => act(async () => {
@@ -949,16 +1147,34 @@ $("cancel-book").onclick = () => $("book-dialog").close();
 $("book-form").onsubmit = event => {
   event.preventDefault();
   act(async () => {
-    state.book = await call("set_book", {
+    const changes = {
       public_domain: $("public-domain").value, scan_from: $("scan-from").value,
       print: $("book-print").value, instructions: $("instructions").value,
-    });
+    };
+    const title = $("book-title-input").value.trim();
+    if (title && title !== state.book.donation_title) changes.title = title;
+    state.book = await call("set_book", changes);
+    $("title").textContent = state.book.title;
     $("book-dialog").close();
     drawStrip();
   });
 };
 $("previous-page").onclick = () => nearbyPage(-1);
 $("next-page").onclick = () => nearbyPage(1);
+$("find-book").onclick = showFind;
+$("close-find").onclick = () => $("find-dialog").close();
+$("jump-form").onsubmit = event => {
+  event.preventDefault();
+  const index = $("jump-number").valueAsNumber - 1;
+  if (Number.isInteger(index) && state.book.pages[index]) {
+    $("find-dialog").close();
+    gotoPage(index);
+  }
+};
+$("find-form").onsubmit = event => {
+  event.preventDefault();
+  act(runFind);
+};
 $("page-strip").addEventListener("scroll", drawStrip);
 $("page-strip").onkeydown = event => {
   const index = Number(event.target.dataset.pageIndex);
@@ -1007,6 +1223,12 @@ $("language").onclick = () => act(async () => {
 });
 $("undo").onclick = () => act(() => changeText({do: "undo"}));
 $("note").onclick = () => openNote();
+$("review-page").onclick = () => {
+  const first = tokens()[0];
+  if (!first) return;
+  state.reviewAll = true;
+  selectWord(first.id, isUnread(first));
+};
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
 $("confirm").onclick = $("editor-confirm").onclick = () => act(() => moveNext(true));
 $("done").onclick = pageDone;
@@ -1019,8 +1241,20 @@ $("editor-form").onsubmit = event => {
   event.preventDefault();
   act(() => saveEditor($("editor-input").value));
 };
-$("line-kind").onchange = event => act(() => changeText({do: "kind", line: state.editor.id, kind: event.target.value}));
+$("select-lines").onclick = () => {
+  closeEditor(false);
+  state.selectingLines = !state.selectingLines;
+  state.kindLines.clear();
+  drawKindSelection();
+  if (state.selectingLines) $("lines").querySelector(".line-number")?.focus();
+};
 $("paragraph").onchange = event => act(() => changeText({do: "paragraph", line: state.editor.id, start: event.target.checked}));
+$("first-line").onclick = () => insertLine(null, "below");
+$("insert-above").onclick = () => insertLine(state.editor.id, "above");
+$("insert-below").onclick = () => insertLine(state.editor.id, "below");
+$("join-next").onclick = () => act(() => reshapeLine({do: "join_line", line: state.editor.id}));
+$("split-line").onclick = () => act(() => reshapeLine(
+  {do: "split_line", line: state.editor.id, after: $("split-after").value}));
 $("text").addEventListener("scroll", positionEditor);
 $("zoom-out").onclick = () => zoom(.8);
 $("zoom-in").onclick = () => zoom(1.25);
@@ -1093,6 +1327,7 @@ async function poll() {
       }
       if (bookId && state.book?.id === bookId) {
         for (const event of events) {
+          if (event.name === "page") state.dirtyCards.add(event.page);
           if (event.name === "over_cap") {
             if (!state.overCap.has(event.page)) state.overCap.set(event.page, new Set());
             state.overCap.get(event.page).add(event.reader);
@@ -1108,7 +1343,19 @@ async function poll() {
           state.refresh = false;
         }
       }
-      if (state.bookRefresh && state.epoch === epoch && Date.now() - state.updatedAt > 1500) {
+      const dirty = state.stripPages.filter(id => state.dirtyCards.has(id)).slice(0, 20);
+      if (state.book && dirty.length && state.epoch === epoch) {
+        const rows = await request("page_summaries", dirty);
+        if (state.epoch === epoch) {
+          for (const row of rows) {
+            const index = state.book.pages.findIndex(page => page.id === row.id);
+            if (index >= 0) state.book.pages[index] = row;
+          }
+          for (const id of dirty) state.dirtyCards.delete(id);
+          drawStrip();
+        }
+      }
+      if ($("readers-dialog").open && state.bookRefresh && state.epoch === epoch && Date.now() - state.updatedAt > 1500) {
         const book = await call("book_view");
         if (state.epoch === epoch) {
           state.book = book;

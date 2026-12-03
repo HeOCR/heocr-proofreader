@@ -20,7 +20,10 @@ assert.deepEqual(readerNotice(book, {...view, readings: [{status:"failed", reaso
   {key:"noticeSlow", reader:"gemini"});
 assert.deepEqual(readerNotice({...book, readers:[{...reader, ready:"no_key"}]}, view),
   {key:"noticeKey", reader:"gemini"});
-assert.deepEqual(readerNotice({...book, families:[]}, view), {key:"noticeOff"});
+const disabled = {...book, families:[]};
+assert.equal(readerNotice(disabled, view), null);
+assert.equal(readerNotice(disabled, {...view, busy: ["gemini"]}), null);
+assert.equal(readerNotice(disabled, {...view, readings: [{status:"failed", reason:"slow", reader:"gemini"}]}), null);
 assert.equal(readerNotice(book, {...view, page:{state:"done"}}, new Set(["gemini"])), null);
 """
     subprocess.run([shutil.which("node"), "-"], input=selector + script, text=True, check=True)

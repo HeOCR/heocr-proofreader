@@ -46,6 +46,7 @@
   <nav id="pages" data-label="pages">
     <button id="previous-page" data-t="previousPage"></button>
     <div id="page-strip" data-label="pages"><div id="page-items"></div></div>
+    <button id="find-book" data-t="findBook"></button>
     <button id="next-page" data-t="nextPage"></button>
   </nav>
   <p id="reader-status" role="status" hidden></p>
@@ -74,15 +75,41 @@
         <h2 data-t="transcription"></h2>
         <div class="spacer"></div>
         <span id="marks"></span>
+        <button id="select-lines" type="button" aria-pressed="false" data-t="selectLines"></button>
       </div>
       <p id="reading-hint" hidden></p>
+      <div id="one-reader" class="quiet" hidden>
+        <p id="one-reader-notice" role="status"></p>
+        <button id="review-page" type="button" data-t="reviewPage"></button>
+      </div>
+      <div id="bulk-kinds" class="kind-panel" hidden>
+        <p id="selected-lines" class="quiet" role="status"></p>
+        <div id="bulk-kind-buttons" class="kind-buttons" role="group" data-label="lineKind"></div>
+      </div>
       <div id="text" tabindex="0" data-label="transcription" aria-describedby="reading-hint">
         <div id="lines" dir="rtl"></div>
         <p id="text-status"></p>
+        <button id="first-line" type="button" data-t="addLine" hidden></button>
       </div>
     </section>
   </div>
 </main>
+<dialog id="find-dialog" aria-labelledby="find-title">
+  <h2 id="find-title" data-t="findBook"></h2>
+  <form id="jump-form" class="inline-form">
+    <label for="jump-number" data-t="jumpPage"></label>
+    <input id="jump-number" type="number" min="1" required dir="ltr">
+    <button type="submit" data-t="goToPage"></button>
+  </form>
+  <form id="find-form" class="fields">
+    <label for="find-text" data-t="findText"></label>
+    <input id="find-text" type="search" dir="auto" required>
+    <button type="submit" data-t="search"></button>
+  </form>
+  <p id="find-report" role="status"></p>
+  <ul id="find-results"></ul>
+  <button id="close-find" data-t="close"></button>
+</dialog>
 <section id="editor" class="editor" role="dialog" aria-labelledby="editor-title" hidden>
   <div class="editor-bar">
     <h2 id="editor-title"></h2>
@@ -93,9 +120,21 @@
   <div id="editor-content">
     <div id="choices"></div>
     <div id="line-options" hidden>
-      <label><span data-t="lineKind"></span> <select id="line-kind"></select></label>
+      <div id="line-kind-buttons" class="kind-buttons" role="group" data-label="lineKind"></div>
+      <p class="quiet kind-hint" data-t="kindKeys"></p>
       <label><input type="checkbox" id="paragraph"> <span data-t="paragraph"></span></label>
     </div>
+    <details id="line-structure" hidden>
+      <summary data-t="lineStructure"></summary>
+      <div class="editor-actions">
+        <button id="insert-above" type="button" data-t="insertAbove"></button>
+        <button id="insert-below" type="button" data-t="insertBelow"></button>
+        <button id="join-next" type="button" data-t="joinNext"></button>
+      </div>
+      <label for="split-after" data-t="splitAfter"></label>
+      <select id="split-after" dir="rtl"></select>
+      <button id="split-line" type="button" data-t="splitLine"></button>
+    </details>
     <div class="editor-actions">
       <button id="word-note" data-t="wordNote"></button>
       <button id="editor-confirm" data-t="confirmNext"></button>
@@ -122,6 +161,8 @@
 <dialog id="book-dialog" aria-labelledby="book-dialog-title">
   <form id="book-form" class="fields">
     <h2 id="book-dialog-title" data-t="bookDetails"></h2>
+    <label for="book-title-input" id="book-title-label"></label>
+    <input id="book-title-input" dir="auto" pattern=".*\S.*">
     <label for="public-domain" data-t="publicDomain"></label>
     <select id="public-domain" aria-describedby="domain-hint">
       <option value="unknown" data-t="unknown"></option>
@@ -139,7 +180,7 @@
       <option value="pointed" data-t="pointed"></option>
     </select>
     <label for="instructions" data-t="instructions"></label>
-    <textarea id="instructions" rows="3" dir="auto"></textarea>
+    <textarea id="instructions" rows="2" dir="auto"></textarea>
     <p class="dialog-status quiet" role="status"></p>
     <div class="dialog-actions">
       <button id="cancel-book" type="button" data-t="close"></button>
@@ -166,6 +207,7 @@
     <div class="spacer"></div>
     <button id="close-readers" data-title="close">×</button>
   </div>
+  <p class="dialog-status quiet" role="status"></p>
   <div id="reader-results" class="reader-results"></div>
   <form id="cap-form" class="inline-form">
     <label for="cap" data-t="cap"></label>
@@ -182,7 +224,6 @@
     <summary data-t="keys"></summary>
     <div id="key-forms"></div>
   </details>
-  <p class="dialog-status quiet" role="status"></p>
 </dialog>
 <dialog id="paste-dialog" aria-labelledby="paste-title">
   <form id="paste-form" class="fields">

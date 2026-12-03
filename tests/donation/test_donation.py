@@ -212,7 +212,7 @@ def test_forget_cancels_a_sender_that_is_connecting(book, monkeypatch):
             connecting.set()
             resume.wait(5)
 
-        def request(self, *args, **kwargs):
+        def putrequest(self, *args):
             starts.append(args)
 
         def close(self):

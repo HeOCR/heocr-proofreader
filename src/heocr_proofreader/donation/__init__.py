@@ -201,7 +201,11 @@ def _send(settings: Settings, cancel: threading.Event) -> int:
                     if not path.is_file():
                         continue
                     data = path.read_bytes()
-                    connection.request('POST', '/v1/page', body=data, headers={'Content-Type': 'application/json'})
+                    connection.putrequest('POST', '/v1/page')
+                    connection.putheader('Content-Type', 'application/json')
+                    connection.putheader('Content-Length', str(len(data)))
+                    connection.endheaders()
+                connection.send(data)
                 with connection.getresponse() as response:
                     status = response.status
         except (OSError, http.client.HTTPException):
@@ -215,7 +219,7 @@ def _send(settings: Settings, cancel: threading.Event) -> int:
             # A newer finish must not be removed after an older request completes.
             if generation == _generation and path.is_file() and path.read_bytes() == data:
                 path.unlink()
-            sent += success
+            sent += int(success)
     if settings.consent == 'no':
         forget()
     return sent

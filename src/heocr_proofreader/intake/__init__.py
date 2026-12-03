@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import io
-from contextlib import closing
+from contextlib import closing, ExitStack
 import posixpath
 import re
 import shutil
@@ -158,26 +158,30 @@ def create_book(paths: list[Path], library: Path, title: str | None = None) -> S
         for file in files:
             shutil.copy2(file, store.source / file.name)
         pages = []
-        for index in range(count):
-            if kind == 'pdf':
-                with pdfium.PdfDocument(files[0]) as pdf:
+        with ExitStack() as stack:
+            pdf = stack.enter_context(pdfium.PdfDocument(files[0])) if kind == 'pdf' else None
+            for index in range(count):
+                if pdf is not None:
                     with closing(pdf[index]) as pdf_page:
-                        wide = pdf_page.get_width() / pdf_page.get_height() >= 1.18
-                if wide:
-                    with _open_source(store, index, scale=0.5) as image:
-                        split = _gutter(image)
+                        if pdf_page.get_width() / pdf_page.get_height() >= 1.18:
+                            bitmap = pdf_page.render(scale=min(.5, 600 / max(pdf_page.get_width(), pdf_page.get_height())))
+                            try:
+                                with bitmap.to_pil().copy() as image:
+                                    split = _gutter(image)
+                            finally:
+                                bitmap.close()
+                        else:
+                            split = None
                 else:
-                    split = None
-            else:
-                with _open_source(store, index) as image:
-                    split = _gutter(image)
-            number = f'p{index + 1:04}'
-            made = ([Page(number + 'r', index, 'right', (split, 0, 1, 1)),
-                     Page(number + 'l', index, 'left', (0, 0, split, 1))] if split is not None
-                    else [Page(number, index)])
-            for page in made:
-                store.save_page(page)
-                pages.append(page.id)
+                    with _open_source(store, index) as image:
+                        split = _gutter(image)
+                number = f'p{index + 1:04}'
+                made = ([Page(number + 'r', index, 'right', (split, 0, 1, 1)),
+                         Page(number + 'l', index, 'left', (0, 0, split, 1))] if split is not None
+                        else [Page(number, index)])
+                for page in made:
+                    store.save_page(page)
+                    pages.append(page.id)
         store.change_book(pages=pages)
         return store
     except PartError:

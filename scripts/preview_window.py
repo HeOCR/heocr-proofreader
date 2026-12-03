@@ -8,12 +8,17 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
+from heocr_proofreader import intake
+from heocr_proofreader.parts import Notify
 from heocr_proofreader.settings import Settings
+from heocr_proofreader.store import Store
 from heocr_proofreader.window import Api, page_html
+from heocr_proofreader.workflow import Session
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-from support import all_read, open_madeup, wait_for
+from support import SCANS, all_read, parts, wait_for
 
 METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference", "export_word"}
 BRIDGE = """
@@ -33,18 +38,17 @@ class PreviewSettings(Settings):
 
 
 class Preview(Api):
+    def _make_session(self, store: Store, notify: Notify) -> Session:
+        donation = SimpleNamespace(page_done=lambda *_: False, send_waiting=lambda *_: 0)
+        return Session(store, Settings(consent="no"), notify, parts(donation=donation))
+
     def new_book(self, source: str = "files") -> dict:
         with self._lock:
-            if not self._session:
-                self._session = open_madeup(self._settings.library_folder, Settings(consent="no"),
-                                            families=("heocr", "gemini", "claude"))
-                wait_for(lambda: all_read(self._session, 4))
+            store = intake.create_book(SCANS, self._settings.library_folder, "ספר לדוגמה")
+            store.change_book(families=["heocr", "gemini", "claude"])
+            self._open(store)
+            wait_for(lambda: all_read(self._session, 4))
             return self._session.book_view()
-
-    def open_book(self, name: str) -> dict:
-        if name not in {book["id"] for book in self.library()}:
-            return {"error": "unreadable"}
-        return self.new_book()
 
     def key(self, service: str, action: str, value: str | None = None) -> dict:
         return {"stored": False}

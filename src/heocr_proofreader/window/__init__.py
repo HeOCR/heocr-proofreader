@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import Event, Lock
 
 from heocr_proofreader import intake, services
-from heocr_proofreader.parts import PartError
+from heocr_proofreader.parts import Notify, PartError
 from heocr_proofreader.settings import Settings
 from heocr_proofreader.store import Store
 from heocr_proofreader.workflow import Session
@@ -83,8 +83,11 @@ class Api:
     def _open(self, store: Store) -> dict:
         self._stop()
         generation = self._generation
-        self._session = Session(store, self._settings, lambda name, data: self._event(generation, name, data))
+        self._session = self._make_session(store, lambda name, data: self._event(generation, name, data))
         return self._session.book_view()
+
+    def _make_session(self, store: Store, notify: Notify) -> Session:
+        return Session(store, self._settings, notify)
 
     def updates(self) -> list[dict]:
         """Drain coalesced updates without making calls into a closing web view."""
@@ -100,7 +103,7 @@ class Api:
             if not self._closing.is_set():
                 target = self._window.dom.get_element("#welcome")
                 if target is not None:
-                    target.events.drop += DOMEventHandler(self._receive_drop, prevent_default=True)
+                    target.on("drop", DOMEventHandler(self._receive_drop, prevent_default=True))
 
     def _begin_close(self) -> bool:
         # A close request on the GUI thread must never block native DOM setup.
@@ -149,6 +152,8 @@ class Api:
         else:
             return {"error": "bad_change"}
         if chosen:
+            if isinstance(chosen, str):
+                chosen = (chosen,)
             with self._lock:
                 if self._closing.is_set():
                     return None
@@ -202,6 +207,13 @@ class Api:
                             or at is not None and (type(at) not in (int, float) or not 0 < at < 1)
                             or rotation not in (None, 0, 90, 180, 270)):
                         return {"error": "bad_change"}
+                    source_pages = [page for page in self._session.book_view()["pages"] if page["source_index"] == source]
+                    if not source_pages:
+                        return {"error": "bad_change"}
+                    if any(page["state"] in {"open", "done"} for page in source_pages):
+                        return {"error": "page_open"}
+                    if any(self._session.page_view(page["id"])["busy"] for page in source_pages):
+                        return {"error": "cut_busy"}
                 return getattr(self._session, name)(*args)
             except PartError as error:
                 return {"error": error.code}

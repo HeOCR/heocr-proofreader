@@ -583,6 +583,12 @@ function openLine(id) {
   if (index < 0) return;
   const line = lines()[index];
   return call("line_choices", state.page, id).then(choices => {
+    const firstBox = line.tokens.find(token => token.box);
+    if (firstBox && !line.tokens.some(token => token.id === state.selected)) {
+      state.selected = firstBox.id;
+      paintSelection();
+      markScan(true);
+    }
     openEditor({mode: "line", id, number: index + 1, choices, text: line.tokens.map(word => word.text).filter(Boolean).join(" ")});
     $("line-kind").value = line.kind;
     $("paragraph").checked = index === 0 || line.paragraph !== lines()[index - 1].paragraph;
@@ -1081,8 +1087,12 @@ async function ready() {
     state.consent = settings.consent;
     translate();
     setSize(settings.text_size);
-    if (window.previewOpen && state.consent !== "unasked") await openBook(await request("new_book", "files"));
-    else await showLibrary();
+    if (window.previewOpen && state.consent !== "unasked") {
+      const books = await request("library");
+      await openBook(await request("open_book", books[0].id));
+    } else {
+      await showLibrary();
+    }
     if (state.consent === "unasked") showConsent();
   });
   setTimeout(poll, 400);

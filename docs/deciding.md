@@ -39,3 +39,12 @@ Meteg and the two holam forms keep their distinctions. The point score chooses
 among original readings of the winning letters, including both local readers.
 A tie keeps the letter winner's form. Proofread pages can teach different
 weights.
+
+When Gemini or pasted Gemini supplies a whole unmatched line, its matched
+neighbours in that reading determine where it goes. A folio or running head is
+reserved for its own text. A recovered line can use an unread scan box or join
+fragments backed by the same local line. If the proofreader already typed the
+line, a later reading keeps that line and its text. Ambiguous boxes still need
+review.
+If exactly one unread box sits between two matched lines, it receives the
+intervening words even when all three are in one cloud paragraph.

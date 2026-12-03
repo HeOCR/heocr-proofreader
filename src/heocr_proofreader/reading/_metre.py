@@ -19,10 +19,10 @@ def metre_strips(components, typical):
             rows.append([])
         rows[-1].append(stroke)
     strips = []
-    for row in rows:
+    for row in reversed(rows):
         run = []
         for stroke in [*sorted(row), None]:
-            if run and (stroke is None or _centre(stroke, 0) - _centre(run[-1], 0) > 1.15 * typical):
+            if run and (stroke is None or _centre(stroke, 0) - _centre(run[-1], 0) > typical):
                 if len(run) >= 5:
                     gaps = [_centre(b, 0) - _centre(a, 0) for a, b in zip(run, run[1:])]
                     pitch = median(gaps)
@@ -34,8 +34,11 @@ def metre_strips(components, typical):
                     # The immediately following ink should be taller letter shapes.
                     below = sum(bottom + 1 <= b[1] <= bottom + .75 * typical
                                 and left <= _centre(b, 0) <= right for b in letters)
+                    next_strip = any(0 < b - bottom <= .75 * typical
+                                     and min(right, c) - max(left, a) >= .6 * min(right-left, c-a)
+                                     for a, b, c, _ in strips)
                     if (.32 * typical <= pitch and regular >= .6 * len(gaps)
-                            and regular + spaced >= len(gaps) - 1 and below >= 3):
+                            and regular + spaced >= len(gaps) - 1 and (below >= 3 or next_strip)):
                         strips.append((left, top, right, bottom))
                 run = []
             if stroke is not None:

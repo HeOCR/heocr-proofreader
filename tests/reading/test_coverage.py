@@ -119,10 +119,14 @@ def _meter_and_verse(scan):
 def test_metre_is_neither_a_crop_nor_a_second_local_ocr_line():
     with Image.new('L', (500, 640), 243) as scan:
         _meter_and_verse(scan)
+        draw = ImageDraw.Draw(scan)
+        for x in range(247, 335, 12):
+            draw.rectangle((x, 187, x + 6, 189), fill=0)
+        upper = Line([Word('----')], box=(.49, 186/640, .68, 191/640))
         strip = Line([Word('33')], box=(.49, 194/640, .68, 198/640))
         verse = Line([Word('˘–'), Word('שִׁיר'), Word('קָטָן')],
                      box=(.49, 194/640, .68, 213/640))
-        lines = [strip, verse]
+        lines = [upper, strip, verse]
         crops = []
         recover(scan, lines, lambda batch: crops.extend(batch) or [], Event())
     assert not crops

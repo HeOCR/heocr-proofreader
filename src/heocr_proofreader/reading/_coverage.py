@@ -235,7 +235,7 @@ def recover(image, lines, recognize, cancel, *, pointed=False):
         preview.thumbnail((1500, 1500))
         w, h = preview.size
         components = _components(preview)
-        strips = metre_strips(components, _line_height(lines, h))
+        strips = metre_strips(components, max(.019 * h, _line_height(lines, h)))
         measured = [(a/w, b/h, c/w, d/h) for a, b, c, d in strips]
         trim_ocr_strips(lines, measured)
         regions = list(_regions(preview, lines, components, strips))

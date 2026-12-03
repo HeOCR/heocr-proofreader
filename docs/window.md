@@ -17,7 +17,9 @@ The scan is on the left and the transcription is on the right. Select a word in 
 | Escape | Close the choices or cancel the confirmation dialog. |
 | Ctrl+Z / Cmd+Z | Undo the most recent change on this page. In a text field, undo typing. |
 
-The word and line editors keep the replacement field and Save button visible while choices scroll. Line numbers open the line’s readings, kind and paragraph options. Use the page or word note button for an annotation. The Page done button saves the page and opens the next. It asks for confirmation when strong marks remain.
+The word and line editors keep the replacement field and Save button visible while choices scroll. Line numbers open the line’s readings, kind and paragraph options. On the first line, the paragraph option becomes **Continue from the previous page**.
+A dash shows that Word export will use the print and punctuation to decide.
+Use the page or word note button for an annotation. The Page done button saves the page and opens the next. It asks for confirmation when strong marks remain.
 
 Readers shows how each reader did on the open page and offers retries. The cost cap applies to the current book. For whole-book reading, Stop reading the rest of the book leaves the current page and the nearby reading queue running. Under Service keys, the app clears the password field when you save and displays the result of the key check. Paste text from Gemini accepts pasted text or a Word `.docx` for one page or a whole book and lists the pages it matched.
 

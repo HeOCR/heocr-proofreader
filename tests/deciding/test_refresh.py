@@ -1,6 +1,7 @@
 from itertools import permutations
 
 from heocr_proofreader.deciding import decide, split_pasted
+from heocr_proofreader.editing import apply
 from heocr_proofreader.model import Note, Token, Weights, reading_from_text
 from support import MADEUP, PAGES, canned
 
@@ -112,3 +113,70 @@ def test_refresh_prefers_a_user_line_when_the_reading_joins_lines():
     refreshed = decide('p', {'gemini': remote, 'heocr': local}, 'unknown', Weights(), current)
     line, = refreshed.lines
     assert (line.id, line.kind, line.by, line.starts) == (edited.id, 'heading', 'user', False)
+
+
+def drafts(first, later, *changes):
+    """The draft of heocr alone, the proofreader's changes, and the page after Gemini has answered too."""
+    heocr, gemini = reading_from_text(first, 'heocr', 'heocr'), reading_from_text(later, 'gemini', 'gemini')
+    text = decide('p', {'heocr': heocr}, 'unknown', Weights())
+    for change in changes:
+        text = apply(text, {**change, 'line': text.lines[change['line']].id} if change.get('line') is not None else change)
+    return text, decide('p', {'heocr': heocr, 'gemini': gemini}, 'unknown', Weights(), text)
+
+
+FULL = 'אחד שני שלישי\nרביעי חמישי שישי\nשביעי שמיני תשיעי\nעשירי ואחרון'
+
+
+def test_a_line_put_in_by_hand_is_not_there_twice_after_a_late_reading():
+    for typed in ('רביעי חמישי שישי', 'רביעי חמישי שישו', 'רביעי חמשי שישי'):
+        _, text = drafts('אחד שני שלישי\nשביעי שמיני תשיעי\nעשירי ואחרון', FULL, {'do': 'insert_line', 'line': 0, 'where': 'below', 'text': typed})
+        assert [x.text for x in text.lines] == ['אחד שני שלישי', typed, 'שביעי שמיני תשיעי', 'עשירי ואחרון']
+        assert all(t.by == 'user' and t.choices and not t.mark for t in text.lines[1].tokens)
+        assert text.reader_family_count == 2
+
+
+def test_a_late_reading_brings_the_words_that_nobody_had():
+    _, text = drafts('אחד שני שלישי\nעשירי ואחרון', FULL, {'do': 'insert_line', 'line': 0, 'where': 'below', 'text': 'רביעי חמישי שישי'})
+    assert text.text.split() == FULL.split() and all(t.mark for t in text.tokens() if t.text in ('שביעי', 'שמיני', 'תשיעי'))
+    _, text = drafts('', FULL, {'do': 'insert_line', 'line': None, 'where': 'below', 'text': 'רביעי חמישי שישי'})
+    assert text.text == FULL
+
+
+def test_split_and_joined_lines_stay_so_and_still_show_the_late_differences():
+    text, _ = drafts('אחד שני שלישי רביעי\nחמישי שישי', '')
+    change = {'do': 'split_line', 'line': 0, 'after': text.lines[0].tokens[1].id}
+    _, text = drafts('אחד שני שלישי רביעי\nחמישי שישי', 'אחד שני שלישו רביעי\nחמישי שישי', change)
+    assert [len(x.tokens) for x in text.lines] == [2, 2, 2] and text.lines[1].tokens[0].mark == 'strong'
+    _, text = drafts('אחד שני\nשלישי רביעי', 'אחד שני\nחדש שלישי רביעי', {'do': 'join_line', 'line': 0})
+    assert [x.text.split() for x in text.lines] == [['אחד', 'שני', 'חדש', 'שלישי', 'רביעי']]
+
+
+def test_what_the_proofreader_did_survives_late_readings_of_the_made_up_book():
+    import random
+    for seed in range(60):
+        rnd = random.Random(seed)
+        page = rnd.choice(PAGES)
+        order = [(r, canned(r, page)) for r in ('heocr', 'heocr-n2', 'gemini', 'claude') if (MADEUP / 'readings' / r / f'{page}.json').is_file()]
+        order = [(r, reading) for r, reading in order if reading.status == 'ok']
+        rnd.shuffle(order)
+        have = dict(order[:1])
+        text = decide(page, have, 'old', Weights())
+        for name, reading in order[1:] + [(None, None)]:
+            for _ in range(3):
+                line = rnd.choice(text.lines)
+                change = rnd.choice([{'do': 'insert_line', 'where': rnd.choice(('above', 'below')), 'text': f'שורה {rnd.random()} ביד'},
+                                     {'do': 'join_line'}, {'do': 'split_line', 'after': rnd.choice(line.tokens).id}])
+                try:
+                    text = apply(text, {**change, 'line': line.id})
+                except Exception as error:
+                    assert str(getattr(error, 'code', '')) == 'bad_change', error
+            if name is None:
+                break
+            mine = [(t.id, t.text) for t in text.tokens() if t.by == 'user']
+            cuts = [line.id for line in text.lines]
+            have[name] = reading
+            text = decide(page, have, 'old', Weights(), text)
+            assert [(t.id, t.text) for t in text.tokens() if t.by == 'user'] == mine
+            assert len({t.id for t in text.tokens()}) == len(list(text.tokens())) and len({x.id for x in text.lines}) == len(text.lines)
+            assert [x.id for x in text.lines if x.id in cuts] == [i for i in cuts if i in {x.id for x in text.lines}]
+

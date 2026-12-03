@@ -184,6 +184,7 @@ class PageText:
     readings: list[str] = field(default_factory=list)  # the readers the draft was made from
     revision: int = 0  # up by one with every save
     schema: int = SCHEMA
+    shaped: bool = False  # the proofreader inserted, split, joined or filled lines: from then on later readings keep to these lines
     reader_families: list[Family] | None = None  # None: saved by a version that only recorded reader IDs
 
     @property

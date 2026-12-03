@@ -9,7 +9,7 @@ function readerNotice(book, view, overCap = new Set()) {
   const failed = view.readings.find(reading =>
     (reading.status === "failed" || reading.status === "refused") && enabledIds.has(reading.reader));
   if (failed) {
-    const message = {slow: "noticeSlow", no_quota: "noticeQuota", no_key: "noticeKey"}[failed.reason];
+    const message = {slow: "noticeSlow", no_quota: "noticeQuota", no_key: "noticeKey", output_limit: "noticeOutputLimit"}[failed.reason];
     return {key: message ?? "noticeRetry", reader: failed.reader};
   }
   if (busy) return {key: "noticeReading", reader: busy};

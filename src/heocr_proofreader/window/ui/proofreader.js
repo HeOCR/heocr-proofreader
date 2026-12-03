@@ -435,7 +435,7 @@ function drawReaderStatus() {
 function readerMessage(reader, reading, busy) {
   if (busy) return t("readerBusy");
   if (state.overCap.get(state.page)?.has(reader.id)) return t("over_cap");
-  if (reading?.status === "ok") return t(reading.reason === "model_fallback" ? "model_fallback" : "readerOk");
+  if (reading?.status === "ok") return t(["model_fallback", "split_output_limit"].includes(reading.reason) ? reading.reason : "readerOk");
   if (reading?.status === "empty") return t("readerEmpty");
   if (reading) {
     const others = state.view.readings.some(item => item.reader !== reader.id && item.status === "ok")

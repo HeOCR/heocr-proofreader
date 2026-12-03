@@ -65,7 +65,6 @@ def test_read_page(server, tmp_path, caplog):
     ({"candidates": [{"finishReason": "SAFETY"}]}, "refused", "safety"),
     ({"candidates": [{"finishReason": "RECITATION"}]}, "refused", "recitation"),
     ({"candidates": [{"finishReason": "OTHER"}]}, "refused", "refused"),
-    ({"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "חלק"}]}}]}, "failed", "bad_answer"),
     ({"promptFeedback": {"blockReason": "SAFETY"}}, "refused", "safety"),
 ])
 def test_stops(server, tmp_path, reply, status, reason):
@@ -144,12 +143,14 @@ def test_retry_delay_past_deadline_is_not_attempted(server, tmp_path):
 
 
 def test_gemini_estimate_includes_picture_prompt_output_and_margin(tmp_path):
-    from heocr_proofreader.services.readers import prompt
+    from heocr_proofreader.services.readers import FRAGMENT_PROMPT, prompt
 
     job = PageJob("p1", tmp_path / "scan.jpg", instructions="הוראה מומצאת")
     estimate = CloudReader("gemini", Memory()).estimate(job)
     prompt_bytes = len(prompt(job).encode("utf-8"))
-    assert estimate == pytest.approx(2 * ((1120 + prompt_bytes) * 4 + 16_384 * 20) / 1_000_000)
+    fragment_bytes = len(FRAGMENT_PROMPT.encode("utf-8"))
+    assert estimate == pytest.approx((3 * ((1120 + prompt_bytes) * 4 + 16_384 * 20)
+                                     + 2 * fragment_bytes * 4) / 1_000_000)
     assert estimate * 3 < 5
 
 
@@ -281,3 +282,46 @@ def test_cached_input_is_billed_at_cached_price():
                                 "candidatesTokenCount": 10, "thoughtsTokenCount": 5}}
     reading = reader._answer(answer, "invented-secret-for-test")
     assert reading.cost_usd == pytest.approx((500 * 4 + 4500 * 0.2 + 15 * 20) / 1_000_000)
+
+
+def _completion(reason, text="", tokens=100):
+    return 200, {"candidates": [{"finishReason": reason, "content": {"parts": [{"text": text}]}}],
+                 "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": tokens}}
+
+
+def test_output_limit_reads_two_halves_once_and_keeps_total_cost(server, tmp_path):
+    import base64
+    import io
+
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    scan = tmp_path / "page.png"
+    Image.new("RGB", (128, 180), "white").save(scan)
+    server.answers.extend([_completion("MAX_TOKENS", "חלק שלא יישמר"),
+                           _completion("STOP", "אור\n\nחוף"), _completion("STOP", "ים\n\nגלים")])
+    reader = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False))
+    result = reader.read(PageJob("p1", scan), threading.Event())
+    assert (result.status, result.reason, result.text) == ("ok", "split_output_limit", "אור\nחוף\nים\nגלים")
+    assert [line.paragraph for line in result.lines] == [0, 1, 1, 2]
+    assert result.cost_usd == pytest.approx(3 * .0024)
+    assert len(server.calls) == 3
+    sizes = []
+    for _, _, body in server.calls:
+        data = body["contents"][0]["parts"][1]["inline_data"]["data"]
+        with Image.open(io.BytesIO(base64.b64decode(data))) as image:
+            sizes.append(image.size)
+    assert sizes == [(128, 180), (128, 90), (128, 90)]
+
+
+@pytest.mark.parametrize("half_reply", [_completion("MAX_TOKENS", "חלק"), (503, {})])
+def test_output_limit_does_not_repeat_a_failed_half(server, tmp_path, half_reply):
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    scan = tmp_path / "page.png"
+    Image.new("RGB", (128, 180), "white").save(scan)
+    server.answers.extend([_completion("MAX_TOKENS", "תחילה"), half_reply])
+    reader = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False))
+    result = reader.read(PageJob("p1", scan), threading.Event())
+    assert (result.status, result.reason, result.text, result.raw) == ("failed", "output_limit", "", "")
+    assert result.cost_usd == pytest.approx(.0048 if half_reply[0] == 200 else .0024)
+    assert len(server.calls) == 2

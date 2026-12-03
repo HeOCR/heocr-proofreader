@@ -10,6 +10,7 @@ import socket
 import ssl
 import threading
 import time
+import unicodedata
 from dataclasses import replace
 
 from PIL import Image
@@ -30,9 +31,12 @@ MODELS = {
 }
 PROMPT = ("דיגיטציה מלאה של העמוד. אל תשנה דבר בטקסט: לא כתיב, לא ניקוד ולא פיסוק, גם אם משהו נראה כשגיאה. "
           "שמור על חלוקה לפסקאות, השאר את מספר העמוד ואת הערות השוליים במקומן. החזר טקסט טהור בלבד. "
-          "בשירה שמור כל שורה בשורה נפרדת ושורה ריקה בין בתים.")
+          "תעתק כל שורה מודפסת בשורה נפרדת. בשירה השאר שורה ריקה בין בתים.")
 FRAGMENT_PROMPT = "\nהתמונה מכילה רק חלק מן העמוד. תעתק רק את מה שנראה בה."
 TIMEOUT = 240
+ANSWER_TIMEOUT = 900
+"""A page that was sent may take long (the longest answer seen took 411 seconds). But a connection can die without a word, when
+a laptop sleeps or the network changes, and then the reader must be free again."""
 
 
 def prompt(job):
@@ -52,25 +56,65 @@ def jpeg(path):
         return _jpeg_image(image)
 
 
-def jpeg_halves(path):
-    """Split top to bottom at a quiet row near the middle, without overlap."""
+def jpeg_strips(path, count, overlap=False):
+    """Cut at quiet rows, with extra complete lines at recitation seams."""
     with Image.open(path) as image:
         width, height = image.size
-        if height < 2:
+        if height < count:
             return ()
         sample = image.convert("L")
         sample.thumbnail((256, 512))
-        middle = sample.height // 2
-        lo, hi = max(0, middle - sample.height // 10), min(sample.height, middle + sample.height // 10 + 1)
 
         def ink(y):
             histogram = sample.crop((0, y, sample.width, y + 1)).histogram()
-            return sum(histogram[:170]), abs(y - middle)
+            return sum(histogram[:170])
 
-        row = min(range(lo, hi), key=ink)
-        cut = max(1, min(height - 1, round(row * height / sample.height)))
-        return (_jpeg_image(image.crop((0, 0, width, cut))),
-                _jpeg_image(image.crop((0, cut, width, height))))
+        def cut(center, radius):
+            center = round(center * sample.height)
+            rows = range(max(0, center - radius), min(sample.height, center + radius + 1))
+            row = min(rows, key=lambda y: (ink(y), abs(y - center)))
+            return max(1, min(height - 1, round(row * height / sample.height)))
+
+        if overlap:
+            # An overlap about 8% of the page usually spans two or more rows.
+            radius = sample.height // 50
+            tops = [0] + [cut(i / count - .04, radius) for i in range(1, count)]
+            bottoms = [cut(i / count + .04, radius) for i in range(1, count)] + [height]
+        else:
+            cuts = [0] + [cut(i / count, sample.height // (5 * count)) for i in range(1, count)] + [height]
+            tops, bottoms = cuts[:-1], cuts[1:]
+        return tuple(_jpeg_image(image.crop((0, top, width, bottom))) for top, bottom in zip(tops, bottoms))
+
+
+def _line_key(text):
+    # Match only printed words, ignoring points, note markers and meter marks.
+    bare = "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
+    return tuple(re.findall(r"[א-ת]+", bare))
+
+
+def append_strip(lines, strip, overlap):
+    if not lines:
+        return list(strip)
+    skip = 0
+    if overlap:
+        top = max(0, len(lines) - 8)
+        left_rows = [(i, words) for i in range(top, len(lines)) if (words := _line_key(lines[i].text))]
+        right_rows = [(i, words) for i, line in enumerate(strip[:8]) if (words := _line_key(line.text))]
+        left = [words for _, words in left_rows]
+        right = [words for _, words in right_rows]
+        for length in range(min(len(left), len(right)), 0, -1):
+            match = right[:length]
+            if left[-length:] == match and (
+                length > 1 or (len(match[0]) >= 3 and left.count(match[0]) == right.count(match[0]) == 1)
+            ):
+                skip = right_rows[length - 1][0] + 1
+                break
+        if not skip or skip == len(strip):
+            return None
+        # Use the lower fragment's typography after the last shared text row.
+        lines = lines[:left_rows[-1][0] + 1]
+    offset = lines[-1].paragraph - (strip[skip - 1].paragraph if skip else 0)
+    return lines + [replace(line, paragraph=offset + line.paragraph) for line in strip[skip:]]
 
 
 def clean(text):
@@ -121,8 +165,37 @@ def error_reason(service, status, data):
     return "bad_answer"
 
 
-def request(host, path, method, headers, body, cancel, endpoint=None, deadline=None):
-    """Bound the entire operation, including DNS, while closing a live socket on cancellation."""
+def claude_stream(data):
+    """Collect one complete Messages API stream, excluding thinking blocks."""
+    usage, text = {}, {}
+    stop = None
+    for line in data.splitlines():
+        if not line.startswith(b"data:"):
+            continue
+        try:
+            event = json.loads(line[5:])
+        except ValueError:
+            break  # a broken connection can leave the last frame incomplete
+        kind = event.get("type")
+        if kind == "message_start":
+            usage.update(event["message"].get("usage", {}))
+        elif kind == "content_block_start" and event["content_block"].get("type") == "text":
+            text[event["index"]] = [event["content_block"].get("text", "")]
+        elif kind == "content_block_delta" and event["delta"].get("type") == "text_delta":
+            text[event["index"]].append(event["delta"]["text"])
+        elif kind == "message_delta":
+            usage.update(event.get("usage", {}))  # cumulative, including thinking
+            stop = event["delta"].get("stop_reason") or stop
+        elif kind == "message_stop" and stop:
+            return {"stop_reason": stop, "usage": usage,
+                    "content": [{"type": "text", "text": "".join(text[index])} for index in sorted(text)]}
+        elif kind == "error":
+            break
+    return {"usage": usage, "stream_incomplete": True}
+
+
+def request(host, path, method, headers, body, cancel, endpoint=None, deadline=None, *, wait_for_answer=False):
+    """Bound the whole request. A submitted page gets much longer, so that an answer that is paid for isn't thrown away."""
     if cancel.is_set():
         return "no_network"
     result = []
@@ -146,6 +219,8 @@ def request(host, path, method, headers, body, cancel, endpoint=None, deadline=N
                     return
                 connection.request(method, path, body=body, headers=headers)
                 state["socket"] = connection.sock
+                if wait_for_answer:
+                    connection.sock.settimeout(None)
                 response = connection.getresponse()
                 result.append((response.status, response.read()))
         except TimeoutError:
@@ -157,7 +232,9 @@ def request(host, path, method, headers, body, cancel, endpoint=None, deadline=N
                 connection.close()
             done.set()
 
-    until = deadline if deadline is not None else time.monotonic() + TIMEOUT
+    until = deadline
+    if until is None:
+        until = time.monotonic() + (ANSWER_TIMEOUT if wait_for_answer else TIMEOUT)
     if time.monotonic() >= until:
         return "slow"
     thread = threading.Thread(target=run, daemon=True)
@@ -204,14 +281,13 @@ class CloudReader:
         return Reading(reader=self.id, family=self.family, status=status, reason=reason, version=MODELS[self.id][0], cost_usd=cost)
 
     def read(self, job, cancel):
-        deadline = time.monotonic() + TIMEOUT * (3 if self.id == "gemini" else 1)
         result = []
         billed = []
         done = threading.Event()
 
         def run():
             try:
-                result.append(self._read(job, cancel, deadline, billed))
+                result.append(self._read(job, cancel, billed))
             finally:
                 done.set()
 
@@ -221,12 +297,10 @@ class CloudReader:
         while not done.wait(0.1):
             if cancel.is_set():
                 return self._failure("no_network", cost=sum(billed))
-            if time.monotonic() >= deadline:
-                return self._failure("slow", cost=sum(billed))
         return result[0] if result else self._failure("bad_answer", cost=sum(billed))
 
-    def _read(self, job, cancel, deadline, billed):
-        hit_limit = False
+    def _read(self, job, cancel, billed):
+        full = None
         try:
             if cancel.is_set():
                 return self._failure("no_network")
@@ -234,66 +308,76 @@ class CloudReader:
             if not key:
                 return self._failure("bad_key")
             instructions = prompt(job)
-            full = self._send(key, jpeg(job.scan), instructions, cancel, min(deadline, time.monotonic() + TIMEOUT))
+            full = self._send(key, jpeg(job.scan), instructions, cancel)
             billed.append(full.cost_usd)
-            hit_limit = full.reason == "output_limit"
-            if not hit_limit:
+            if full.reason not in ("output_limit", "recitation"):
                 return full
+            overlap = full.reason == "recitation"
+            count = 4 if overlap else 2
+            if self.id == "claude":
+                # The existing output-limit notice names Gemini.
+                full = replace(full, reason="bad_answer")
             fragment = instructions + FRAGMENT_PROMPT
-            if not job.reserve_retry or not job.reserve_retry(full.cost_usd, 2 * self._request_cost(fragment)):
+            if not job.reserve_retry or not job.reserve_retry(full.cost_usd, count * self._request_cost(fragment)):
                 return full
-            halves = []
-            for half in jpeg_halves(job.scan):
+            strips = []
+            lines = []
+            for image in jpeg_strips(job.scan, count, overlap):
                 if cancel.is_set():
                     return self._failure("no_network", cost=sum(billed))
-                reading = self._send(key, half, fragment, cancel,
-                                     min(deadline, time.monotonic() + TIMEOUT), attempts=1)
+                reading = self._send(key, image, fragment, cancel, attempts=1)
                 billed.append(reading.cost_usd)
                 if reading.status != "ok":
                     return replace(full, cost_usd=sum(billed))
-                halves.append(reading)
-            if len(halves) != 2:
-                return full
-            first, second = halves
-            paragraph = first.lines[-1].paragraph
-            return replace(first, lines=first.lines + [replace(line, paragraph=paragraph + line.paragraph)
-                                                        for line in second.lines],
-                           raw="\n".join(half.raw for half in halves),
-                           reason="split_output_limit", cost_usd=sum(billed))
+                lines = append_strip(lines, reading.lines, overlap)
+                if lines is None:
+                    return replace(full, cost_usd=sum(billed))
+                strips.append(reading)
+            if len(strips) != count or not lines:
+                return replace(full, cost_usd=sum(billed))
+            return replace(strips[0], lines=lines, raw="\n".join(strip.raw for strip in strips),
+                           reason="split_output_limit" if full.reason == "output_limit" else "", cost_usd=sum(billed))
         except Exception:
-            return self._failure("output_limit" if hit_limit else "bad_answer", cost=sum(billed))
+            return replace(full, cost_usd=sum(billed)) if full else self._failure("bad_answer", cost=sum(billed))
 
-    def _send(self, key, image, instructions, cancel, deadline, attempts=3):
+    def _send(self, key, image, instructions, cancel, attempts=3):
         model, _, _, _, max_output, _ = MODELS[self.id]
         if self.id == "gemini":
             payload = {"contents": [{"parts": [{"text": instructions}, {"inline_data": {"mime_type": "image/jpeg", "data": image}}]}],
-                       "generationConfig": {"temperature": 0, "maxOutputTokens": max_output},
+                       "generationConfig": {"temperature": 0, "maxOutputTokens": max_output,
+                                            "thinkingConfig": {"thinkingLevel": "LOW"}},
                        "safetySettings": [{"category": category, "threshold": "OFF"} for category in (
                            "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")]}
             host = "generativelanguage.googleapis.com"
             path = "/v1beta/models/" + model + ":generateContent"
             headers = {"Content-Type": "application/json", "x-goog-api-key": key}
         else:
-            payload = {"model": model, "max_tokens": max_output, "messages": [{"role": "user", "content": [
+            payload = {"model": model, "max_tokens": max_output, "stream": True, "output_config": {"effort": "low"},
+                       "messages": [{"role": "user", "content": [
                 {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
                 {"type": "text", "text": instructions}]}]}
             host, path = "api.anthropic.com", "/v1/messages"
             headers = {"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"}
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        retry_deadline = None
         for attempt in range(attempts):
-            response = request(host, path, "POST", headers, body, cancel, self._endpoint, deadline)
+            response = request(host, path, "POST", headers, body, cancel, self._endpoint, wait_for_answer=True)
             if isinstance(response, str):
                 return self._failure(response)
             status, data = response
             if status == 200:
-                return self._answer(json.loads(data), key)
+                answer = claude_stream(data) if self.id == "claude" and not data.lstrip().startswith(b"{") else json.loads(data)
+                return self._answer(answer, key)
             reason = error_reason(self.id, status, data)
             if reason != "busy" or attempt + 1 == attempts:
                 return self._failure(reason)
             delay = 2 ** attempt
             if self.id == "gemini" and status == 429:
                 delay = max(delay, gemini_quota(data)[1])
-            if time.monotonic() + delay >= deadline:
+            now = time.monotonic()
+            if retry_deadline is None:
+                retry_deadline = now + TIMEOUT
+            if now + delay >= retry_deadline:
                 return self._failure("slow")
             if cancel.wait(delay):
                 return self._failure("no_network")
@@ -316,14 +400,20 @@ class CloudReader:
             stop = candidate.get("finishReason", answer.get("promptFeedback", {}).get("blockReason", ""))
             if stop in ("SAFETY", "RECITATION"):
                 return self._failure(stop.lower(), "refused", cost)
-            if stop == "MAX_TOKENS":
+            if stop in ("MAX_TOKENS", "CONTINUATION"):
                 return self._failure("output_limit", cost=cost)
+            if stop != "STOP":
+                return self._failure("refused", "refused", cost)
             raw = "".join(part.get("text", "") for part in candidate.get("content", {}).get("parts", []) if not part.get("thought"))
         else:
+            if answer.get("stream_incomplete"):
+                return self._failure("no_network", cost=cost)
             stop = answer.get("stop_reason", "")
             if stop == "refusal":
                 return self._failure("refused", "refused", cost)
             if stop in ("max_tokens", "model_context_window_exceeded"):
+                return self._failure("output_limit", cost=cost)
+            if stop not in ("end_turn", "stop_sequence"):
                 return self._failure("bad_answer", cost=cost)
             raw = "".join(part.get("text", "") for part in answer.get("content", []) if part.get("type") == "text")
         if not raw:

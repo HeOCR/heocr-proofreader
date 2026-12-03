@@ -115,7 +115,40 @@ async function saveText(request, length, bucket, prefix, page) {
   }
 }
 
+// A donation is two objects. One that stays incomplete for a day is deleted: a page with a part missing, or a scan whose
+// text never came (the stored text then names another scan). This runs on a schedule and is not a route: nothing it reads
+// leaves the Worker.
+export async function removeIncomplete(bucket, now = Date.now()) {
+  const pages = new Map();
+  let cursor;
+  do {
+    const listed = await bucket.list({prefix: 'v2/', cursor, include: ['customMetadata']});
+    for (const object of listed.objects) {
+      const found = /^v2\/([a-f0-9]{32})\/(scan\.jpg|page\.json)$/.exec(object.key);
+      if (!found) continue;
+      const page = pages.get(found[1]) ?? {};
+      page[found[2]] = object;
+      pages.set(found[1], page);
+    }
+    cursor = listed.truncated ? listed.cursor : undefined;
+  } while (cursor);
+  const stale = [];
+  for (const page of pages.values()) {
+    const scan = page['scan.jpg'], text = page['page.json'];
+    if (scan && text && text.customMetadata?.scanEtag === scan.etag) continue;
+    const parts = [scan, text].filter(Boolean);
+    // The newest part sets the age, so a correction under way is left alone.
+    if (now - Math.max(...parts.map(part => part.uploaded.getTime())) >= DAY_MS) stale.push(...parts.map(part => part.key));
+  }
+  for (let i = 0; i < stale.length; i += 1000) await bucket.delete(stale.slice(i, i + 1000));
+  return stale.length;
+}
+
 export default {
+  async scheduled(_event, env) {
+    await removeIncomplete(env.PAGES);
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     const route = /^\/v2\/page\/([a-f0-9]{32})\/(scan|text)$/.exec(url.pathname);

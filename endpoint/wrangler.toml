@@ -1,6 +1,21 @@
 name = "heocr-donation"
 main = "worker.js"
 compatibility_date = "2026-12-01"
+# Only donate.heocr.org: no workers.dev address and no preview addresses.
+workers_dev = false
+preview_urls = false
+
+[[routes]]
+pattern = "donate.heocr.org"
+custom_domain = true
+
+# No stored logs of requests, addresses or headers.
+[observability]
+enabled = false
+
+# Incomplete donations older than a day are deleted (worker.js, removeIncomplete).
+[triggers]
+crons = ["17 * * * *"]
 
 [[r2_buckets]]
 binding = "PAGES"

@@ -15,7 +15,8 @@ def _components(image):
     import numpy as np
 
     gray = np.asarray(image, dtype=np.int16)
-    paper = np.asarray(image.filter(ImageFilter.BoxBlur(12)), dtype=np.int16)
+    with image.filter(ImageFilter.BoxBlur(12)) as background:
+        paper = np.asarray(background, dtype=np.int16)
     mask = (gray < 210) & (paper - gray > 30)
     edges = np.diff(mask, axis=1, prepend=False, append=False)
     rows, columns = np.nonzero(edges)
@@ -47,7 +48,8 @@ def _components(image):
     boxes = {}
     for index, box in enumerate(bounds):
         key = root(index)
-        boxes[key] = _union(boxes[key], box) if key in boxes else box
+        prior, pixels = boxes.get(key, (box, 0))
+        boxes[key] = _union(prior, box), pixels + box[2] - box[0]
     return list(boxes.values())
 
 
@@ -63,17 +65,47 @@ def _scaled(box, width, height):
     return box[0] * width, box[1] * height, box[2] * width, box[3] * height
 
 
+def _nontext(components, width, height, typical):
+    """Bound large connected drawings and dark strips at the scan edges."""
+    zones = []
+    for box, pixels in components:
+        left, top, right, bottom = box
+        w, h = right - left, bottom - top
+        if h >= .22 * height and h >= 3 * w:
+            if left <= .035 * width and right <= .14 * width:
+                zones.append((0, top, max(right + typical, .07 * width), bottom))
+                continue
+            if right >= .965 * width and left >= .86 * width:
+                zones.append((min(left - typical, .93 * width), top, width, bottom))
+                continue
+        if (min(w, h) >= 4 * typical and pixels >= max(.013 * w * h, 6 * typical ** 2)
+                and (w < .88 * width or h < .88 * height)):
+            zones.append(box)
+    return zones
+
+
+def _line_height(lines, page_height):
+    heights = [(line.box[3] - line.box[1]) * page_height for line in lines if line.box and line.words]
+    return max(6, min(median(heights) if heights else .019 * page_height, .045 * page_height))
+
+
 def _regions(image, lines):
     width, height = image.size
     known = [(line, _scaled(line.box, width, height)) for line in lines if line.box and line.words]
-    typical = median([b[3] - b[1] for _, b in known]) if known else .019 * height
-    typical = max(6, min(typical, .045 * height))
+    typical = _line_height(lines, height)
+    components = _components(image)
+    zones = _nontext(components, width, height, typical)
     parts = []
-    for b in _components(image):
+    for b, _ in components:
         w, h = b[2] - b[0], b[3] - b[1]
         if not (max(2, .21 * typical) <= h <= 1.7 * typical and 1 <= w <= 2.6 * typical and w <= 4 * h):
             continue
+        # Ink that is physically cut off by the raster cannot establish a row.
+        if b[0] <= 1 or b[1] <= 1 or b[2] >= width - 1 or b[3] >= height - 1:
+            continue
         x, y = (b[0] + b[2]) / 2, _centre(b)
+        if any(a <= x <= c and d <= y <= e for a, d, c, e in zones):
+            continue
         if not any(a - 1 <= x <= c + 1 and d - 1 <= y <= e + 1 for _, (a, d, c, e) in known):
             parts.append(b)
     parts.sort(key=_centre)
@@ -104,7 +136,8 @@ def _regions(image, lines):
             neighbour = next((line for line, (x0, y0, x1, y1) in known
                               if min(y1, d) - max(y0, b) >= .4 * min(y1-y0, d-b)
                               and ((0 <= x0 - c < 0.72 * typical) or (0 <= a - x1 < 0.72 * typical))), None)
-            if len(group) >= (2 if neighbour else 3):
+            letters = sum(part[3] - part[1] >= .34 * typical for part in group)
+            if len(group) >= (2 if neighbour else 3) and (neighbour or letters >= 3):
                 yield neighbour, (a / width, b / height, c / width, d / height)
 
 
@@ -127,6 +160,42 @@ def _extend(line, words, gaps):
     for box in accounted:
         line.box = _union(line.box, box)
     return [box for box in gaps if box not in accounted]
+
+
+def _merge_unread(additions, lines, x_scale, y_scale):
+    """Combine nearby unread ink while keeping intervening text separate."""
+    marks = [line.box for line in additions if not line.words]
+    text = [line for line in [*lines, *additions] if line.words and line.box]
+
+    def close(a, b):
+        x0, y0, x1, y1 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
+        if y1-y0 >= .5 * min(a[3]-a[1], b[3]-b[1]) and x0-x1 <= x_scale:
+            between = x1, y0, x0, y1
+        elif x1-x0 >= .35 * min(a[2]-a[0], b[2]-b[0]) and y0-y1 <= y_scale:
+            between = x0, y1, x1, y0
+        else:
+            return False
+        x0, y0, x1, y1 = between
+        if x1 <= x0 or y1 <= y0:
+            return True
+        return not any(max(x0, l.box[0]) < min(x1, l.box[2])
+                       and max(y0, l.box[1]) < min(y1, l.box[3]) for l in text)
+
+    groups = []
+    for box in marks:
+        touching = [group for group in groups if any(close(box, part) for part in group)]
+        merged = [box]
+        for group in touching:
+            merged.extend(group)
+            groups.remove(group)
+        groups.append(merged)
+    result = [line for line in additions if line.words]
+    for group in groups:
+        box = group[0]
+        for part in group[1:]:
+            box = _union(box, part)
+        result.append(Line(box=box))
+    return result
 
 
 def recover(image, lines, recognize, cancel):
@@ -182,6 +251,8 @@ def recover(image, lines, recognize, cancel):
             else:
                 additions.extend(Line(box=gap) for gap in gaps)
 
+    typical = _line_height(lines, height)
+    additions = _merge_unread(additions, lines, 1.25 * typical / width, .85 * typical / height)
     # Keep the original reading order. On a shared row the right half comes first.
     for line in sorted(additions, key=lambda l: (_centre(l.box), -l.box[2])):
         box = line.box

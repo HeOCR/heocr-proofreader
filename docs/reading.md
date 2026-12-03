@@ -66,3 +66,9 @@ remain verse instead. A folio and running title can share a row when scan ink
 shows a clear gap between the page edge and the title. A small note block can
 start well above the bottom margin when a printed rule or a marked line after
 a gap separates it from the body.
+
+Coverage checks ignore clipped fragments, small dirt, and ink inside a large
+connected drawing or along a dark facing-page edge. A picture alone does not
+add a review mark. Intact print beside a picture or scan edge can still be read
+as a crop. Nearby unread regions share one mark when no readable text separates
+them.

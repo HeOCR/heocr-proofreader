@@ -1,0 +1,568 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const root = document.documentElement;
+const api = () => window.pywebview.api;
+const state = {
+  language: "he", size: 26, book: null, page: null, view: null, selected: null,
+  editor: null, zoom: 1, share: 50, busy: false, epoch: 0, refresh: false,
+};
+const kinds = ["text", "heading", "verse", "footnote", "running_head", "page_number", "caption"];
+
+function t(key, values = {}) {
+  const value = STRINGS[state.language][key] ?? STRINGS[state.language].bug;
+  return value.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? "");
+}
+
+function el(tag, text = "", className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+
+function button(text, handler, className = "") {
+  const node = el("button", text, className);
+  node.type = "button";
+  node.onclick = handler;
+  return node;
+}
+
+function translate() {
+  root.lang = state.language;
+  root.dir = state.language === "he" ? "rtl" : "ltr";
+  document.title = t("app");
+  for (const [data, attr] of [["t", null], ["title", "title"], ["label", "aria-label"], ["alt", "alt"]]) {
+    for (const node of document.querySelectorAll(`[data-${data}]`)) {
+      const text = t(node.dataset[data]);
+      if (attr) node.setAttribute(attr, text);
+      else node.textContent = text;
+      if (data === "title") node.setAttribute("aria-label", text);
+    }
+  }
+  $("language").lang = state.language === "he" ? "en" : "he";
+  $("line-kind").replaceChildren(...kinds.map(kind => new Option(t(kind), kind)));
+}
+
+function status(key, values) {
+  $("status").textContent = key ? t(key, values) : "";
+}
+
+async function request(name, ...args) {
+  const result = await api()[name](...args);
+  if (result?.error) throw new Error(result.error);
+  return result;
+}
+
+const call = (name, ...args) => request("call", name, ...args);
+
+async function act(work) {
+  if (state.busy) return;
+  state.busy = true;
+  state.epoch += 1;
+  status();
+  try {
+    await work();
+  } catch (error) {
+    status(error.message);
+  } finally {
+    state.busy = false;
+  }
+}
+
+function lines() {
+  return state.view?.text?.lines ?? [];
+}
+
+function tokens() {
+  return lines().flatMap(line => line.tokens);
+}
+
+function currentToken() {
+  return tokens().find(token => token.id === state.selected);
+}
+
+function wordNode(id) {
+  return Array.from($("lines").querySelectorAll(".word")).find(node => node.dataset.token === id);
+}
+
+function lineNode(id) {
+  return Array.from($("lines").querySelectorAll(".line-number")).find(node => node.dataset.line === id);
+}
+
+function drawPage(view) {
+  const active = document.activeElement;
+  const focusedWord = active.dataset.token;
+  const focusedLine = active.dataset.line;
+  state.view = view;
+  const all = tokens();
+  const strong = all.filter(word => word.mark === "strong").length;
+  const soft = all.filter(word => word.mark === "soft").length;
+  $("marks").textContent = view.text ? t("markCount", {strong, soft}) : "";
+  $("position").textContent = t("position", {
+    number: state.book.pages.findIndex(page => page.id === state.page) + 1,
+    total: state.book.pages.length,
+  });
+  $("text-status").hidden = Boolean(view.text);
+  $("text-status").textContent = t("pendingText");
+  $("undo").disabled = !view.undo;
+  $("note").disabled = $("next").disabled = $("confirm").disabled = $("done").disabled = !view.text;
+
+  const list = lines();
+  $("lines").replaceChildren(...list.map((line, index) => {
+    const row = el("div", "", `line line-${line.kind}`);
+    if (index && line.paragraph !== list[index - 1].paragraph) row.classList.add("paragraph");
+    const number = button(String(index + 1), () => act(() => openLine(line.id)), "line-number");
+    number.dataset.line = line.id;
+    number.title = t("line", {number: index + 1});
+    number.setAttribute("aria-label", number.title);
+    const words = el("div", "", "words");
+    for (const token of line.tokens) {
+      const label = token.text || t("missingWord");
+      const word = button("", () => selectWord(token.id), `word ${token.mark}`);
+      word.dataset.token = token.id;
+      word.append(el("bdi", token.text || "□"));
+      word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
+      if (token.mark && token.why) word.title = t(token.why);
+      words.append(word, " ");
+    }
+    row.append(number, words);
+    return row;
+  }));
+  if (state.selected && !currentToken()) state.selected = null;
+  paintSelection();
+  if (focusedWord || focusedLine) {
+    (wordNode(focusedWord) ?? lineNode(focusedLine) ?? $("text")).focus({preventScroll: true});
+  }
+  positionEditor();
+}
+
+function paintSelection() {
+  const chosen = wordNode(state.selected);
+  const first = chosen ?? $("lines").querySelector(".word");
+  for (const word of $("lines").querySelectorAll(".word")) {
+    word.classList.toggle("selected", word === chosen);
+    word.tabIndex = word === first ? 0 : -1;
+  }
+  markScan();
+}
+
+function paintWordsOnScan() {
+  $("image-frame").style.width = `${state.zoom * 100}%`;
+  markScan(true);
+}
+
+function markScan(scroll = false) {
+  const box = currentToken()?.box;
+  const mark = $("scan-mark");
+  mark.hidden = !box;
+  if (!box || !$("image").complete) return;
+  const [x0, y0, x1, y1] = box;
+  mark.style.left = `calc(${x0 * 100}% - 3px)`;
+  mark.style.top = `calc(${y0 * 100}% - 3px)`;
+  mark.style.width = `calc(${(x1 - x0) * 100}% + 6px)`;
+  mark.style.height = `calc(${(y1 - y0) * 100}% + 6px)`;
+  if (scroll) mark.scrollIntoView({block: "nearest", inline: "nearest"});
+}
+
+async function showPage(page, selected = null) {
+  closeEditor(false);
+  state.page = page;
+  state.selected = selected;
+  $("text").scrollTop = 0;
+  $("scan").scrollTo(0, 0);
+  $("image-frame").hidden = true;
+  $("scan-status").hidden = false;
+  $("scan-status").textContent = t("pendingScan");
+  drawPage(await call("show", page));
+  if (selected) selectWord(selected);
+  try {
+    $("image").src = await request("scan", page);
+    $("image-frame").hidden = false;
+    $("scan-status").hidden = true;
+  } catch (error) {
+    $("scan-status").textContent = t(error.message);
+  }
+}
+
+async function openBook(book) {
+  state.book = book;
+  $("title").textContent = book.title;
+  $("welcome").hidden = true;
+  $("book").hidden = false;
+  await showPage(book.pages[0].id);
+  $("text").focus();
+}
+
+function chooseFile() {
+  return act(async () => {
+    const book = await request("new_book");
+    if (book) await openBook(book);
+  });
+}
+
+function selectWord(id, showEditor = true) {
+  const token = tokens().find(word => word.id === id);
+  if (!token) return;
+  state.selected = id;
+  paintSelection();
+  const node = wordNode(id);
+  node.focus({preventScroll: true});
+  node.scrollIntoView({block: "nearest", inline: "nearest"});
+  markScan(true);
+  if (showEditor) openEditor({mode: "word", id, choices: token.choices, text: token.text, reason: token.mark && token.why});
+  else closeEditor(false);
+}
+
+function changeText(change) {
+  return call("edit", state.page, change).then(drawPage);
+}
+
+async function moveNext(confirm) {
+  const token = currentToken();
+  if (confirm && token?.mark) await changeText({do: "type", token: token.id, text: token.text});
+  const target = await call("next_place", state.page, token?.id ?? null);
+  closeEditor(false);
+  if (!target) {
+    status("noMore");
+    (wordNode(state.selected) ?? $("text")).focus();
+  } else if (target.page === state.page) {
+    selectWord(target.token);
+  } else {
+    await showPage(target.page, target.token);
+  }
+}
+
+function openLine(id) {
+  const index = lines().findIndex(line => line.id === id);
+  if (index < 0) return;
+  const line = lines()[index];
+  return call("line_choices", state.page, id).then(choices => {
+    openEditor({mode: "line", id, number: index + 1, choices, text: line.tokens.map(word => word.text).filter(Boolean).join(" ")});
+    $("line-kind").value = line.kind;
+    $("paragraph").checked = index === 0 || line.paragraph !== lines()[index - 1].paragraph;
+    $("paragraph").disabled = index === 0;
+    lineNode(id)?.focus({preventScroll: true});
+  });
+}
+
+function openNote(token = null) {
+  openEditor({mode: "note", id: token, text: ""});
+  $("editor-input").focus();
+}
+
+function differenceFlags(text, other) {
+  // Compare grapheme clusters, keeping the consonant and its points together.
+  const a = Array.from(segments.segment(text), item => item.segment);
+  const b = Array.from(segments.segment(other), item => item.segment);
+  let head = 0;
+  let tail = 0;
+  while (head < Math.min(a.length, b.length) && a[head] === b[head]) head += 1;
+  while (tail < Math.min(a.length, b.length) - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1;
+  return a.map((part, index) => [part, index >= head && index < a.length - tail]);
+}
+
+const segments = new Intl.Segmenter("he", {granularity: "grapheme"});
+
+function drawChoices(choices) {
+  $("choices").replaceChildren(...choices.map((choice, index) => {
+    const option = button("", () => act(() => saveEditor(choice.text)), "choice");
+    const number = el("kbd", String(index + 1));
+    const reading = el("bdi", "", "reading");
+    if (!choice.text) reading.textContent = t("missingWord");
+    const peers = choices.filter(peer => peer.text !== choice.text);
+    const parts = Array.from(segments.segment(choice.text), item => item.segment);
+    const flags = peers.map(peer => differenceFlags(choice.text, peer.text));
+    parts.forEach((part, at) => {
+      if (flags.some(row => row[at][1])) reading.append(el("span", part, "difference"));
+      else reading.append(part);
+    });
+    const names = el("span", choice.readers.map(id => t(id)).join(" · "), "reader-names");
+    option.append(number, reading, names);
+    return option;
+  }));
+}
+
+function openEditor(editor) {
+  state.editor = editor;
+  const {mode, id, number, choices, text, reason} = editor;
+  $("editor-title").textContent = t(mode === "note" ? id ? "wordNote" : "pageNote" : mode, {number});
+  $("editor-label").textContent = t({word: "wordText", line: "lineText", note: "noteText"}[mode]);
+  $("editor-reason").textContent = reason ? t(reason) : "";
+  $("editor-input").value = text;
+  drawChoices(choices ?? []);
+  $("line-options").hidden = mode !== "line";
+  for (const name of ["word-note", "editor-confirm", "editor-next"]) $(name).hidden = mode !== "word";
+  const notes = state.view.text.notes.filter(note => note.token === (id ?? null));
+  $("notes").replaceChildren(...notes.map(note => {
+    const row = el("li");
+    const text = el("bdi", note.text);
+    row.append(text);
+    return row;
+  }));
+  $("editor").hidden = false;
+  $("editor").scrollTop = 0;
+  positionEditor();
+}
+
+function editorAnchor() {
+  const editor = state.editor;
+  if (!editor) return null;
+  if (editor.mode === "line") return lineNode(editor.id);
+  return wordNode(editor.id) ?? $("note");
+}
+
+function positionEditor() {
+  const anchor = editorAnchor();
+  if (!anchor) return;
+  const rect = anchor.getBoundingClientRect();
+  const pane = $("text-pane").getBoundingClientRect();
+  const editor = $("editor");
+  editor.style.width = `${Math.min(416, pane.width - 16)}px`;
+  const width = editor.offsetWidth;
+  const top = $("text").getBoundingClientRect().top + 4;
+  const bottom = pane.bottom - 8;
+  const side = root.dir === "rtl" ? rect.left - width - 8 : rect.right + 8;
+  const beside = side >= pane.left + 8 && side + width <= pane.right - 8;
+  const anchorTop = Math.max(top, Math.min(rect.top, bottom));
+  const belowStart = Math.max(top, rect.bottom + 6);
+  const below = bottom - belowStart;
+  const above = anchorTop - top - 6;
+  const openBelow = below >= Math.min(250, above);
+  const space = beside ? bottom - top : Math.max(above, below, 120);
+  editor.style.maxHeight = `${space}px`;
+  const height = editor.offsetHeight;
+  const x = beside ? side : Math.max(pane.left + 8, Math.min(rect.right - width, pane.right - width - 8));
+  const y = beside ? Math.min(anchorTop, bottom - height) : openBelow ? belowStart : anchorTop - height - 6;
+  editor.style.left = `${x}px`;
+  editor.style.top = `${Math.max(top, Math.min(y, bottom - height))}px`;
+}
+
+function closeEditor(focus = true) {
+  if (!state.editor) return;
+  if (focus) (editorAnchor() ?? $("text")).focus({preventScroll: true});
+  $("editor").hidden = true;
+  state.editor = null;
+}
+
+async function saveEditor(text) {
+  const editor = state.editor;
+  if (!editor) return;
+  const {mode, id} = editor;
+  const change = mode === "line" ? {do: "line", line: id, text}
+    : {do: mode === "note" ? "note" : "type", token: id, text};
+  if (mode === "note" && !text.trim()) return;
+  await changeText(change);
+  closeEditor();
+  if (mode === "note") status("noteSaved");
+}
+
+function pageDone() {
+  const strong = tokens().filter(token => token.mark === "strong").length;
+  if (strong) {
+    $("done-question").textContent = t("finishQuestion", {count: strong});
+    $("done-dialog").returnValue = "cancel";
+    $("done-dialog").showModal();
+  } else {
+    act(finishPage);
+  }
+}
+
+async function finishPage() {
+  const next = await call("done", state.page);
+  if (next) {
+    await showPage(next);
+    $("text").focus();
+  } else {
+    closeEditor();
+    drawPage(await call("page_view", state.page));
+    status("finished");
+  }
+}
+
+function setShare(value) {
+  state.share = Math.round(Math.max(25, Math.min(75, value)));
+  $("divider").setAttribute("aria-valuenow", state.share);
+  root.style.setProperty("--scan-share", `${state.share}%`);
+  positionEditor();
+  markScan(true);
+}
+
+function setSize(value) {
+  state.size = Math.max(18, Math.min(44, value));
+  root.style.setProperty("--text-size", `${state.size}px`);
+  $("smaller").disabled = state.size === 18;
+  $("larger").disabled = state.size === 44;
+  positionEditor();
+}
+
+function scanWord(x, y) {
+  const rect = $("image").getBoundingClientRect();
+  const fx = (x - rect.left) / rect.width;
+  const fy = (y - rect.top) / rect.height;
+  const hit = tokens().filter(token => token.box).map(token => {
+    const [x0, y0, x1, y1] = token.box;
+    const dx = Math.max(x0 - fx, 0, fx - x1) * rect.width;
+    const dy = Math.max(y0 - fy, 0, fy - y1) * rect.height;
+    return {token, distance: Math.hypot(dx, dy), area: (x1 - x0) * (y1 - y0)};
+  }).sort((a, b) => a.distance - b.distance || a.area - b.area)[0];
+  if (hit?.distance <= 12) selectWord(hit.token.id);
+}
+
+function zoom(factor) {
+  state.zoom = factor === 0 ? 1 : Math.max(.5, Math.min(4, state.zoom * factor));
+  paintWordsOnScan();
+}
+
+function stepWord(node, direction) {
+  const all = tokens();
+  const index = all.findIndex(word => word.id === node.dataset.token);
+  const token = all[index + direction];
+  if (token) selectWord(token.id, false);
+}
+
+function keyboard(event) {
+  if (!state.page || event.isComposing || document.querySelector("dialog[open]")) return;
+  const node = event.target;
+  const editor = state.editor;
+  if (event.key === "Escape" && editor) {
+    event.preventDefault();
+    closeEditor();
+    return;
+  }
+  if (node.matches("input, textarea, select, [contenteditable]") || state.busy) return;
+  const word = node.closest(".word");
+  const line = node.closest(".line-number");
+  const place = word || line || node === $("text") || editor && $("editor").contains(node);
+  const key = event.key;
+  let handler;
+  if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "z" && state.view?.undo) {
+    handler = () => act(() => changeText({do: "undo"}));
+  } else if (word && key === "Enter") {
+    handler = () => act(() => moveNext(true));
+  } else if (word?.classList.contains("selected") && editor?.mode === "word" && key === "Tab" && !event.shiftKey) {
+    handler = () => act(() => moveNext(false));
+  } else if (place && editor?.choices?.[Number(key) - 1] && /^[1-4]$/.test(key)) {
+    handler = () => act(() => saveEditor(editor.choices[Number(key) - 1].text));
+  } else if (place && key === "F2" && editor) {
+    handler = () => $("editor-input").focus();
+  } else if (word && (key === "F4" || event.altKey && event.code === "KeyL")) {
+    handler = () => act(() => openLine(lines().find(line => line.tokens.some(token => token.id === word.dataset.token)).id));
+  } else if (word && ["ArrowRight", "ArrowLeft"].includes(key)) {
+    handler = () => stepWord(word, key === "ArrowLeft" ? 1 : -1);
+  } else if ((word || line && editor?.mode === "line") && !event.altKey && !event.ctrlKey && !event.metaKey && key.length === 1 && key !== " ") {
+    handler = () => {
+      if (word && (editor?.mode !== "word" || editor.id !== word.dataset.token)) selectWord(word.dataset.token);
+      $("editor-input").value = key;
+      $("editor-input").focus();
+    };
+  } else if (node === $("text") && key === "Enter") {
+    handler = () => act(() => moveNext(false));
+  }
+  if (handler) {
+    event.preventDefault();
+    handler();
+  }
+}
+
+$("open").onclick = $("welcome-open").onclick = chooseFile;
+$("smaller").onclick = () => setSize(state.size - 2);
+$("larger").onclick = () => setSize(state.size + 2);
+$("language").onclick = () => {
+  closeEditor(false);
+  state.language = state.language === "he" ? "en" : "he";
+  translate();
+  if (state.view) drawPage(state.view);
+};
+$("undo").onclick = () => act(() => changeText({do: "undo"}));
+$("note").onclick = () => openNote();
+$("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
+$("confirm").onclick = $("editor-confirm").onclick = () => act(() => moveNext(true));
+$("done").onclick = pageDone;
+$("done-dialog").onclose = () => {
+  if ($("done-dialog").returnValue === "done") act(finishPage);
+};
+$("close-editor").onclick = () => closeEditor();
+$("word-note").onclick = () => openNote(state.editor.id);
+$("editor-form").onsubmit = event => {
+  event.preventDefault();
+  act(() => saveEditor($("editor-input").value));
+};
+$("line-kind").onchange = event => act(() => changeText({do: "kind", line: state.editor.id, kind: event.target.value}));
+$("paragraph").onchange = event => act(() => changeText({do: "paragraph", line: state.editor.id, start: event.target.checked}));
+$("text").addEventListener("scroll", positionEditor);
+$("zoom-out").onclick = () => zoom(.8);
+$("zoom-in").onclick = () => zoom(1.25);
+$("zoom-fit").onclick = () => zoom(0);
+$("image").onload = paintWordsOnScan;
+
+const divider = $("divider");
+const moveDivider = event => setShare(100 * (event.clientX - $("spread").getBoundingClientRect().left) / $("spread").clientWidth);
+divider.onpointerdown = event => {
+  divider.setPointerCapture(event.pointerId);
+  moveDivider(event);
+};
+divider.onpointermove = event => {
+  if (divider.hasPointerCapture(event.pointerId)) moveDivider(event);
+};
+divider.onkeydown = event => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  setShare({ArrowLeft: state.share - 3, ArrowRight: state.share + 3, Home: 25, End: 75}[event.key]);
+};
+
+const frame = $("image-frame");
+let drag;
+frame.onpointerdown = event => {
+  if (event.button !== 0) return;
+  drag = {x: event.clientX, y: event.clientY, left: $("scan").scrollLeft, top: $("scan").scrollTop, moved: false};
+  frame.setPointerCapture(event.pointerId);
+};
+frame.onpointermove = event => {
+  if (!drag) return;
+  const dx = event.clientX - drag.x;
+  const dy = event.clientY - drag.y;
+  drag.moved ||= Math.hypot(dx, dy) > 5;
+  if (drag.moved) {
+    frame.classList.add("dragging");
+    $("scan").scrollTo(drag.left - dx, drag.top - dy);
+  }
+};
+frame.onpointerup = event => {
+  if (drag && !drag.moved) scanWord(event.clientX, event.clientY);
+  drag = null;
+  frame.classList.remove("dragging");
+};
+frame.onpointercancel = () => {
+  drag = null;
+  frame.classList.remove("dragging");
+};
+
+async function poll() {
+  try {
+    if (!state.busy && state.page) {
+      const epoch = state.epoch;
+      const page = state.page;
+      const events = await request("updates");
+      state.refresh ||= events.some(event => event.name === "page" && event.page === page);
+      if (state.refresh && state.epoch === epoch) {
+        const view = await call("page_view", page);
+        if (state.epoch === epoch) {
+          drawPage(view);
+          state.refresh = false;
+        }
+      }
+    }
+  } catch (error) {
+    status(error.message);
+  } finally {
+    setTimeout(poll, 400);
+  }
+}
+
+document.addEventListener("keydown", keyboard);
+window.addEventListener("resize", positionEditor);
+translate();
+setSize(state.size);
+setTimeout(poll, 400);
+if (window.previewOpen) chooseFile();

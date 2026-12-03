@@ -1,0 +1,70 @@
+import base64
+import hashlib
+import inspect
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+from heocr_proofreader.settings import Settings
+from heocr_proofreader.window import UI, Api, page_html
+
+
+def test_only_expected_bridge_methods_are_public():
+    assert {name for name, _ in inspect.getmembers(Api) if not name.startswith("_")} == {
+        "new_book", "call", "scan", "updates",
+    }
+
+
+def test_open_scan_edit_and_close_without_calling_js(tmp_path, monkeypatch):
+    from support import SCANS, parts
+    from heocr_proofreader.workflow import Session
+
+    monkeypatch.setattr("heocr_proofreader.window.Session",
+                        lambda store, settings, notify: Session(store, settings, notify, parts(services=False)))
+    api = Api(Settings(library=str(tmp_path)))
+    api._window = SimpleNamespace(create_file_dialog=lambda *_args, **_kwargs: tuple(map(str, SCANS)))
+    # A fake desktop window with no JavaScript evaluation or native dependency.
+    monkeypatch.setitem(__import__("sys").modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN=10)))
+    try:
+        book = api.new_book()
+        page = book["pages"][0]["id"]
+        assert api.call("show", page)["page"]["id"] == page
+        assert api.scan(page).startswith("data:image/jpeg;base64,")
+        assert api.call("close") == {"error": "bad_change"}
+        assert api.call("export", "outside.docx") == {"error": "bad_change"}
+        assert api.call("show", "unknown") == {"error": "bad_change"}
+        api._event(api._generation, "page", {"page": page})
+        api._event(api._generation, "page", {"page": page})
+        assert api.updates().count({"name": "page", "page": page}) == 1
+    finally:
+        api._stop()
+    api._event(api._generation - 1, "page", {"page": page})
+    assert api.updates() == []
+
+
+def test_html_is_self_contained():
+    html = page_html()
+    script, = re.findall(r"<script>(.*?)</script>", html, re.S)
+    script_hash = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
+    assert "default-src 'none'" in html
+    assert "connect-src" not in html
+    assert f"'sha256-{script_hash}'" in html
+    assert "data:font/woff2;base64," in html
+
+
+def test_strings_cover_ui_and_architecture_codes_in_both_languages():
+    he, en = (json.loads((UI / "strings.json").read_text(encoding="utf-8"))[lang] for lang in ("he", "en"))
+    assert he.keys() == en.keys()
+    for key in he:
+        assert he[key].strip() and en[key].strip()
+        assert set(re.findall(r"\{\w+\}", he[key])) == set(re.findall(r"\{\w+\}", en[key]))
+    arch = Path(__file__).resolve().parents[2] / "docs" / "ARCHITECTURE.md"
+    codes = arch.read_text(encoding="utf-8").split("### Codes", 1)[1].split("## The network", 1)[0]
+    for row in codes.splitlines():
+        if row.startswith("|"):
+            assert set(re.findall(r"`([a-z_]+)`", row.split("|")[1])) <= he.keys()
+    template = (UI / "index.html").read_text(encoding="utf-8")
+    script = (UI / "proofreader.js").read_text(encoding="utf-8")
+    assert set(re.findall(r'data-(?:t|title|label|alt)="(\w+)"', template)) <= he.keys()
+    assert set(re.findall(r'\b(?:t|status)\("(\w+)"', script)) <= he.keys()

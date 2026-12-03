@@ -15,7 +15,7 @@ from heocr_proofreader import intake, services
 from heocr_proofreader.parts import Notify, PartError
 from heocr_proofreader.settings import Settings
 from heocr_proofreader.store import Store
-from heocr_proofreader.workflow import Session
+from heocr_proofreader.workflow import Session, set_consent
 
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
@@ -295,6 +295,9 @@ class Api:
             return {"error": "bad_change"}
         with self._lock:
             try:
+                if name == "consent":
+                    set_consent(self._settings, value)
+                    return self.preferences()
                 # Update the live Session settings only after the choice is saved.
                 replace(self._settings, **{name: value}).save()
             except OSError:

@@ -30,11 +30,15 @@ def set_consent(settings: Settings, consent: str, parts: Parts | None = None) ->
     """The person's answer about donating, at the start or later, with or without an open book. "no" deletes what waits at once."""
     if consent not in ("yes", "no"):
         raise PartError("bad_change", "consent")
-    settings.consent = consent
-    settings.consent_version = CONSENT_VERSION if consent == "yes" else 0
-    settings.save()
+    version = CONSENT_VERSION if consent == "yes" else 0
+    if consent == "yes":
+        replace(settings, consent=consent, consent_version=version).save()  # on disk first: a yes counts only when it's kept
+    settings.consent, settings.consent_version = consent, version
     if consent == "no":
-        (parts or Parts()).donation.forget()
+        try:
+            settings.save()
+        finally:
+            (parts or Parts()).donation.forget()
 
 
 class Session:

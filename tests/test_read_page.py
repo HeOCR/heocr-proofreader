@@ -130,11 +130,14 @@ def test_read_page_donation_respects_consent_and_public_domain(session):
     assert donation.waiting() == 0
 
 
-def test_read_page_can_require_the_revision_the_person_saw(session):
+def test_read_page_can_require_the_revision_the_person_saw(session, tmp_path):
     revision = session.page_view('p1')['text']['revision']
     session.edit('p1', {'do': 'type', 'token': 'first', 'text': 'אור'})
-    with pytest.raises(PartError, match='stale_page'):
-        session.edit('p1', {'do': 'read_page', 'revision': revision})
+    api = Api(session.settings, position_file=tmp_path / 'position.json')
+    api._session = session
+    assert api.call('edit', 'p1', {'do': 'read_page', 'revision': revision}) == {
+        'error': 'bad_change', 'reason': 'stale_page',
+    }
     assert session.store.page('p1').state == 'open'
     assert donation.waiting() == 0
 

@@ -387,6 +387,8 @@ class Api:
                     return cut
                 return getattr(self._session, name)(*args)
             except PartError as error:
+                if error.code in ("unread_places", "stale_page"):
+                    return {"error": "bad_change", "reason": error.code}
                 return {"error": error.code}
             except StopIteration:
                 return {"error": "no_such_place"}

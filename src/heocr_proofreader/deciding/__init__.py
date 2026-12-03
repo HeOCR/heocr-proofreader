@@ -129,6 +129,104 @@ def _line_words(line: Line) -> list[Word]:
             for word in line.words]
 
 
+def _overlap(a, b, axis):
+    return min(a[axis + 2], b[axis + 2]) - max(a[axis], b[axis])
+
+
+def _same_row(a, b):
+    return (a and b and _overlap(a, b, 1) >= .65 * min(a[3]-a[1], b[3]-b[1])
+            and abs(a[1]+a[3]-b[1]-b[3]) <= .90 * max(a[3]-a[1], b[3]-b[1]))
+
+
+def _same_place(a, b):
+    return _same_row(a, b) and _overlap(a, b, 0) >= .55 * min(a[2]-a[0], b[2]-b[0])
+
+
+def _overlapping_words(right, left, whole, overlap):
+    def spelling(words):
+        return ' '.join(_letters(word.text) for word in words)
+
+    reference = spelling(whole)
+    full = spelling(right + left)
+    best = (difflib.SequenceMatcher(None, reference, full, autojunk=False).ratio() + .02, 0)
+    for length in range(1, min(len(right), len(left)) + 1):
+        pairs = list(zip(right[-length:], left[:length]))
+        if any(a.exact and b.exact and a.box and b.box and not _same_place(a.box, b.box) for a, b in pairs):
+            continue
+        shared = difflib.SequenceMatcher(None, spelling(right[-length:]), spelling(left[:length]),
+                                        autojunk=False).ratio()
+        if shared < .52 or length > overlap + 1:
+            continue
+        merged = spelling(right + left[length:])
+        score = difflib.SequenceMatcher(None, reference, merged, autojunk=False).ratio()
+        best = max(best, (score, length))
+    return best[1]
+
+
+def _coalesce_fragments(lines, full_rows):
+    """Use a second reader's whole-row box to corroborate overlapping fragments."""
+    result = []
+    for line in lines:
+        prior = result[-1] if result else None
+        if prior and prior.words and line.words and _same_row(prior.box, line.box):
+            a, b = prior.box, line.box
+            common = _overlap(a, b, 0)
+            if common > 0:
+                left, right = min(a[0], b[0]), max(a[2], b[2])
+                slack = .105 * (right - left)
+                whole = next((row for row in full_rows if _same_row(row.box, a)
+                              and _same_row(row.box, b)
+                              and row.box[0] <= left + slack and row.box[2] >= right - slack), None)
+                if whole and common >= .9 * min(a[2]-a[0], b[2]-b[0]):
+                    small, large = sorted((prior, line), key=lambda l: l.box[2]-l.box[0])
+                    letters = _letters(small.text)
+                    similarity = difflib.SequenceMatcher(None, letters, _letters(large.text), autojunk=False)
+                    matched = sum(block.size for block in similarity.get_matching_blocks())
+                    if letters and matched >= .80 * len(letters):
+                        result[-1] = replace(whole, words=_line_words(large), sure=None)
+                        continue
+                if whole and a[2] > b[2] and a[0] > b[0]:
+                    rwords, lwords = _line_words(prior), _line_words(line)
+                    expected = max(common * len(rwords) / (a[2]-a[0]), common * len(lwords) / (b[2]-b[0]))
+                    shared = _overlapping_words(rwords, lwords, whole.words, expected)
+                    if shared:
+                        result[-1] = replace(whole, words=rwords + lwords[shared:], sure=None)
+                        continue
+        result.append(line)
+    return result
+
+
+def _draft_rows(anchor, local):
+    """Keep the source of every placed row, including local readings of unread ink."""
+    rows = []
+    for line in anchor.lines:
+        if line.words or not line.box:
+            rows.append((line, anchor.reader, False))
+            continue
+        matches = [(other, reading.reader, True) for reading in local if reading is not anchor
+                   for other in reading.lines if other.words and _same_place(line.box, other.box)
+                   and not any(old.words and _same_place(old.box, other.box) for old in anchor.lines)
+                   and not any(placed.words and _same_place(placed.box, other.box) for placed, _, _ in rows)]
+        rows.extend(matches or [(line, anchor.reader, False)])
+    if any(review for _, _, review in rows):
+        # A margin label above a filled first row has its own place.
+        for reading in local:
+            if reading is anchor:
+                continue
+            for line in reading.lines:
+                if (line.kind not in ('page_number', 'running_head') or not line.words or not line.box
+                        or any(_same_place(old.box, line.box) for old, _, _ in rows)):
+                    continue
+                key = (line.box[1], -line.box[2])
+                index = next((i for i, (old, _, _) in enumerate(rows)
+                              if old.box and (old.box[1], -old.box[2]) > key), len(rows))
+                rows.insert(index, (line, reading.reader, True))
+    unread = [line.box for reading in local if reading is not anchor
+              for line in reading.lines if not line.words and line.box]
+    return [(line, reader, review or any(_same_place(line.box, box) for box in unread))
+            for line, reader, review in rows]
+
+
 def _review_unread(text, local):
     """Turn uncovered scan regions into editable, strong review places."""
     def covers(outer, inner):
@@ -162,16 +260,24 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     if not ordered:
         return merge_current(PageText(page), current) if current is not None else PageText(page)
     local = [r for r in ordered if r.family == 'heocr']
+    if len(local) > 1:
+        merged = {r.reader: replace(r, lines=_coalesce_fragments(
+            r.lines, [line for other in local if other is not r for line in other.lines if line.words]))
+                  for r in local}
+        ordered = [merged.get(r.reader, r) for r in ordered]
+        local = [merged[r.reader] for r in local]
     with_words = [r for r in ordered if any(line.words for line in r.lines)]
     boxed = [r for r in with_words if r.family == 'heocr']
     anchor = (max(boxed, key=lambda r: (sum(w.box is not None for line in r.lines for w in line.words),
                                         r.reader == 'heocr-n2'))
               if boxed else (with_words or ordered)[0])
     # Each slot holds each reader's text and its original word objects.
+    rows = _draft_rows(anchor, local) if anchor in local and len(local) > 1 else [
+        (line, anchor.reader, False) for line in anchor.lines]
     slots = []
-    for li, line in enumerate(anchor.lines):
+    for li, (line, reader, _) in enumerate(rows):
         for word in _line_words(line):
-            slots.append({'line': li, 'values': {anchor.reader: ([word], word.text)}})
+            slots.append({'line': li, 'values': {reader: ([word], word.text)}})
     for reading in ordered:
         if reading is anchor:
             continue
@@ -191,7 +297,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 slot['values'][reading.reader] = (words[c:d], ' '.join(w.text for w in words[c:d]))
             slots.append(slot)
     text = PageText(page=page, readings=[r.reader for r in ordered])
-    text.lines = [TextLine(f'l{i}', [], l.kind, l.box, l.paragraph, l.note) for i, l in enumerate(anchor.lines)]
+    text.lines = [TextLine(f'l{i}', [], l.kind, l.box, l.paragraph, l.note) for i, (l, _, _) in enumerate(rows)]
     accuracy = {r.reader: _score(r.reader, 'letters', weights, print) for r in ordered}
     representatives = {}
     for r in ordered:
@@ -244,6 +350,9 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 winner = max(pointed, key=lambda vote: _score(vote[1], 'points', weights, print))[0]
         if len(families) == len(deciding_votes) == 2 and not paste_conflict:
             winner = prefer_known(winner, deciding_votes, accuracy)
+        _, row_reader, review_row = rows[slot['line']]
+        if review_row and read(row_reader):
+            winner = read(row_reader)
         choices.sort(key=lambda c: c.text != winner)
         readings_by_family = [value for value, _ in votes.values()]
         why = 'paste_disagrees' if paste_conflict else _disagreement(readings_by_family)
@@ -268,7 +377,9 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 obvious = rank is not None and word_evidence(winner, label=label) == 'signs'
                 if (rank is None or obvious) and warning and (not mark or warning == 'strong'):
                     mark, why = warning, why or 'one_family'
-        anchor_words = vals.get(anchor.reader, ([], ''))[0]
+        if review_row and winner:
+            mark, why = 'strong', why or 'missing'
+        anchor_words = vals.get(row_reader, ([], ''))[0]
         box = anchor_words[0].box if anchor_words else None
         exact = bool(anchor_words and anchor_words[0].exact)
         n2_words = vals.get('heocr-n2', ([], ''))[0]

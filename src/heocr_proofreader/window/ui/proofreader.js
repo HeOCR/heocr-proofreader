@@ -1,0 +1,1103 @@
+"use strict";
+
+const $ = id => document.getElementById(id);
+const root = document.documentElement;
+const api = () => window.pywebview.api;
+const state = {
+  language: "he", size: 22, consent: "unasked", book: null, page: null, view: null, selected: null,
+  editor: null, zoom: 1, share: 50, busy: false, epoch: 0, refresh: false,
+  bookRefresh: false, updatedAt: 0, dropped: false, stripIndex: 0,
+  overCap: new Map(),
+};
+const kinds = ["text", "heading", "verse", "footnote", "running_head", "page_number", "caption"];
+const services = ["gemini", "claude"];
+const pageWidth = 134;
+
+function t(key, values = {}) {
+  const value = STRINGS[state.language][key] ?? STRINGS[state.language].bug;
+  return value.replace(/\{(\w+)\}/g, (_, name) => values[name] ?? "");
+}
+
+function el(tag, text = "", className = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  node.className = className;
+  return node;
+}
+
+function button(text, handler, className = "") {
+  const node = el("button", text, className);
+  node.type = "button";
+  node.onclick = handler;
+  return node;
+}
+
+function translate() {
+  root.lang = state.language;
+  root.dir = state.language === "he" ? "rtl" : "ltr";
+  document.title = t("app");
+  for (const [data, attr] of [["t", null], ["title", "title"], ["label", "aria-label"], ["alt", "alt"]]) {
+    for (const node of document.querySelectorAll(`[data-${data}]`)) {
+      const text = t(node.dataset[data]);
+      if (attr) node.setAttribute(attr, text);
+      else node.textContent = text;
+      if (data === "title") node.setAttribute("aria-label", text);
+    }
+  }
+  $("language").lang = state.language === "he" ? "en" : "he";
+  $("line-kind").replaceChildren(...kinds.map(kind => new Option(t(kind), kind)));
+}
+
+function status(key, values) {
+  const target = document.querySelector("dialog[open] .dialog-status") ?? $("status");
+  target.textContent = key ? t(key, values) : "";
+}
+
+async function request(name, ...args) {
+  const result = await api()[name](...args);
+  if (result?.error) throw new Error(result.error);
+  return result;
+}
+
+const call = (name, ...args) => request("call", name, ...args);
+
+async function act(work) {
+  if (state.busy) return;
+  state.busy = true;
+  state.epoch += 1;
+  status();
+  try {
+    await work();
+  } catch (error) {
+    status(error.message);
+  } finally {
+    state.busy = false;
+  }
+}
+
+function lines() {
+  return state.view?.text?.lines ?? [];
+}
+
+function tokens() {
+  return lines().flatMap(line => line.tokens);
+}
+
+function currentToken() {
+  return tokens().find(token => token.id === state.selected);
+}
+
+function wordNode(id) {
+  return Array.from($("lines").querySelectorAll(".word")).find(node => node.dataset.token === id);
+}
+
+function lineNode(id) {
+  return Array.from($("lines").querySelectorAll(".line-number")).find(node => node.dataset.line === id);
+}
+
+function drawPage(view) {
+  const active = document.activeElement;
+  const focusedWord = active.dataset.token;
+  const focusedLine = active.dataset.line;
+  state.view = view;
+  const all = tokens();
+  const strong = all.filter(word => word.mark === "strong").length;
+  const soft = all.filter(word => word.mark === "soft").length;
+  $("marks").textContent = view.text ? t("markCount", {strong, soft}) : "";
+  $("position").textContent = t("position", {
+    number: state.book.pages.findIndex(page => page.id === state.page) + 1,
+    total: state.book.pages.length,
+  });
+  $("text-status").hidden = Boolean(view.text);
+  $("text-status").textContent = t("pendingText");
+  $("undo").disabled = !view.undo;
+  $("note").disabled = $("next").disabled = $("confirm").disabled = $("done").disabled = !view.text;
+  const index = state.book.pages.findIndex(page => page.id === state.page);
+  if (index >= 0) state.book.pages[index] = {...view.page, strong, soft};
+  drawStrip();
+
+  const list = lines();
+  $("lines").replaceChildren(...list.map((line, index) => {
+    const row = el("div", "", `line line-${line.kind}`);
+    if (index && line.paragraph !== list[index - 1].paragraph) row.classList.add("paragraph");
+    const number = button(String(index + 1), () => act(() => openLine(line.id)), "line-number");
+    number.dataset.line = line.id;
+    number.title = t("line", {number: index + 1});
+    number.setAttribute("aria-label", number.title);
+    const words = el("div", "", "words");
+    for (const token of line.tokens) {
+      const label = token.text || t("missingWord");
+      const word = button("", () => selectWord(token.id), `word ${token.mark}`);
+      word.dataset.token = token.id;
+      word.append(el("bdi", token.text || "□"));
+      word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
+      if (token.mark && token.why) word.title = t(token.why);
+      words.append(word, " ");
+    }
+    row.append(number, words);
+    return row;
+  }));
+  if (state.selected && !currentToken()) state.selected = null;
+  paintSelection();
+  if (focusedWord || focusedLine) {
+    (wordNode(focusedWord) ?? lineNode(focusedLine) ?? $("text")).focus({preventScroll: true});
+  }
+  positionEditor();
+  if ($("readers-dialog").open) drawReaders();
+}
+
+function paintSelection() {
+  const chosen = wordNode(state.selected);
+  const first = chosen ?? $("lines").querySelector(".word");
+  for (const word of $("lines").querySelectorAll(".word")) {
+    word.classList.toggle("selected", word === chosen);
+    word.tabIndex = word === first ? 0 : -1;
+  }
+  markScan();
+}
+
+function paintWordsOnScan() {
+  $("image-frame").style.width = `${state.zoom * 100}%`;
+  markScan(true);
+}
+
+function markScan(scroll = false) {
+  const box = currentToken()?.box;
+  const mark = $("scan-mark");
+  mark.hidden = !box;
+  if (!box || !$("image").complete) return;
+  const [x0, y0, x1, y1] = box;
+  mark.style.left = `calc(${x0 * 100}% - 3px)`;
+  mark.style.top = `calc(${y0 * 100}% - 3px)`;
+  mark.style.width = `calc(${(x1 - x0) * 100}% + 6px)`;
+  mark.style.height = `calc(${(y1 - y0) * 100}% + 6px)`;
+  if (scroll) mark.scrollIntoView({block: "nearest", inline: "nearest"});
+}
+
+async function showPage(page, selected = null) {
+  closeEditor(false);
+  state.page = page;
+  state.selected = selected;
+  $("text").scrollTop = 0;
+  $("scan").scrollTo(0, 0);
+  $("image-frame").hidden = true;
+  $("scan-status").hidden = false;
+  $("scan-status").textContent = t("pendingScan");
+  drawPage(await call("show", page));
+  revealPage(state.book.pages.findIndex(item => item.id === page));
+  if (selected) selectWord(selected);
+  try {
+    $("image").src = await request("scan", page);
+    $("image-frame").hidden = false;
+    $("scan-status").hidden = true;
+  } catch (error) {
+    $("scan-status").textContent = t(error.message);
+  }
+}
+
+async function openBook(book, fresh = false) {
+  state.book = book;
+  state.overCap.clear();
+  state.stripIndex = 0;
+  state.refresh = state.bookRefresh = false;
+  $("title").textContent = book.title;
+  $("welcome").hidden = true;
+  $("book").hidden = false;
+  $("library").hidden = $("book-details").hidden = $("readers").hidden = $("export").hidden = false;
+  await showPage(book.pages[0].id);
+  $("text").focus();
+  if (fresh) showBookDetails();
+}
+
+function chooseFile(source = "files", fresh = true) {
+  return act(async () => {
+    const book = await request("new_book", source);
+    if (book) await openBook(book, fresh);
+  });
+}
+
+async function showLibrary() {
+  closeEditor(false);
+  $("book").hidden = true;
+  $("library").hidden = $("book-details").hidden = $("readers").hidden = $("export").hidden = true;
+  $("welcome").hidden = false;
+  state.book = state.view = state.page = null;
+  state.refresh = state.bookRefresh = false;
+  const books = await request("library");
+  $("no-books").hidden = books.length !== 0;
+  $("books").replaceChildren(...books.map(book => {
+    const row = el("li");
+    const open = button("", () => act(async () => openBook(await request("open_book", book.id))));
+    open.append(el("bdi", book.title));
+    row.append(open);
+    return row;
+  }));
+  ($("books").querySelector("button") ?? $("welcome-open")).focus();
+}
+
+function showBookDetails() {
+  closeEditor(false);
+  const book = state.book;
+  $("public-domain").value = book.public_domain;
+  $("scan-from").value = book.scan_from;
+  $("book-print").value = book.print;
+  $("instructions").value = book.instructions;
+  $("book-dialog").showModal();
+}
+
+function pageStatus(page) {
+  return t(({open: "inReview", done: "pageFinished"})[page.state] ?? page.state);
+}
+
+function drawStrip() {
+  if (!state.book) return;
+  const pages = state.book.pages;
+  const strip = $("page-strip");
+  const first = Math.max(0, Math.floor(Math.abs(strip.scrollLeft) / pageWidth) - 1);
+  const end = first + Math.ceil(strip.clientWidth / pageWidth) + 3;
+  const tabIndex = state.stripIndex >= first && state.stripIndex < end ? state.stripIndex : first;
+  const active = pages.findIndex(page => page.id === state.page);
+  const focused = document.activeElement.dataset.pageIndex;
+  const items = $("page-items");
+  items.style.width = `${pages.length * pageWidth}px`;
+  items.replaceChildren(...pages.slice(first, end).map((page, offset) => {
+    const index = first + offset;
+    const label = t("pageShort", {number: index + 1});
+    const count = t("pageMarks", {count: page.strong + page.soft});
+    const summary = pageStatus(page);
+    const item = button(label, () => gotoPage(index), "page-item");
+    item.append(el("span", summary), el("span", count));
+    item.style.insetInlineStart = `${index * pageWidth + 4}px`;
+    item.dataset.pageIndex = index;
+    item.tabIndex = index === tabIndex ? 0 : -1;
+    item.setAttribute("aria-label", `${label} · ${summary} · ${count}`);
+    if (index === active) item.setAttribute("aria-current", "page");
+    return item;
+  }));
+  if (focused !== undefined) {
+    (items.querySelector(`[data-page-index="${focused}"]`) ?? $("previous-page")).focus({preventScroll: true});
+  }
+  $("previous-page").disabled = active <= 0;
+  $("next-page").disabled = active >= pages.length - 1;
+}
+
+function revealPage(index, focus = false) {
+  if (index < 0 || index >= state.book.pages.length) return;
+  state.stripIndex = index;
+  const strip = $("page-strip");
+  const left = Math.abs(strip.scrollLeft);
+  const start = index * pageWidth;
+  const target = start < left ? start : Math.max(left, start + pageWidth - strip.clientWidth);
+  strip.scrollLeft = root.dir === "rtl" ? -target : target;
+  drawStrip();
+  if (focus) strip.querySelector(`[data-page-index="${index}"]`)?.focus({preventScroll: true});
+}
+
+function gotoPage(index) {
+  const page = state.book?.pages[index];
+  if (page) return act(async () => {
+    await showPage(page.id);
+    $("text").focus();
+  });
+}
+
+function nearbyPage(offset) {
+  gotoPage(state.book.pages.findIndex(page => page.id === state.page) + offset);
+}
+
+function sourcePages() {
+  return state.book.pages.filter(page => page.source_index === state.view.page.source_index);
+}
+
+function updateCut() {
+  $("cut-line").style.left = `${$("cut-slider").value}%`;
+}
+
+async function drawSpread() {
+  const source = $("source-scan");
+  source.querySelectorAll("img").forEach(image => image.remove());
+  const pages = sourcePages();
+  const cut = pages.find(page => page.side === "left")?.crop[2] ?? .5;
+  $("cut-slider").value = Math.round(cut * 100);
+  updateCut();
+  const tiles = await Promise.all(pages.map(async page => {
+    const image = new Image();
+    image.alt = "";
+    image.src = await request("scan", page.id);
+    await image.decode();
+    const [x0, y0, x1, y1] = page.crop;
+    image.style.left = `${x0 * 100}%`;
+    image.style.top = `${y0 * 100}%`;
+    image.style.width = `${(x1 - x0) * 100}%`;
+    image.style.height = `${(y1 - y0) * 100}%`;
+    return {image, aspect: image.naturalWidth / (x1 - x0) / (image.naturalHeight / (y1 - y0))};
+  }));
+  const aspect = tiles[0].aspect;
+  const preview = $("split-preview");
+  const width = Math.min(preview.clientWidth, preview.clientHeight * aspect);
+  source.style.width = `${width}px`;
+  source.style.height = `${width / aspect}px`;
+  source.append(...tiles.map(tile => tile.image));
+}
+
+async function showSplit() {
+  closeEditor(false);
+  $("split-status").textContent = "";
+  $("split-dialog").showModal();
+  await drawSpread();
+  $("cut-slider").focus();
+}
+
+async function setCut(at, rotate = false) {
+  const page = state.view.page;
+  const rotation = rotate ? (page.rotation + 90) % 360 : page.rotation;
+  const ids = await call("set_split", page.source_index, at, rotation);
+  state.book = await call("book_view");
+  await showPage(ids[0]);
+  if (rotate) await drawSpread();
+  else $("split-dialog").close();
+}
+
+function costLabel(amount) {
+  return new Intl.NumberFormat(state.language, {style: "currency", currency: "USD", maximumFractionDigits: 4}).format(amount);
+}
+
+function readerMessage(reader, reading, busy) {
+  if (busy) return t("readerBusy");
+  if (state.overCap.get(state.page)?.has(reader.id)) return t("over_cap");
+  if (reading?.status === "ok") return t("readerOk");
+  if (reading?.status === "empty") return t("readerEmpty");
+  if (reading) {
+    const others = state.view.readings.some(item => item.reader !== reader.id && item.status === "ok")
+      || state.view.busy.some(id => id !== reader.id);
+    return `${t(reading.reason || reading.status)}${others ? " " + t("readerMore") : ""}`;
+  }
+  if (reader.paid && !state.book.families.includes(reader.family)) return t("readerOff");
+  return t(reader.ready || "readerWaiting");
+}
+
+function drawReaders() {
+  const {view, book} = state;
+  if (!view || !book) return;
+  const current = document.activeElement.dataset.readerControl;
+  const perReader = new Map(view.readings.map(reading => [reading.reader, reading]));
+  const rows = new Map(book.readers.map(reader => [reader.id, reader]));
+  for (const id of services) {
+    if (!rows.has(id)) rows.set(id, {id, family: id, paid: true, ready: "readerUnavailable"});
+  }
+  for (const [id, reading] of perReader) {
+    if (!rows.has(id)) rows.set(id, {id, family: reading.family, paid: false});
+  }
+  $("reader-results").replaceChildren(...Array.from(rows.values(), reader => {
+    const id = reader.id;
+    const title = t(id);
+    const reading = perReader.get(id);
+    const busy = view.busy.includes(id);
+    const enabled = !reader.paid || book.families.includes(reader.family);
+    const row = el("div", "", "reader-row");
+    const about = el("div");
+    const name = el("strong");
+    name.append(el("bdi", title));
+    about.append(name, el("p", readerMessage(reader, reading, busy), "reader-summary"));
+    row.append(about);
+    const controls = el("div", "", "reader-buttons");
+    if (reader.paid) {
+      const label = el("label");
+      const input = el("input");
+      input.type = "checkbox";
+      input.checked = enabled;
+      input.dataset.readerControl = `enable-${id}`;
+      input.disabled = reader.ready === "readerUnavailable";
+      input.setAttribute("aria-label", t("readerEnabled", {reader: title}));
+      input.onchange = () => act(() => {
+        const families = new Set(state.book.families);
+        if (input.checked) families.add(reader.family);
+        else families.delete(reader.family);
+        return setReaderBook({families: Array.from(families)});
+      });
+      label.append(input, " ", t("readerOn"));
+      controls.append(label);
+    }
+    if (id !== "gemini-pasted" && enabled && !reader.ready && !busy && view.page.state !== "done") {
+      const retry = button(t("readerRetry"), () => act(async () => {
+        state.overCap.get(state.page)?.delete(id);
+        await call("read_again", state.page, id);
+        drawPage(await call("page_view", state.page));
+        status("readerQueued");
+      }));
+      retry.setAttribute("aria-label", t("readerRetryNamed", {reader: title}));
+      retry.dataset.readerControl = `retry-${id}`;
+      controls.append(retry);
+    }
+    row.append(controls);
+    return row;
+  }));
+  $("spent").textContent = t("spent", {cost: costLabel(book.spent_usd)});
+  $("read-all").textContent = t(book.reading_all ? "stopAll" : "readAll");
+  if (current) {
+    ($("reader-results").querySelector(`[data-reader-control="${current}"]`) ?? $("read-all")).focus({preventScroll: true});
+  }
+}
+
+async function setReaderBook(changes) {
+  state.book = await call("set_book", changes);
+  state.overCap.clear();
+  drawReaders();
+}
+
+function keyForm(service) {
+  const form = el("form", "", "key-form");
+  const label = el("label", t("keyLabel", {reader: t(service)}));
+  const input = el("input");
+  input.id = `key-${service}`;
+  input.type = "password";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.dir = "ltr";
+  label.htmlFor = input.id;
+  const output = el("p", "", "quiet");
+  output.setAttribute("role", "status");
+  const check = button(t("key_check"), () => changeKey("check"));
+  const forget = button(t("key_forget"), () => changeKey("forget"));
+  const save = el("button", t("key_save"));
+  save.type = "submit";
+  const fields = el("div", "", "inline-form");
+  fields.append(input, save, check, forget);
+  form.append(label, fields, output);
+
+  function display(result) {
+    check.disabled = forget.disabled = !result.stored;
+    output.textContent = t(result.result || (result.stored ? "keyStored" : "no_key"));
+  }
+  function changeKey(action) {
+    return act(async () => {
+      // Read and clear the password field before calling the native bridge.
+      const value = action === "save" ? input.value : null;
+      input.value = "";
+      const result = await request("key", service, action, value);
+      display(result);
+      await call("show", state.page); // wake the Session if a reader just became ready
+      state.book = await call("book_view");
+      drawReaders();
+    });
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    changeKey("save");
+  };
+  check.disabled = forget.disabled = true;
+  request("key", service, "status").then(display).catch(error => { output.textContent = t(error.message); });
+  return form;
+}
+
+function showReaders() {
+  closeEditor(false);
+  $("cap").value = state.book.cap_usd;
+  $("gemini-with-paste").checked = state.book.api_despite_paste;
+  $("readers-dialog").querySelector(".dialog-status").textContent = "";
+  $("key-panel").open = false;
+  $("key-forms").replaceChildren();
+  drawReaders();
+  $("readers-dialog").showModal();
+}
+
+function showPaste() {
+  $("readers-dialog").close();
+  $("paste-form").reset();
+  $("paste-report").hidden = true;
+  $("paste-dialog").querySelector(".dialog-status").textContent = "";
+  $("paste-dialog").showModal();
+}
+
+function pasteReport(report) {
+  const pageNames = ids => ids.map(id => state.book.pages.findIndex(page => page.id === id) + 1).filter(Boolean).join(", ");
+  const matched = report.pages.length ? t("pasteMatched", {count: report.pages.length, pages: pageNames(report.pages)}) : t("pasteNoMatch");
+  const box = $("paste-report");
+  box.replaceChildren(el("p", matched));
+  if (report.unsure.length) box.append(el("p", t("pasteUnsure", {pages: pageNames(report.unsure)})));
+  if (report.left.length) {
+    const details = el("details");
+    const list = el("ul");
+    for (const part of report.left) {
+      const item = el("li", part);
+      item.dir = "auto";
+      list.append(item);
+    }
+    details.append(el("summary", t("pasteLeft", {count: report.left.length})), list);
+    box.append(details);
+  }
+  box.hidden = false;
+}
+
+function exportCounts(undone, strong) {
+  $("export-counts").replaceChildren(el("li", t("exportUndone", {count: undone})),
+                                   el("li", t("exportStrong", {count: strong})));
+}
+
+async function showExport() {
+  closeEditor(false);
+  state.book = await call("book_view");
+  const pages = state.book.pages;
+  exportCounts(pages.filter(page => page.state !== "done").length,
+               pages.reduce((sum, page) => sum + page.strong, 0));
+  $("export-result").textContent = "";
+  $("export-dialog").querySelector(".dialog-status").textContent = "";
+  $("save-export").hidden = false;
+  $("export-dialog").showModal();
+}
+
+function selectWord(id, showEditor = true) {
+  const token = tokens().find(word => word.id === id);
+  if (!token) return;
+  state.selected = id;
+  paintSelection();
+  const node = wordNode(id);
+  node.focus({preventScroll: true});
+  node.scrollIntoView({block: "nearest", inline: "nearest"});
+  markScan(true);
+  if (showEditor) openEditor({mode: "word", id, choices: token.choices, text: token.text, reason: token.mark && token.why});
+  else closeEditor(false);
+}
+
+function changeText(change) {
+  return call("edit", state.page, change).then(drawPage);
+}
+
+async function moveNext(confirm) {
+  const token = currentToken();
+  if (confirm && token?.mark) await changeText({do: "type", token: token.id, text: token.text});
+  const target = await call("next_place", state.page, token?.id ?? null);
+  closeEditor(false);
+  if (!target) {
+    status("noMore");
+    (wordNode(state.selected) ?? $("text")).focus();
+  } else if (target.page === state.page) {
+    selectWord(target.token);
+  } else {
+    await showPage(target.page, target.token);
+  }
+}
+
+function openLine(id) {
+  const index = lines().findIndex(line => line.id === id);
+  if (index < 0) return;
+  const line = lines()[index];
+  return call("line_choices", state.page, id).then(choices => {
+    const firstBox = line.tokens.find(token => token.box);
+    if (firstBox && !line.tokens.some(token => token.id === state.selected)) {
+      state.selected = firstBox.id;
+      paintSelection();
+      markScan(true);
+    }
+    openEditor({mode: "line", id, number: index + 1, choices, text: line.tokens.map(word => word.text).filter(Boolean).join(" ")});
+    $("line-kind").value = line.kind;
+    $("paragraph").checked = index === 0 || line.paragraph !== lines()[index - 1].paragraph;
+    $("paragraph").disabled = index === 0;
+    lineNode(id)?.focus({preventScroll: true});
+  });
+}
+
+function openNote(token = null) {
+  openEditor({mode: "note", id: token, text: ""});
+  $("editor-input").focus();
+}
+
+function differenceFlags(text, other) {
+  // Compare grapheme clusters, keeping the consonant and its points together.
+  const a = Array.from(segments.segment(text), item => item.segment);
+  const b = Array.from(segments.segment(other), item => item.segment);
+  let head = 0;
+  let tail = 0;
+  while (head < Math.min(a.length, b.length) && a[head] === b[head]) head += 1;
+  while (tail < Math.min(a.length, b.length) - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail += 1;
+  return a.map((part, index) => [part, index >= head && index < a.length - tail]);
+}
+
+const segments = new Intl.Segmenter("he", {granularity: "grapheme"});
+
+function drawChoices(choices) {
+  $("choices").replaceChildren(...choices.map((choice, index) => {
+    const option = button("", () => act(() => saveEditor(choice.text)), "choice");
+    const number = el("kbd", String(index + 1));
+    const reading = el("bdi", "", "reading");
+    if (!choice.text) reading.textContent = t("missingWord");
+    const peers = choices.filter(peer => peer.text !== choice.text);
+    const parts = Array.from(segments.segment(choice.text), item => item.segment);
+    const flags = peers.map(peer => differenceFlags(choice.text, peer.text));
+    parts.forEach((part, at) => {
+      if (flags.some(row => row[at][1])) reading.append(el("span", part, "difference"));
+      else reading.append(part);
+    });
+    const names = el("span", choice.readers.map(id => t(id)).join(" · "), "reader-names");
+    option.append(number, reading, names);
+    return option;
+  }));
+}
+
+function openEditor(editor) {
+  state.editor = editor;
+  const {mode, id, number, choices, text, reason} = editor;
+  $("editor-title").textContent = t(mode === "note" ? id ? "wordNote" : "pageNote" : mode, {number});
+  $("editor-label").textContent = t({word: "wordText", line: "lineText", note: "noteText"}[mode]);
+  $("editor-reason").textContent = reason ? t(reason) : "";
+  $("editor-input").value = text;
+  drawChoices(choices ?? []);
+  $("line-options").hidden = mode !== "line";
+  for (const name of ["word-note", "editor-confirm", "editor-next"]) $(name).hidden = mode !== "word";
+  const notes = state.view.text.notes.filter(note => note.token === (id ?? null));
+  $("notes").replaceChildren(...notes.map(note => {
+    const row = el("li");
+    const text = el("bdi", note.text);
+    row.append(text);
+    return row;
+  }));
+  $("editor").hidden = false;
+  $("editor").scrollTop = 0;
+  positionEditor();
+}
+
+function editorAnchor() {
+  const editor = state.editor;
+  if (!editor) return null;
+  if (editor.mode === "line") return lineNode(editor.id);
+  return wordNode(editor.id) ?? $("note");
+}
+
+function positionEditor() {
+  const anchor = editorAnchor();
+  if (!anchor) return;
+  const rect = anchor.getBoundingClientRect();
+  const pane = $("text-pane").getBoundingClientRect();
+  const editor = $("editor");
+  editor.style.width = `${Math.min(416, pane.width - 16)}px`;
+  const width = editor.offsetWidth;
+  const top = $("text").getBoundingClientRect().top + 4;
+  const bottom = pane.bottom - 8;
+  const side = root.dir === "rtl" ? rect.left - width - 8 : rect.right + 8;
+  const beside = side >= pane.left + 8 && side + width <= pane.right - 8;
+  const anchorTop = Math.max(top, Math.min(rect.top, bottom));
+  const belowStart = Math.max(top, rect.bottom + 6);
+  const below = bottom - belowStart;
+  const above = anchorTop - top - 6;
+  const best = Math.max(above, below);
+  const wholePane = !beside && best < Math.min(editor.scrollHeight, 300);
+  const openBelow = below >= above;
+  const space = beside || wholePane ? bottom - top : best;
+  editor.style.maxHeight = `${space}px`;
+  const height = editor.offsetHeight;
+  const x = beside ? side : Math.max(pane.left + 8, Math.min(rect.right - width, pane.right - width - 8));
+  const y = wholePane ? top : beside ? Math.min(anchorTop, bottom - height) : openBelow ? belowStart : anchorTop - height - 6;
+  editor.style.left = `${x}px`;
+  editor.style.top = `${Math.max(top, Math.min(y, bottom - height))}px`;
+}
+
+function closeEditor(focus = true) {
+  if (!state.editor) return;
+  if (focus) (editorAnchor() ?? $("text")).focus({preventScroll: true});
+  $("editor").hidden = true;
+  state.editor = null;
+}
+
+async function saveEditor(text) {
+  const editor = state.editor;
+  if (!editor) return;
+  const {mode, id} = editor;
+  const change = mode === "line" ? {do: "line", line: id, text}
+    : {do: mode === "note" ? "note" : "type", token: id, text};
+  if (mode === "note" && !text.trim()) return;
+  await changeText(change);
+  closeEditor();
+  if (mode === "note") status("noteSaved");
+}
+
+function pageDone() {
+  const strong = tokens().filter(token => token.mark === "strong").length;
+  if (strong) {
+    $("done-question").textContent = t("finishQuestion", {count: strong});
+    $("done-dialog").returnValue = "cancel";
+    $("done-dialog").showModal();
+  } else {
+    act(finishPage);
+  }
+}
+
+async function finishPage() {
+  const next = await call("done", state.page);
+  if (next) {
+    await showPage(next);
+    $("text").focus();
+  } else {
+    closeEditor();
+    drawPage(await call("page_view", state.page));
+    status("finished");
+  }
+}
+
+function setShare(value) {
+  state.share = Math.round(Math.max(25, Math.min(75, value)));
+  $("divider").setAttribute("aria-valuenow", state.share);
+  root.style.setProperty("--scan-share", `${state.share}%`);
+  positionEditor();
+  markScan(true);
+}
+
+function setSize(value) {
+  state.size = Math.max(18, Math.min(44, value));
+  root.style.setProperty("--text-size", `${state.size}pt`);
+  $("smaller").disabled = state.size === 18;
+  $("larger").disabled = state.size === 44;
+  positionEditor();
+}
+
+function changeSize(amount) {
+  act(async () => {
+    const size = Math.max(18, Math.min(44, state.size + amount));
+    setSize((await request("preference", "text_size", size)).text_size);
+  });
+}
+
+function consentSummary() {
+  const current = $("consent-current");
+  current.hidden = state.consent === "unasked";
+  current.textContent = current.hidden ? "" : t(state.consent === "yes" ? "consentCurrentYes" : "consentCurrentNo");
+}
+
+function showConsent() {
+  closeEditor(false);
+  const dialog = $("consent-dialog");
+  dialog.querySelector(".dialog-status").textContent = "";
+  $("close-consent").hidden = state.consent === "unasked";
+  consentSummary();
+  dialog.showModal();
+  $("consent-title").focus();
+}
+
+function chooseConsent(choice) {
+  act(async () => {
+    const first = state.consent === "unasked";
+    state.consent = (await request("preference", "consent", choice)).consent;
+    consentSummary();
+    if (first) $("consent-dialog").close();
+  });
+}
+
+function scanWord(x, y) {
+  const rect = $("image").getBoundingClientRect();
+  const fx = (x - rect.left) / rect.width;
+  const fy = (y - rect.top) / rect.height;
+  const hit = tokens().filter(token => token.box).map(token => {
+    const [x0, y0, x1, y1] = token.box;
+    const dx = Math.max(x0 - fx, 0, fx - x1) * rect.width;
+    const dy = Math.max(y0 - fy, 0, fy - y1) * rect.height;
+    return {token, distance: Math.hypot(dx, dy), area: (x1 - x0) * (y1 - y0)};
+  }).sort((a, b) => a.distance - b.distance || a.area - b.area)[0];
+  if (hit?.distance <= 12) selectWord(hit.token.id);
+}
+
+function zoom(factor) {
+  state.zoom = factor === 0 ? 1 : Math.max(.5, Math.min(4, state.zoom * factor));
+  paintWordsOnScan();
+}
+
+function stepWord(node, direction) {
+  const all = tokens();
+  const index = all.findIndex(word => word.id === node.dataset.token);
+  const token = all[index + direction];
+  if (token) selectWord(token.id, false);
+}
+
+function keyboard(event) {
+  if (!state.page || event.isComposing || document.querySelector("dialog[open]")) return;
+  const node = event.target;
+  const editor = state.editor;
+  if (event.key === "Escape" && editor) {
+    event.preventDefault();
+    closeEditor();
+    return;
+  }
+  if (node.matches("input, textarea, select, [contenteditable]") || state.busy) return;
+  const word = node.closest(".word");
+  const line = node.closest(".line-number");
+  const place = word || line || node === $("text") || editor && $("editor").contains(node);
+  const key = event.key;
+  let handler;
+  if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "z" && state.view?.undo) {
+    handler = () => act(() => changeText({do: "undo"}));
+  } else if (word && (key === "Enter" || key === "Tab" && !event.shiftKey && editor?.mode === "word" && word.matches(".soft, .strong"))) {
+    handler = () => act(() => {
+      if (state.selected !== word.dataset.token) selectWord(word.dataset.token, false);
+      return moveNext(key === "Enter");
+    });
+  } else if (place && editor?.choices?.[Number(key) - 1] && /^[1-4]$/.test(key)) {
+    handler = () => act(() => saveEditor(editor.choices[Number(key) - 1].text));
+  } else if (place && key === "F2" && editor) {
+    handler = () => $("editor-input").focus();
+  } else if (word && (key === "F4" || event.altKey && event.code === "KeyL")) {
+    handler = () => act(() => openLine(lines().find(line => line.tokens.some(token => token.id === word.dataset.token)).id));
+  } else if (word && ["ArrowRight", "ArrowLeft"].includes(key)) {
+    handler = () => stepWord(word, key === "ArrowLeft" ? 1 : -1);
+  } else if ((word || line && editor?.mode === "line") && !event.altKey && !event.ctrlKey && !event.metaKey && key.length === 1 && key !== " ") {
+    handler = () => {
+      if (word && (editor?.mode !== "word" || editor.id !== word.dataset.token)) selectWord(word.dataset.token);
+      $("editor-input").value = key;
+      $("editor-input").focus();
+    };
+  } else if (node === $("text") && key === "Enter") {
+    handler = () => act(() => moveNext(false));
+  }
+  if (handler) {
+    event.preventDefault();
+    handler();
+  }
+}
+
+$("welcome-open").onclick = () => chooseFile();
+$("open-folder").onclick = () => chooseFile("folder");
+$("library").onclick = () => act(showLibrary);
+$("book-details").onclick = showBookDetails;
+$("readers").onclick = showReaders;
+$("export").onclick = () => act(showExport);
+$("close-export").onclick = () => $("export-dialog").close();
+$("save-export").onclick = () => act(async () => {
+  const result = await request("export_word");
+  if (result) {
+    exportCounts(result.undone.length, result.strong);
+    $("export-result").textContent = t("exportSaved");
+    $("close-export").focus();
+    $("save-export").hidden = true;
+  }
+});
+$("close-readers").onclick = () => $("readers-dialog").close();
+$("readers-dialog").onclose = () => $("key-forms").replaceChildren();
+$("key-panel").ontoggle = () => {
+  if ($("key-panel").open && !$("key-forms").hasChildNodes()) {
+    $("key-forms").append(...services.map(keyForm));
+  }
+};
+$("cap-form").onsubmit = event => {
+  event.preventDefault();
+  act(() => setReaderBook({cap_usd: $("cap").valueAsNumber}));
+};
+$("gemini-with-paste").onchange = event => act(() => setReaderBook({api_despite_paste: event.target.checked}));
+$("read-all").onclick = () => act(async () => {
+  const enabled = !state.book.reading_all;
+  await call("read_all", enabled);
+  state.book = await call("book_view");
+  drawReaders();
+  status(enabled ? "readAllOn" : "readAllOff");
+});
+$("open-paste").onclick = showPaste;
+$("close-paste").onclick = () => $("paste-dialog").close();
+$("paste-form").onsubmit = event => {
+  event.preventDefault();
+  act(async () => {
+    const text = $("pasted-text").value;
+    if (!text.trim()) return $("pasted-text").focus();
+    const page = $("paste-scope").value === "page" ? state.page : null;
+    const report = await call("paste", text, page);
+    drawPage(await call("page_view", state.page));
+    state.bookRefresh = true;
+    pasteReport(report);
+  });
+};
+$("cancel-book").onclick = () => $("book-dialog").close();
+$("book-form").onsubmit = event => {
+  event.preventDefault();
+  act(async () => {
+    state.book = await call("set_book", {
+      public_domain: $("public-domain").value, scan_from: $("scan-from").value,
+      print: $("book-print").value, instructions: $("instructions").value,
+    });
+    $("book-dialog").close();
+    drawStrip();
+  });
+};
+$("previous-page").onclick = () => nearbyPage(-1);
+$("next-page").onclick = () => nearbyPage(1);
+$("page-strip").addEventListener("scroll", drawStrip);
+$("page-strip").onkeydown = event => {
+  const index = Number(event.target.dataset.pageIndex);
+  if (!Number.isInteger(index) || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const direction = root.dir === "rtl" ? -1 : 1;
+  revealPage({ArrowLeft: index - direction, ArrowRight: index + direction, Home: 0, End: state.book.pages.length - 1}[event.key], true);
+};
+$("split").onclick = () => act(showSplit);
+$("cancel-split").onclick = () => $("split-dialog").close();
+$("cut-slider").oninput = updateCut;
+$("turn").onclick = () => act(() => setCut(sourcePages().find(page => page.side === "left")?.crop[2] ?? null, true));
+$("keep-whole").onclick = () => act(() => setCut(null));
+$("apply-cut").onclick = () => act(() => setCut(Number($("cut-slider").value) / 100));
+const sourceScan = $("source-scan");
+function dragCut(event) {
+  const rect = sourceScan.getBoundingClientRect();
+  $("cut-slider").value = Math.round(100 * (event.clientX - rect.left) / rect.width);
+  updateCut();
+}
+sourceScan.onpointerdown = event => {
+  sourceScan.setPointerCapture(event.pointerId);
+  dragCut(event);
+};
+sourceScan.onpointermove = event => {
+  if (sourceScan.hasPointerCapture(event.pointerId)) dragCut(event);
+};
+$("smaller").onclick = () => changeSize(-2);
+$("larger").onclick = () => changeSize(2);
+$("settings").onclick = showConsent;
+$("consent-yes").onclick = () => chooseConsent("yes");
+$("consent-no").onclick = () => chooseConsent("no");
+$("close-consent").onclick = () => $("consent-dialog").close();
+$("consent-dialog").oncancel = event => {
+  if (state.consent === "unasked") event.preventDefault();
+};
+$("language").onclick = () => act(async () => {
+  closeEditor(false);
+  const language = state.language === "he" ? "en" : "he";
+  state.language = (await request("preference", "language", language)).language;
+  translate();
+  if (state.view) {
+    drawPage(state.view);
+    revealPage(state.stripIndex);
+  }
+});
+$("undo").onclick = () => act(() => changeText({do: "undo"}));
+$("note").onclick = () => openNote();
+$("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
+$("confirm").onclick = $("editor-confirm").onclick = () => act(() => moveNext(true));
+$("done").onclick = pageDone;
+$("done-dialog").onclose = () => {
+  if ($("done-dialog").returnValue === "done") act(finishPage);
+};
+$("close-editor").onclick = () => closeEditor();
+$("word-note").onclick = () => openNote(state.editor.id);
+$("editor-form").onsubmit = event => {
+  event.preventDefault();
+  act(() => saveEditor($("editor-input").value));
+};
+$("line-kind").onchange = event => act(() => changeText({do: "kind", line: state.editor.id, kind: event.target.value}));
+$("paragraph").onchange = event => act(() => changeText({do: "paragraph", line: state.editor.id, start: event.target.checked}));
+$("text").addEventListener("scroll", positionEditor);
+$("zoom-out").onclick = () => zoom(.8);
+$("zoom-in").onclick = () => zoom(1.25);
+$("zoom-fit").onclick = () => zoom(0);
+$("image").onload = paintWordsOnScan;
+
+const divider = $("divider");
+const moveDivider = event => setShare(100 * (event.clientX - $("spread").getBoundingClientRect().left) / $("spread").clientWidth);
+divider.onpointerdown = event => {
+  divider.setPointerCapture(event.pointerId);
+  moveDivider(event);
+};
+divider.onpointermove = event => {
+  if (divider.hasPointerCapture(event.pointerId)) moveDivider(event);
+};
+divider.onkeydown = event => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  setShare({ArrowLeft: state.share - 3, ArrowRight: state.share + 3, Home: 25, End: 75}[event.key]);
+};
+
+const frame = $("image-frame");
+let drag;
+frame.onpointerdown = event => {
+  if (event.button !== 0) return;
+  drag = {x: event.clientX, y: event.clientY, left: $("scan").scrollLeft, top: $("scan").scrollTop, moved: false};
+  frame.setPointerCapture(event.pointerId);
+};
+frame.onpointermove = event => {
+  if (!drag) return;
+  const dx = event.clientX - drag.x;
+  const dy = event.clientY - drag.y;
+  drag.moved ||= Math.hypot(dx, dy) > 5;
+  if (drag.moved) {
+    frame.classList.add("dragging");
+    $("scan").scrollTo(drag.left - dx, drag.top - dy);
+  }
+};
+frame.onpointerup = event => {
+  if (drag && !drag.moved) scanWord(event.clientX, event.clientY);
+  drag = null;
+  frame.classList.remove("dragging");
+};
+frame.onpointercancel = () => {
+  drag = null;
+  frame.classList.remove("dragging");
+};
+
+async function poll() {
+  try {
+    if (!state.busy) {
+      const epoch = state.epoch;
+      const bookId = state.book?.id;
+      const page = state.page;
+      const events = await request("updates");
+      state.dropped ||= events.some(event => event.name === "drop");
+      if (state.dropped && state.epoch === epoch) {
+        state.dropped = false;
+        if (!$("welcome").hidden) await chooseFile("drop");
+      }
+      if (bookId && state.book?.id === bookId) {
+        for (const event of events) {
+          if (event.name === "over_cap") {
+            if (!state.overCap.has(event.page)) state.overCap.set(event.page, new Set());
+            state.overCap.get(event.page).add(event.reader);
+          }
+        }
+        state.refresh ||= events.some(event => event.name === "page" && event.page === state.page);
+        state.bookRefresh ||= events.some(event => event.name === "page");
+      }
+      if (state.refresh && state.epoch === epoch) {
+        const view = await call("page_view", page);
+        if (state.epoch === epoch) {
+          drawPage(view);
+          state.refresh = false;
+        }
+      }
+      if (state.bookRefresh && state.epoch === epoch && Date.now() - state.updatedAt > 1500) {
+        const book = await call("book_view");
+        if (state.epoch === epoch) {
+          state.book = book;
+          state.bookRefresh = false;
+          state.updatedAt = Date.now();
+          drawStrip();
+          if ($("readers-dialog").open) drawReaders();
+        }
+      }
+    }
+  } catch (error) {
+    status(error.message);
+  } finally {
+    setTimeout(poll, 400);
+  }
+}
+
+document.addEventListener("keydown", keyboard);
+document.addEventListener("dragover", event => {
+  if (event.dataTransfer.types.includes("Files")) event.preventDefault();
+});
+document.addEventListener("drop", event => event.preventDefault());
+window.addEventListener("resize", () => {
+  positionEditor();
+  drawStrip();
+});
+translate();
+setSize(state.size);
+async function ready() {
+  await act(async () => {
+    const settings = await request("preferences");
+    state.language = settings.language === "en" ? "en" : "he";
+    state.consent = settings.consent;
+    translate();
+    setSize(settings.text_size);
+    if (window.previewOpen && state.consent !== "unasked") {
+      const books = await request("library");
+      await openBook(await request("open_book", books[0].id));
+    } else {
+      await showLibrary();
+    }
+    if (state.consent === "unasked") showConsent();
+  });
+  setTimeout(poll, 400);
+}
+if (window.pywebview?.api?.preferences) ready();
+else window.addEventListener("pywebviewready", ready, {once: true});

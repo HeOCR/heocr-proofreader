@@ -1,72 +1,334 @@
-"""Part D: the window. A FIRST VERSION by the architect, to see the parts at work: plain, no marks to choose from. Part D replaces this package.
-
-The page is one HTML string inside the system's web view: no web server, no URL, and a content security policy that lets it load nothing.
-It calls ``Api`` and gets ``proofreader.event(name, data)`` back."""
+"""The desktop window and its narrow bridge to an open book."""
 
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
+import math
+import re
+from dataclasses import replace
 from pathlib import Path
+from threading import Event, Lock
 
-from heocr_proofreader import intake
-from heocr_proofreader.parts import PartError
+from heocr_proofreader import intake, services
+from heocr_proofreader.parts import Notify, PartError
 from heocr_proofreader.settings import Settings
 from heocr_proofreader.store import Store
 from heocr_proofreader.workflow import Session
 
 UI = Path(__file__).resolve().parent / "ui"
+SESSION_CALLS = {
+    "book_view", "page_view", "show", "edit", "done", "next_place", "line_choices",
+    "set_book", "set_split", "read_all", "read_again", "paste",
+}
+BOOK_FIELDS = {"public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}
+PAID = {"gemini", "claude"}
+READERS = {"heocr", "heocr-n2"} | PAID
+KEY_CODES = {"bad_key", "no_network", "no_quota", "slow", "busy", "bad_answer", "bug", "no_key"}
 
 
-def page_html() -> str:
-    return (UI / "index.html").read_text("utf-8")
+def _strings() -> dict:
+    return json.loads((UI / "strings.json").read_text(encoding="utf-8"))
+
+
+def page_html(bridge: str = "") -> str:
+    """Assemble the offline page. The localhost preview supplies its own bridge."""
+    def read(name: str) -> str:
+        return (UI / name).read_text(encoding="utf-8")
+
+    strings = json.dumps(_strings(), ensure_ascii=True).replace("<", "\\u003c")
+    script = f"{bridge}\nconst STRINGS = {strings};\n{read('proofreader.js')}"
+    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
+    style = read("style.css")
+    for family in ("noto-sans-hebrew", "noto-serif-hebrew"):
+        path = UI / "fonts" / f"{family}.woff2"
+        if path.is_file():
+            encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+            style = f"@font-face{{font-family:{family};font-weight:100 900;src:url(data:font/woff2;base64,{encoded})}}\n" + style
+    # pywebview's native DOM drop registration uses evaluate_js (which wraps eval).
+    return (read("index.html").replace("SCRIPT_HASH", digest)
+            .replace("DOM_EVAL", "" if bridge else " 'unsafe-eval'")
+            .replace("PREVIEW_CONNECT", "connect-src 'self';" if bridge else "")
+            .replace("INLINE_STYLE", style).replace("INLINE_SCRIPT", script))
 
 
 class Api:
-    """What the page may call. pywebview shows it every public name, so everything else is private."""
+    """Only public methods are callable from the page."""
 
     def __init__(self, settings: Settings) -> None:
         self._settings, self._window, self._session = settings, None, None
+        self._lock = Lock()
+        self._event_lock = Lock()
+        self._drop_setup = Lock()
+        self._closing = Event()
+        self._dropped: list[Path] = []
+        self._generation = 0
+        self._pending: dict[tuple, dict] = {}
 
-    def _event(self, name: str, data: dict) -> None:
-        if self._window is not None:
-            self._window.evaluate_js(f"proofreader.event({json.dumps(name)}, {json.dumps(data, ensure_ascii=False)})")
+    def _event(self, generation: int, name: str, data: dict) -> None:
+        # Session can call this while holding its own lock. Never call back from here.
+        with self._event_lock:
+            if generation == self._generation:
+                self._pending[name, data.get("page"), data.get("reader")] = {"name": name, **data}
+
+    def _stop(self) -> None:
+        with self._event_lock:
+            self._generation += 1
+            self._pending.clear()
+        if self._session:
+            self._session.close()
+            self._session = None
 
     def _open(self, store: Store) -> dict:
-        if self._session:
-            self._session.close(0)
-        self._session = Session(store, self._settings, self._event)
+        self._stop()
+        generation = self._generation
+        self._session = self._make_session(store, lambda name, data: self._event(generation, name, data))
         return self._session.book_view()
 
-    def new_book(self) -> dict | None:
+    def _make_session(self, store: Store, notify: Notify) -> Session:
+        return Session(store, self._settings, notify)
+
+    def updates(self) -> list[dict]:
+        """Drain coalesced updates without making calls into a closing web view."""
+        with self._event_lock:
+            events = list(self._pending.values())
+            self._pending.clear()
+            return events
+
+    def _register_drop(self) -> None:
+        from webview.dom import DOMEventHandler
+
+        with self._drop_setup:
+            if not self._closing.is_set():
+                target = self._window.dom.get_element("#welcome")
+                if target is not None:
+                    target.on("drop", DOMEventHandler(self._receive_drop, prevent_default=True))
+
+    def _begin_close(self) -> bool:
+        # A close request on the GUI thread must never block native DOM setup.
+        if not self._drop_setup.acquire(blocking=False):
+            return False
+        try:
+            self._closing.set()
+            return True
+        finally:
+            self._drop_setup.release()
+
+    def _receive_drop(self, event: dict) -> None:
+        files = event.get("dataTransfer", {}).get("files", [])
+        with self._event_lock:
+            if not self._closing.is_set():
+                self._dropped = [Path(file["pywebviewFullPath"]) for file in files if file.get("pywebviewFullPath")]
+                self._pending["drop", None, None] = {"name": "drop"}
+
+    def library(self) -> list[dict] | dict:
+        try:
+            return [{"id": path.name, "title": path.stem} for path in Store.books(self._settings.library_folder)]
+        except OSError:
+            return {"error": "unreadable"}
+
+    def open_book(self, name: str) -> dict:
+        with self._lock:
+            try:
+                for path in Store.books(self._settings.library_folder):
+                    if path.name == name:
+                        return self._open(Store(path))
+                return {"error": "unreadable"}
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
+
+    def new_book(self, source: str = "files") -> dict | None:
         import webview
 
-        chosen = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True)
-        if not chosen:
-            return None
-        try:
-            return self._open(intake.create_book([Path(p) for p in chosen], self._settings.library_folder))
-        except PartError as e:
-            return {"error": e.code}
+        if source == "drop":
+            with self._event_lock:
+                chosen, self._dropped = self._dropped, []
+            if not chosen:
+                return {"error": "unreadable"}
+        elif source in {"files", "folder"}:
+            mode = webview.FileDialog.FOLDER if source == "folder" else webview.FileDialog.OPEN
+            chosen = self._window.create_file_dialog(mode, allow_multiple=source == "files")
+        else:
+            return {"error": "bad_change"}
+        if chosen:
+            if isinstance(chosen, str):
+                chosen = (chosen,)
+            with self._lock:
+                if self._closing.is_set():
+                    return None
+                try:
+                    return self._open(intake.create_book([Path(p) for p in chosen], self._settings.library_folder))
+                except PartError as error:
+                    return {"error": error.code}
+                except (OSError, ValueError):
+                    return {"error": "unreadable"}
+        return None
+
+    def _set_book(self, changes: dict) -> dict:
+        if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS:
+            return {"error": "bad_change"}
+        if any(not isinstance(changes.get(field, ""), str) for field in ("scan_from", "instructions")):
+            return {"error": "bad_change"}
+        if changes.get("public_domain", "unknown") not in {"yes", "no", "unknown"}:
+            return {"error": "bad_change"}
+        if changes.get("print", "unknown") not in {"unknown", "modern", "old", "pointed"}:
+            return {"error": "bad_change"}
+        cap = changes.get("cap_usd", 0)
+        if type(cap) not in (float, int) or not math.isfinite(cap) or cap < 0:
+            return {"error": "bad_change"}
+        if not isinstance(changes.get("api_despite_paste", False), bool):
+            return {"error": "bad_change"}
+        if "families" in changes:
+            families = changes["families"]
+            if not isinstance(families, list) or not set(families) <= {"heocr"} | PAID:
+                return {"error": "bad_change"}
+            changes = {**changes, "families": ["heocr", *(service for service in sorted(PAID) if service in families)]}
+        return self._session.set_book(**changes)
 
     def call(self, name: str, *args) -> object:
-        """A method of the open Session, by name."""
-        if name not in ("book_view", "page_view", "show", "edit", "done", "next_place", "line_choices", "read_all", "read_again", "set_book", "paste", "set_split"):
+        """The page-facing subset of Session's commands."""
+        with self._lock:
+            if self._session is None or not isinstance(name, str) or name not in SESSION_CALLS:
+                return {"error": "bad_change"}
+            try:
+                if name == "set_book":
+                    changes, = args
+                    return self._set_book(changes)
+                if name == "read_again":
+                    page, reader = args
+                    if reader not in READERS:
+                        return {"error": "bad_change"}
+                    if self._session.page_view(page)["page"]["state"] == "done":
+                        return {"error": "page_open"}
+                if name == "set_split":
+                    source, at, rotation = args
+                    if (type(source) is not int or source < 0
+                            or at is not None and (type(at) not in (int, float) or not 0 < at < 1)
+                            or rotation not in (None, 0, 90, 180, 270)):
+                        return {"error": "bad_change"}
+                    source_pages = [page for page in self._session.book_view()["pages"] if page["source_index"] == source]
+                    if not source_pages:
+                        return {"error": "bad_change"}
+                    if any(page["state"] in {"open", "done"} for page in source_pages):
+                        return {"error": "page_open"}
+                    if any(self._session.page_view(page["id"])["busy"] for page in source_pages):
+                        return {"error": "cut_busy"}
+                return getattr(self._session, name)(*args)
+            except PartError as error:
+                return {"error": error.code}
+            except StopIteration:
+                return {"error": "no_such_place"}
+            except (KeyError, IndexError, TypeError, ValueError):
+                return {"error": "bad_change"}
+            except OSError:
+                return {"error": "unreadable"}
+
+    def scan(self, page: str) -> str | dict:
+        with self._lock:
+            if self._session is None:
+                return {"error": "bad_change"}
+            try:
+                scan = self._session.scan(page).read_bytes()
+            except PartError as error:
+                return {"error": error.code}
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
+            return "data:image/jpeg;base64," + base64.b64encode(scan).decode("ascii")
+
+    def key(self, service: str, action: str, value: str | None = None) -> dict:
+        """Return keychain presence and check codes without exposing a key."""
+        if not isinstance(service, str) or service not in PAID:
             return {"error": "bad_change"}
         try:
-            return getattr(self._session, name)(*args)
-        except PartError as e:
-            return {"error": e.code}
+            store = services.keys()
+            if action == "status":
+                return {"stored": store.has(service)}
+            if action == "forget":
+                store.forget(service)
+                return {"stored": False, "result": "keyDeleted"}
+            if action == "save":
+                if not isinstance(value, str) or not value.strip():
+                    return {"error": "bad_key"}
+                store.set(service, value.strip())
+            elif action != "check":
+                return {"error": "bad_change"}
+            if not store.has(service):
+                return {"stored": False, "result": "no_key"}
+            code = services.check_key(service)
+            return {"stored": True, "result": "keyValid" if not code else code if code in KEY_CODES else "bug"}
+        except Exception:
+            # Neither pywebview nor a keychain backend error should display the input value.
+            return {"error": "key_access"}
 
-    def scan(self, page: str) -> str:
-        return "data:image/jpeg;base64," + base64.b64encode(self._session.scan(page).read_bytes()).decode("ascii")
+    def preferences(self) -> dict:
+        return {
+            "language": self._settings.language,
+            "text_size": self._settings.text_size,
+            "consent": self._settings.consent,
+        }
+
+    def preference(self, name: str, value: str | int) -> dict:
+        allowed = (
+            name == "consent" and value in ("yes", "no")
+            or name == "language" and value in ("he", "en")
+            or name == "text_size" and type(value) is int and 18 <= value <= 44
+        )
+        if not allowed:
+            return {"error": "bad_change"}
+        with self._lock:
+            try:
+                # Update the live Session settings only after the choice is saved.
+                replace(self._settings, **{name: value}).save()
+            except OSError:
+                return {"error": "unreadable"}
+            setattr(self._settings, name, value)
+            return self.preferences()
+
+    def export_word(self) -> dict | None:
+        import webview
+
+        with self._lock:
+            session = self._session
+            if session is None:
+                return {"error": "bad_change"}
+            try:
+                title = session.book_view()["title"]
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
+        strings = _strings()
+        labels = strings.get(self._settings.language, strings["he"])
+        stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title).strip(" .")[:80] or labels["untitled"]
+        chosen = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename=f"{stem}.docx",
+                                                 file_types=(f"{labels['wordFile']} (*.docx)",))
+        if not chosen:
+            return None
+        target = Path(chosen if isinstance(chosen, str) else chosen[0])
+        if target.suffix.lower() != ".docx":
+            return {"error": "docx_extension"}
+        with self._lock:
+            if self._session is not session or self._closing.is_set():
+                return {"error": "bad_change"}
+            try:
+                return session.export(target)
+            except PartError as error:
+                return {"error": error.code}
+            except OSError:
+                return {"error": "unreadable"}
 
 
 def run(settings: Settings) -> None:
     import webview
 
     api = Api(settings)
-    api._window = webview.create_window("HeOCR Proofreader", html=page_html(), js_api=api, width=1280, height=860, min_size=(900, 600), text_select=True)
-    webview.start(private_mode=True, http_server=False)
-    if api._session:
-        api._session.close()
+    strings = _strings()
+    title = strings.get(settings.language, strings["he"])["app"]
+    api._window = webview.create_window(title, html=page_html(), js_api=api, width=1280,
+                                        height=860, min_size=(900, 600), text_select=True)
+    api._window.events.loaded += api._register_drop
+    api._window.events.closing += api._begin_close
+    try:
+        webview.start(private_mode=True, http_server=False)
+    finally:
+        with api._lock:
+            api._stop()

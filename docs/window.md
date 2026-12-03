@@ -1,0 +1,31 @@
+# HeOCR Proofreader window
+
+The scan is on the left and the transcription is on the right. Select a word in either pane to locate it in both. A dotted underline marks a soft disagreement. A double underline marks a strong disagreement. Drag the divider to make either pane wider. Use the scan buttons to zoom and drag the scan to pan.
+
+| Key | Action |
+| --- | --- |
+| Tab / Shift+Tab | Move between controls. On a selected word with its choices open, Tab skips that word. |
+| Enter | On a word, confirm the displayed text if it is marked and go to the next mark. On the transcription pane, go to the first mark. |
+| Left / Right | Move through the words in the transcription. On the divider, change pane widths. |
+| Home / End | Move the focused divider to its limits. |
+| Left / Right, Home / End | With a page card focused, move between cards. Press Enter to open the focused page. |
+| Left / Right | Adjust the cut when the scan dialog’s slider has focus. |
+| 1–4 | Choose a numbered reading when the word’s choices are open. |
+| Printable character / F2 | Start typing a replacement, or focus the existing replacement field with F2. |
+| F4 / Alt+L | Open readings and options for the current word’s line. |
+| Escape | Close the choices or cancel the confirmation dialog. |
+| Ctrl+Z / Cmd+Z | Undo the most recent change on this page. In a text field, undo typing. |
+
+The word and line editors both have a Save button. Line numbers open the line’s readings, kind and paragraph options. Use the page or word note button for an annotation. The Page done button saves the page and opens the next. It asks for confirmation when strong marks remain.
+
+Readers shows how each reader did on the open page and offers retries. The cost cap applies to the current book. For whole-book reading, Stop reading the rest of the book leaves the current page and the nearby reading queue running. Under Service keys, the app clears the password field when you save and displays the result of the key check. Paste text from Gemini accepts one page or a whole book and lists the pages it matched.
+
+The first-launch donation question stays unanswered until you activate one of its two buttons. Close the desktop window to leave the question for next time. Open Settings to change your choice later. The language and text-size buttons save your reading preferences.
+
+Save as Word shows the number of unfinished pages and remaining strong marks before you pick a destination. The same dialog reports the counts from the saved file. In the preview the Word file is saved beside the temporary fixture book.
+
+## Preview
+
+From an installed checkout run `python scripts/preview_window.py`, then open the printed loopback URL in a browser. It opens the invented fixture through `tests/support.py`. Use `--home` to see the opening screen or `--consent unasked` to see the first-start donation question. The preview keeps its preferences in memory and uses no real service keys or donation. Stop it with Ctrl+C to close the session and remove its temporary book. The desktop window embeds the same HTML, CSS and JavaScript in the system web view.
+
+The bundled Hebrew WOFF2 files are the weight-axis Hebrew subsets of the Noto Sans Hebrew and Noto Serif Hebrew Fontsource variable packages, both version 5.3.0. The bundled SIL Open Font License files are in `window/ui/fonts`.

@@ -13,7 +13,7 @@ from heocr_proofreader.window import UI, Api, page_html
 
 def test_only_expected_bridge_methods_are_public():
     assert {name for name, _ in inspect.getmembers(Api) if not name.startswith("_")} == {
-        "library", "open_book", "new_book", "call", "scan", "updates", "key",
+        "library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference",
     }
 
 
@@ -56,6 +56,24 @@ def test_open_scan_edit_and_close_without_calling_js(tmp_path, monkeypatch):
         api._stop()
     api._event(api._generation - 1, "page", {"page": page})
     assert api.updates() == []
+
+
+def test_consent_stays_unasked_until_an_explicit_choice(tmp_path, monkeypatch):
+    monkeypatch.setenv("HEOCR_PROOFREADER_HOME", str(tmp_path))
+    settings = Settings.read()
+    api = Api(settings)
+    assert api.preferences()["consent"] == "unasked"
+    api._begin_close()
+    api._stop()
+    assert not (tmp_path / "settings.json").exists()
+    assert Settings.read().consent == "unasked"
+
+    api = Api(settings)
+    assert api.preference("consent", True) == {"error": "bad_change"}
+    assert api.preference("consent", "no")["consent"] == "no"
+    assert Settings.read().consent == "no"
+    assert api.preference("consent", "yes")["consent"] == "yes"
+    assert Settings.read().consent == settings.consent == "yes"
 
 
 def test_html_is_self_contained():

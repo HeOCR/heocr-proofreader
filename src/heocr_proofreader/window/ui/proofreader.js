@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const root = document.documentElement;
 const api = () => window.pywebview.api;
 const state = {
-  language: "he", size: 26, book: null, page: null, view: null, selected: null,
+  language: "he", size: 22, consent: "unasked", book: null, page: null, view: null, selected: null,
   editor: null, zoom: 1, share: 50, busy: false, epoch: 0, refresh: false,
   bookRefresh: false, updatedAt: 0, dropped: false, stripIndex: 0,
   overCap: new Map(),
@@ -717,10 +717,42 @@ function setShare(value) {
 
 function setSize(value) {
   state.size = Math.max(18, Math.min(44, value));
-  root.style.setProperty("--text-size", `${state.size}px`);
+  root.style.setProperty("--text-size", `${state.size}pt`);
   $("smaller").disabled = state.size === 18;
   $("larger").disabled = state.size === 44;
   positionEditor();
+}
+
+function changeSize(amount) {
+  act(async () => {
+    const size = Math.max(18, Math.min(44, state.size + amount));
+    setSize((await request("preference", "text_size", size)).text_size);
+  });
+}
+
+function consentSummary() {
+  const current = $("consent-current");
+  current.hidden = state.consent === "unasked";
+  current.textContent = current.hidden ? "" : t(state.consent === "yes" ? "consentCurrentYes" : "consentCurrentNo");
+}
+
+function showConsent() {
+  closeEditor(false);
+  const dialog = $("consent-dialog");
+  dialog.querySelector(".dialog-status").textContent = "";
+  $("close-consent").hidden = state.consent === "unasked";
+  consentSummary();
+  dialog.showModal();
+  $("consent-title").focus();
+}
+
+function chooseConsent(choice) {
+  act(async () => {
+    const first = state.consent === "unasked";
+    state.consent = (await request("preference", "consent", choice)).consent;
+    consentSummary();
+    if (first) $("consent-dialog").close();
+  });
 }
 
 function scanWord(x, y) {
@@ -872,17 +904,25 @@ sourceScan.onpointerdown = event => {
 sourceScan.onpointermove = event => {
   if (sourceScan.hasPointerCapture(event.pointerId)) dragCut(event);
 };
-$("smaller").onclick = () => setSize(state.size - 2);
-$("larger").onclick = () => setSize(state.size + 2);
-$("language").onclick = () => {
+$("smaller").onclick = () => changeSize(-2);
+$("larger").onclick = () => changeSize(2);
+$("settings").onclick = showConsent;
+$("consent-yes").onclick = () => chooseConsent("yes");
+$("consent-no").onclick = () => chooseConsent("no");
+$("close-consent").onclick = () => $("consent-dialog").close();
+$("consent-dialog").oncancel = event => {
+  if (state.consent === "unasked") event.preventDefault();
+};
+$("language").onclick = () => act(async () => {
   closeEditor(false);
-  state.language = state.language === "he" ? "en" : "he";
+  const language = state.language === "he" ? "en" : "he";
+  state.language = (await request("preference", "language", language)).language;
   translate();
   if (state.view) {
     drawPage(state.view);
     revealPage(state.stripIndex);
   }
-};
+});
 $("undo").onclick = () => act(() => changeText({do: "undo"}));
 $("note").onclick = () => openNote();
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
@@ -1005,10 +1045,18 @@ window.addEventListener("resize", () => {
 });
 translate();
 setSize(state.size);
-function ready() {
-  if (window.previewOpen) chooseFile("files", false);
-  else act(showLibrary);
+async function ready() {
+  await act(async () => {
+    const settings = await request("preferences");
+    state.language = settings.language === "en" ? "en" : "he";
+    state.consent = settings.consent;
+    translate();
+    setSize(settings.text_size);
+    if (window.previewOpen && state.consent !== "unasked") await openBook(await request("new_book", "files"));
+    else await showLibrary();
+    if (state.consent === "unasked") showConsent();
+  });
   setTimeout(poll, 400);
 }
-if (window.pywebview?.api?.library) ready();
+if (window.pywebview?.api?.preferences) ready();
 else window.addEventListener("pywebviewready", ready, {once: true});

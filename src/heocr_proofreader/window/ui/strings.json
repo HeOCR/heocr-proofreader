@@ -154,7 +154,17 @@
     "pasteMatched": "הטקסט שויך ל־{count} עמודים: {pages}",
     "pasteNoMatch": "לא נמצאו עמודים תואמים.",
     "pasteUnsure": "התאמה משוערת בעמודים: {pages}",
-    "pasteLeft": "קטעים שלא שויכו: {count}"
+    "pasteLeft": "קטעים שלא שויכו: {count}",
+    "settings": "הגדרות",
+    "consentTitle": "תרומת עמודים שהוגהו",
+    "consentWhen": "האם תרצו לתרום עמודים שהגהתם? אם תסכימו, עמוד יישלח רק אחרי לחיצה על ״סיימתי עמוד״, ורק מספר שסימנתם כנחלת הכלל.",
+    "consentWhat": "יישלחו תמונת העמוד, הטקסט המתוקן, מה שקרא כל קורא והבחירות שלכם, וגם שם הספר ומקור הסריקה.",
+    "consentPrivacy": "לא יישלחו השם שלכם, כתובת הדוא״ל שלכם או דבר מספרים אחרים.",
+    "consentControl": "התוכנה עובדת באותה דרך בשתי הבחירות. אפשר לשנות את הבחירה בכל עת בהגדרות.",
+    "consentYes": "כן, לתרום",
+    "consentNo": "לא, בלי תרומה",
+    "consentCurrentYes": "הבחירה הנוכחית: לתרום",
+    "consentCurrentNo": "הבחירה הנוכחית: בלי תרומה"
   },
   "en": {
     "app": "HeOCR Proofreader",
@@ -311,6 +321,16 @@
     "pasteMatched": "Text matched to {count} pages: {pages}",
     "pasteNoMatch": "No matching pages were found.",
     "pasteUnsure": "Tentative matches on pages: {pages}",
-    "pasteLeft": "Unmatched passages: {count}"
+    "pasteLeft": "Unmatched passages: {count}",
+    "settings": "Settings",
+    "consentTitle": "Donate proofread pages",
+    "consentWhen": "Would you like to donate pages you proofread? If you agree, a page is sent only after you click “Page done,” and only from a book you marked as public domain.",
+    "consentWhat": "We send the page image, the corrected text, what each reader read and what you chose, plus the book’s title and scan source.",
+    "consentPrivacy": "Your name, your email address and anything from other books stay on your computer.",
+    "consentControl": "The app works the same either way. You can change your choice at any time in Settings.",
+    "consentYes": "Yes, donate",
+    "consentNo": "No, skip donation",
+    "consentCurrentYes": "Current choice: donate",
+    "consentCurrentNo": "Current choice: skip donation"
   }
 }

@@ -17,6 +17,7 @@
   <button id="smaller" data-title="smallerText" aria-controls="text">א−</button>
   <button id="larger" data-title="largerText" aria-controls="text">א+</button>
   <button id="language" data-t="otherLanguage" lang="en"></button>
+  <button id="settings" data-t="settings"></button>
 </header>
 <main id="welcome" class="welcome">
   <section id="library-panel" data-label="library">
@@ -192,6 +193,25 @@
       <button type="submit" class="primary" data-t="importText"></button>
     </div>
   </form>
+</dialog>
+<dialog id="consent-dialog" aria-labelledby="consent-title">
+  <div class="editor-bar">
+    <h2 id="consent-title" data-t="consentTitle" tabindex="-1"></h2>
+    <div class="spacer"></div>
+    <button id="close-consent" data-title="close">×</button>
+  </div>
+  <div class="consent-copy">
+    <p data-t="consentWhen"></p>
+    <p data-t="consentWhat"></p>
+    <p data-t="consentPrivacy"></p>
+    <p data-t="consentControl"></p>
+  </div>
+  <p id="consent-current" class="quiet" role="status"></p>
+  <p class="dialog-status quiet" role="status"></p>
+  <div class="consent-actions">
+    <button id="consent-yes" data-t="consentYes"></button>
+    <button id="consent-no" data-t="consentNo"></button>
+  </div>
 </dialog>
 <footer id="status" role="status" aria-live="polite"></footer>
 <script>INLINE_SCRIPT</script>

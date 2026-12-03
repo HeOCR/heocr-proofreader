@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock
 
@@ -243,12 +244,38 @@ class Api:
             # Neither pywebview nor a keychain backend error should display the input value.
             return {"error": "key_access"}
 
+    def preferences(self) -> dict:
+        return {
+            "language": self._settings.language,
+            "text_size": self._settings.text_size,
+            "consent": self._settings.consent,
+        }
+
+    def preference(self, name: str, value: str | int) -> dict:
+        allowed = (
+            name == "consent" and value in ("yes", "no")
+            or name == "language" and value in ("he", "en")
+            or name == "text_size" and type(value) is int and 18 <= value <= 44
+        )
+        if not allowed:
+            return {"error": "bad_change"}
+        with self._lock:
+            try:
+                # Update the live Session settings only after the choice is saved.
+                replace(self._settings, **{name: value}).save()
+            except OSError:
+                return {"error": "unreadable"}
+            setattr(self._settings, name, value)
+            return self.preferences()
+
 
 def run(settings: Settings) -> None:
     import webview
 
     api = Api(settings)
-    api._window = webview.create_window("HeOCR Proofreader", html=page_html(), js_api=api, width=1280,
+    strings = json.loads((UI / "strings.json").read_text(encoding="utf-8"))
+    title = strings.get(settings.language, strings["he"])["app"]
+    api._window = webview.create_window(title, html=page_html(), js_api=api, width=1280,
                                         height=860, min_size=(900, 600), text_select=True)
     api._window.events.loaded += api._register_drop
     api._window.events.closing += api._begin_close

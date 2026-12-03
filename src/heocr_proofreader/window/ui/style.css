@@ -205,3 +205,8 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 #paste-report { background: #edf1e8; border: 1px solid #c0cbb7; border-radius: 6px; padding: .65rem }
 #paste-report p + p { margin-top: .35rem }
 #paste-report li { white-space: pre-wrap; overflow-wrap: anywhere }
+#consent-dialog { width: min(36rem, calc(100vw - 32px)) }
+#consent-title:focus { outline: none }
+.consent-copy { display: grid; gap: .8rem; margin-block: .55rem 1rem }
+.consent-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .65rem; margin-top: .8rem }
+.consent-actions button { min-height: 48px; font-weight: 650 }

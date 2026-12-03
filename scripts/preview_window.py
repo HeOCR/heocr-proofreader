@@ -15,7 +15,7 @@ from heocr_proofreader.window import Api, page_html
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from support import all_read, open_madeup, wait_for
 
-METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key"}
+METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference"}
 BRIDGE = """
 window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (...args) => {
   const response = await fetch("/bridge", {
@@ -27,11 +27,16 @@ window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (..
 """
 
 
+class PreviewSettings(Settings):
+    def save(self) -> None:
+        """Preferences only last for this preview process."""
+
+
 class Preview(Api):
     def new_book(self, source: str = "files") -> dict:
         with self._lock:
             if not self._session:
-                self._session = open_madeup(self._settings.library_folder, self._settings,
+                self._session = open_madeup(self._settings.library_folder, Settings(consent="no"),
                                             families=("heocr", "gemini", "claude"))
                 wait_for(lambda: all_read(self._session, 4))
             return self._session.book_view()
@@ -90,11 +95,13 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--work-dir", type=Path, help="Parent of the temporary fixture book")
     parser.add_argument("--home", action="store_true", help="Start on the opening screen")
+    parser.add_argument("--consent", choices=("unasked", "no", "yes"), default="no",
+                        help="Starting consent for the preview UI")
     args = parser.parse_args()
     origin = f"http://127.0.0.1:{args.port}"
     bridge = f"const METHODS = {json.dumps(sorted(METHODS))}; window.previewOpen = {json.dumps(not args.home)};" + BRIDGE
     with TemporaryDirectory(prefix="heocr-window-", dir=args.work_dir) as folder:
-        api = Preview(Settings(library=folder, consent="no"))
+        api = Preview(PreviewSettings(library=folder, consent=args.consent))
         try:
             api.new_book()
             with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(api, page_html(bridge), origin)) as server:

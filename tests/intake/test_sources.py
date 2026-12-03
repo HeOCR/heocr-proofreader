@@ -92,3 +92,40 @@ def test_word_picture_order_and_pdf_native_resolution(tmp_path):
     pdf = intake.create_book([tmp_path / 'scan.pdf'], tmp_path / 'books')
     with Image.open(intake.prepare_scan(pdf, 'p0001')) as image:
         assert image.size == (1000, 1200)
+
+
+def test_concurrent_scan_writers_publish_complete_jpeg(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    source = tmp_path / 'input.png'
+    Image.new('RGB', (40, 60), 'red').save(source)
+    store = intake.create_book([source], tmp_path / 'books')
+    page = 'p0001'
+    scan = store.scan(page)
+    save = Image.Image.save
+    both_saving = Barrier(2)
+    both_checked = Barrier(2)
+    targets = []
+
+    def save_with_partial_write(image, output, *args, **kwargs):
+        targets.append(output.name)
+        output.write(b'incomplete JPEG')
+        output.flush()
+        both_saving.wait(timeout=5)
+        assert not scan.exists()
+        both_checked.wait(timeout=5)
+        output.seek(0)
+        output.truncate()
+        return save(image, output, *args, **kwargs)
+
+    monkeypatch.setattr(Image.Image, 'save', save_with_partial_write)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(intake.prepare_scan, store, page) for _ in range(2)]
+        assert [job.result(timeout=10) for job in jobs] == [scan, scan]
+    assert len(set(targets)) == 2
+    assert not any(Path(target).exists() for target in targets)
+    with Image.open(scan) as image:
+        image.load()
+        assert image.size == (40, 60)
+    assert (store.page(page).width, store.page(page).height) == (40, 60)

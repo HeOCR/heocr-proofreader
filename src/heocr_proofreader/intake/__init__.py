@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import io
+import os
 from contextlib import closing, ExitStack
 import posixpath
 import re
 import shutil
 import zipfile
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from defusedxml import ElementTree
 from PIL import Image, ImageOps
@@ -192,15 +194,34 @@ def create_book(paths: list[Path], library: Path, title: str | None = None) -> S
 
 def prepare_scan(store: Store, page: str) -> Path:
     scan = store.scan(page)
-    if not scan.is_file():
-        p = store.page(page)
-        with _open_source(store, p.source_index) as image:
-            image = image.rotate(-p.rotation, expand=True)
+    if scan.is_file():
+        return scan
+
+    p = store.page(page)
+    temporary = None
+    try:
+        with _open_source(store, p.source_index) as source, source.rotate(-p.rotation, expand=True) as image:
             x0, y0, x1, y1 = p.crop
-            image = image.crop((round(x0 * image.width), round(y0 * image.height), round(x1 * image.width), round(y1 * image.height)))
-            image.thumbnail((4500, 4500))
-            image.convert('RGB').save(scan, quality=92)
-            store.change_page(page, width=image.width, height=image.height)
+            bounds = (round(x0 * image.width), round(y0 * image.height),
+                      round(x1 * image.width), round(y1 * image.height))
+            with image.crop(bounds) as cropped, NamedTemporaryFile(
+                dir=scan.parent, prefix='.scan-', suffix='.jpg', delete=False
+            ) as output:
+                temporary = Path(output.name)
+                cropped.thumbnail((4500, 4500))
+                with cropped.convert('RGB') as rgb:
+                    rgb.save(output, format='JPEG', quality=92)
+                width, height = cropped.size
+        store.change_page(page, width=width, height=height)
+        try:
+            os.replace(temporary, scan)
+        except PermissionError:
+            # On Windows another caller may have published and opened this scan.
+            if not scan.is_file():
+                raise
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     return scan
 
 

@@ -60,3 +60,30 @@ An unlocated transcription can support a folio when a standalone margin
 line agrees with a local value or visibly frames the number with dashes.
 The two reader families can corroborate the same number while retaining
 their original transcriptions as choices. The body aligns separately.
+
+## Experimental crop review
+
+`deciding.crop_review` defaults to `off`. Select `local` or `gemini`
+to prepare a separate pass over marked draft words. The pass uses measured
+word boxes, ink found inside estimated boxes, or an RTL gap bounded by
+measured neighbours. A crop retains nearby print and identifies the target
+rectangle. The request sends the crop and a label, with no reader alternatives.
+
+The answer can confirm the displayed print, select another existing reader
+form as soft, or leave the place strong if it is uncertain or new to the
+readers. An explicitly empty frame can corroborate a reader's omission.
+Pointed books use the same niqqud normalization as voting. The default keeps
+confirmed places soft. Applying answers preserves user tokens and their IDs.
+The caller should apply results to the same draft revision used to build the
+crops. A later reading or edit calls for a fresh plan.
+
+`scripts/measure_crop_review.py` runs the pilot, inventory, local and
+Gemini passes, and leave-one-book-out report. Supply public-domain scans and
+references outside the repository. The trial inputs are the saved book
+readings, an independently checked reference by page, and the development
+panel's verified line boxes and saved reading windows. The local pass runs
+the measured heocr model and n2 at two scales with extra margin. It runs o1
+as a third engine for old print. Agreement across scales gives an engine
+one vote. The Gemini pass groups cropped places in a request and reserves
+the maximum charge before sending. The script reuses completed batches.
+Session and settings integration requires the architect's handoff.

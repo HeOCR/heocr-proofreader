@@ -179,6 +179,20 @@ def _density(gray, box):
         return mask.histogram()[255] / max(1, mask.width * mask.height)
 
 
+def _ink_height(gray, box):
+    """Middle 80% of ink by row, ignoring a few high accents or low specks."""
+    with _ink(gray, box) as mask, mask.convert('L') as light:
+        weights = list(light.resize((1, light.height), Image.Resampling.BOX).tobytes())
+    total = sum(weights)
+    if not total:
+        return 0
+    mass, rows = 0, 0
+    for weight in weights:
+        mass += weight
+        rows += .10 * total <= mass <= .90 * total
+    return rows / gray.height
+
+
 def _verse_runs(lines, spacing):
     # Keep the normal short-line signal and recognize repeated pairs of verse halves.
     candidates = [line.kind == 'text' and line.box and line.words for line in lines]
@@ -240,6 +254,13 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
 
     with image.convert('L') as gray:
         ink_density = statistics.median(_density(gray, line.box) for line in main)
+        ink_heights = {id(line): _ink_height(gray, line.box) for line in positioned}
+        body_ink = statistics.median(ink_heights[id(line)] for line in main)
+
+        def small(line):
+            ink = ink_heights.get(id(line), 0)
+            return (0 < ink < .87 * body_ink) or line.box[3] - line.box[1] < .90 * normal
+
         folios, headers = set(), set()
         for edge in (positioned[0], positioned[-1]):
             y = edge.box[1]
@@ -281,9 +302,13 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 line.kind = 'page_number'
             elif id(line) in headers:
                 line.kind = 'running_head'
-            elif (top > .46 and height < normal * .9 and before and not number and
-                  ((mark and (before_gap > 1.55 * spacing or _rule_above(gray, box, normal)))
-                   or (before.kind == 'footnote' and before_gap <= 1.55 * spacing))):
+            elif top > .46 and before and not number and (
+                (small(line) and mark and before_gap > 1.55 * spacing)
+                or (small(line) and next_line and small(next_line)
+                    and (_rule_above(gray, box, normal)
+                         or (before_gap > 1.6 * spacing and not small(before))))
+                or (before.kind == 'footnote' and small(line) and before_gap <= 1.55 * spacing)
+            ):
                 line.kind = 'footnote'
                 line.note = mark.group(1) if mark else None
             elif (centered and len(positioned) > 1 and before_gap > 1.4 * spacing and after_gap > 1.4 * spacing

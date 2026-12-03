@@ -164,7 +164,15 @@
     "consentYes": "כן, לתרום",
     "consentNo": "לא, בלי תרומה",
     "consentCurrentYes": "הבחירה הנוכחית: לתרום",
-    "consentCurrentNo": "הבחירה הנוכחית: בלי תרומה"
+    "consentCurrentNo": "הבחירה הנוכחית: בלי תרומה",
+    "exportWord": "שמירה כ־Word",
+    "chooseWordFile": "בחירת קובץ לשמירה",
+    "exportUndone": "עמודים שטרם הושלמו: {count}",
+    "exportStrong": "סימונים חזקים שנותרו: {count}",
+    "exportSaved": "קובץ ה־Word נשמר.",
+    "wordFile": "קובץ Word",
+    "untitled": "ספר",
+    "docx_extension": "יש לבחור שם קובץ שמסתיים ב־.docx."
   },
   "en": {
     "app": "HeOCR Proofreader",
@@ -331,6 +339,14 @@
     "consentYes": "Yes, donate",
     "consentNo": "No, skip donation",
     "consentCurrentYes": "Current choice: donate",
-    "consentCurrentNo": "Current choice: skip donation"
+    "consentCurrentNo": "Current choice: skip donation",
+    "exportWord": "Save as Word",
+    "chooseWordFile": "Choose where to save",
+    "exportUndone": "Unfinished pages: {count}",
+    "exportStrong": "Strong marks remaining: {count}",
+    "exportSaved": "The Word file was saved.",
+    "wordFile": "Word document",
+    "untitled": "Book",
+    "docx_extension": "Choose a filename ending in .docx."
   }
 }

@@ -203,7 +203,7 @@ async function openBook(book, fresh = false) {
   $("title").textContent = book.title;
   $("welcome").hidden = true;
   $("book").hidden = false;
-  $("library").hidden = $("book-details").hidden = $("readers").hidden = false;
+  $("library").hidden = $("book-details").hidden = $("readers").hidden = $("export").hidden = false;
   await showPage(book.pages[0].id);
   $("text").focus();
   if (fresh) showBookDetails();
@@ -219,7 +219,7 @@ function chooseFile(source = "files", fresh = true) {
 async function showLibrary() {
   closeEditor(false);
   $("book").hidden = true;
-  $("library").hidden = $("book-details").hidden = $("readers").hidden = true;
+  $("library").hidden = $("book-details").hidden = $("readers").hidden = $("export").hidden = true;
   $("welcome").hidden = false;
   state.book = state.view = state.page = null;
   state.refresh = state.bookRefresh = false;
@@ -255,6 +255,7 @@ function drawStrip() {
   const strip = $("page-strip");
   const first = Math.max(0, Math.floor(Math.abs(strip.scrollLeft) / pageWidth) - 1);
   const end = first + Math.ceil(strip.clientWidth / pageWidth) + 3;
+  const tabIndex = state.stripIndex >= first && state.stripIndex < end ? state.stripIndex : first;
   const active = pages.findIndex(page => page.id === state.page);
   const focused = document.activeElement.dataset.pageIndex;
   const items = $("page-items");
@@ -268,7 +269,7 @@ function drawStrip() {
     item.append(el("span", summary));
     item.style.insetInlineStart = `${index * pageWidth + 4}px`;
     item.dataset.pageIndex = index;
-    item.tabIndex = index === state.stripIndex ? 0 : -1;
+    item.tabIndex = index === tabIndex ? 0 : -1;
     item.setAttribute("aria-label", `${label} · ${summary}`);
     if (index === active) item.setAttribute("aria-current", "page");
     return item;
@@ -526,6 +527,23 @@ function pasteReport(report) {
     box.append(details);
   }
   box.hidden = false;
+}
+
+function exportCounts(undone, strong) {
+  $("export-counts").replaceChildren(el("li", t("exportUndone", {count: undone})),
+                                   el("li", t("exportStrong", {count: strong})));
+}
+
+async function showExport() {
+  closeEditor(false);
+  state.book = await call("book_view");
+  const pages = state.book.pages;
+  exportCounts(pages.filter(page => page.state !== "done").length,
+               pages.reduce((sum, page) => sum + page.strong, 0));
+  $("export-result").textContent = "";
+  $("export-dialog").querySelector(".dialog-status").textContent = "";
+  $("save-export").hidden = false;
+  $("export-dialog").showModal();
 }
 
 function selectWord(id, showEditor = true) {
@@ -797,7 +815,7 @@ function keyboard(event) {
   let handler;
   if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "z" && state.view?.undo) {
     handler = () => act(() => changeText({do: "undo"}));
-  } else if (word && (key === "Enter" || key === "Tab" && !event.shiftKey && word.matches(".soft, .strong"))) {
+  } else if (word && (key === "Enter" || key === "Tab" && !event.shiftKey && editor?.mode === "word" && word.matches(".soft, .strong"))) {
     handler = () => act(() => {
       if (state.selected !== word.dataset.token) selectWord(word.dataset.token, false);
       return moveNext(key === "Enter");
@@ -830,6 +848,17 @@ $("open-folder").onclick = () => chooseFile("folder");
 $("library").onclick = () => act(showLibrary);
 $("book-details").onclick = showBookDetails;
 $("readers").onclick = showReaders;
+$("export").onclick = () => act(showExport);
+$("close-export").onclick = () => $("export-dialog").close();
+$("save-export").onclick = () => act(async () => {
+  const result = await request("export_word");
+  if (result) {
+    exportCounts(result.undone.length, result.strong);
+    $("export-result").textContent = t("exportSaved");
+    $("close-export").focus();
+    $("save-export").hidden = true;
+  }
+});
 $("close-readers").onclick = () => $("readers-dialog").close();
 $("readers-dialog").onclose = () => $("key-forms").replaceChildren();
 $("key-panel").ontoggle = () => {

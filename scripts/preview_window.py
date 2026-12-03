@@ -15,7 +15,7 @@ from heocr_proofreader.window import Api, page_html
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from support import all_read, open_madeup, wait_for
 
-METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference"}
+METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference", "export_word"}
 BRIDGE = """
 window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (...args) => {
   const response = await fetch("/bridge", {
@@ -48,6 +48,10 @@ class Preview(Api):
 
     def key(self, service: str, action: str, value: str | None = None) -> dict:
         return {"stored": False}
+
+    def export_word(self) -> dict:
+        with self._lock:
+            return self._session.export(self._settings.library_folder / "preview.docx")
 
 
 def handler_for(api: Preview, html: str, origin: str):

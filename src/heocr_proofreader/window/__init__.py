@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import math
+import re
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock
@@ -27,12 +28,16 @@ READERS = {"heocr", "heocr-n2"} | PAID
 KEY_CODES = {"bad_key", "no_network", "no_quota", "slow", "busy", "bad_answer", "bug", "no_key"}
 
 
+def _strings() -> dict:
+    return json.loads((UI / "strings.json").read_text(encoding="utf-8"))
+
+
 def page_html(bridge: str = "") -> str:
     """Assemble the offline page. The localhost preview supplies its own bridge."""
     def read(name: str) -> str:
         return (UI / name).read_text(encoding="utf-8")
 
-    strings = json.dumps(json.loads(read("strings.json")), ensure_ascii=True).replace("<", "\\u003c")
+    strings = json.dumps(_strings(), ensure_ascii=True).replace("<", "\\u003c")
     script = f"{bridge}\nconst STRINGS = {strings};\n{read('proofreader.js')}"
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
     style = read("style.css")
@@ -268,12 +273,43 @@ class Api:
             setattr(self._settings, name, value)
             return self.preferences()
 
+    def export_word(self) -> dict | None:
+        import webview
+
+        with self._lock:
+            session = self._session
+            if session is None:
+                return {"error": "bad_change"}
+            try:
+                title = session.book_view()["title"]
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
+        strings = _strings()
+        labels = strings.get(self._settings.language, strings["he"])
+        stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title).strip(" .")[:80] or labels["untitled"]
+        chosen = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename=f"{stem}.docx",
+                                                 file_types=(f"{labels['wordFile']} (*.docx)",))
+        if not chosen:
+            return None
+        target = Path(chosen if isinstance(chosen, str) else chosen[0])
+        if target.suffix.lower() != ".docx":
+            return {"error": "docx_extension"}
+        with self._lock:
+            if self._session is not session or self._closing.is_set():
+                return {"error": "bad_change"}
+            try:
+                return session.export(target)
+            except PartError as error:
+                return {"error": error.code}
+            except OSError:
+                return {"error": "unreadable"}
+
 
 def run(settings: Settings) -> None:
     import webview
 
     api = Api(settings)
-    strings = json.loads((UI / "strings.json").read_text(encoding="utf-8"))
+    strings = _strings()
     title = strings.get(settings.language, strings["he"])["app"]
     api._window = webview.create_window(title, html=page_html(), js_api=api, width=1280,
                                         height=860, min_size=(900, 600), text_select=True)

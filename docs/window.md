@@ -22,6 +22,8 @@ Readers shows how each reader did on the open page and offers retries. The cost 
 
 The first-launch donation question stays unanswered until you activate one of its two buttons. Close the desktop window to leave the question for next time. Open Settings to change your choice later. The language and text-size buttons save your reading preferences.
 
+Save as Word shows the number of unfinished pages and remaining strong marks before you pick a destination. The same dialog reports the counts from the saved file. In the preview the Word file is saved beside the temporary fixture book.
+
 ## Preview
 
 From an installed checkout run `python scripts/preview_window.py`, then open the printed loopback URL in a browser. It opens the invented fixture through `tests/support.py`. Use `--home` to see the opening screen or `--consent unasked` to see the first-start donation question. The preview keeps its preferences in memory and uses no real service keys or donation. Stop it with Ctrl+C to close the session and remove its temporary book. The desktop window embeds the same HTML, CSS and JavaScript in the system web view.

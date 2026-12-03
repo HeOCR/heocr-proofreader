@@ -4,6 +4,7 @@ import inspect
 import json
 import re
 import sys
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,7 +14,7 @@ from heocr_proofreader.window import UI, Api, page_html
 
 def test_only_expected_bridge_methods_are_public():
     assert {name for name, _ in inspect.getmembers(Api) if not name.startswith("_")} == {
-        "library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference",
+        "library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference", "export_word",
     }
 
 
@@ -24,9 +25,10 @@ def test_open_scan_edit_and_close_without_calling_js(tmp_path, monkeypatch):
     monkeypatch.setattr("heocr_proofreader.window.Session",
                         lambda store, settings, notify: Session(store, settings, notify, parts(services=False)))
     api = Api(Settings(library=str(tmp_path)))
-    api._window = SimpleNamespace(create_file_dialog=lambda *_args, **_kwargs: tuple(map(str, SCANS)))
+    target = tmp_path / "fixture.docx"
+    api._window = SimpleNamespace(create_file_dialog=lambda mode, **_kwargs: str(target) if mode == 30 else tuple(map(str, SCANS)))
     # A fake desktop window with no JavaScript evaluation or native dependency.
-    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN=10, FOLDER=20)))
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN=10, FOLDER=20, SAVE=30)))
     try:
         book = api.new_book()
         page = book["pages"][0]["id"]
@@ -49,6 +51,13 @@ def test_open_scan_edit_and_close_without_calling_js(tmp_path, monkeypatch):
         wait_for(lambda: all_read(api._session, 2))
         view = api.call("edit", page, {"do": "note", "token": None, "text": "הערה לדוגמה"})
         assert view["undo"] and view["text"]["notes"][0]["text"] == "הערה לדוגמה"
+        assert api.call("done", page) == "p0001l"
+        report = api.export_word()
+        assert report["pages"] == 3
+        assert report["undone"] == ["p0001l", "p0002"]
+        assert isinstance(report["strong"], int)
+        with zipfile.ZipFile(target) as saved:
+            assert "word/document.xml" in saved.namelist()
         api._event(api._generation, "page", {"page": page})
         api._event(api._generation, "page", {"page": page})
         assert api.updates().count({"name": "page", "page": page}) == 1

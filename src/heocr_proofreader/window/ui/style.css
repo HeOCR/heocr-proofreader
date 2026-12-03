@@ -210,3 +210,5 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 .consent-copy { display: grid; gap: .8rem; margin-block: .55rem 1rem }
 .consent-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .65rem; margin-top: .8rem }
 .consent-actions button { min-height: 48px; font-weight: 650 }
+#export-result:empty { display: none }
+#export-counts { margin-block: .6rem; padding-inline-start: 1.5rem }

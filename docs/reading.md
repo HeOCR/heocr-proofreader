@@ -50,3 +50,12 @@ recovery, and geometric coverage (which includes unread candidates). It
 generates deterministic pages with exact ink bounds and removes those generated
 pages afterward. Optional `--trial-images` writes inspection overlays in the
 scratch folder without treating those pages as ground truth.
+
+## Historical page layout
+
+Heading recognition requires an isolated line and larger or visibly heavier
+type. Repeated short lines, paired half-lines and ragged centred stanzas can
+remain verse instead. A folio and running title can share a row when scan ink
+shows a clear gap between the page edge and the title. A small note block can
+start well above the bottom margin when a printed rule or a marked line after
+a gap separates it from the body.

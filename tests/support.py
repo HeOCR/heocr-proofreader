@@ -48,11 +48,16 @@ class Canned:
         return canned(self.id, job.page)
 
 
+def quiet_donation() -> SimpleNamespace:
+    """The app's own donation, but nothing is ever sent: no test may reach the real address."""
+    return SimpleNamespace(page_done=donation.page_done, waiting=donation.waiting, forget=donation.forget, send_waiting=lambda settings, cancel: 0)
+
+
 def parts(services: bool = True, **replace) -> Parts:
     """The app's own parts, with canned readers in place of heocr and the services."""
     local = [Canned("heocr-n2", "heocr"), Canned("heocr", "heocr")]
     paid = [Canned("gemini", "gemini", True), Canned("claude", "claude", True)] if services else []
-    used = {"intake": intake, "deciding": deciding, "export": export, "donation": donation,
+    used = {"intake": intake, "deciding": deciding, "export": export, "donation": quiet_donation(),
             "reading": SimpleNamespace(local_readers=lambda: local), "services": SimpleNamespace(service_readers=lambda: paid)}
     return Parts(**{**used, **replace})
 

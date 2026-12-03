@@ -23,6 +23,17 @@ AHEAD = 4  # pages read before the proofreader gets there
 PAID_AT_ONCE = 3
 UNDO = 100
 PASTED = "gemini-pasted"
+READY = 2.0  # seconds for which a reader's "ready" is remembered: the keychain isn't asked for every page
+
+
+def set_consent(settings: Settings, consent: str, parts: Parts | None = None) -> None:
+    """The person's answer about donating, at the start or later, with or without an open book. "no" deletes what waits at once."""
+    if consent not in ("yes", "no"):
+        raise PartError("bad_change", "consent")
+    settings.consent = consent
+    settings.save()
+    if consent == "no":
+        (parts or Parts()).donation.forget()
 
 
 class Session:
@@ -40,6 +51,9 @@ class Session:
         self._held = 0.0  # dollars of the paid readings being made now
         self._tried: set[tuple[str, str]] = set()  # failed in this session: asked again only by read_again
         self._undo: dict[str, list[PageText]] = {}
+        self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
+        self._scans = threading.RLock()  # scans are made, and pages cut, one at a time
+        self._ready: dict[str, tuple[float, str]] = {}
         self._threads = [threading.Thread(target=self._work, args=(False,), daemon=True)]
         self._threads += [threading.Thread(target=self._work, args=(True,), daemon=True) for _ in range(PAID_AT_ONCE)]
         self._threads.append(threading.Thread(target=self._donate, daemon=True))
@@ -78,7 +92,8 @@ class Session:
         return {"page": dump(self.store.page(page)), "text": dump(text) if text else None, "readings": readings, "busy": busy, "undo": undo}
 
     def scan(self, page: str) -> Path:
-        return self.parts.intake.prepare_scan(self.store, page)
+        with self._scans:
+            return self.parts.intake.prepare_scan(self.store, page)
 
     def line_choices(self, page: str, line: str) -> list[dict]:
         text = self._text(page)
@@ -174,8 +189,14 @@ class Session:
         return pages[at] if at < len(pages) else None
 
     def set_split(self, source_index: int, at: float | None, rotation: int | None = None) -> list[str]:
-        with self._wake:
+        """Cut a source page again. Readings of the old cut that are being made now are thrown away when they come."""
+        with self._scans, self._wake:
+            old = [p for p in self.store.book().pages if self.store.page(p).source_index == source_index]
             pages = self.parts.intake.set_split(self.store, source_index, at, rotation)
+            for page in {*old, *pages}:
+                self._cut[page] = self._cut.get(page, 0) + 1
+                self._undo.pop(page, None)
+                self._tried = {t for t in self._tried if t[0] != page}
             self._wake.notify_all()
             return pages
 
@@ -203,7 +224,7 @@ class Session:
     # -- the readers at work -----------------------------------------------------------------------
 
     def _wanted(self, page: str, reader: Reader, book) -> bool:
-        if (page, reader.id) in self._busy or (page, reader.id) in self._tried or reader.ready():
+        if (page, reader.id) in self._busy or (page, reader.id) in self._tried or self._not_ready(reader):
             return False
         if reader.family != "heocr" and reader.family not in book.families:
             return False
@@ -213,6 +234,13 @@ class Session:
         if reader.family == "gemini" and (done / f"{PASTED}.json").is_file() and not book.api_despite_paste:
             return False
         return self.store.page(page).state != "done"
+
+    def _not_ready(self, reader: Reader) -> str:
+        at, code = self._ready.get(reader.id, (-READY, ""))
+        if time.monotonic() - at >= READY:
+            code = reader.ready()
+            self._ready[reader.id] = (time.monotonic(), code)
+        return code
 
     def _next_job(self, paid: bool) -> tuple[str, Reader] | None:
         book = self.store.book()
@@ -233,11 +261,12 @@ class Session:
                     self._wake.wait(30)
                     continue
                 self._busy.add((job[0], job[1].id))
+            cut = self._cut.get(job[0], 0)
             try:
                 self._read(*job)
             except Exception:  # noqa: BLE001 - a reader's bug must not stop the others
                 traceback.print_exc()
-                self._save(job[0], Reading(reader=job[1].id, family=job[1].family, status="failed", reason="bug", created=now()))
+                self._save(job[0], cut=cut, reading=Reading(reader=job[1].id, family=job[1].family, status="failed", reason="bug", created=now()))
             finally:
                 with self._wake:
                     self._busy.discard((job[0], job[1].id))
@@ -248,16 +277,21 @@ class Session:
         if self.store.page(page).state == "new":
             self.store.change_page(page, state="reading")
         self._notify("page", {"page": page})
+        with self._lock:
+            cut = self._cut.get(page, 0)
         book = self.store.book()
         job = PageJob(page=page, scan=self.scan(page), print=self._print(page), instructions=book.instructions)
         most = reader.estimate(job) if reader.paid else 0.0
-        with self._lock:
-            if most and self.store.spent() + self._held + most > book.cap_usd:
-                over = True
-            else:
-                over, self._held = False, self._held + most
+        with self._wake:
+            while most and self._held and self.store.spent() + most <= book.cap_usd < self.store.spent() + self._held + most:
+                self._wake.wait(1)  # it would fit, but for the readings being made now: they cost less than they may
+                if self._closing.is_set():
+                    return
+            over = bool(most) and self.store.spent() + self._held + most > book.cap_usd
+            self._held += 0.0 if over else most
+            if over:
+                self._tried.add((page, reader.id))  # no file: it is asked again when the cap is raised
         if over:
-            self._tried.add((page, reader.id))  # no file: it is asked again when the cap is raised
             self._notify("over_cap", {"page": page, "reader": reader.id})
             return
         try:
@@ -269,15 +303,17 @@ class Session:
             if reading.cost_usd:
                 self.store.add_cost(reader.id, page, reading.cost_usd)
         finally:
-            with self._lock:
+            with self._wake:
                 self._held -= most
-        self._save(page, reading)
+                self._wake.notify_all()
+        self._save(page, reading, cut)
 
-    def _save(self, page: str, reading: Reading) -> None:
+    def _save(self, page: str, reading: Reading, cut: int | None = None) -> None:
         """Keep a reading, and make the page's draft again."""
         with self._lock:
-            if page not in self.store.book().pages:  # the spread was cut elsewhere while this was read
-                return
+            if page not in self.store.book().pages or cut is not None and cut != self._cut.get(page, 0):
+                return  # the spread was cut elsewhere while this was read
+            reading = replace(reading, page=page)
             self.store.save_reading(page, reading)
             if reading.status != "ok":
                 self._tried.add((page, reading.reader))

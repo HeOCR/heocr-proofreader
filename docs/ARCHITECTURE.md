@@ -52,6 +52,7 @@ Arrows between parts always go through `workflow.Session`. No part imports anoth
 - **Page**: which source page, its cut and its turn, and its state: `new → reading → ready → open → done`.
 - **Reading**: what one reader saw on one page: lines of words, a kind for each line, a place for each word when the reader knows it. Never changed afterwards.
 - **PageText**: the text being proofread: lines of **tokens**. A token is one place in the text with what stands there now, all the ways it was read and by whom, a mark (`""`, `soft`, `strong`), and whether the proofreader settled it (`by="user"`).
+- **Lines**: their kind and their paragraphs come from the readings each time the draft is made. Only what the proofreader said is kept: a kind with `by="user"`, and `starts`, which is their word on whether a paragraph begins there. `paragraph` is counted from both by `model.renumber`. So the draft is the same in whatever order the readers answer.
 - **Weights**: how often each reader was right, by kind of print, letters and niqqud apart. Only counts.
 
 **Places** are fractions of the page's own `scan.jpg` (0 to 1, from the top left), never pixels.
@@ -92,7 +93,7 @@ A paid reader says what a page will cost at most (`estimate`). The Session doesn
 | `{"do": "insert", "after" or "line", "text"}` | a word after a token, or at the start of a line |
 | `{"do": "line", "line", "text"}` | the whole line, from a choice of `line_choices` or typed |
 | `{"do": "kind", "line", "kind"}` | heading, verse, footnote, … |
-| `{"do": "paragraph", "line", "start"}` | a new paragraph (stanza) starts here, or not |
+| `{"do": "paragraph", "line", "start"}` | a new paragraph (stanza) starts here, or not; on a page's first line: it goes on from the page before, or not |
 | `{"do": "note", "token" or null, "text"}`, `{"do": "unnote", "note"}` | a remark, never part of the text |
 | `{"do": "undo"}` | back one change |
 
@@ -124,6 +125,17 @@ A part that needs another code asks for it in its PR.
 ## The network
 
 `net.install()` refuses every connection of the process. A part connects only inside `net.allowed("the.host")`, which holds for that thread, that host and port 443. There are three such places in the whole app: Gemini, Claude and the donation. `grep -rn "net.allowed" src` shows them.
+
+## The donation
+
+- `workflow.set_consent(settings, "yes" | "no")` is the one way to change the consent, with or without an open book. "no" deletes what waits before it returns (`donation.forget`).
+- **What is sent is what the consent screen says, not more.** Who changes one changes the other in the same PR.
+- The endpoint stores no time, address or header of its own. R2 notes the moment of each upload, which can't be switched off; only the account's owner sees it, and the privacy text says so. A Worker's binding to a bucket can always read: so the bucket is private, holds nothing else, and the Worker has no route that reads.
+- The endpoint checks a picture's structure and size, not every pixel. Whoever works with the donated pages decodes them as untrusted files.
+
+## Paragraphs over two pages
+
+When Word is written, a paragraph goes on over the page's end if the next page's first line has `starts=False`, and doesn't if it has `True`. With `None`, it goes on only when the last printed line doesn't end a sentence.
 
 ## Testing
 

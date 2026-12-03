@@ -103,8 +103,9 @@ class Deciding(Protocol):
     def decide(self, page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:
         """The page's text from its readings (those with status "ok"; the others are ignored).
 
-        With ``current``: make it again after another reader answered. Tokens with ``by == "user"``, all notes, and the kind and
-        paragraph of lines the proofreader changed stay as they are, with their ids."""
+        With ``current``: make it again after another reader answered. Tokens with ``by == "user"``, all notes, the kind of lines with
+        ``by == "user"`` and every ``starts`` stay, with their ids; call ``model.renumber`` after copying ``starts``. Everything else comes
+        from the readings, so the result is the same in whatever order they arrived."""
 
     def line_choices(self, text: PageText, line: str, readings: dict[str, Reading]) -> list[Choice]:
         """This whole line as each reader has it, equal ones together, the likeliest first."""
@@ -153,6 +154,10 @@ class Donation(Protocol):
         each page: with "no", everything that waits is thrown away."""
 
     def waiting(self) -> int: ...
+
+    def forget(self) -> None:
+        """Delete everything that waits, now. Called when the person takes the consent back, also with no book open. A request that is
+        already on its way can't be called back; none starts after this returns."""
 
 
 @dataclass

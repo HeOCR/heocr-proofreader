@@ -33,6 +33,7 @@ class Settings:
     language: Literal["he", "en"] = "he"
     text_size: int = 22  # points, of the text being proofread
     cap_usd: float = 5.0  # the cap a new book starts with
+    scan_share: int = 50  # percent of the window's width that the scan takes
 
     @property
     def library_folder(self) -> Path:

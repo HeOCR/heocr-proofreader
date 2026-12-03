@@ -35,5 +35,9 @@ def send_waiting(settings: Settings, cancel: threading.Event) -> int:
     return 0
 
 
+def forget() -> None:
+    shutil.rmtree(_folder(), ignore_errors=True)
+
+
 def waiting() -> int:
     return len(list(_folder().glob("*/page.json")))

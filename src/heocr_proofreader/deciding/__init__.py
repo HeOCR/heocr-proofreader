@@ -185,27 +185,44 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
 
 def line_choices(text: PageText, line: str, readings: dict[str, Reading]) -> list[Choice]:
     here = next(x for x in text.lines if x.id == line)
-    out: list[Choice] = []
-    for r in _lead(readings):
-        best = difflib.get_close_matches(here.text, [x.text for x in r.lines], 1, 0.3)
-        known = next((c for c in out if best and c.text == best[0]), None)
+    out = []
+    for reading in _lead({k: r for k, r in readings.items() if r.status == 'ok'}):
+        words = []
+        for token in here.tokens:
+            choice = next ( (c for c in token.choices if reading.reader in c.readers), None)
+            if choice is not None and choice.text:
+                words.append(choice.text)
+        if not words:
+            continue
+        value = ' '.join(words)
+        known = next((c for c in out if c.text == value), None)
         if known:
-            known.readers.append(r.reader)
-        elif best:
-            out.append(Choice(best[0], [r.reader]))
+            known.readers.append(reading.reader)
+        else:
+            out.append(Choice(value, [reading.reader]))
+    out.sort(key=lambda c: (c.text != here.text, -len(c.readers)))
     return out
 
 
 def replace_line(text: PageText, line: str, new: str) -> PageText:
+    from uuid import uuid4
+
     text = copy.deepcopy(text)
     here = next(x for x in text.lines if x.id == line)
-    old, words, tokens = here.tokens, new.split(), []
+    old, words = here.tokens, new.split()
+    tokens = []
     for op, a, b, c, d in difflib.SequenceMatcher(None, [t.text for t in old], words, autojunk=False).get_opcodes():
-        for i in range(c, d):
-            same = old[a + i - c] if a + i - c < b else None
-            token = same or Token(id=f"{line}-{text.revision}-{i}", text="", box=old[min(a, len(old) - 1)].box if old else None)
-            token.text, token.by, token.mark = words[i], "user", ""
-            tokens.append(token)
+        if op == 'equal':
+            tokens.extend(old[a:b])
+        else:
+            left = old[a-1].box if a else None
+            right = old[b].box if b < len(old) else None
+            for index in range(c, d):
+                fraction = (index-c+1) / (d-c+1)
+                box = tuple(x + (y-x)*fraction for x, y in zip(left, right)) if left and right else left or right
+                tokens.append(Token(id='t-' + uuid4().hex, text=words[index], box=box))
+    for token in tokens:
+        token.by, token.mark, token.why = 'user', '', ''
     here.tokens = tokens
     return text
 

@@ -55,3 +55,19 @@ def test_every_arrival_order_keeps_user_words_and_ids():
             assert len(found) == len(list(current.tokens()))
             assert current.notes[0].token == original_id
             assert current.lines[0].kind == 'heading' and current.lines[0].paragraph == 17
+
+
+def test_line_choices_and_replacement_keep_matching_tokens():
+    from heocr_proofreader.deciding import line_choices, replace_line
+    readers = {'heocr': reading('heocr', 'heocr', 'אחד שני שלישי'),
+               'gemini': reading('gemini', 'gemini', 'אחד אחר שלישי')}
+    result = decide('p', readers, 'unknown', Weights())
+    line = result.lines[0]
+    assert {c.text for c in line_choices(result, line.id, readers)} == {'אחד שני שלישי', 'אחד אחר שלישי'}
+    before = [t.id for t in line.tokens]
+    changed = replace_line(result, line.id, 'אחד נוסף שלישי')
+    after = changed.lines[0].tokens
+    assert [t.text for t in after] == ['אחד', 'נוסף', 'שלישי']
+    assert (after[0].id, after[2].id) == (before[0], before[2])
+    assert all(t.by == 'user' for t in after)
+    assert result.lines[0].text != changed.lines[0].text

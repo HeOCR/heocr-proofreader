@@ -25,7 +25,7 @@ SESSION_CALLS = {
     "book_view", "page_view", "show", "edit", "done", "next_place", "line_choices",
     "set_book", "set_split", "read_all", "read_again", "paste",
 }
-BOOK_FIELDS = {"public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}
+BOOK_FIELDS = {"title", "public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}
 PAID = {"gemini", "claude"}
 READERS = {"heocr", "heocr-n2"} | PAID
 KEY_CODES = {"bad_key", "no_network", "no_quota", "slow", "busy", "bad_answer", "bug", "no_key"}
@@ -167,7 +167,14 @@ class Api:
 
     def library(self) -> list[dict] | dict:
         try:
-            return [{"id": path.name, "title": path.stem} for path in Store.books(self._settings.library_folder)]
+            books = []
+            for path in Store.books(self._settings.library_folder):
+                try:
+                    title = Store(path).book().title
+                except (OSError, ValueError):
+                    title = path.stem
+                books.append({"id": path.name, "title": title})
+            return books
         except OSError:
             return {"error": "unreadable"}
 
@@ -210,6 +217,8 @@ class Api:
 
     def _set_book(self, changes: dict) -> dict:
         if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS:
+            return {"error": "bad_change"}
+        if "title" in changes and (not isinstance(changes["title"], str) or not changes["title"].strip()):
             return {"error": "bad_change"}
         if any(not isinstance(changes.get(field, ""), str) for field in ("scan_from", "instructions")):
             return {"error": "bad_change"}

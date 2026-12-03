@@ -46,7 +46,13 @@ def test_madeup_book(tmp_path):
     assert doc.find('.//' + W + 'pStyle').get(W + 'val') == 'Heading1'
     verses = [p for p in doc.iter(W + 'p') if p.find('.//' + W + 'br') is not None]
     assert len(verses) == 2 and all(len(p.findall('.//' + W + 'br')) == 3 for p in verses)
-    assert len(doc.findall('.//' + W + 'footnoteReference')) == 1
+    refs = [list(r)[1:] for r in doc.iter(W + 'r') if r.find(W + 'footnoteReference') is not None]
+    assert len(refs) == 1
+    reference, mark = refs[0]
+    assert reference.get(W + 'customMarkFollows') == '1'
+    assert mark.tag == W + 't' and mark.text == '*'
+    assert foot.startswith('* ')
+    assert doc.find('.//' + W + 'sectPr').find(W + 'bidi') is not None
     assert 'במפות' in foot
 
 
@@ -83,3 +89,49 @@ def test_open_file_keeps_old_document(tmp_path, monkeypatch):
         assert exc.code == 'file_open'
     assert target.read_bytes() == b'old'
     assert list(tmp_path.glob('.out.docx.*')) == []
+
+
+def test_page_boundaries_and_confirmed_hyphen(tmp_path):
+    store = Store.create(tmp_path, 'ספר')
+    store.change_book(pages=['p1', 'p2', 'p3', 'p4'])
+    lines = [
+        TextLine('a', [Token('a', 'שלום-', by='user')]),
+        TextLine('b', [Token('b', 'הקורא:״')]),
+        TextLine('c', [Token('c', 'פסקה'), Token('d', 'נפרדת.')]),
+        TextLine('d', [Token('e', 'המשך')], starts=False),
+    ]
+    for page, line in zip(store.book().pages, lines):
+        store.save_page(Page(page))
+        store.save_text(PageText(page, [line]))
+    target = tmp_path / 'book.docx'
+    export.export_docx(store, target)
+    doc = read(target, 'document')
+    assert [''.join(n.text or '' for n in p.iter(W + 't')) for p in doc.iter(W + 'p')] == [
+        'שלום- הקורא:״', 'פסקה נפרדת. המשך',
+    ]
+    lines[1].starts = True
+    store.save_text(PageText('p2', [lines[1]]))
+    export.export_docx(store, target)
+    assert len(list(read(target, 'document').iter(W + 'p'))) == 3
+
+
+def test_protected_running_heads_and_page_end_comments(tmp_path):
+    store = Store.create(tmp_path, 'ספר')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1'))
+    store.save_text(PageText('p1', [
+        TextLine('a', [Token('a', 'נמחק')], kind='running_head'),
+        TextLine('b', [Token('b', 'עריכה', by='user')], kind='running_head'),
+        TextLine('c', [Token('c', 'מוער')], kind='running_head'),
+        TextLine('d', [Token('d', 'מילה')]),
+        TextLine('f', [Token('f', 'שוליים')], kind='footnote'),
+        TextLine('n', [Token('n', '5')], kind='page_number'),
+    ], [Note('c', 'הערה בכותרת', 'c'), Note('f', 'הערה בשוליים', 'f'), Note('n', 'הערה במספר', 'n')]))
+    target = tmp_path / 'book.docx'
+    export.export_docx(store, target)
+    doc = read(target, 'document')
+    paragraphs = list(doc.iter(W + 'p'))
+    body = ''.join(n.text or '' for n in doc.iter(W + 't'))
+    assert 'עריכה' in body and 'מוער' in body and 'נמחק' not in body
+    assert len(list(paragraphs[-1].iter(W + 'commentReference'))) == 3
+    assert len(list(read(target, 'comments').iter(W + 'comment'))) == 3

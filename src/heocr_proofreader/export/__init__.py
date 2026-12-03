@@ -40,6 +40,7 @@ def export_docx(store: Store, target: Path) -> dict:
     comments: list[str] = []
     previous = None
     previous_page = None
+    previous_line = None
     for page in book.pages:
         text = store.text(page)
         if store.page(page).state != "done":
@@ -49,7 +50,15 @@ def export_docx(store: Store, target: Path) -> dict:
             continue
         strong += sum(t.mark == "strong" for t in text.tokens())
         number = ' '.join(line.text for line in text.lines if line.kind == 'page_number')
-        lines = [line for line in text.lines if line.kind not in ('running_head', 'page_number', 'footnote')]
+        noted = {note.token for note in text.notes}
+        anchored = set()
+        lines = [
+            line for line in text.lines
+            if line.kind not in ('page_number', 'footnote')
+            and (line.kind != 'running_head' or line.by == 'user'
+                 or line.starts is not None
+                 or any(token.by == 'user' or token.id in noted for token in line.tokens))
+        ]
         # Keep all footnote text, including its printed mark, in the footnote part.
         notes = []
         for line in text.lines:
@@ -61,7 +70,10 @@ def export_docx(store: Store, target: Path) -> dict:
         refs = []
         for _, mark, contents in notes:
             ident = len(footnotes) + 1
-            footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(run(" ".join(contents)))}</w:footnote>')
+            content = " ".join(contents)
+            if mark and not content.lstrip().startswith(mark):
+                content = f"{mark} {content}"
+            footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(run(content))}</w:footnote>')
             refs.append([mark, ident, False])
         first = True
         page_last = None
@@ -69,7 +81,14 @@ def export_docx(store: Store, target: Path) -> dict:
             same = previous is not None and previous[1] == line.kind and previous[0] == line.paragraph
             # Paragraph numbers are local to each page; a leading zero denotes continuation.
             if previous_page != page:
-                same = previous is not None and previous[1] == line.kind == 'text' and line.paragraph == 0
+                same = previous is not None and previous[1] == line.kind and line.kind in ('text', 'verse')
+                if same:
+                    if line.starts is not None:
+                        same = not line.starts
+                    else:
+                        same = line.kind == 'text' and not re.search(
+                            r'''[.?!:]["'”’״»]*$''', previous_line.text.rstrip()
+                        )
             if not same or line.kind not in ('text', 'verse'):
                 paragraphs.append((line.kind, []))
             parts = paragraphs[-1][1]
@@ -78,7 +97,9 @@ def export_docx(store: Store, target: Path) -> dict:
                     parts.append(f'<w:r>{RPR}<w:br/></w:r>')
                 else:
                     last_text = next((i for i in range(len(parts) - 1, -1, -1) if '<w:t ' in parts[i]), None)
-                    if last_text is not None and parts[last_text].endswith('-</w:t></w:r>'):
+                    last_word = next((token for token in reversed(previous_line.tokens) if token.text), None)
+                    if (last_word and last_word.by != 'user' and last_text is not None
+                            and parts[last_text].endswith('-</w:t></w:r>')):
                         parts[last_text] = parts[last_text][:-len('-</w:t></w:r>')] + '</w:t></w:r>'
                     else:
                         parts.append(run(' '))
@@ -89,7 +110,10 @@ def export_docx(store: Store, target: Path) -> dict:
             for index, token in enumerate(nonempty):
                 if index:
                     parts.append(run(' '))
-                attached = [n for n in text.notes if n.token == token.id]
+                # Running heads kept by the safeguard still use the page-end comment anchor.
+                attached = [n for n in text.notes if n.token == token.id] if line.kind != 'running_head' else []
+                first_comment = len(comments)
+                anchored.update(n.id for n in attached)
                 for note in attached:
                     cid = len(comments)
                     comments.append(f'<w:comment w:id="{cid}" w:author="Proofreader">{paragraph(run(note.text))}</w:comment>')
@@ -100,16 +124,20 @@ def export_docx(store: Store, target: Path) -> dict:
                     # A numeric mark must not match a digit inside a number.
                     match = re.search(r'(?<!\d)' + re.escape(mark) + r'(?!\d)' if mark and mark.isdigit() else re.escape(mark or '\0'), value) if not used else None
                     if match:
-                        parts.append(run(value[:match.end()]))
-                        parts.append(f'<w:r>{RPR}<w:footnoteReference w:id="{ident}" w:customMarkFollows="1"/></w:r>')
+                        if match.start():
+                            parts.append(run(value[:match.start()]))
+                        parts.append(
+                            f'<w:r>{RPR}<w:footnoteReference w:id="{ident}" w:customMarkFollows="1"/>'
+                            f'<w:t>{escape(mark)}</w:t></w:r>'
+                        )
                         value = value[match.end():]
                         ref[2] = True
                 if value:
                     parts.append(run(value))
-                for note in attached:
-                    cid = len(comments) - len(attached) + attached.index(note)
+                for cid in reversed(range(first_comment, len(comments))):
                     parts.append(f'<w:commentRangeEnd w:id="{cid}"/><w:r>{RPR}<w:commentReference w:id="{cid}"/></w:r>')
             previous, previous_page, page_last = (line.paragraph, line.kind), page, parts
+            previous_line = line
         if first and number:
             paragraphs.append(('text', [page_number(number)]))
             page_last = paragraphs[-1][1]
@@ -120,7 +148,7 @@ def export_docx(store: Store, target: Path) -> dict:
             if not used:
                 page_last.append(f'<w:r>{RPR}<w:footnoteReference w:id="{ident}"/></w:r>')
         # Page-level notes have no word to anchor to; retain them at the page end.
-        for note in (n for n in text.notes if n.token is None or not any(t.id == n.token for t in text.tokens())):
+        for note in (n for n in text.notes if n.id not in anchored):
             if page_last is None:
                 paragraphs.append(('text', []))
                 page_last = paragraphs[-1][1]
@@ -135,8 +163,8 @@ def export_docx(store: Store, target: Path) -> dict:
         '[Content_Types].xml': f'{XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>{overrides}</Types>',
         '_rels/.rels': f'{XML}<Relationships xmlns="{P}"><Relationship Id="r1" Type="{R}/officeDocument" Target="word/document.xml"/></Relationships>',
         'word/_rels/document.xml.rels': f'{XML}<Relationships xmlns="{P}">{relations}</Relationships>',
-        'word/document.xml': f'{XML}<w:document xmlns:w="{W}"><w:body>{body}<w:sectPr/></w:body></w:document>',
-        'word/styles.xml': f'{XML}<w:styles xmlns:w="{W}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:outlineLvl w:val="0"/></w:pPr></w:style></w:styles>',
+        'word/document.xml': f'{XML}<w:document xmlns:w="{W}"><w:body>{body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/><w:bidi/></w:sectPr></w:body></w:document>',
+        'word/styles.xml': f'{XML}<w:styles xmlns:w="{W}"><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style><w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr></w:style></w:styles>',
         'word/footnotes.xml': f'{XML}<w:footnotes xmlns:w="{W}">{"".join(footnotes)}</w:footnotes>',
         'word/comments.xml': f'{XML}<w:comments xmlns:w="{W}">{"".join(comments)}</w:comments>',
     }

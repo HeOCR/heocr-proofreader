@@ -7,7 +7,7 @@
   --edge: #c9c4b4;
   --accent: #325747;
   --focus: #175786;
-  --text-size: 26px;
+  --text-size: 14pt;
   --scan-share: 50%;
   font: 16px/1.55 noto-sans-hebrew, system-ui, sans-serif;
   color: var(--ink);
@@ -18,6 +18,7 @@
 body { margin: 0; display: flex; flex-direction: column; height: 100vh }
 h1, h2, p { margin: 0 }
 h1 { font-size: 1.35rem }
+.visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap }
 h2 { font-size: 1.05rem }
 button, input, select, textarea { font: inherit; color: inherit }
 button, input, select, textarea {
@@ -36,7 +37,7 @@ button:disabled { opacity: .48; cursor: default }
   align-items: center;
   gap: .45rem;
 }
-.top { background: #e7e3d7; padding: .65rem 1rem; border-bottom: 1px solid var(--edge) }
+.top { background: #e7e3d7; padding: .2rem .65rem; border-bottom: 1px solid var(--edge) }
 .identity { display: flex; align-items: center; gap: .6rem; margin-inline-end: .65rem }
 .book-icon { font-size: 1.4rem; line-height: 1; color: var(--accent) }
 .spacer { flex: 1 }
@@ -44,9 +45,11 @@ button:disabled { opacity: .48; cursor: default }
 .welcome h1 { font-size: 2rem; margin-bottom: 1rem }
 .welcome button { padding: .7rem 2rem; font-size: 1.2rem }
 #book { flex: 1; min-height: 0; display: flex; flex-direction: column }
-.book-bar { padding: .6rem 1rem; flex-wrap: wrap; background: #f7f4eb; border-bottom: 1px solid var(--edge) }
-.book-name { min-width: 10rem; flex: 1 }
-.book-name h1 { overflow-wrap: anywhere }
+.book-bar { padding: .16rem .65rem; background: #f7f4eb; border-bottom: 1px solid var(--edge) }
+.book-bar button { white-space: nowrap }
+.book-name { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: .55rem }
+.book-name h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.book-name span { flex: none }
 .book-name span, .quiet, #marks { color: var(--quiet); font-size: .88rem }
 #spread {
   display: grid;
@@ -56,9 +59,12 @@ button:disabled { opacity: .48; cursor: default }
   flex: 1;
 }
 .pane { min-width: 0; min-height: 0; display: flex; flex-direction: column }
-.pane-bar { border-bottom: 1px solid var(--edge); padding: .4rem .75rem; background: #f7f4eb; min-height: 50px; flex-wrap: wrap }
+.pane-bar { border-bottom: 1px solid var(--edge); padding: .14rem .6rem; background: #f7f4eb; min-height: 38px; flex-wrap: wrap }
 html[dir=rtl] .pane-bar { direction: rtl }
-.pane-bar button { min-width: 36px }
+.pane-bar button { min-width: 30px; min-height: 30px; padding-block: .12rem }
+#text-pane .pane-bar { column-gap: .25rem }
+#marks { font-size: .76rem; white-space: nowrap }
+#text-fit[aria-pressed="true"] { background: #e6eee3; border-color: var(--accent) }
 #divider { background: #dfdbce; cursor: col-resize; touch-action: none; display: grid; place-items: center }
 #divider::before { content: ""; width: 4px; height: 36px; border-inline: 1px solid #7f7b6a }
 #scan, #text { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable }
@@ -68,16 +74,14 @@ html[dir=rtl] .pane-bar { direction: rtl }
 #image { width: 100%; display: block }
 #scan-mark { position: absolute; pointer-events: none; border: 2px solid #355f50; border-radius: 4px; background: #8ab7a044 }
 #scan-status, #text-status { padding: 1rem; text-align: center; color: var(--quiet) }
-#reading-hint { padding: .4rem .75rem; color: var(--quiet); background: var(--paper); border-bottom: 1px solid var(--edge) }
-#reader-status { padding: .3rem 1rem; color: var(--quiet); background: #f5f1e7; border-bottom: 1px solid var(--edge) }
-#text { background: var(--paper); padding: 1rem clamp(.65rem, 2vw, 2rem); overscroll-behavior: contain }
-#one-reader { margin: .2rem .7rem .5rem }
-#one-reader p { margin: 0 0 .25rem }
-#review-page { min-height: 32px }
-#lines, .reading, #editor-input { font-family: noto-serif-hebrew, Georgia, serif; font-size: var(--text-size); line-height: 1.85 }
-.line { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: .6rem; align-items: baseline }
-.line + .paragraph { margin-block-start: .8em }
-.line-number { font: .8rem noto-sans-hebrew, system-ui, sans-serif; padding: 0; min-height: 30px; color: var(--quiet) }
+#reader-status { padding: .12rem .65rem; color: var(--quiet); background: #f5f1e7; border-bottom: 1px solid var(--edge) }
+#reader-status, #status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#text { background: var(--paper); padding: .3rem .45rem; overscroll-behavior: contain; direction: rtl }
+#lines, .reading, #editor-input { font-family: noto-serif-hebrew, Georgia, serif; font-size: var(--text-size); line-height: 1.34 }
+.line { display: grid; grid-template-columns: 1.55rem minmax(0, 1fr); gap: .32rem; align-items: baseline }
+.text-fit .line:not(.long) .words { white-space: nowrap }
+.line + .paragraph { margin-block-start: .28em }
+.line-number { font: .8rem noto-sans-hebrew, system-ui, sans-serif; padding: 0; min-height: 24px; color: var(--quiet) }
 .line-number[aria-pressed="true"] { border: 2px solid var(--ink); font-weight: 700 }
 .kind-panel { margin: .25rem .7rem }
 .kind-panel p, .kind-hint { margin: 0 0 .2rem }
@@ -132,6 +136,7 @@ dialog { width: min(32rem, calc(100vw - 32px)); max-height: calc(100vh - 32px); 
 dialog::backdrop { background: #2a302663 }
 dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
 .dialog-actions { justify-content: flex-end; margin-top: 1rem }
+#status:empty { display: none }
 #status { color: var(--quiet); padding: .25rem 1rem; min-height: 1.85rem; background: #e7e3d7; border-top: 1px solid var(--edge) }
 .welcome {
   flex: 1;
@@ -157,7 +162,7 @@ dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
   display: flex;
   gap: .45rem;
   align-items: center;
-  padding: .38rem .75rem;
+  padding: .12rem .65rem;
   border-bottom: 1px solid var(--edge);
   background: #eeeae1;
 }
@@ -166,17 +171,18 @@ dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
 #find-results { list-style: none; padding: 0; margin-block: .5rem }
 #find-results button { width: 100%; text-align: start; margin-block-end: .3rem }
 #find-results bdi { display: block }
-#page-items { position: relative; height: 68px }
+#page-items { position: relative; height: 32px }
+#pages > button { min-height: 31px; padding-block: .13rem }
 .page-item {
   position: absolute;
-  width: 126px;
-  top: 3px;
-  min-height: 62px;
+  width: 54px;
+  top: 2px;
+  min-height: 28px;
   padding: .1rem .25rem;
   text-align: center;
   line-height: 1.3;
 }
-.page-item span { display: block; font-size: .78rem; color: var(--quiet); line-height: 1.4 }
+.page-item span { margin-inline-start: .28rem; font-size: .75rem; color: var(--quiet) }
 .page-item[aria-current=page] { border: 2px solid var(--accent); background: #e6eee3 }
 .fields { display: grid; gap: .35rem }
 .fields input, .fields select, .fields textarea { width: 100%; padding: .35rem .5rem }
@@ -199,8 +205,8 @@ dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
 #cut-slider { display: block; width: 100%; accent-color: var(--accent) }
 #split-status { color: var(--quiet); font-size: .9rem }
 @media (max-width: 1010px) {
-  .top { padding: .5rem .6rem; gap: .3rem }
-  .top button { font-size: .9rem; padding: .35rem .49rem; white-space: nowrap }
+  .top { padding: .2rem .6rem; gap: .3rem }
+  .top button { font-size: .9rem; padding: .18rem .49rem; white-space: nowrap }
   .identity { gap: .37rem; margin-inline-end: .2rem }
   .identity strong { font-size: .95rem; white-space: nowrap }
   .pane-bar { gap: .3rem; padding-inline: .45rem }

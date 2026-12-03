@@ -21,7 +21,13 @@ The word and line editors keep the replacement field and Save button visible whi
 
 Readers shows how each reader did on the open page and offers retries. The cost cap applies to the current book. For whole-book reading, Stop reading the rest of the book leaves the current page and the nearby reading queue running. Under Service keys, the app clears the password field when you save and displays the result of the key check. Paste text from Gemini accepts pasted text or a Word `.docx` for one page or a whole book and lists the pages it matched.
 
-The first-launch donation question stays unanswered until you activate one of its two buttons. Close the desktop window to leave the question for next time. Open Settings to change your choice later. The language, text size and divider position are saved between launches.
+The first-launch donation question stays unanswered until you activate one of its two buttons. Close the desktop window to leave the question for next time. Open Settings to change your choice later. The language, transcription size and divider position are saved between launches.
+The transcription toolbar has its own −, + and **Fit** buttons. In the
+transcription, Ctrl/Cmd+− and Ctrl/Cmd++ change its size. Fit keeps the printed
+lines together, chooses 11–24 points, and keeps up to fourteen lines in view
+when they fit. A line that is too long even at 11 points (two lines joined, a
+whole paragraph from a service) wraps and doesn't make the others smaller. Nothing
+scrolls sideways.
 
 Save as Word shows the number of unfinished pages and remaining strong marks before you pick a destination. The same dialog reports the counts from the saved file. In the preview the Word file is saved beside the temporary fixture book.
 

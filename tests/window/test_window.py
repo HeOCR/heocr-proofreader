@@ -14,7 +14,8 @@ from heocr_proofreader.window import UI, Api, _window_settings, page_html
 
 def test_only_expected_bridge_methods_are_public():
     assert {name for name, _ in inspect.getmembers(Api) if not name.startswith("_")} == {
-        "library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference", "export_word",
+        "library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference",
+        "export_word", "paste_word",
     }
 
 

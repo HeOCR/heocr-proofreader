@@ -1,10 +1,12 @@
-"""The app's start: the network guard, then the window. ``HEOCR_PROOFREADER_SMOKE=<folder>`` runs the packaged app's test instead."""
+"""The app's start: the network guard, then the window. ``HEOCR_PROOFREADER_SMOKE=<folder>`` runs the packaged app's test instead,
+and ``HEOCR_PROOFREADER_WINDOW_CHECK=<file>`` loads the window without showing it."""
 
 from __future__ import annotations
 
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 from heocr_proofreader import net
 from heocr_proofreader.settings import Settings
@@ -43,7 +45,8 @@ def main() -> None:
 
     from heocr_proofreader import window
 
-    window.run(Settings.read())
+    check = os.environ.get("HEOCR_PROOFREADER_WINDOW_CHECK")
+    window.run(Settings.read(), Path(check) if check else None)
 
 
 if __name__ == "__main__":

@@ -71,6 +71,10 @@ def request(host, path, method, headers, body, cancel, endpoint=None, deadline=N
                 else:
                     connection = http.client.HTTPConnection(actual_host, port, timeout=TIMEOUT)
                 state["connection"] = connection
+                connection.connect()
+                if cancel.is_set() or (deadline is not None and time.monotonic() >= deadline):
+                    result.append("no_network" if cancel.is_set() else "slow")
+                    return
                 connection.request(method, path, body=body, headers=headers)
                 response = connection.getresponse()
                 result.append((response.status, response.read()))
@@ -117,13 +121,16 @@ class CloudReader:
             return "no_key"
 
     def estimate(self, job):
-        # The context window bounds both image and thinking tokens. This deliberately
-        # overestimates even a pathological page, and includes arbitrary instructions.
+        # Gemini's entire context bounds its input, including any image tiling.
+        # Claude documents a maximum of 4,784 image tokens; allow framing and
+        # one token per UTF-8 byte for the prompt. Both output caps include thinking.
         _, inp, out = MODELS[self.id]
-        return (max(1_048_576, len(prompt(job).encode("utf-8")) + 100_000) * max(inp, out)) / 1_000_000
+        text_bound = len(prompt(job).encode("utf-8")) + 4096
+        input_bound = 1_048_576 if self.id == "gemini" else 4784 + text_bound
+        return (input_bound * inp + MAX_OUTPUT * out) / 1_000_000
 
-    def _failure(self, reason, status="failed"):
-        return Reading(reader=self.id, family=self.family, status=status, reason=reason, version=MODELS[self.id][0])
+    def _failure(self, reason, status="failed", cost=0.0):
+        return Reading(reader=self.id, family=self.family, status=status, reason=reason, version=MODELS[self.id][0], cost_usd=cost)
 
     def read(self, job, cancel):
         deadline = time.monotonic() + TIMEOUT
@@ -173,33 +180,35 @@ class CloudReader:
             return self._failure("bad_answer")
 
     def _answer(self, answer, key):
+        _, inp, out = MODELS[self.id]
+        if self.id == "gemini":
+            usage = answer.get("usageMetadata", {})
+            input_tokens = usage.get("promptTokenCount", 0)
+            output_tokens = usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)
+        else:
+            usage = answer.get("usage", {})
+            input_tokens, output_tokens = usage.get("input_tokens", 0), usage.get("output_tokens", 0)
+        cost = (input_tokens * inp + output_tokens * out) / 1_000_000
         if self.id == "gemini":
             candidates = answer.get("candidates") or []
             candidate = candidates[0] if candidates else {}
             stop = candidate.get("finishReason", answer.get("promptFeedback", {}).get("blockReason", ""))
             if stop in ("SAFETY", "RECITATION"):
-                return self._failure(stop.lower(), "refused")
+                return self._failure(stop.lower(), "refused", cost)
             if stop == "MAX_TOKENS":
-                return self._failure("bad_answer")
+                return self._failure("bad_answer", cost=cost)
             raw = "".join(part.get("text", "") for part in candidate.get("content", {}).get("parts", []) if not part.get("thought"))
-            usage = answer.get("usageMetadata", {})
-            input_tokens = usage.get("promptTokenCount", 0)
-            output_tokens = usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)
         else:
             stop = answer.get("stop_reason", "")
             if stop == "refusal":
-                return self._failure("refused", "refused")
+                return self._failure("refused", "refused", cost)
             if stop in ("max_tokens", "model_context_window_exceeded"):
-                return self._failure("bad_answer")
+                return self._failure("bad_answer", cost=cost)
             raw = "".join(part.get("text", "") for part in answer.get("content", []) if part.get("type") == "text")
-            usage = answer.get("usage", {})
-            input_tokens, output_tokens = usage.get("input_tokens", 0), usage.get("output_tokens", 0)
         if not raw:
-            return self._failure("refused", "refused")
+            return self._failure("refused", "refused", cost)
         if key in raw:
-            return self._failure("bad_answer")
-        _, inp, out = MODELS[self.id]
-        cost = (input_tokens * inp + output_tokens * out) / 1_000_000
+            return self._failure("bad_answer", cost=cost)
         reading = reading_from_text(clean(raw), self.id, self.family, version=MODELS[self.id][0], cost_usd=cost)
         reading.raw = raw
         return reading

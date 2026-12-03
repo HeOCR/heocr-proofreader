@@ -1,43 +1,279 @@
-"""Part E: proofread pages of public-domain books, with consent. A FIRST VERSION by the architect: pages wait in a folder, nothing is sent.
-Part E replaces this package."""
-
+"""Queue and send volunteered public-domain pages, never notes or service prompts."""
 from __future__ import annotations
 
+import hashlib
+import http.client
 import json
-import shutil
+import os
+import secrets
 import threading
 
-from heocr_proofreader.model import dump
+from heocr_proofreader import __version__, net, settings as app_settings
 from heocr_proofreader.settings import Settings, app_folder
 from heocr_proofreader.store import Store
 
+HOST = 'donate.heocr.org'
+CONSENT_VERSION = 2
+MAX_SCAN_BYTES = 12 * 1024 * 1024
+MAX_TEXT_BYTES = 256 * 1024
+_lock = threading.RLock()
+_sender = threading.Lock()
+_generation = 0
+
+
+def _clean_jpeg(data: bytes) -> bytes:
+    """Remove JPEG application metadata and comments without recompressing pixels."""
+    if not data.startswith(b'\xff\xd8'):
+        raise ValueError('not a JPEG')
+    output = bytearray(data[:2])
+    i = 2
+    while i < len(data):
+        start = i
+        if data[i] != 0xff:
+            raise ValueError('invalid JPEG')
+        while i < len(data) and data[i] == 0xff:
+            i += 1
+        if i == len(data):
+            raise ValueError('invalid JPEG')
+        marker = data[i]
+        i += 1
+        if marker == 0xd9:
+            if i != len(data):
+                raise ValueError('invalid JPEG')
+            output.extend(data[start:i])
+            return bytes(output)
+        if marker == 0x01 or 0xd0 <= marker <= 0xd7:
+            output.extend(data[start:i])
+            continue
+        if i + 2 > len(data):
+            raise ValueError('invalid JPEG')
+        length = int.from_bytes(data[i:i + 2], 'big')
+        if length < 2 or i + length > len(data):
+            raise ValueError('invalid JPEG')
+        end = i + length
+        # Adobe's fixed transform marker is needed for some CMYK JPEGs.
+        adobe = marker == 0xee and length == 14 and data[i + 2:i + 7] == b'Adobe'
+        if not (0xe0 <= marker <= 0xef or marker == 0xfe) or adobe:
+            output.extend(data[start:end])
+        i = end
+        if marker == 0xda:
+            start = i
+            while i < len(data):
+                if data[i] != 0xff:
+                    i += 1
+                    continue
+                j = i + 1
+                while j < len(data) and data[j] == 0xff:
+                    j += 1
+                if j == len(data):
+                    raise ValueError('invalid JPEG')
+                if data[j] == 0 or 0xd0 <= data[j] <= 0xd7:
+                    i = j + 1
+                    continue
+                break
+            output.extend(data[start:i])
+    raise ValueError('invalid JPEG')
+
 
 def _folder():
-    return app_folder() / "donation"
+    return app_folder() / 'donation'
+
+
+def _prefix() -> str:
+    return f'v{CONSENT_VERSION}-'
+
+
+def _discard_queue(*, obsolete_only: bool = False) -> None:
+    folder = _folder()
+    for item in folder.iterdir() if folder.is_dir() else ():
+        if item.is_file() and item.suffix in ('.json', '.new', '.page'):
+            current = item.suffix == '.page' and item.name.startswith(_prefix())
+            if not obsolete_only or not current:
+                item.unlink()
+        elif item.is_dir() and not item.is_symlink():
+            # Legacy queue layout: two files, one directory per page.
+            for name in ('page.json', 'scan.jpg'):
+                (item / name).unlink(missing_ok=True)
+            try:
+                item.rmdir()
+            except OSError:
+                pass
+
+
+def _consented(settings: Settings) -> bool:
+    return (settings.consent == 'yes' and getattr(settings, 'consent_version', None) == CONSENT_VERSION
+            and getattr(app_settings, 'CONSENT_VERSION', None) == CONSENT_VERSION)
+
+
+def _page_id(book: str, page: str) -> str:
+    # The hash is a local lookup key. Only the independently generated ID goes on the wire.
+    local = hashlib.sha256(f'{book}:{page}'.encode('utf-8')).hexdigest()
+    path = app_folder() / 'donation-ids' / local
+    if path.is_file():
+        return path.read_text(encoding='utf-8')
+    ident = secrets.token_hex(16)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_suffix('.new')
+    new.write_text(ident, encoding='utf-8')
+    os.replace(new, path)
+    return ident
 
 
 def page_done(store: Store, page: str, settings: Settings) -> bool:
-    book = store.book()
-    if settings.consent != "yes" or book.public_domain != "yes":
-        return False
-    folder = _folder() / f"{book.id}-{page}"
-    folder.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(store.scan(page), folder / "scan.jpg")
-    readings = {name: dump(r) for name, r in store.readings(page).items() if r.status == "ok"}
-    (folder / "page.json").write_text(json.dumps({"title": book.title, "scan_from": book.scan_from, "page": page, "text": dump(store.text(page)),
-                                                  "readings": readings}, ensure_ascii=False), "utf-8")
-    return True
+    with _lock:
+        if settings.consent == 'no':
+            forget()
+            return False
+        _discard_queue(obsolete_only=True)
+        book = store.book()
+        if not _consented(settings) or book.public_domain != 'yes':
+            return False
+        text, meta = store.text(page), store.page(page)
+        if text is None or meta.state != 'done':
+            return False
+
+        ident = _page_id(book.id, page)
+        path = _folder() / (_prefix() + ident + '.page')
+        try:
+            with store.scan(page).open('rb') as stream:
+                scan = stream.read(MAX_SCAN_BYTES + 1)
+            if len(scan) > MAX_SCAN_BYTES:
+                path.unlink(missing_ok=True)
+                return False
+            scan = _clean_jpeg(scan)
+        except (OSError, ValueError):
+            path.unlink(missing_ok=True)
+            return False
+
+        lines = []
+        for line in text.lines:
+            entry = {'text': line.text, 'kind': line.kind, 'paragraph': line.paragraph}
+            if line.kind == 'footnote':
+                entry['note'] = line.note
+            lines.append(entry)
+        # Book.title can be inferred from a filename. Only the explicit field is eligible.
+        title = getattr(book, 'donation_title', '') or ''
+        payload = {
+            'page_id': ident, 'title': title, 'lines': lines,
+            'print': meta.print or book.print, 'app_version': __version__, 'consent_version': CONSENT_VERSION,
+        }
+        data = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        if len(data) > MAX_TEXT_BYTES or len(title.encode('utf-16-le')) > 2000:
+            path.unlink(missing_ok=True)
+            return False
+        if not _consented(settings):
+            return False
+        path.parent.mkdir(parents=True, exist_ok=True)
+        new = path.with_suffix('.new')
+        # Keep both parts in one atomic queue entry. JSON escapes embedded newlines.
+        with new.open('wb') as entry:
+            entry.write(data + b'\n')
+            entry.write(scan)
+        os.replace(new, path)
+        return True
+
+
+def _connection() -> http.client.HTTPSConnection:
+    return http.client.HTTPSConnection(HOST, timeout=15)
 
 
 def send_waiting(settings: Settings, cancel: threading.Event) -> int:
-    if settings.consent != "yes" and _folder().is_dir():
-        shutil.rmtree(_folder())
-    return 0
+    if not _sender.acquire(blocking=False):
+        return 0
+    try:
+        return _send(settings, cancel)
+    finally:
+        _sender.release()
+
+
+def _post(route, body, content_type, can_start, etag=None):
+    connection = _connection()
+    try:
+        with net.allowed(HOST):
+            connection.connect()
+            # Serialize request start with forget(); network body and response stay outside the lock.
+            with _lock:
+                if not can_start():
+                    return None, None
+                connection.putrequest('POST', route)
+                connection.putheader('Content-Type', content_type)
+                connection.putheader('Content-Length', str(len(body)))
+                connection.putheader('X-HeOCR-Consent-Version', str(CONSENT_VERSION))
+                if etag is not None:
+                    connection.putheader('If-Match', etag)
+                connection.endheaders()
+            connection.send(body)
+            with connection.getresponse() as response:
+                return response.status, response.getheader('ETag')
+    except (OSError, http.client.HTTPException):
+        return None, None
+    finally:
+        connection.close()
+
+
+def _send(settings: Settings, cancel: threading.Event) -> int:
+    sent = 0
+    with _lock:
+        if settings.consent == 'no':
+            forget()
+            return 0
+        _discard_queue(obsolete_only=True)
+        generation = _generation
+        paths = sorted(_folder().glob(_prefix() + '*.page'))
+
+    def active():
+        return _consented(settings) and not cancel.is_set() and generation == _generation
+
+    for path in paths:
+        with _lock:
+            if not active():
+                break
+            try:
+                with path.open('rb') as entry:
+                    snapshot = os.fstat(entry.fileno())
+                    data = entry.readline(MAX_TEXT_BYTES + 1).removesuffix(b'\n')
+                    scan = entry.read(MAX_SCAN_BYTES)
+            except FileNotFoundError:
+                continue
+
+        def unchanged():
+            try:
+                current = path.stat()
+            except FileNotFoundError:
+                return False
+            return (os.path.samestat(current, snapshot) and current.st_mtime_ns == snapshot.st_mtime_ns
+                    and current.st_size == snapshot.st_size)
+
+        def can_start():
+            return active() and unchanged()
+
+        ident = path.stem.removeprefix(_prefix())
+        route = f'/v2/page/{ident}'
+        status, etag = _post(route + '/scan', scan, 'image/jpeg', can_start)
+        if status == 201 and etag:
+            status, _ = _post(route + '/text', data, 'application/json', can_start, etag)
+        else:
+            # A scan alone is never a successful donation.
+            if status not in (400, 413):
+                break
+        if status not in (201, 400, 413):
+            break
+        with _lock:
+            if generation == _generation and unchanged():
+                path.unlink()
+            sent += int(status == 201)
+    if settings.consent == 'no':
+        forget()
+    return sent
 
 
 def forget() -> None:
-    shutil.rmtree(_folder(), ignore_errors=True)
+    global _generation
+    with _lock:
+        _generation += 1
+        _discard_queue()
 
 
 def waiting() -> int:
-    return len(list(_folder().glob("*/page.json")))
+    with _lock:
+        return len(list(_folder().glob(_prefix() + '*.page')))

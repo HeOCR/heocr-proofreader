@@ -43,3 +43,29 @@ def test_empty_word_document(tmp_path):
         z.writestr('word/_rels/document.xml.rels', '<Relationships/>')
     with pytest.raises(PartError, match='no_pages'):
         intake.create_book([path], tmp_path / 'books')
+
+
+def test_gutter_and_wide_table(tmp_path):
+    from PIL import ImageDraw
+    spread = Image.new('RGB', (1000, 700), 'white')
+    draw = ImageDraw.Draw(spread)
+    for y in range(80, 620, 30):
+        draw.rectangle((40, y, 430, y + 5), fill='black')
+        draw.rectangle((490, y, 960, y + 5), fill='black')
+    path = tmp_path / 'spread.png'
+    spread.save(path)
+    store = intake.create_book([path], tmp_path / 'books')
+    assert store.book().pages == ['p0001r', 'p0001l']
+    assert abs(store.page('p0001r').crop[0] - .46) < .015
+    assert intake.set_split(store, 0, None) == ['p0001']
+    assert intake.set_split(store, 0, .46) == ['p0001r', 'p0001l']
+    store.change_page('p0001l', state='open')
+    with pytest.raises(PartError, match='page_open'):
+        intake.set_split(store, 0, None)
+    table = Image.new('RGB', (1000, 700), 'white')
+    draw = ImageDraw.Draw(table)
+    for y in range(80, 620, 30):
+        draw.line((40, y, 960, y), fill='black', width=3)
+    table.save(tmp_path / 'table.png')
+    table_store = intake.create_book([tmp_path / 'table.png'], tmp_path / 'books')
+    assert table_store.book().pages == ['p0001']

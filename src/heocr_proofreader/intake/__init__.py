@@ -69,6 +69,42 @@ def _open_source(store: Store, index: int, scale: float = 300 / 72) -> Image.Ima
         return ImageOps.exif_transpose(image).convert('RGB')
 
 
+
+def _gutter(image: Image.Image) -> float | None:
+    """Find a sustained blank or dark strip with print on both sides."""
+    if image.width / image.height < 1.18:
+        return None
+    small = image.convert('L')
+    small.thumbnail((600, 600))
+    width, height = small.size
+    pixels = small.load()
+    top, bottom = int(height * .08), int(height * .92)
+    density = [sum(pixels[x, y] < 180 for y in range(top, bottom)) / (bottom - top)
+               for x in range(width)]
+    lo, hi = int(width * .35), int(width * .65)
+    runs = []
+    for dark in (False, True):
+        start = None
+        for x in range(lo, hi + 1):
+            good = x < hi and (density[x] > .85 if dark else density[x] < .008)
+            if good and start is None:
+                start = x
+            elif not good and start is not None:
+                if x - start >= width * .015:
+                    runs.append((start, x))
+                start = None
+    candidates = []
+    for left, right in runs:
+        # A gutter separates printed regions, not an empty landscape canvas.
+        left_ink = sum(density[int(width * .08):left])
+        right_ink = sum(density[right:int(width * .92)])
+        if left_ink > width * .004 and right_ink > width * .004:
+            candidates.append((left, right))
+    if not candidates:
+        return None
+    left, right = max(candidates, key=lambda run: (run[1] - run[0], -abs((run[0] + run[1]) / 2 - width / 2)))
+    return (left + right) / (2 * width)
+
 def create_book(paths: list[Path], library: Path, title: str | None = None) -> Store:
     paths = [Path(p) for p in paths]
     if not paths:
@@ -112,13 +148,18 @@ def create_book(paths: list[Path], library: Path, title: str | None = None) -> S
             if kind == 'pdf':
                 with pdfium.PdfDocument(files[0]) as pdf:
                     with closing(pdf[index]) as pdf_page:
-                        wide = pdf_page.get_width() > pdf_page.get_height()
+                        wide = pdf_page.get_width() / pdf_page.get_height() >= 1.18
+                if wide:
+                    with _open_source(store, index, scale=0.5) as image:
+                        split = _gutter(image)
+                else:
+                    split = None
             else:
                 with _open_source(store, index) as image:
-                    wide = image.width > image.height
+                    split = _gutter(image)
             number = f'p{index + 1:04}'
-            made = ([Page(number + 'r', index, 'right', (0.5, 0, 1, 1)),
-                     Page(number + 'l', index, 'left', (0, 0, 0.5, 1))] if wide
+            made = ([Page(number + 'r', index, 'right', (split, 0, 1, 1)),
+                     Page(number + 'l', index, 'left', (0, 0, split, 1))] if split is not None
                     else [Page(number, index)])
             for page in made:
                 store.save_page(page)

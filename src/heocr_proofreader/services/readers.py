@@ -1,0 +1,172 @@
+"""Cloud reading; requests contain only a page and the transcription prompt."""
+from __future__ import annotations
+
+import base64
+import http.client
+import io
+import json
+import re
+import socket
+import ssl
+import threading
+import time
+
+from PIL import Image
+import truststore
+
+from heocr_proofreader import net
+from heocr_proofreader.model import Reading, reading_from_text
+
+# USD per million tokens, checked 2026-12-03:
+# https://aistudio.google.com/docs/pricing#gemini-4-carbon
+# https://platform.claude.com/docs/en/models/overview
+MODELS = {
+    "gemini": ("gemini-4-carbon", 4.0, 20.0),
+    "claude": ("claude-fable-5-2", 8.0, 40.0),
+}
+PROMPT = ("דיגיטציה מלאה של העמוד. אל תשנה דבר בטקסט: לא כתיב, לא ניקוד ולא פיסוק, גם אם משהו נראה כשגיאה. "
+          "שמור על חלוקה לפסקאות, השאר את מספר העמוד ואת הערות השוליים במקומן. החזר טקסט טהור בלבד. "
+          "בשירה שמור כל שורה בשורה נפרדת ושורה ריקה בין בתים.")
+MAX_OUTPUT = 16384
+TIMEOUT = 240
+
+
+def prompt(job):
+    return PROMPT + ("\n\nהוראות מאת המגיה לספר זה:\n" + job.instructions if job.instructions else "")
+
+
+def jpeg(path):
+    with Image.open(path) as image:
+        image = image.convert("RGB")
+        image.thumbnail((3072, 3072), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        image.save(out, format="JPEG", quality=92)
+        return base64.b64encode(out.getvalue()).decode("ascii")
+
+
+def clean(text):
+    # Only remove recognizable wrappers; preserve the actual transcription.
+    text = re.sub(r"\A\s*```(?:text|plaintext)?\s*\n", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\n```\s*\Z", "", text)
+    text = re.sub(r"\A(?:הנה (?:התמלול|הטקסט)[^\n]*|(?:Here is|Here's) (?:the )?transcription[^\n]*)\n+", "", text, flags=re.IGNORECASE)
+    return text
+
+
+def request(host, path, method, headers, body, cancel, endpoint=None):
+    """Bound the entire operation, including DNS, while closing a live socket on cancellation."""
+    result = []
+    done = threading.Event()
+    state = {}
+
+    def run():
+        connection = None
+        try:
+            actual_host, port, secure = endpoint or (host, 443, True)
+            with net.allowed(host):
+                if secure:
+                    context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                    connection = http.client.HTTPSConnection(actual_host, port, timeout=TIMEOUT, context=context)
+                else:
+                    connection = http.client.HTTPConnection(actual_host, port, timeout=TIMEOUT)
+                state["connection"] = connection
+                connection.request(method, path, body=body, headers=headers)
+                response = connection.getresponse()
+                result.append((response.status, response.read()))
+        except Exception:
+            result.append(None)
+        finally:
+            if connection:
+                connection.close()
+            done.set()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    until = time.monotonic() + TIMEOUT
+    while not done.wait(0.1):
+        if cancel.is_set() or time.monotonic() >= until:
+            conn = state.get("connection")
+            if conn and conn.sock:
+                try:
+                    conn.sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                conn.close()
+            return "slow" if not cancel.is_set() else "no_network"
+    if not result or result[0] is None:
+        return "no_network"
+    return result[0]
+
+
+class CloudReader:
+    paid = True
+
+    def __init__(self, service, store, endpoint=None):
+        self.id = self.family = service
+        self._store, self._endpoint = store, endpoint
+
+    def ready(self):
+        try:
+            return "" if self._store.has(self.id) else "no_key"
+        except Exception:
+            return "no_key"
+
+    def estimate(self, job):
+        # The context window bounds both image and thinking tokens. This deliberately
+        # overestimates even a pathological page, and includes arbitrary instructions.
+        _, inp, out = MODELS[self.id]
+        return (max(1_048_576, len(prompt(job).encode("utf-8")) + 100_000) * max(inp, out)) / 1_000_000
+
+    def _failure(self, reason, status="failed"):
+        return Reading(reader=self.id, family=self.family, status=status, reason=reason, version=MODELS[self.id][0])
+
+    def read(self, job, cancel):
+        try:
+            key = self._store.get(self.id)
+            if not key:
+                return self._failure("bad_key")
+            image = jpeg(job.scan)
+            payload = {"contents": [{"parts": [{"text": prompt(job)}, {"inline_data": {"mime_type": "image/jpeg", "data": image}}]}],
+                       "generationConfig": {"temperature": 0, "maxOutputTokens": MAX_OUTPUT},
+                       "safetySettings": [{"category": category, "threshold": "OFF"} for category in (
+                           "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")]}
+            host = "generativelanguage.googleapis.com"
+            path = "/v1beta/models/" + MODELS[self.id][0] + ":generateContent"
+            headers = {"Content-Type": "application/json", "x-goog-api-key": key}
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            for attempt in range(3):
+                response = request(host, path, "POST", headers, body, cancel, self._endpoint)
+                if isinstance(response, str):
+                    return self._failure(response)
+                status, data = response
+                error = data.decode("utf-8", "replace").lower()
+                if status in (401, 403) or "api key not valid" in error:
+                    return self._failure("bad_key")
+                if status == 402 or any(s in error for s in ("billing", "per day", "per_day", "daily quota", "spend_limit")):
+                    return self._failure("no_quota")
+                if status == 429 or status >= 500:
+                    if attempt < 2 and not cancel.wait(2 ** attempt):
+                        continue
+                    return self._failure("busy")
+                if status != 200:
+                    return self._failure("bad_answer")
+                answer = json.loads(data)
+                candidates = answer.get("candidates") or []
+                candidate = candidates[0] if candidates else {}
+                stop = candidate.get("finishReason", answer.get("promptFeedback", {}).get("blockReason", ""))
+                if stop in ("SAFETY", "RECITATION"):
+                    return self._failure(stop.lower(), "refused")
+                if stop == "MAX_TOKENS":
+                    return self._failure("bad_answer")
+                raw = "".join(part.get("text", "") for part in candidate.get("content", {}).get("parts", []) if not part.get("thought"))
+                if not raw:
+                    return self._failure("refused", "refused")
+                if key in raw:
+                    return self._failure("bad_answer")
+                usage = answer.get("usageMetadata", {})
+                _, inp, out = MODELS[self.id]
+                cost = (usage.get("promptTokenCount", 0) * inp + (usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)) * out) / 1_000_000
+                reading = reading_from_text(clean(raw), self.id, self.family, version=MODELS[self.id][0], cost_usd=cost)
+                reading.raw = raw
+                return reading
+        except Exception:
+            return self._failure("bad_answer")

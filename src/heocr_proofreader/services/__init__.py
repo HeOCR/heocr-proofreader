@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from heocr_proofreader.parts import KeyStore, Reader
 from heocr_proofreader.services.keys import system_store
+from heocr_proofreader.services.readers import CloudReader
 
 _keys = system_store()
 
@@ -12,7 +13,7 @@ def keys() -> KeyStore:
 
 
 def service_readers() -> list[Reader]:
-    return []
+    return [CloudReader("gemini", _keys)]
 
 
 def check_key(service: str) -> str:

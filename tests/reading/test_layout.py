@@ -165,3 +165,25 @@ def test_unreadable_page_is_not_a_bug(tmp_path, monkeypatch):
     monkeypatch.setattr(reading.Heocr, '_extract', missing)
     result = reading.Heocr().read(PageJob('p', tmp_path / 'missing.jpg'), threading.Event())
     assert (result.status, result.reason) == ('failed', 'unreadable')
+
+
+def test_the_ordinary_reading_decides_about_columns(monkeypatch):
+    """Where heocr used its photo reader, the ordinary reading replaces it when only one of the two sees lines side by side."""
+    from types import SimpleNamespace as N
+    import heocr
+
+    def document(columns, photo):
+        boxes = [(x, 100 + 30 * y, x + 350, 120 + 30 * y) for x in ((50, 550) if columns else (50,)) for y in range(8)]
+        return N(pages=[N(index=0, width=1000, flags=['ocr_photo_pieces'] if photo else [])],
+                 blocks=[N(page=0, lines=[N(bbox=box) for box in boxes])])
+
+    for photo_columns, ordinary_columns in ((False, True), (True, False), (True, True), (False, False)):
+        photo, ordinary = document(photo_columns, True), document(ordinary_columns, False)
+        monkeypatch.setattr(heocr, 'extract', lambda *a, ocr_photo_pieces=True, **k: photo if ocr_photo_pieces else ordinary)
+        found = reading.Heocr()._extract(PageJob('p', Path('scan.jpg')), 'old-print')
+        assert found is (ordinary if photo_columns != ordinary_columns else photo)
+
+    plain, asked = document(True, False), []
+    monkeypatch.setattr(heocr, 'extract', lambda *a, **k: asked.append(k) or plain)
+    assert reading.Heocr()._extract(PageJob('p', Path('scan.jpg')), 'old-print') is plain and len(asked) == 1
+

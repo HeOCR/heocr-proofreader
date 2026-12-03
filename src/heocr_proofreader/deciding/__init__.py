@@ -1,49 +1,184 @@
-"""Part B: one text from several readings. A FIRST VERSION by the architect: the first family in ORDER leads, every difference is marked.
-Part B replaces this package."""
-
+"""Combine readings without correcting the print."""
 from __future__ import annotations
 
 import copy
 import difflib
+import unicodedata
+from collections import defaultdict
 
 from heocr_proofreader.model import Choice, PageText, Print, Reading, TextLine, Token, Weights
 from heocr_proofreader.parts import Pasted
 
 ORDER = ("gemini", "claude", "heocr")
+# Conservative priors, engineering estimates until proofreader corrections are available.
+PRIORS = {"gemini": .85, "gemini-pasted": .85, "claude": .82, "heocr-n2": .90, "heocr": .70}
 
 
-def _lead(readings: dict[str, Reading]) -> list[Reading]:
+def _lead(readings):
     return sorted(readings.values(), key=lambda r: (ORDER.index(r.family), r.reader))
 
 
+def _letters(s):
+    return ''.join(c for c in unicodedata.normalize('NFD', s).translate(str.maketrans({'״': '"', '׳': "'", '־': '-'})) if not unicodedata.combining(c))
+
+
+def _score(reader, kind, weights, print):
+    prior = PRIORS.get(reader, .75)
+    right, asked = getattr(weights, kind).get(print, {}).get(reader, [0, 0])
+    return (prior * 20 + right) / (20 + asked)
+
+
+def _align(a, b):
+    """Global alignment, including one-to-two word matches."""
+    n, m = len(a), len(b)
+    costs = [[0.0] * (m + 1) for _ in range(n + 1)]
+    back = [[None] * (m + 1) for _ in range(n + 1)]
+    for i in range(n + 1):
+        for j in range(m + 1):
+            if not i and not j:
+                continue
+            options = []
+            if i:
+                options.append((costs[i-1][j] + .8, i-1, j))
+            if j:
+                options.append((costs[i][j-1] + .8, i, j-1))
+            for x, y in ((1, 1), (1, 2), (2, 1)):
+                if i >= x and j >= y:
+                    left = _letters(''.join(a[i-x:i]))
+                    right = _letters(''.join(b[j-y:j]))
+                    sim = difflib.SequenceMatcher(None, left, right, autojunk=False).ratio()
+                    if x == y or sim >= .8:
+                        options.append((costs[i-x][j-y] + (1-sim)*1.3 + (.12 if x != y else 0), i-x, j-y))
+            cost, pi, pj = min(options)
+            costs[i][j], back[i][j] = cost, (pi, pj)
+    result = []
+    i, j = n, m
+    while i or j:
+        pi, pj = back[i][j]
+        result.append((pi, i, pj, j))
+        i, j = pi, pj
+    return list(reversed(result))
+
+
 def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:
-    ordered = _lead({k: r for k, r in readings.items() if r.status == "ok"})
-    first, others = ordered[0], ordered[1:]
-    text, places = PageText(page=page), []
-    for n, line in enumerate(first.lines):
-        tokens = [Token(id=f"t{len(places) + i}", text=w.text, choices=[Choice(w.text, [first.reader])], box=w.box, exact=w.exact) for i, w in enumerate(line.words)]
-        places += tokens
-        text.lines.append(TextLine(f"l{n}", tokens, line.kind, line.box, line.paragraph, line.note))
-    words = [t.text for t in places]
-    for other in others:
-        theirs = [w for line in other.lines for w in line.words]
-        for op, a, b, c, d in difflib.SequenceMatcher(None, words, [w.text for w in theirs], autojunk=False).get_opcodes():
-            for i in range(a, b):
-                word = theirs[c + i - a] if op != "delete" and c + i - a < d else None
-                said, token = word.text if word else "", places[i]
-                known = next((x for x in token.choices if x.text == said), None)
-                if known:
-                    known.readers.append(other.reader)
-                else:
-                    token.choices.append(Choice(said, [other.reader]))
-                    token.mark, token.why = "strong", "letters" if said else "extra"
-                if word and token.box is None:
-                    token.box, token.exact = word.box, word.exact
+    ordered = _lead({k: r for k, r in readings.items() if r.status == 'ok' and any(l.words for l in r.lines)})
+    if not ordered:
+        return copy.deepcopy(current) if current else PageText(page=page)
+    anchor = next((r for name in ('heocr-n2', 'heocr') for r in ordered if r.reader == name), ordered[0])
+    # Each slot holds each reader's text and its original word objects.
+    slots = []
+    for li, line in enumerate(anchor.lines):
+        for word in line.words:
+            slots.append({'line': li, 'values': {anchor.reader: ([word], word.text)}})
+    for reading in ordered:
+        if reading is anchor:
+            continue
+        words = [w for line in reading.lines for w in line.words]
+        old = slots
+        slots = []
+        for a, b, c, d in _align([next(iter(s['values'].values()))[1] for s in old], [w.text for w in words]):
+            if b > a:
+                slot = copy.deepcopy(old[a])
+                for extra in old[a+1:b]:
+                    for rid, (ws, value) in extra['values'].items():
+                        prev, pv = slot['values'].get(rid, ([], ''))
+                        slot['values'][rid] = (prev + ws, (pv + ' ' + value).strip())
+            else:
+                slot = {'line': old[a-1]['line'] if a else (old[0]['line'] if old else 0), 'values': {}}
+            if d > c:
+                slot['values'][reading.reader] = (words[c:d], ' '.join(w.text for w in words[c:d]))
+            slots.append(slot)
+    text = PageText(page=page, readings=[r.reader for r in ordered])
+    text.lines = [TextLine(f'l{i}', [], l.kind, l.box, l.paragraph, l.note) for i, l in enumerate(anchor.lines)]
+    families = {r.family for r in ordered}
+    for index, slot in enumerate(slots):
+        vals = slot['values']
+        choices = []
+        for r in ordered:
+            val = vals.get(r.reader, ([], ''))[1]
+            choice = next((c for c in choices if c.text == val), None)
+            if choice is None:
+                choice = Choice(val, [])
+                choices.append(choice)
+            choice.readers.append(r.reader)
+        votes = {}
+        for family in families:
+            candidates = [r for r in ordered if r.family == family]
+            selected = max(candidates, key=lambda r: _score(r.reader, 'letters', weights, print))
+            votes[family] = (vals.get(selected.reader, ([], ''))[1], selected)
+        groups = defaultdict(float)
+        for value, r in votes.values():
+            groups[_letters(value)] += _score(r.reader, 'letters', weights, print)
+        if families == {'gemini', 'heocr'}:
+            winner = votes['gemini'][0]
+        else:
+            best = max(groups, key=groups.get)
+            winner = next(value for value, r in sorted(votes.values(), key=lambda v: -_score(v[1].reader, 'letters', weights, print)) if _letters(value) == best)
+        # Prefer an actually read pointed form among votes with the same letters.
+        pointed = [(v, r) for v, r in votes.values() if _letters(v) == _letters(winner) and v != _letters(v)]
+        if pointed and winner and families != {'gemini', 'heocr'}:
+            winner = max(pointed, key=lambda vr: _score(vr[1].reader, 'points', weights, print))[0]
+        choices.sort(key=lambda c: c.text != winner)
+        variants = {_letters(v) for v, _ in votes.values()}
+        forms = {v for v, _ in votes.values()}
+        paste = vals.get('gemini-pasted')
+        api = vals.get('gemini')
+        why = ''
+        if paste and api and _letters(paste[1]) != _letters(api[1]):
+            why = 'paste_disagrees'
+        elif len(variants) > 1:
+            why = 'missing' if '' in variants else ('split' if any(' ' in v for v in forms) else 'letters')
+        elif len({_letters(v) for v in forms}) == 1 and len(forms) > 1 and any(unicodedata.combining(c) for v in forms for c in unicodedata.normalize('NFD', v)):
+            why = 'points'
+        elif len(families) == 1 and any(w.sure is not None and w.sure < .8 for ws, _ in vals.values() for w in ws):
+            why = 'one_family'
+        mark = ''
+        if why:
+            counts = [sum(_letters(v) == k for v, _ in votes.values()) for k in variants]
+            mark = 'soft' if len(families) == 1 or (len(families) == 3 and max(counts) >= 2) else 'strong'
+        anchor_words = vals.get(anchor.reader, ([], ''))[0]
+        box = anchor_words[0].box if anchor_words else None
+        exact = bool(anchor_words and anchor_words[0].exact)
+        token = Token(f't{index}', winner, choices, mark, why, box, exact)
+        text.lines[slot['line']].tokens.append(token)
+    # Estimate unlocated insertions from adjacent scan positions.
+    flat = list(text.tokens())
+    for i, token in enumerate(flat):
+        if token.box is None:
+            left = next((t.box for t in reversed(flat[:i]) if t.box), None)
+            right = next((t.box for t in flat[i+1:] if t.box), None)
+            if left and right:
+                token.box = tuple((a+b)/2 for a, b in zip(left, right))
+            else:
+                token.box = left or right
     if current is not None:
-        kept = {t.id: t for t in current.tokens() if t.by == "user"}
-        for line in text.lines:
-            line.tokens = [copy.deepcopy(kept.get(t.id, t)) for t in line.tokens]
-        text.notes, text.revision = current.notes, current.revision
+        old = list(current.tokens())
+        new = list(text.tokens())
+        # Compare against original choices when the proofreader has edited the displayed text.
+        old_words = [t.choices[0].text if t.by == 'user' and t.choices else t.text for t in old]
+        used = {t.id for t in old}
+        for a, b, c, d in _align(old_words, [t.text for t in new]):
+            for offset in range(min(b-a, d-c)):
+                before, after = old[a+offset], new[c+offset]
+                after.id = before.id
+                if before.by == 'user':
+                    after.text, after.by, after.mark, after.why = before.text, before.by, before.mark, before.why
+            # Preserve user-created or deleted places even when no new slot matches.
+            for before in old[a+min(b-a, d-c):b]:
+                if before.by == 'user':
+                    target = next((l for l in text.lines if any(t is new[c] for t in l.tokens)), text.lines[-1]) if c < len(new) else text.lines[-1]
+                    at = target.tokens.index(new[c]) if c < len(new) and new[c] in target.tokens else len(target.tokens)
+                    target.tokens.insert(at, copy.deepcopy(before))
+        seen = set()
+        for token in text.tokens():
+            if token.id in seen or (token.id in used and all(token.id != t.id for t in old)):
+                token.id = 't-new-' + str(len(seen))
+            seen.add(token.id)
+        for i, line in enumerate(text.lines):
+            if i < len(current.lines):
+                prior = current.lines[i]
+                line.id, line.kind, line.paragraph, line.note = prior.id, prior.kind, prior.paragraph, prior.note
+        text.notes, text.revision = copy.deepcopy(current.notes), current.revision
     return text
 
 

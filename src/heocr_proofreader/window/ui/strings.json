@@ -190,7 +190,7 @@
     "noticeKey": "כדי להשתמש ב־{reader}, אפשר להוסיף מפתח בחלון ״קוראים״.",
     "noticeRetry": "{reader} לא הצליח לקרוא את העמוד. אפשר לנסות שוב בחלון ״קוראים״.",
     "noticeUnavailable": "כרגע אין קורא זמין לעמוד הזה. אפשר לבדוק מה זמין בחלון ״קוראים״.",
-    "noticeOff": "יש קוראים כבויים. אפשר להפעיל אותם בחלון ״קוראים״."
+    "noticeOff": "{reader} כבוי בספר הזה. אפשר להפעיל אותו שוב כאן."
   },
   "en": {
     "app": "HeOCR Proofreader",
@@ -383,6 +383,6 @@
     "noticeKey": "To use {reader}, add a key in Readers.",
     "noticeRetry": "{reader} couldn’t read this page. You can try again in Readers.",
     "noticeUnavailable": "No reader is available for this page right now. You can check what’s available in Readers.",
-    "noticeOff": "Some readers are turned off. You can turn them on in Readers."
+    "noticeOff": "{reader} is turned off for this book. You can turn it back on here."
   }
 }

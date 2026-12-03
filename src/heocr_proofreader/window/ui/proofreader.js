@@ -441,11 +441,13 @@ function drawReaders() {
       input.dataset.readerControl = `enable-${id}`;
       input.disabled = reader.ready === "readerUnavailable";
       input.setAttribute("aria-label", t("readerEnabled", {reader: title}));
-      input.onchange = () => act(() => {
+      input.onchange = () => act(async () => {
         const families = new Set(state.book.families);
+        const turnedOff = !input.checked && families.has(reader.family);
         if (input.checked) families.add(reader.family);
         else families.delete(reader.family);
-        return setReaderBook({families: Array.from(families)});
+        await setReaderBook({families: Array.from(families)});
+        if (turnedOff && $("readers-dialog").open) status("noticeOff", {reader: title});
       });
       label.append(input, " ", t("readerOn"));
       controls.append(label);

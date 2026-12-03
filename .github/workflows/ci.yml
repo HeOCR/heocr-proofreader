@@ -41,6 +41,8 @@ jobs:
 
   macos:
     needs: test
+    # On main always; on a PR only with the label "macos" (packaging, native code): the Macs are too few for every PR.
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos')
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4

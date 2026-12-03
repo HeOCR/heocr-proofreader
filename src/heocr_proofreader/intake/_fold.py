@@ -4,6 +4,7 @@ from PIL import Image
 
 
 def _opens_at_edge(pixels, x: int, height: int, shoulder: int) -> bool:
+    edge_shadows = []
     for edge in (range(round(height * .22)), range(height - 1, round(height * .78), -1)):
         papers = [min(pixels[x - 3 * shoulder, y], pixels[x + 3 * shoulder, y]) for y in edge]
         for y, paper in zip(edge, papers):
@@ -23,7 +24,12 @@ def _opens_at_edge(pixels, x: int, height: int, shoulder: int) -> bool:
             low, high = contrast[len(contrast) // 6], contrast[-1 - len(contrast) // 6]
             if high >= 38 and high - low >= 25:
                 return True
-    return False
+            edge_shadows.append((high, high - low))
+    # A faint binding can still be supported by tapered shadows at both
+    # physical edges. A uniform crease does not change at either end.
+    return (len(edge_shadows) == 2 and all(high >= 30 and change >= 6 for high, change in edge_shadows)
+            and max(high for high, _ in edge_shadows) >= 54
+            and max(change for _, change in edge_shadows) >= 13)
 
 
 def dark_fold(preview: Image.Image) -> float | None:

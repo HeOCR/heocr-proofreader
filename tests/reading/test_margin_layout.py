@@ -146,3 +146,18 @@ def test_folio_absent_in_page_ocr_can_be_read_from_margin_crop():
     assert {line.kind: line.text for line in lines[:2]} == {
         'page_number': '12', 'running_head': 'מכתבים מהחוף',
     }
+
+
+def test_rule_and_small_type_identify_block_when_marker_was_not_read():
+    from PIL import ImageDraw
+
+    lines = [
+        *prose(.515),
+        printed('שורה אחרונה של השיר', .605),
+        printed('כאן בא הפירוש הראשון', .647, height=.013),
+        printed('המשך הפירוש כאן', .671, height=.013),
+    ]
+    with Image.new('L', (500, 700), 'white') as scan:
+        ImageDraw.Draw(scan).line((300, 445, 438, 445), fill=30, width=2)
+        out = reading.layout(lines, scan)
+    assert all(line.kind == 'footnote' and line.note is None for line in out[-2:])

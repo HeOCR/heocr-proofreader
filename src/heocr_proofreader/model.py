@@ -82,6 +82,8 @@ class Word:
     exact: bool = False  # the place was measured on the scan, not estimated from the line's
     sure: float | None = None  # 0 to 1, the weakest letter if the reader supplies a word score
     letter_sure: tuple[float, ...] = ()  # individual letter scores, when available
+    letter_margins: tuple[float, ...] = ()  # confidence lead over the next class, on the reader's 0–100 scale
+    alternative: str | None = None  # a review suggestion, without a reader vote
 
 
 @dataclass

@@ -12,6 +12,7 @@ import statistics
 import threading
 from difflib import SequenceMatcher
 from functools import lru_cache
+from inspect import signature
 from pathlib import Path
 
 from PIL import Image
@@ -76,6 +77,36 @@ def word_places(text: str, box: Box, image: Image.Image) -> list[Word]:
         a, b = boundaries[-2-i], boundaries[-1-i]
         places.append(Word(word, ((left + a) / width, y0, (left + b) / width, y1), exact=True))
     return places
+
+
+def _attach_confidence(line: Line, source) -> None:
+    """Use whole-word offsets, after layout has populated the final word boxes."""
+    records = getattr(source, 'words', None)
+    if not records:
+        return
+    spans = list(re.finditer(r'\S+', source.text))
+    if [span.group() for span in spans] != [word.text for word in line.words]:
+        return
+    by_span = {(record['start'], record['end']): record for record in records}
+
+    def scores(record, name, length):
+        values = record.get(name, ())
+        if len(values) == length and all(type(v) in (int, float) and 0 <= v <= 100 for v in values):
+            return tuple(values)
+        return ()
+
+    for word, span in zip(line.words, spans):
+        record = by_span.get(span.span())
+        if not record or record.get('text') != word.text:
+            continue
+        score = record.get('confidence')
+        if type(score) in (int, float) and 0 <= score <= 100:
+            word.sure = score / 100
+        word.letter_sure = tuple(value / 100 for value in scores(record, 'letter_confidences', len(word.text)))
+        word.letter_margins = scores(record, 'letter_margins', len(word.text))
+        alternative = record.get('alternative')
+        if isinstance(alternative, str) and re.fullmatch(r'\S+', alternative) and alternative != word.text:
+            word.alternative = alternative
 
 
 MarginText = tuple[str, float]
@@ -261,16 +292,22 @@ class Heocr:
                 return Reading(self.id, self.family, 'failed', reason='no_model')
             size = {p.index: (p.width, p.height) for p in doc.pages}
             lines = []
+            scored = []
             for block in doc.blocks:
                 w, h = size.get(block.page or 0, (1, 1))
                 for line in block.lines or []:
                     x0, y0, x1, y1 = line.bbox
                     box = (x0 / w, y0 / h, x1 / w, y1 / h)
-                    lines.append(Line(spread_words(line.text, box), box=box))
+                    final = Line(spread_words(line.text, box), box=box)
+                    lines.append(final)
+                    if getattr(line, 'words', None):
+                        scored.append((final, line))
             if cancel.is_set():
                 return Reading(self.id, self.family, 'failed', reason='cancelled')
             with Image.open(job.scan) as image:
                 self._layout(job.page, lines, image)
+            for line, source in scored:
+                _attach_confidence(line, source)
             return Reading(self.id, self.family, 'ok' if lines else 'empty',
                            reason='model_fallback' if fallback and lines else '', lines=lines,
                            version=f'{heocr.__version__} ({model})', raw=doc.text)
@@ -367,9 +404,12 @@ class HeocrN2(Heocr):
         if weights is None or not _n2_runtime_available():
             raise FileNotFoundError('n2 model or runtime unavailable')
         path, digest = weights
+        options = {}
+        if 'crnn_word_confidence' in signature(heocr.extract).parameters:
+            options['crnn_word_confidence'] = True
         return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
                              repairs=False, ocr_model=model,
-                             crnn_model=str(path), crnn_sha256=digest)
+                             crnn_model=str(path), crnn_sha256=digest, **options)
 
 
 def local_readers() -> list[Reader]:

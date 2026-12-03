@@ -80,3 +80,31 @@ def test_known_alternative_breaks_only_a_near_tie_between_families():
     weights = Weights(letters={'modern': {'gemini': [30, 30], 'heocr-n2': [20, 30]}})
     token, = decide('p', readings, 'modern', weights).tokens()
     assert token.text == 'קרפנטזב' and token.mark
+
+
+def test_single_n2_uses_the_lowest_margin_with_lexical_penalty_and_ties():
+    reading = reading_from_text(' '.join(['שלום', 'קרפנטזב', *(['שלום'] * 32)]), 'heocr-n2', 'heocr')
+    words = reading.lines[0].words
+    for word in words:
+        word.letter_margins = (96, 96)
+    words[0].letter_margins = (89, 99)
+    words[1].letter_margins = (98, 99)  # 98 - 10, ahead of 89
+    words[2].letter_margins = (89, 99)  # tied with word 0
+    words[1].alternative = 'שלום'
+    result = decide('p', {'heocr-n2': reading}, 'old', Weights())
+    marks = [i for i, token in enumerate(result.tokens()) if token.mark]
+    assert marks == [0, 1]  # floor(34 * .06)
+    token = result.lines[0].tokens[1]
+    assert token.text == words[1].text
+    assert [(c.text, c.readers) for c in token.choices] == [(words[1].text, ['heocr-n2']), ('שלום', [])]
+
+
+def test_unscored_words_keep_the_fallback_and_alternatives_are_not_votes():
+    reading = reading_from_text('ש2לם שלום', 'heocr-n2', 'heocr')
+    reading.lines[0].words[1].alternative = 'קרפנטזב'
+    other = reading_from_text('ש2לם שלום', 'gemini', 'gemini')
+    result = decide('p', {'heocr-n2': reading}, 'old', Weights())
+    assert [t.mark for t in result.tokens()] == ['strong', '']
+    result = decide('p', {'heocr-n2': reading, 'gemini': other}, 'old', Weights())
+    assert all(not t.mark for t in result.tokens())
+    assert result.text == 'ש2לם שלום'

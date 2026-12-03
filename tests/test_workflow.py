@@ -166,3 +166,58 @@ def test_undo_goes_back_one_change(tmp_path):
         assert [json.loads(x)["do"] for x in log] == ["type", "undo"]
     finally:
         session.close()
+
+
+def test_an_answer_for_the_old_cut_is_thrown_away(tmp_path):
+    from types import SimpleNamespace
+
+    from heocr_proofreader import intake
+    from heocr_proofreader.workflow import Session
+    from support import canned
+
+    store = intake.create_book([MADEUP / "scans" / "1.png"], tmp_path)
+    slow, seen = Canned("heocr", "heocr"), []
+
+    def read(job, cancel):
+        seen.append(job.page)
+        cancel.wait(0.6 if len(seen) == 1 else 0)
+        return canned("heocr", "p0001r" if len(seen) == 1 else "p0001l")
+
+    slow.read = read
+    session = Session(store, Settings(), parts=parts(reading=SimpleNamespace(local_readers=lambda: [slow]), services=SimpleNamespace(service_readers=lambda: [])))
+    try:
+        wait_for(lambda: seen)
+        first = store.book().pages[0]
+        assert session.set_split(0, 0.45) == store.book().pages  # the same ids, another cut
+        wait_for(lambda: first in store.readings(first) or "heocr" in store.readings(first))
+        assert store.readings(first)["heocr"].lines == canned("heocr", "p0001l").lines  # not the answer for the old cut
+        assert store.readings(first)["heocr"].page == first
+    finally:
+        session.close()
+
+
+def test_consent_taken_back_empties_the_line_at_once(tmp_path):
+    from heocr_proofreader.workflow import set_consent
+
+    settings = Settings(consent="yes")
+    session = open_madeup(tmp_path, settings, public_domain="yes", services=False)
+    try:
+        session.show(PAGES[0])
+        wait_for(lambda: session.store.page(PAGES[0]).state == "ready")
+        session.done(PAGES[0])
+        assert donation.waiting() == 1
+        set_consent(settings, "no", session.parts)
+        assert donation.waiting() == 0 and Settings.read().consent == "no"
+    finally:
+        session.close()
+
+
+def test_readings_that_would_fit_wait_for_the_ones_being_made(tmp_path):
+    """Three pages are asked at once, each may cost 0.03, and the cap has room for one such sum at a time: all are read in the end."""
+    session = open_madeup(tmp_path, families=("heocr", "gemini"), cap_usd=0.055)
+    try:
+        session.read_all()
+        wait_for(lambda: all("gemini" in session.store.readings(p) for p in PAGES))
+        assert session.store.spent() <= 0.055
+    finally:
+        session.close()

@@ -8,7 +8,7 @@ from __future__ import annotations
 import copy
 import secrets
 
-from heocr_proofreader.model import LineKind, Note, PageText, TextLine, Token
+from heocr_proofreader.model import LineKind, Note, PageText, TextLine, Token, renumber
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import now
 
@@ -65,14 +65,11 @@ def apply(text: PageText, change: dict) -> PageText:
     elif do == "kind":
         if change["kind"] not in KINDS:
             raise PartError("bad_change", "no such kind")
-        text.lines[_line(text, change["line"])].kind = change["kind"]
-    elif do == "paragraph":  # "start": this line begins a new paragraph (or stanza), or goes on with the one before it
-        at = _line(text, change["line"])
-        if at:
-            before, here = text.lines[at - 1].paragraph, text.lines[at].paragraph
-            by = before + 1 - here if change["start"] else before - here
-            for line in text.lines[at:]:
-                line.paragraph += by
+        line = text.lines[_line(text, change["line"])]
+        line.kind, line.by = change["kind"], "user"
+    elif do == "paragraph":  # "start": this line begins a new paragraph (or stanza), or goes on from the line (on top of a page: the page) before it
+        text.lines[_line(text, change["line"])].starts = bool(change["start"])
+        renumber(text.lines)
     elif do == "note":
         if change.get("token"):
             _token(text, change["token"])

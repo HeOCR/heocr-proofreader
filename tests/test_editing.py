@@ -1,7 +1,7 @@
 import pytest
 
 from heocr_proofreader.editing import apply, next_place
-from heocr_proofreader.model import Choice, PageText, TextLine, Token
+from heocr_proofreader.model import Choice, PageText, TextLine, Token, renumber
 from heocr_proofreader.parts import PartError
 
 
@@ -40,3 +40,20 @@ def test_next_place_and_bad_changes():
     for change in ({"do": "choose", "token": "t9", "choice": 0}, {"do": "choose", "token": "t0", "choice": 7}, {"do": "kind", "line": "l0", "kind": "poem"}, {"do": "correct"}):
         with pytest.raises(PartError):
             apply(page(), change)
+
+
+def test_the_proofreaders_word_on_kinds_and_paragraphs_is_marked():
+    text = apply(page(), {"do": "kind", "line": "l1", "kind": "verse"})
+    assert [(x.kind, x.by) for x in text.lines] == [("text", "draft"), ("verse", "user"), ("text", "draft")]
+    text = apply(text, {"do": "paragraph", "line": "l0", "start": False})  # the first line goes on from the page before
+    assert text.lines[0].starts is False and [x.paragraph for x in text.lines] == [0, 0, 1]
+
+
+def test_paragraphs_are_counted_from_what_the_readings_and_the_proofreader_say():
+    lines = [TextLine(f"l{i}", paragraph=p) for i, p in enumerate([3, 3, 5, 5, 6])]
+    renumber(lines)
+    assert [x.paragraph for x in lines] == [0, 0, 1, 1, 2]
+    lines[1].starts, lines[4].starts = True, False
+    renumber(lines)
+    renumber(lines)  # twice changes nothing
+    assert [x.paragraph for x in lines] == [0, 1, 2, 2, 2]

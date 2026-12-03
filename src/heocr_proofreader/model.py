@@ -109,6 +109,7 @@ class Reading:
     cost_usd: float = 0.0
     created: str = ""
     raw: str = ""  # the service's answer or the pasted text, unchanged
+    page: str = ""  # the page it was made for; the workflow sets it
     schema: int = SCHEMA
 
     @property
@@ -149,6 +150,11 @@ class TextLine:
     box: Box | None = None
     paragraph: int = 0
     note: str | None = None
+    by: Literal["draft", "user"] = "draft"
+    """Who said what kind of line this is. When the draft is made again, only a kind with "user" is kept; the others come from the readings."""
+    starts: bool | None = None
+    """The proofreader's word on paragraphs: True, a new one (a stanza) starts here; False, it goes on from the line before. None: as the
+    readings have it. On a page's first line it is about the page before. ``renumber`` turns it into ``paragraph``."""
 
     @property
     def text(self) -> str:
@@ -226,6 +232,16 @@ def load(cls: Any, data: Any) -> Any:
     if origin is dict:
         return {k: load(args[1], v) for k, v in data.items()}
     return data
+
+
+def renumber(lines: list[TextLine]) -> None:
+    """Count the paragraphs again: a new one where the readings had one, unless the proofreader said otherwise (``TextLine.starts``)."""
+    before = [line.paragraph for line in lines]
+    number = 0
+    for i, line in enumerate(lines):
+        new = line.starts if line.starts is not None else i > 0 and before[i] != before[i - 1]
+        number += bool(i and new)
+        line.paragraph = number
 
 
 def reading_from_text(text: str, reader: str, family: Family, **more: Any) -> Reading:

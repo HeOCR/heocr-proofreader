@@ -140,14 +140,18 @@ def test_page_boundaries(tmp_path, ending, left_edge, right_edge, kind, starts, 
     )
 
 
-def test_verse_rows_stanzas_title_and_footnote(tmp_path):
+@pytest.mark.parametrize(('subtitle', 'subtitle_kind', 'subtitle_box'), [
+    ('[פתיחה]', 'heading', None),
+    ('פתיחה', 'text', (.46, .18, .54, .196)),
+])
+def test_verse_rows_stanzas_title_and_footnote(tmp_path, subtitle, subtitle_kind, subtitle_box):
     store = Store.create(tmp_path, 'ספר')
     store.change_book(pages=['p1'])
     store.save_page(Page('p1'))
     store.save_text(PageText('p1', [
         TextLine('section', [Token('section', 'פרק')], kind='heading'),
-        TextLine('title', [Token('title', 'שירי הגן')], kind='heading'),
-        TextLine('subtitle', [Token('subtitle', '[פתיחה]')], kind='heading'),
+        TextLine('title', [Token('title', 'שירי הגן')], kind='heading', box=(.28, .14, .72, .17)),
+        TextLine('subtitle', [Token('subtitle', subtitle)], kind=subtitle_kind, box=subtitle_box),
         TextLine('a', [Token('a', 'א׳')], kind='heading', box=(.49, .20, .51, .22)),
         TextLine('left', [Token('left', 'עַל הַגָּדֵר')], kind='verse', box=(.12, .24, .40, .26), paragraph=1),
         TextLine('right', [Token('right', 'יָשַׁב צִפּוֹר*')], kind='verse', box=(.62, .241, .90, .261), paragraph=1),

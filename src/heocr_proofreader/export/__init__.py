@@ -67,9 +67,20 @@ def _same_paragraph(before: TextLine | None, after: TextLine, *, page_start: boo
     return after.starts is False if page_start else before.paragraph == after.paragraph
 
 
-def _verse_subtitle(line: TextLine | None, following: TextLine | None) -> bool:
-    return bool(line and following and following.kind == 'verse' and line.kind in ('text', 'heading')
-                and line.by != 'user' and re.fullmatch(r'\[[^\[\]]{1,60}\]', line.text.strip()))
+def _verse_subtitle(title: TextLine, line: TextLine | None, following: TextLine | None) -> bool:
+    if (not line or not following or following.kind != 'verse'
+            or line.kind not in ('text', 'heading') or line.by == 'user'):
+        return False
+    if re.fullmatch(r'\[[^\[\]]{1,60}\]', line.text.strip()):
+        return True
+    if line.kind != 'text' or not line.box or not title.box:
+        return False
+    left, top, right, bottom = line.box
+    title_left, title_top, title_right, title_bottom = title.box
+    return (right - left < .6 * (title_right - title_left)
+            and bottom - top <= title_bottom - title_top
+            and abs(left + right - title_left - title_right) < .08
+            and 0 < top - title_top <= .10)
 
 
 def _word(text: str) -> str:
@@ -158,9 +169,9 @@ def export_docx(store: Store, target: Path) -> dict:
             if not same:
                 kind = line.kind
                 after_following = lines[line_index + 2] if line_index + 2 < len(lines) else None
-                if previous_line and previous_line.kind == 'heading' and _verse_subtitle(line, following):
+                if previous_line and previous_line.kind == 'heading' and _verse_subtitle(previous_line, line, following):
                     kind = 'text'
-                elif kind == 'heading' and following and (following.kind == 'verse' or _verse_subtitle(following, after_following)):
+                elif kind == 'heading' and following and (following.kind == 'verse' or _verse_subtitle(line, following, after_following)):
                     kind = 'poem_title'
                 paragraphs.append((kind, []))
             parts = paragraphs[-1][1]

@@ -1,5 +1,5 @@
 const HOST = 'donate.heocr.org';
-const MAX_SCAN = 12 * 1024 * 1024;
+const MAX_SCAN = 4_000_000;
 const MAX_TEXT = 256 * 1024;
 const CONSENT_VERSION = 2;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -165,7 +165,9 @@ export default {
       return badRequest();
     }
     const length = Number(lengthHeader);
-    if (length > (isScan ? MAX_SCAN : MAX_TEXT)) return new Response('Too large', {status: 413});
+    if (length > (isScan ? MAX_SCAN : MAX_TEXT)) {
+      return new Response(isScan ? 'JPEG exceeds the 4 MB limit' : 'Text exceeds the 256 KiB limit', {status: 413});
+    }
     if (length < (isScan ? 4 : 2)) return badRequest();
     try {
       const ip = request.headers.get('CF-Connecting-IP');

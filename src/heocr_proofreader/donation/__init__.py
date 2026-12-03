@@ -7,6 +7,10 @@ import json
 import os
 import secrets
 import threading
+from io import BytesIO
+from typing import BinaryIO
+
+from PIL import Image
 
 from heocr_proofreader import __version__, net, settings as app_settings
 from heocr_proofreader.settings import Settings, app_folder
@@ -14,7 +18,9 @@ from heocr_proofreader.store import Store
 
 HOST = 'donate.heocr.org'
 CONSENT_VERSION = 2
-MAX_SCAN_BYTES = 12 * 1024 * 1024
+MAX_SCAN_BYTES = 2_500_000
+MAX_SCAN_SIDE = 3000
+_LEGACY_SCAN_BYTES = 12 * 1024 * 1024
 MAX_TEXT_BYTES = 256 * 1024
 _lock = threading.RLock()
 _sender = threading.Lock()
@@ -59,9 +65,9 @@ def _clean_jpeg(data: bytes) -> bytes:
         if marker == 0xda:
             start = i
             while i < len(data):
-                if data[i] != 0xff:
-                    i += 1
-                    continue
+                i = data.find(b'\xff', i)
+                if i < 0:
+                    raise ValueError('invalid JPEG')
                 j = i + 1
                 while j < len(data) and data[j] == 0xff:
                     j += 1
@@ -73,6 +79,30 @@ def _clean_jpeg(data: bytes) -> bytes:
                 break
             output.extend(data[start:i])
     raise ValueError('invalid JPEG')
+
+
+def _donation_jpeg(stream: BinaryIO) -> bytes:
+    """Keep a small scan's JPEG pixels or resize and encode within the upload budget."""
+    with Image.open(stream, formats=['JPEG']) as image:
+        if max(image.size) <= MAX_SCAN_SIDE:
+            stream.seek(0)
+            original = stream.read(MAX_SCAN_BYTES + 1)
+            if len(original) <= MAX_SCAN_BYTES:
+                return _clean_jpeg(original)
+
+        image.thumbnail((MAX_SCAN_SIDE, MAX_SCAN_SIDE), Image.Resampling.LANCZOS)
+        while True:
+            for quality in (90, 85, 80, 75):
+                output = BytesIO()
+                image.save(output, format='JPEG', quality=quality, optimize=True)
+                if output.tell() <= MAX_SCAN_BYTES:
+                    return _clean_jpeg(output.getvalue())
+            # Preserve more detail than pushing the JPEG quality much lower.
+            side = max(image.size)
+            if side == 1:
+                raise ValueError('JPEG exceeds donation limit')
+            smaller = max(1, side * 4 // 5)
+            image.thumbnail((smaller, smaller), Image.Resampling.LANCZOS)
 
 
 def _folder():
@@ -136,12 +166,8 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
         path = _folder() / (_prefix() + ident + '.page')
         try:
             with store.scan(page).open('rb') as stream:
-                scan = stream.read(MAX_SCAN_BYTES + 1)
-            if len(scan) > MAX_SCAN_BYTES:
-                path.unlink(missing_ok=True)
-                return False
-            scan = _clean_jpeg(scan)
-        except (OSError, ValueError):
+                scan = _donation_jpeg(stream)
+        except (OSError, ValueError, Image.DecompressionBombError):
             path.unlink(missing_ok=True)
             return False
 
@@ -235,7 +261,7 @@ def _send(settings: Settings, cancel: threading.Event) -> int:
                 with path.open('rb') as entry:
                     snapshot = os.fstat(entry.fileno())
                     data = entry.readline(MAX_TEXT_BYTES + 1).removesuffix(b'\n')
-                    scan = entry.read(MAX_SCAN_BYTES)
+                    scan = entry.read(_LEGACY_SCAN_BYTES + 1)
             except FileNotFoundError:
                 continue
 
@@ -252,7 +278,15 @@ def _send(settings: Settings, cancel: threading.Event) -> int:
 
         ident = path.stem.removeprefix(_prefix())
         route = f'/v2/page/{ident}'
-        status, etag = _post(route + '/scan', scan, 'image/jpeg', can_start)
+        try:
+            if len(scan) > _LEGACY_SCAN_BYTES:
+                raise ValueError('Invalid queued JPEG size')
+            # Apply the new limits to scans queued before the app update as well.
+            scan = _donation_jpeg(BytesIO(scan))
+        except (OSError, ValueError, Image.DecompressionBombError):
+            status, etag = 400, None
+        else:
+            status, etag = _post(route + '/scan', scan, 'image/jpeg', can_start)
         if status == 201 and etag:
             status, _ = _post(route + '/text', data, 'application/json', can_start, etag)
         else:

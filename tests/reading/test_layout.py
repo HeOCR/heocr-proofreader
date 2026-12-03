@@ -55,12 +55,40 @@ def test_n2_requires_verified_model(tmp_path, monkeypatch):
     digest = hashlib.sha256(model.read_bytes()).hexdigest()
     (model_dir / 'models.json').write_text(json.dumps({'files': {'n2': {'sha256': digest}}}), encoding='utf-8')
     monkeypatch.setattr(reading, 'tesseract', lambda: 'tesseract')
-    monkeypatch.setattr(reading.importlib.util, 'find_spec', lambda name: True)
+    monkeypatch.setattr(reading, '_n2_runtime_available', lambda: True)
     assert reader.ready() == ''
+    with monkeypatch.context() as patch:
+        def unexpected_hash():
+            raise AssertionError('unchanged model was hashed again')
+        patch.setattr(reading.hashlib, 'sha256', unexpected_hash)
+        assert reader.ready() == ''
+        assert reading.HeocrN2().ready() == ''
     model.write_bytes(b'changed model')
     assert reader.ready() == 'no_model'
+    updated = hashlib.sha256(model.read_bytes()).hexdigest()
+    (model_dir / 'models.json').write_text(json.dumps({'files': {'n2': {'sha256': updated}}}), encoding='utf-8')
+    assert reader.ready() == ''
     monkeypatch.setenv('HEOCR_PROOFREADER_DEV_N2', str(model))
     assert reader.ready() == ''
+
+
+def test_n2_needs_importable_bidi(monkeypatch):
+    import builtins
+
+    actual_import = builtins.__import__
+
+    def import_with_broken_bidi(name, *args, **kwargs):
+        if name == 'bidi.algorithm':
+            raise ImportError('bidi could not load')
+        return actual_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, '__import__', import_with_broken_bidi)
+    monkeypatch.setattr(reading, '_n2_model', lambda: (Path('n2.onnx'), 'invented digest'))
+    reading._n2_runtime_available.cache_clear()
+    try:
+        assert reading.HeocrN2().ready() == 'no_model'
+    finally:
+        reading._n2_runtime_available.cache_clear()
 
 
 def test_model_selection_and_faithful_text(tmp_path, monkeypatch):

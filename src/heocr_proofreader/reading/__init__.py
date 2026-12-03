@@ -7,8 +7,10 @@ import json
 import os
 import queue
 import re
+import stat
 import statistics
 import threading
+from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image
@@ -190,17 +192,43 @@ class Heocr:
             return Reading(self.id, self.family, 'failed', reason='bug')
 
 
-def _n2_model() -> tuple[Path, str] | None:
-    """Return a model and its verified digest, without copying the weights."""
-    development = os.environ.get('HEOCR_PROOFREADER_DEV_N2')
-    path = Path(development).expanduser().resolve() if development else RESOURCES / 'models' / 'n2.onnx'
-    if not path.is_file():
+def _file_stamp(path: Path) -> tuple[int, ...] | None:
+    try:
+        info = path.stat()
+    except OSError:
         return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_dev, info.st_ino
+
+
+_n2_lock = threading.Lock()
+
+
+def _n2_model() -> tuple[Path, str] | None:
+    """Return a verified model, rechecking only when the files change."""
+    development = os.environ.get('HEOCR_PROOFREADER_DEV_N2')
+    path = Path(os.path.abspath(os.path.expanduser(development))) if development else RESOURCES / 'models' / 'n2.onnx'
+    manifest = None if development else path.with_name('models.json')
+    with _n2_lock:
+        stamp = _file_stamp(path)
+        if stamp is None:
+            return None
+        manifest_stamp = _file_stamp(manifest) if manifest else None
+        if manifest and manifest_stamp is None:
+            return None
+        return _verified_n2(path, stamp, manifest, manifest_stamp)
+
+
+@lru_cache(maxsize=1)
+def _verified_n2(path: Path, stamp: tuple[int, ...], manifest: Path | None,
+                 manifest_stamp: tuple[int, ...] | None) -> tuple[Path, str] | None:
+    # The stamps are part of the cache key, and guard against changes during hashing.
     expected = None
-    if not development:
+    if manifest:
         try:
-            manifest = json.loads((path.parent / 'models.json').read_text(encoding='utf-8'))
-            entries = manifest.get('files', manifest)
+            data = json.loads(manifest.read_text(encoding='utf-8'))
+            entries = data.get('files', data)
             entry = entries.get('n2.onnx', entries.get('n2', {}))
             expected = entry.get('sha256') if isinstance(entry, dict) else entry
             if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', expected):
@@ -217,14 +245,25 @@ def _n2_model() -> tuple[Path, str] | None:
     actual = digest.hexdigest()
     if expected and actual != expected.lower():
         return None
+    if _file_stamp(path) != stamp or (manifest and _file_stamp(manifest) != manifest_stamp):
+        return None
     return path, actual
+
+
+@lru_cache(maxsize=1)
+def _n2_runtime_available() -> bool:
+    try:
+        from bidi.algorithm import get_display
+    except (ImportError, OSError):
+        return False
+    return callable(get_display) and all(importlib.util.find_spec(name) is not None for name in ('numpy', 'onnxruntime'))
 
 
 class HeocrN2(Heocr):
     id = 'heocr-n2'
 
     def ready(self) -> str:
-        if _n2_model() is None or any(importlib.util.find_spec(name) is None for name in ('numpy', 'onnxruntime', 'bidi')):
+        if not _n2_runtime_available() or _n2_model() is None:
             return 'no_model'
         return super().ready()
 

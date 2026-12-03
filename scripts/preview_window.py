@@ -20,7 +20,8 @@ from heocr_proofreader.workflow import Session
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from support import SCANS, all_read, parts, wait_for
 
-METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference", "export_word"}
+METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key",
+           "preferences", "preference", "export_word", "paste_word"}
 BRIDGE = """
 window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (...args) => {
   const response = await fetch("/bridge", {
@@ -56,6 +57,11 @@ class Preview(Api):
     def export_word(self) -> dict:
         with self._lock:
             return self._session.export(self._settings.library_folder / "preview.docx")
+
+    def _pick_pasted_word(self) -> Path:
+        target = self._settings.library_folder / "preview.docx"
+        self.export_word()
+        return target
 
 
 def handler_for(api: Preview, html: str, origin: str):

@@ -34,7 +34,9 @@ def _split_at(line: TextLine) -> int | None:
     gap, index = max(gaps)
     spaces = [size for size, i in gaps if i != index and size > 0]
     typical = median(spaces) if spaces else 0
-    return index if gap >= max(_GUTTER, 3 * typical) else None
+    # A gutter is also visibly wider than the type beside it.
+    height = max(box[3] - box[1] for box in (tokens[index - 1].box, tokens[index].box))
+    return index if gap >= max(_GUTTER, 3 * typical, 1.5 * height) else None
 
 
 def _marker(line: TextLine, following: TextLine | None) -> bool:

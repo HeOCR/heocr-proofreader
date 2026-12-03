@@ -160,11 +160,15 @@ def test_verse_rows_stanzas_title_and_footnote(tmp_path):
             Token('short', 'טוֹב', box=(.76, .32, .90, .34)),
             Token('dot', '.', box=(.52, .32, .53, .34)),
         ], kind='verse', box=(.52, .32, .90, .34), paragraph=1),
+        TextLine('wide_type', [
+            Token('wide_a', 'גָּדוֹל', box=(.66, .36, .90, .41)),
+            Token('wide_b', 'וְקָרוֹב', box=(.42, .36, .61, .41)),
+        ], kind='verse', box=(.42, .36, .90, .41), paragraph=1),
         TextLine('two', [Token('two', '2')], kind='verse', paragraph=2),
         TextLine('last', [Token('last', 'וְגַם פְּרִי2')], kind='verse', paragraph=2, starts=True),
-        TextLine('three', [Token('three', 'יג.')], kind='verse', box=(.91, .4, .95, .42), paragraph=3),
-        TextLine('right3', [Token('right3', 'רֵיחַ')], kind='verse', box=(.64, .4, .90, .42), paragraph=3),
-        TextLine('left3', [Token('left3', 'פְּרָחִים')], kind='verse', box=(.22, .4, .42, .42), paragraph=3),
+        TextLine('three', [Token('three', 'יג.')], kind='verse', box=(.91, .44, .95, .46), paragraph=3),
+        TextLine('right3', [Token('right3', 'רֵיחַ')], kind='verse', box=(.64, .44, .90, .46), paragraph=3),
+        TextLine('left3', [Token('left3', 'פְּרָחִים')], kind='verse', box=(.22, .44, .42, .46), paragraph=3),
         TextLine('foot', [Token('foot', '* נוֹצָה')], kind='footnote', note='*', paragraph=3),
         TextLine('foot2', [Token('foot2', '2 פֵּרוּשׁ')], kind='footnote', note='2', paragraph=4),
     ], notes=[Note('note', 'הערת הגהה', 'left')]))
@@ -181,7 +185,7 @@ def test_verse_rows_stanzas_title_and_footnote(tmp_path):
         return ''.join(node.text or '' if node.tag == W + 't' else '\n' if node.tag == W + 'br'
                        else '\t' if node.tag == W + 'tab' and W + 'pos' not in node.attrib else '' for node in para.iter())
 
-    assert verse_text(stanza) == '\tא׳\nיָשַׁב צִפּוֹר*\tעַל הַגָּדֵר\nוּבַגַּן פֶּרַח-\tצָהֹב\nטוֹב .'
+    assert verse_text(stanza) == '\tא׳\nיָשַׁב צִפּוֹר*\tעַל הַגָּדֵר\nוּבַגַּן פֶּרַח-\tצָהֹב\nטוֹב .\nגָּדוֹל וְקָרוֹב'
     assert verse_text(second) == '2\nוְגַם פְּרִי2'
     assert verse_text(third) == 'יג. רֵיחַ\tפְּרָחִים'
     for p in (stanza, second):

@@ -156,7 +156,10 @@ def test_verse_rows_stanzas_title_and_footnote(tmp_path):
             Token('c', 'פֶּרַח-', box=(.68, .28, .78, .30)),
             Token('d', 'צָהֹב', box=(.28, .28, .40, .30)),
         ], kind='verse', box=(.28, .28, .90, .30), paragraph=1),
-        TextLine('short', [Token('short', 'טוֹב')], kind='verse', box=(.76, .32, .90, .34), paragraph=1),
+        TextLine('short', [
+            Token('short', 'טוֹב', box=(.76, .32, .90, .34)),
+            Token('dot', '.', box=(.52, .32, .53, .34)),
+        ], kind='verse', box=(.52, .32, .90, .34), paragraph=1),
         TextLine('two', [Token('two', '2')], kind='verse', paragraph=2),
         TextLine('last', [Token('last', 'וְגַם פְּרִי2')], kind='verse', paragraph=2, starts=True),
         TextLine('three', [Token('three', 'יג.')], kind='verse', box=(.91, .4, .95, .42), paragraph=3),
@@ -178,7 +181,7 @@ def test_verse_rows_stanzas_title_and_footnote(tmp_path):
         return ''.join(node.text or '' if node.tag == W + 't' else '\n' if node.tag == W + 'br'
                        else '\t' if node.tag == W + 'tab' and W + 'pos' not in node.attrib else '' for node in para.iter())
 
-    assert verse_text(stanza) == '\tא׳\nיָשַׁב צִפּוֹר*\tעַל הַגָּדֵר\nוּבַגַּן פֶּרַח-\tצָהֹב\nטוֹב'
+    assert verse_text(stanza) == '\tא׳\nיָשַׁב צִפּוֹר*\tעַל הַגָּדֵר\nוּבַגַּן פֶּרַח-\tצָהֹב\nטוֹב .'
     assert verse_text(second) == '2\nוְגַם פְּרִי2'
     assert verse_text(third) == 'יג. רֵיחַ\tפְּרָחִים'
     for p in (stanza, second):

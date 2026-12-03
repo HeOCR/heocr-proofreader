@@ -22,9 +22,13 @@ def _same_row(a: TextLine, b: TextLine, *, gap: float = .015) -> bool:
 
 def _split_at(line: TextLine) -> int | None:
     tokens = [token for token in line.tokens if token.text.strip()]
+    # A stray dot, numeral or border fragment beyond the text is not a half.
+    words = [i for i, token in enumerate(tokens) if any(ch.isalpha() for ch in token.text)]
+    if len(words) < 2:
+        return None
     gaps = [(right.box[0] - left.box[2], i)
             for i, (right, left) in enumerate(zip(tokens, tokens[1:]), 1)
-            if right.box and left.box]
+            if words[0] < i <= words[-1] and right.box and left.box]
     if not gaps:
         return None
     gap, index = max(gaps)

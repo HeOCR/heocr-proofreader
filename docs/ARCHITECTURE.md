@@ -58,6 +58,15 @@ Arrows between parts always go through `workflow.Session`. No part imports anoth
 
 **Families.** `heocr`, `gemini` and `claude` have one vote each, however many readings a family has. Reader ids: `heocr`, `heocr-n2` (the neural reader, with niqqud), `gemini`, `gemini-pasted` (text the person copied out of Gemini), `claude`. Pasted text is Gemini's vote. On a page that has it the API isn't asked, unless `book.api_despite_paste`.
 
+**Who is shown.** Where families differ and there is no majority, the text shows the family whose reader weighs more for this kind of print, and every difference is marked. So with two families it's always the heavier one. The weights start like this, and the proofread pages of the book change them, so a book can turn the order round:
+
+| Kind of print | Leads at the start |
+|---|---|
+| `old`, and literature printed before about 1950 (choose `old` for it); `pointed` | `heocr-n2` |
+| `modern`, `unknown` | Gemini |
+
+With three families the majority decides, and the place is marked softly. The starting order rests on ten pages of one book, so few proofread pages must be enough to change it. When `heocr-n2` isn't there, Gemini leads everywhere at the start.
+
 **The folder** of a book is described at the top of `store.py`.
 
 ## Who does what when
@@ -107,6 +116,7 @@ Parts never write sentences for the person. They give codes, and the window has 
 | `no_key`, `no_model`, `no_tesseract` | `Reader.ready` | the reader can't be used now |
 | `safety`, `recitation`, `refused` | a `refused` Reading | the service won't read this page (its filter; "too close to a known text"; any other refusal) |
 | `bad_key`, `no_quota`, `no_network`, `slow`, `busy`, `bad_answer`, `bug` | a `failed` Reading | the service didn't answer usefully |
+| `unreadable`, `no_model` | a `failed` Reading | the scan can't be opened; a model the reader needs is missing |
 | `letters`, `points`, `missing`, `extra`, `split`, `paste_disagrees`, `one_family` | `Token.why` | why a place is marked: the letters differ; only the niqqud; a reader lacks the word; only one reader has it; one word or two; pasted text and the API disagree; only one family read the page |
 
 A part that needs another code asks for it in its PR.

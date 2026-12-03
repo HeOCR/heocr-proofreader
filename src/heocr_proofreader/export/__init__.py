@@ -6,8 +6,10 @@ import re
 import tempfile
 import zipfile
 from pathlib import Path
+from unicodedata import category
 from xml.sax.saxutils import escape
 
+from heocr_proofreader.model import TextLine, Token
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import Store
 
@@ -18,8 +20,9 @@ XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 RPR = '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:lang w:bidi="he-IL"/></w:rPr>'
 
 
-def run(text: str) -> str:
-    return f'<w:r>{RPR}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
+def run(text: str, *, review: bool = False) -> str:
+    props = RPR.replace('<w:rtl/>', '<w:highlight w:val="yellow"/><w:rtl/>') if review else RPR
+    return f'<w:r>{props}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
 
 
 def page_number(number: str) -> str:
@@ -40,25 +43,76 @@ def paragraph(content: str, kind: str = "text") -> str:
     return f'<w:p><w:pPr>{style}<w:bidi/>{spacing}</w:pPr>{content}</w:p>'
 
 
+_BODY_KINDS = ('text', 'verse')
+_SENTENCE_END = re.compile(r'''[.?!:…]["'”’״»)\]]*$''')
+_MARGIN_TOLERANCE = .01  # allow small differences in measured right edges
+
+
+def _same_paragraph(before: TextLine | None, after: TextLine, page_start: list[TextLine] | None = None) -> bool:
+    if before is None or before.kind != after.kind or after.kind not in _BODY_KINDS or after.starts is True:
+        return False
+    if page_start is None:
+        return before.paragraph == after.paragraph
+    if not before.text.strip() or not after.text.strip() or _SENTENCE_END.search(before.text.rstrip()) or not after.box:
+        return False
+    # Use the opening page's margin, which can shift across a scanned spread.
+    right_edges = [line.box[2] for line in page_start[1:] if line.kind == after.kind and line.box and line.text.strip()]
+    return bool(right_edges) and after.box[2] >= max(right_edges) - _MARGIN_TOLERANCE
+
+
+def _word(text: str) -> str:
+    word = text.strip('.,?!:;()[]{}"\'“”‘’״׳*…«»')
+    if word and word[0].isalpha() and all(ch.isalpha() or category(ch).startswith('M') for ch in word):
+        return word
+    return ''
+
+
+def _hyphen_action(last: Token, following: TextLine | None, known_words: set[str]) -> tuple[bool, bool]:
+    """Return whether to remove a hyphen or highlight it for review."""
+    tail = last.text.split()[-1]
+    stem = _word(tail[:-1]) if tail.endswith('-') else ''
+    if last.by == 'user' or not stem:
+        return False, False
+    next_token = next((token for token in following.tokens if token.text.strip()), None) if following else None
+    if next_token is not None and next_token.by != 'user':
+        fragment = next_token.text.split()[0]
+        ending = _word(fragment)
+        if fragment[0].isalpha() and ending and stem + ending in known_words:
+            return True, False
+    return False, True
+
+
 def export_docx(store: Store, target: Path) -> dict:
     book, undone, strong = store.book(), [], 0
     paragraphs: list[tuple[str, list[str]]] = []
     footnotes: list[str] = []
     comments: list[str] = []
-    previous = None
-    previous_page = None
+    pages = [store.text(page) for page in book.pages]
+    body_lines = [
+        [line for line in text.lines if line.kind not in ('running_head', 'page_number', 'footnote')] if text else []
+        for text in pages
+    ]
+    # Intact words in the book supply local evidence. Unresolved readings
+    # and line-ending fragments cannot establish that a word is known.
+    known_words = {
+        word
+        for lines in body_lines for line in lines if line.kind in _BODY_KINDS
+        for token in line.tokens if token.by == 'user' or not token.mark
+        for raw in token.text.split() if (word := _word(raw))
+    }
     previous_line = None
-    for page in book.pages:
-        text = store.text(page)
+    joined_next = False
+    for page_index, (page, text, lines) in enumerate(zip(book.pages, pages, body_lines)):
         if store.page(page).state != "done":
             undone.append(page)
+        if not lines:
+            previous_line = None
+            joined_next = False
         if not text:
-            previous = None
             continue
         strong += sum(t.mark == "strong" for t in text.tokens())
         number = ' '.join(line.text for line in text.lines if line.kind == 'page_number')
         anchored = set()
-        lines = [line for line in text.lines if line.kind not in ('running_head', 'page_number', 'footnote')]
         # Keep all footnote text, including its printed mark, in the footnote part.
         notes = []
         for line in text.lines:
@@ -81,36 +135,31 @@ def export_docx(store: Store, target: Path) -> dict:
             refs.append([mark, ident, False])
         first = True
         page_last = None
-        for line in lines:
-            same = previous is not None and previous[1] == line.kind and previous[0] == line.paragraph
-            # Paragraph numbers are local to each page; a leading zero denotes continuation.
-            if previous_page != page:
-                same = previous is not None and previous[1] == line.kind and line.kind in ('text', 'verse')
-                if same:
-                    if line.starts is not None:
-                        same = not line.starts
-                    else:
-                        same = line.kind == 'text' and not re.search(
-                            r'''[.?!:]["'”’״»]*$''', previous_line.text.rstrip()
-                        )
-            if not same or line.kind not in ('text', 'verse'):
+        for line_index, line in enumerate(lines):
+            same = _same_paragraph(previous_line, line, lines if first else None)
+            if not same:
                 paragraphs.append((line.kind, []))
             parts = paragraphs[-1][1]
             if same and parts:
                 if line.kind == 'verse':
                     parts.append(f'<w:r>{RPR}<w:br/></w:r>')
-                else:
-                    last_text = next((i for i in range(len(parts) - 1, -1, -1) if '<w:t ' in parts[i]), None)
-                    last_word = next((token for token in reversed(previous_line.tokens) if token.text), None)
-                    if (last_word and last_word.by != 'user' and last_text is not None
-                            and parts[last_text].endswith('-</w:t></w:r>')):
-                        parts[last_text] = parts[last_text][:-len('-</w:t></w:r>')] + '</w:t></w:r>'
-                    else:
-                        parts.append(run(' '))
+                elif not joined_next:
+                    parts.append(run(' '))
             if first:
                 parts.append(page_number(number))
                 first = False
-            nonempty = [t for t in line.tokens if t.text]
+            nonempty = [t for t in line.tokens if t.text.strip()]
+            joined_next = review_end = False
+            if line.kind == 'text' and nonempty:
+                next_page = None
+                if line_index + 1 < len(lines):
+                    following = lines[line_index + 1]
+                else:
+                    next_page = body_lines[page_index + 1] if page_index + 1 < len(body_lines) else []
+                    following = next_page[0] if next_page else None
+                if following is not None and not _same_paragraph(line, following, next_page):
+                    following = None
+                joined_next, review_end = _hyphen_action(nonempty[-1], following, known_words)
             for index, token in enumerate(nonempty):
                 if index:
                     parts.append(run(' '))
@@ -121,23 +170,23 @@ def export_docx(store: Store, target: Path) -> dict:
                     cid = len(comments)
                     comments.append(f'<w:comment w:id="{cid}" w:author="Proofreader">{paragraph(run(note.text))}</w:comment>')
                     parts.append(f'<w:commentRangeStart w:id="{cid}"/>')
-                value = token.text
+                last = index == len(nonempty) - 1
+                value = token.text.rstrip()[:-1] if last and joined_next else token.text
                 for ref in refs:
                     mark, ident, used = ref
                     # A numeric mark must not match a digit inside a number.
                     match = re.search(r'(?<!\d)' + re.escape(mark) + r'(?!\d)' if mark and mark.isdigit() else re.escape(mark or '\0'), value) if not used else None
                     if match:
                         if match.start():
-                            parts.append(run(value[:match.start()]))
+                            parts.append(run(value[:match.start()], review=last and review_end))
                         parts.append(footnote_reference(ident, mark))
                         value = value[match.end():]
                         ref[2] = True
                 if value:
-                    parts.append(run(value))
+                    parts.append(run(value, review=last and review_end))
                 for cid in reversed(range(first_comment, len(comments))):
                     parts.append(f'<w:commentRangeEnd w:id="{cid}"/><w:r>{RPR}<w:commentReference w:id="{cid}"/></w:r>')
-            previous, previous_page, page_last = (line.paragraph, line.kind), page, parts
-            previous_line = line
+            previous_line, page_last = line, parts
         if first and number:
             paragraphs.append(('text', [page_number(number)]))
             page_last = paragraphs[-1][1]

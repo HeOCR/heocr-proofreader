@@ -2,6 +2,8 @@ import zipfile
 import re
 from xml.etree import ElementTree as ET
 
+import pytest
+
 from heocr_proofreader import editing, export
 from heocr_proofreader.model import Note, Page, PageText, TextLine, Token
 from heocr_proofreader.parts import PartError
@@ -63,14 +65,19 @@ def test_continuation_comments_and_unmatched_footnote(tmp_path):
     for p in ['p1', 'p2', 'p3']:
         store.save_page(Page(p, state='done' if p != 'p3' else 'new'))
     store.save_text(PageText('p1', [TextLine('a', [Token('a', 'מִלָּה-')], paragraph=2), TextLine('num', [Token('n', '5')], kind='page_number')], notes=[Note('note', 'הערה מומצאת', 'a')]))
-    store.save_text(PageText('p2', [TextLine('b', [Token('b', 'שלמה'), Token('c', '(Latin 123)')], paragraph=0), TextLine('f', [Token('f', 'הערת שוליים')], kind='footnote', note='*'), TextLine('n', [Token('n', '6')], kind='page_number')]))
+    store.save_text(PageText('p2', [
+        TextLine('b', [Token('b', 'שלמה'), Token('c', '(Latin 123)')], box=(.1, .1, .9, .2)),
+        TextLine('c', [Token('word', 'מִלָּהשלמה', by='user')], box=(.1, .2, .9, .3)),
+        TextLine('f', [Token('f', 'הערת שוליים')], kind='footnote', note='*'),
+        TextLine('n', [Token('n', '6')], kind='page_number'),
+    ]))
     path = tmp_path / 'out.docx'
     assert export.export_docx(store, path)['undone'] == ['p3']
     doc = read(path, 'document')
     paragraphs = list(doc.iter(W + 'p'))
     assert len(paragraphs) == 1
     body = ''.join(e.text or '' for e in paragraphs[0].iter(W + 't'))
-    assert 'מִלָּה[6] שלמה' in body and '(Latin 123)*' in body
+    assert 'מִלָּה[6] שלמה' in body and '(Latin 123)' in body and body.endswith('מִלָּהשלמה*')
     assert paragraphs[0].find('.//' + W + 'footnoteReference') is not None
     assert 'הערת שוליים' in ''.join(e.text or '' for e in read(path, 'footnotes').iter(W + 't'))
     assert 'הערה מומצאת' in ''.join(e.text or '' for e in read(path, 'comments').iter(W + 't'))
@@ -92,28 +99,61 @@ def test_open_file_keeps_old_document(tmp_path, monkeypatch):
     assert list(tmp_path.glob('.out.docx.*')) == []
 
 
-def test_page_boundaries_and_confirmed_hyphen(tmp_path):
+@pytest.mark.parametrize(('ending', 'right_edge', 'kind', 'starts', 'joins'), [
+    ('והנה', .90, 'text', None, True),
+    ('והנה', .88, 'text', None, False),  # #20: opening paragraph still numbered zero
+    ('והנה', None, 'text', None, False),  # no reliable indentation evidence
+    ('והנה.״', .90, 'text', False, False),
+    ('והנה', .80, 'text', False, False),
+    ('והנה', .90, 'text', True, False),
+    ('והנה', .90, 'verse', False, False),
+])
+def test_page_boundaries(tmp_path, ending, right_edge, kind, starts, joins):
     store = Store.create(tmp_path, 'ספר')
-    store.change_book(pages=['p1', 'p2', 'p3', 'p4'])
-    lines = [
-        TextLine('a', [Token('a', 'שלום-', by='user')]),
-        TextLine('b', [Token('b', 'הקורא:״')]),
-        TextLine('c', [Token('c', 'פסקה'), Token('d', 'נפרדת.')]),
-        TextLine('d', [Token('e', 'המשך')], starts=False),
-    ]
-    for page, line in zip(store.book().pages, lines):
-        store.save_page(Page(page))
-        store.save_text(PageText(page, [line]))
+    store.change_book(pages=['p1', 'p2'])
+    store.save_page(Page('p1', state='done'))
+    store.save_page(Page('p2', state='done'))
+    store.save_text(PageText('p1', [TextLine('a', [Token('a', ending, by='user')])]))
+    box = (.1, .1, right_edge, .2) if right_edge is not None else None
+    store.save_text(PageText('p2', [
+        TextLine('b', [Token('b', 'הקורא', by='user')], kind=kind, box=box, starts=starts),
+        TextLine('c', [Token('c', 'הגיע')], kind=kind, box=(.1, .2, .90, .3)),
+    ]))
     target = tmp_path / 'book.docx'
     export.export_docx(store, target)
     doc = read(target, 'document')
-    assert [''.join(n.text or '' for n in p.iter(W + 't')) for p in doc.iter(W + 'p')] == [
-        'שלום- הקורא:״', 'פסקה נפרדת. המשך',
-    ]
-    lines[1].starts = True
-    store.save_text(PageText('p2', [lines[1]]))
+    paragraphs = list(doc.iter(W + 'p'))
+    assert len(paragraphs) == (1 if joins else 2)
+    assert ''.join(node.text for node in paragraphs[0].iter(W + 't')) == (
+        ending + ' הקורא הגיע' if joins else ending
+    )
+
+
+def test_hyphen_needs_an_intact_word_and_verse_keeps_its_lines(tmp_path):
+    store = Store.create(tmp_path, 'ספר')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1'))
+    store.save_text(PageText('p1', [
+        TextLine('a', [Token('a', 'שלום-')]),
+        TextLine('b', [Token('b', 'הקורא')]),
+        TextLine('c', [Token('c', 'מח-')], paragraph=1),
+        TextLine('d', [Token('d', 'ברת.')], paragraph=1),
+        TextLine('e', [Token('e', 'מחברת')], paragraph=2),
+        TextLine('f', [Token('f', 'מח-')], kind='verse', paragraph=3),
+        TextLine('g', [Token('g', 'ברת')], kind='verse', paragraph=3),
+        TextLine('h', [Token('h', 'מח-', by='user')], paragraph=4),
+        TextLine('i', [Token('i', 'ברת.')], paragraph=4),
+    ]))
+    target = tmp_path / 'book.docx'
     export.export_docx(store, target)
-    assert len(list(read(target, 'document').iter(W + 'p'))) == 3
+    doc = read(target, 'document')
+    paragraphs = list(doc.iter(W + 'p'))
+    assert [''.join(t.text for t in p.iter(W + 't')) for p in paragraphs] == [
+        'שלום- הקורא', 'מחברת.', 'מחברת', 'מח-ברת', 'מח- ברת.',
+    ]
+    assert len(list(paragraphs[3].iter(W + 'br'))) == 1
+    highlighted = [r.find(W + 't').text for r in doc.iter(W + 'r') if r.find('.//' + W + 'highlight') is not None]
+    assert highlighted == ['שלום-']
 
 
 def test_omit_running_heads_and_keep_page_end_comments(tmp_path):

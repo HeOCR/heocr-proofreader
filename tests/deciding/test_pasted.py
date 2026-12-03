@@ -20,3 +20,13 @@ def test_missing_duplicate_and_introduction():
     assert '1' in result.unsure
     assert any('הנה התשובה' in piece for piece in result.left)
     assert any(contents[0] in piece for piece in result.left)
+
+
+def test_three_hundred_pages_are_practical():
+    import time
+    pages = [(str(i), reading_from_text(f'דף מיוחד מספר {i} ובו מילים שונות לבדיקה', 'heocr', 'heocr')) for i in range(300)]
+    text = '\n'.join(r.text for _, r in pages)
+    start = time.monotonic()
+    result = split_pasted(text, pages)
+    assert len(result.pages) == 300
+    assert time.monotonic() - start < 30

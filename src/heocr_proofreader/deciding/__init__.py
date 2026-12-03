@@ -11,7 +11,7 @@ from heocr_proofreader.parts import Pasted
 
 ORDER = ("gemini", "claude", "heocr")
 # Conservative priors, engineering estimates until proofreader corrections are available.
-PRIORS = {"gemini": .85, "gemini-pasted": .85, "claude": .82, "heocr-n2": .90, "heocr": .70}
+PRIORS = {"gemini": .85, "gemini-pasted": .85, "claude": .82, "heocr-n2": .92, "heocr": .70}
 
 
 def _lead(readings):
@@ -106,14 +106,19 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             candidates = [r for r in ordered if r.family == family]
             selected = max(candidates, key=lambda r: _score(r.reader, 'letters', weights, print))
             votes[family] = (vals.get(selected.reader, ([], ''))[1], selected)
+        paste = vals.get('gemini-pasted')
+        api = vals.get('gemini')
+        paste_conflict = bool(paste and api and _letters(paste[1]) != _letters(api[1]))
+        deciding_votes = {k: v for k, v in votes.items() if k != 'gemini'} if paste_conflict and len(votes) > 1 else votes
         groups = defaultdict(float)
-        for value, r in votes.values():
-            groups[_letters(value)] += _score(r.reader, 'letters', weights, print)
-        if families == {'gemini', 'heocr'}:
+        for value, r in deciding_votes.values():
+            confidence = _score(r.reader, 'letters', weights, print)
+            groups[_letters(value)] += confidence / max(1 - confidence, .01)
+        if families == {'gemini', 'heocr'} and not paste_conflict:
             winner = votes['gemini'][0]
         else:
             best = max(groups, key=groups.get)
-            winner = next(value for value, r in sorted(votes.values(), key=lambda v: -_score(v[1].reader, 'letters', weights, print)) if _letters(value) == best)
+            winner = next(value for value, r in sorted(deciding_votes.values(), key=lambda v: -_score(v[1].reader, 'letters', weights, print)) if _letters(value) == best)
         # Prefer an actually read pointed form among votes with the same letters.
         pointed = [(v, r) for v, r in votes.values() if _letters(v) == _letters(winner) and v != _letters(v)]
         if pointed and winner and families != {'gemini', 'heocr'}:
@@ -121,10 +126,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         choices.sort(key=lambda c: c.text != winner)
         variants = {_letters(v) for v, _ in votes.values()}
         forms = {v for v, _ in votes.values()}
-        paste = vals.get('gemini-pasted')
-        api = vals.get('gemini')
         why = ''
-        if paste and api and _letters(paste[1]) != _letters(api[1]):
+        if paste_conflict:
             why = 'paste_disagrees'
         elif len(variants) > 1:
             why = 'missing' if '' in variants else ('split' if any(' ' in v for v in forms) else 'letters')
@@ -170,7 +173,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 if before.by == 'user':
                     after.text, after.by, after.mark, after.why = before.text, before.by, before.mark, before.why
             for before in old[a+paired:b]:
-                if before.by == 'user':
+                if before.by == 'user' or any(note.token == before.id for note in current.notes):
                     following = new[c+paired] if c+paired < len(new) else None
                     target = next((line for line in text.lines if following is not None and following in line.tokens), text.lines[-1])
                     at = target.tokens.index(following) if following in target.tokens else len(target.tokens)

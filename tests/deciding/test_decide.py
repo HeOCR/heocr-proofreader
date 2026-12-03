@@ -71,3 +71,27 @@ def test_line_choices_and_replacement_keep_matching_tokens():
     assert (after[0].id, after[2].id) == (before[0], before[2])
     assert all(t.by == 'user' for t in after)
     assert result.lines[0].text != changed.lines[0].text
+
+
+def test_paste_conflict_defers_to_other_family():
+    readers = {r.reader: r for r in [reading('gemini', 'gemini', 'אחד'),
+                                       reading('gemini-pasted', 'gemini', 'שני'),
+                                       reading('heocr', 'heocr', 'שלישי')]}
+    token = next(decide('p', readers, 'unknown', Weights()).tokens())
+    assert token.text == 'שלישי' and token.why == 'paste_disagrees'
+
+
+def test_points_and_equivalent_printed_signs():
+    readers = {'heocr': reading('heocr', 'heocr', 'שָׁם אב״ג'),
+               'gemini': reading('gemini', 'gemini', 'שם אב"ג')}
+    tokens = list(decide('p', readers, 'unknown', Weights()).tokens())
+    assert tokens[0].why == 'points'
+    assert not tokens[1].mark
+
+
+def test_weighted_reader_can_outvote_two_families():
+    readers = {r.reader: r for r in [reading('heocr-n2', 'heocr', 'אחד'),
+                                       reading('gemini', 'gemini', 'שני'),
+                                       reading('claude', 'claude', 'שני')]}
+    token = next(decide('p', readers, 'old', Weights()).tokens())
+    assert token.text == 'אחד' and token.mark == 'soft'

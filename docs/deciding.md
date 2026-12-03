@@ -1,0 +1,9 @@
+# Deciding
+
+The deciding package is pure Python and does not read or write files. It aligns whole-page word sequences, allowing a one-to-two-word match, and uses heocr's line structure and places when available. Missing places are estimated from nearby boxes. Choices retain the actual reader forms, including printing errors; similar-looking quotation marks and hyphens compare alike. A split reading may occupy one token containing two words.
+
+Each family gets one vote. The two heocr readers are represented by their higher-weight reader. When pasted Gemini and API Gemini disagree, the other families choose and the place is marked. Otherwise Gemini is displayed when only Gemini and heocr are present. For three families the sum of the reader confidence odds selects the letters; a majority is marked soft even when a higher weight changes the selection. Pointing is compared separately, and an actual pointed reading with matching letters can be selected. The initial confidence estimates are deliberately provisional; twenty prior observations smooth learned counts for each print type. `learn` records only disputed places and keeps letter and point counts separate.
+
+When a new answer arrives, alignment maps existing places to the new draft, retaining user tokens, their IDs and notes. The current line attributes are retained by line position. Line replacement keeps unchanged tokens, gives inserted words new IDs and estimates their boxes.
+
+Pasted-book matching indexes page words and searches likely page locations in order. Unmatched material is returned as `left` and weak or missing matches are `unsure`. It is a heuristic: highly repetitive pages, moved footnotes and insertions inside a matched span can require manual review. A reading has no page identifier, so this package cannot validate that it belongs to the requested page.

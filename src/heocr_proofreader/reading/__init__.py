@@ -10,7 +10,7 @@ import re
 import stat
 import statistics
 import threading
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from difflib import SequenceMatcher
 from functools import lru_cache
 from inspect import signature
@@ -21,7 +21,7 @@ from PIL import Image, ImageOps
 
 from heocr_proofreader.model import Box, Line, Reading, Word
 from heocr_proofreader.parts import PageJob, Reader
-from heocr_proofreader.reading._coverage import recover
+from heocr_proofreader.reading._coverage import _components, recover
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
 os.environ['HEOCR_MODELS'] = str(RESOURCES / 'models')
@@ -148,17 +148,75 @@ def _ink(image, box):
         return crop.point([255 if value < 135 else 0 for value in range(256)], '1')
 
 
+def _gray_crop(gray, box):
+    return gray.crop(tuple(round(value * size) for value, size in zip(box, gray.size * 2)))
+
+
+def _framed_folio(line, gray):
+    left, top, right, bottom = line.box
+    if right - left > .22 or abs((left + right) / 2 - .5) > .18:
+        return False
+    match = re.fullmatch(r"[-–—−]+\s*(.*?)\s*[-–—−]+", line.text)
+    if match:
+        return bool(_NUMBER.fullmatch(match[1]))
+    if not _NUMBER.fullmatch(line.text):
+        return False
+    with _gray_crop(gray, line.box) as crop:
+        rules = [b for b, _ in _components(crop)
+                 if b[2]-b[0] >= max(.12 * crop.width, 2.8 * (b[3]-b[1]))]
+        return (any(b[2] <= .37 * crop.width for b in rules)
+                and any(b[0] >= .63 * crop.width for b in rules))
+
+
+def _ornament_digits(line, gray):
+    if not line.text.isdecimal() or line.box[2] - line.box[0] < .12:
+        return False
+    with _gray_crop(gray, line.box) as crop:
+        components = _components(crop)
+        letters = [b for b, _ in components if b[3]-b[1] >= .45 * crop.height]
+        # One long connected stroke cannot be a row of separately printed digits.
+        return len(letters) == 1 and letters[0][2]-letters[0][0] >= max(.78 * crop.width, 6 * crop.height)
+
+
+def _read_margin_crops(gray, recognize, boxes):
+    with ExitStack() as stack:
+        padded = []
+        for left, top, right, bottom in boxes:
+            w, h = gray.size
+            crop = stack.enter_context(gray.crop((round(left*w)-1, round(top*h)-2,
+                                                  round(right*w)+1, round(bottom*h)+2)))
+            enlarged = stack.enter_context(crop.resize((round(44*crop.width/crop.height), 44)))
+            padded.append(stack.enter_context(ImageOps.expand(enlarged, border=8, fill=255)))
+        try:
+            return [(answer or '').strip() for answer in recognize(padded)]
+        except Exception:
+            return []
+
+
 def _split_folio(line, gray, recognize=None):
     """Separate a compact outside folio across an actual gap in the ink."""
     left, top, right, bottom = line.box
     if (top >= .15 and bottom <= .90) or not 1 <= len(line.words) <= 9:
         return None
     number = next((word for word in (line.words[0], line.words[-1]) if _NUMBER.fullmatch(word.text)), None)
+    title_words = [word for word in line.words if word is not number]
     if number is None:
-        if recognize is None or right - left > .35 or abs((left + right) / 2 - .5) >= .18:
+        for edge in (0, -1):
+            word = line.words[edge]
+            joined = re.fullmatch(r"(.+?)([0-9]{1,4})" if edge == -1 else r"([0-9]{1,4})(.+)", word.text)
+            if joined:
+                title, folio = joined.groups()[::1 if edge == -1 else -1]
+                if any('א' <= char <= 'ת' for char in title):
+                    title_words[edge] = Word(title)
+                    number = Word(folio)
+                    break
+    narrow_title = right - left <= .35 and abs((left + right) / 2 - .5) < .18
+    if number is None:
+        if recognize is None:
             return None
-        left, right = .025, .975
-    elif len(line.words) == 1:
+        if narrow_title:
+            left, right = .025, .975
+    elif not title_words:
         return None
     with _ink(gray, (left, top, right, bottom)) as mask:
         columns = mask.getprojection()[0]
@@ -176,20 +234,17 @@ def _split_folio(line, gray, recognize=None):
                 if number is None:
                     if title[2] < line.box[0] or title[0] > line.box[2]:
                         continue
-                    width, height = gray.size
-                    x0, y0, x1, y1 = folio
-                    with gray.crop((round(x0*width)-1, round(y0*height)-2,
-                                    round(x1*width)+1, round(y1*height)+2)) as crop:
-                        with crop.resize((round(44*crop.width/crop.height), 44)) as enlarged:
-                            with ImageOps.expand(enlarged, border=8, fill=255) as padded:
-                                try:
-                                    words = recognize([padded])
-                                except Exception:
-                                    continue
-                    if not words or not _NUMBER.fullmatch((words[0] or '').strip()):
+                    boxes = [folio] if narrow_title else [folio, title]
+                    words = _read_margin_crops(gray, recognize, boxes)
+                    if len(words) != len(boxes) or not _NUMBER.fullmatch(words[0]):
                         continue
-                    return [line, Line([Word(words[0].strip())], 'page_number', folio)]
-                return [Line([word for word in line.words if word is not number], box=title),
+                    heading = line
+                    if not narrow_title:
+                        if not any('א' <= char <= 'ת' for char in words[1]):
+                            continue
+                        heading = Line([Word(word) for word in words[1].split()], box=title)
+                    return [heading, Line([Word(words[0])], 'page_number', folio)]
+                return [Line(title_words, box=title),
                         Line([number], 'page_number', folio)]
     return None
 
@@ -308,6 +363,13 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     right_margin = max((line.box[2] for line in positioned if line.box[1] < .78), default=.9)
 
     with image.convert('L') as gray:
+        ornaments = {id(line) for line in positioned if _ornament_digits(line, gray)}
+        if ornaments:
+            lines[:] = [line for line in lines if id(line) not in ornaments]
+            positioned = [line for line in positioned if id(line) not in ornaments]
+            main = [line for line in main if id(line) not in ornaments] or positioned
+            if not positioned:
+                return lines
         ink_density = statistics.median(_density(gray, line.box) for line in main)
         ink_heights = {id(line): _ink_height(gray, line.box) for line in positioned}
         body_ink = statistics.median(ink_heights[id(line)] for line in main)
@@ -317,14 +379,22 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             return (0 < ink < .87 * body_ink) or line.box[3] - line.box[1] < .90 * normal
 
         folios, headers = set(), set()
-        for edge in (positioned[0], positioned[-1]):
+        seen = set()
+        for edge in positioned:
             y = edge.box[1]
+            if id(edge) in seen or not (y < .15 or edge.box[3] > .90):
+                continue
             peers = [line for line in positioned if abs(line.box[1] - y) <= .45 * spacing]
             others = [abs(line.box[1] - y) for line in positioned if line not in peers]
             isolated = bool(others and min(others) > 1.35 * spacing)
-            if not (y < .15 or edge.box[3] > .90):
+            seen.update(id(line) for line in peers)
+            at_boundary = any(line is positioned[0] or line is positioned[-1] for line in peers)
+            if not (isolated or at_boundary):
                 continue
             for line in peers:
+                if isolated and _framed_folio(line, gray):
+                    folios.add(id(line))
+                    continue
                 split = _split_folio(line, gray, recognize if len(peers) == 1 else None)
                 if split:
                     i = lines.index(line)
@@ -491,7 +561,7 @@ class Heocr:
             if cancel.is_set():
                 return Reading(self.id, self.family, 'failed', reason='cancelled')
             with Image.open(job.scan) as image, self._line_reader(doc, cancel) as recognize:
-                recover(image, lines, recognize, cancel)
+                recover(image, lines, recognize, cancel, pointed=job.print == 'pointed')
                 if cancel.is_set():
                     return Reading(self.id, self.family, 'failed', reason='cancelled')
                 self._layout(job.page, lines, image, recognize)

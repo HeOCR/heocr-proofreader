@@ -161,3 +161,78 @@ def test_rule_and_small_type_identify_block_when_marker_was_not_read():
         ImageDraw.Draw(scan).line((300, 445, 438, 445), fill=30, width=2)
         out = reading.layout(lines, scan)
     assert all(line.kind == 'footnote' and line.note is None for line in out[-2:])
+
+
+def test_dashed_folio_is_a_page_number_instead_of_a_heading():
+    folio = printed('– 30 –', .06, left=.32, right=.47, height=.032)
+    assert kinds([folio, *prose(.13)]) == ['page_number', 'text', 'text', 'text']
+    assert folio.text == '– 30 –'
+
+
+def test_a_connected_ornament_recognized_as_digits_stays_out_of_the_text():
+    from PIL import ImageDraw
+
+    title = printed('שיר על ענן', .14, left=.35, right=.65)
+    ornament = printed('594', .192, left=.35, right=.65)
+    number = printed('594', .222, left=.46, right=.53)
+    with Image.new('L', (600, 800), 240) as scan:
+        draw = ImageDraw.Draw(scan)
+        draw.line([(210, 161), (244, 155), (278, 167), (312, 155), (346, 167), (390, 161)],
+                  fill=20, width=3)
+        for x in (280, 293, 306):
+            draw.rectangle((x, 179, x + 5, 191), fill=20)
+        lines = reading.layout([title, ornament, number, *prose(.28)], scan)
+    assert title.text == 'שיר על ענן'
+    assert ornament not in lines
+    assert number.text == '594'
+
+
+def test_combined_margin_can_recover_misread_number_across_a_scan_gap():
+    from PIL import ImageDraw
+
+    combined = printed('מכתבים מהחוף il', .047, left=.08, right=.59)
+    with Image.new('L', (600, 800), 'white') as scan:
+        draw = ImageDraw.Draw(scan)
+        draw.rectangle((49, 39, 64, 50), fill=0)
+        for x in (224, 242, 260, 278, 303, 322, 342):
+            draw.rectangle((x, 39, x + 9, 51), fill=0)
+
+        def recognize(crops):
+            assert len(crops) == 2
+            return ['11', 'מכתבים מהחוף']
+
+        lines = reading.layout([combined, *prose(.12)], scan, recognize=recognize)
+    assert {line.kind: line.text for line in lines[:2]} == {
+        'running_head': 'מכתבים מהחוף', 'page_number': '11',
+    }
+
+
+def test_number_joined_to_running_head_word_can_split_at_scan_gap():
+    from PIL import ImageDraw
+
+    line = printed('מכתבים מהחוף.23', .047, left=.08, right=.59)
+    with Image.new('L', (600, 800), 'white') as scan:
+        draw = ImageDraw.Draw(scan)
+        draw.rectangle((49, 39, 64, 50), fill=0)
+        for x in (224, 242, 260, 278, 303, 322, 342):
+            draw.rectangle((x, 39, x + 9, 51), fill=0)
+        lines = reading.layout([line, *prose(.080)], scan)
+    assert [(line.kind, line.text) for line in lines[:2]] == [
+        ('running_head', 'מכתבים מהחוף.'), ('page_number', '23'),
+    ]
+
+
+def test_dashed_folio_stays_separate_from_first_body_word_in_draft():
+    from heocr_proofreader.deciding import decide
+    from heocr_proofreader.model import Reading, Weights
+
+    neural = [printed('– 30 –', .06, left=.32, right=.47, height=.032),
+              printed('למכולת הבאנו ספר חדש', .13), *prose(.16)]
+    ordinary = [printed('30', .06, left=.37, right=.43),
+                printed('למכולתת הבאנו ספר חדש', .13), *prose(.16)]
+    with Image.new('L', (500, 700), 'white') as scan:
+        r = {'heocr': Reading('heocr', 'heocr', lines=reading.layout(ordinary, scan)),
+             'heocr-n2': Reading('heocr-n2', 'heocr', lines=reading.layout(neural, scan))}
+    out = decide('p', r, 'old', Weights())
+    assert out.lines[0].kind == 'page_number' and out.lines[0].text == '– 30 –'
+    assert out.lines[1].text == 'למכולת הבאנו ספר חדש'

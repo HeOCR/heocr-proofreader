@@ -255,6 +255,23 @@ def _review_unread(text, local):
     text.lines[:] = [line for line in text.lines if line.tokens or not line.box]
 
 
+def _align_slots(old, words, reader):
+    slots = []
+    for a, b, c, d in _align([next(iter(s['values'].values()))[1] for s in old], [w.text for w in words]):
+        if b > a:
+            slot = copy.deepcopy(old[a])
+            for extra in old[a+1:b]:
+                for rid, (ws, value) in extra['values'].items():
+                    prev, pv = slot['values'].get(rid, ([], ''))
+                    slot['values'][rid] = (prev + ws, (pv + ' ' + value).strip())
+        else:
+            slot = {'line': old[a-1]['line'] if a else (old[0]['line'] if old else 0), 'values': {}}
+        if d > c:
+            slot['values'][reader] = (words[c:d], ' '.join(w.text for w in words[c:d]))
+        slots.append(slot)
+    return slots
+
+
 def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:
     ordered = _lead({k: r for k, r in readings.items() if r.status == 'ok' and any(l.words or (r.family == 'heocr' and l.box) for l in r.lines)})
     if not ordered:
@@ -282,20 +299,27 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         if reading is anchor:
             continue
         words = [w for line in reading.lines for w in _line_words(line)]
-        old = slots
-        slots = []
-        for a, b, c, d in _align([next(iter(s['values'].values()))[1] for s in old], [w.text for w in words]):
-            if b > a:
-                slot = copy.deepcopy(old[a])
-                for extra in old[a+1:b]:
-                    for rid, (ws, value) in extra['values'].items():
-                        prev, pv = slot['values'].get(rid, ([], ''))
-                        slot['values'][rid] = (prev + ws, (pv + ' ' + value).strip())
-            else:
-                slot = {'line': old[a-1]['line'] if a else (old[0]['line'] if old else 0), 'values': {}}
-            if d > c:
-                slot['values'][reading.reader] = (words[c:d], ' '.join(w.text for w in words[c:d]))
-            slots.append(slot)
+        folios = [(i, line) for i, (line, _, _) in enumerate(rows) if line.kind == 'page_number']
+        partners = {}
+        if anchor.family == reading.family == 'heocr':
+            for number in reading.lines:
+                if number.kind != 'page_number' or not number.words:
+                    continue
+                match = next((i for i, folio in folios if _same_place(folio.box, number.box)), None)
+                if match is not None:
+                    partners[match] = number
+        if not partners:
+            slots = _align_slots(slots, words, reading.reader)
+            continue
+        # A split or insertion next to a folio must stay in its printed row.
+        body = [word for line in reading.lines if all(line is not folio for folio in partners.values())
+                for word in _line_words(line)]
+        new = _align_slots([slot for slot in slots if slot['line'] not in partners], body, reading.reader)
+        for i, line in partners.items():
+            separate = _align_slots([slot for slot in slots if slot['line'] == i],
+                                    _line_words(line), reading.reader)
+            new.extend(separate)
+        slots = sorted(new, key=lambda slot: slot['line'])
     text = PageText(page=page, readings=[r.reader for r in ordered])
     text.lines = [TextLine(f'l{i}', [], l.kind, l.box, l.paragraph, l.note) for i, (l, _, _) in enumerate(rows)]
     accuracy = {r.reader: _score(r.reader, 'letters', weights, print) for r in ordered}

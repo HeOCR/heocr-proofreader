@@ -86,3 +86,23 @@ def test_unlocated_second_reading_cannot_clear_an_unread_scan_region():
     draft = deciding.decide('p1', readings, 'old', Weights())
     assert any(t.why == 'unread_line' and t.mark == 'strong' for t in draft.tokens())
     assert 'טקסט אחר' in draft.text
+
+
+def test_pointed_crop_retries_with_room_for_detached_vowel_ink():
+    with Image.new('L', (900, 2400), 243) as scan:
+        draw = ImageDraw.Draw(scan)
+        for x in range(310, 555, 29):
+            draw.rectangle((x, 630, x + 10, 681), fill=25)
+            draw.rectangle((x, 637, x + 16, 643), fill=25)
+        draw.line((336, 696, 340, 696), fill=6)
+        calls = []
+
+        def recognize(crops):
+            vowel = [crop.getextrema()[0] == 6 for crop in crops]
+            calls.extend(vowel)
+            return ['סִירָה' if present else None for present in vowel]
+
+        lines = []
+        recover(scan, lines, recognize, Event(), pointed=True)
+    assert calls == [False, False, True]
+    assert [line.text for line in lines] == ['סִירָה']

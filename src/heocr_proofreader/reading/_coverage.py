@@ -198,7 +198,38 @@ def _merge_unread(additions, lines, x_scale, y_scale):
     return result
 
 
-def recover(image, lines, recognize, cancel):
+def _read_crops(image, boxes, recognize, bounds, *, narrow=False, extended=False):
+    width, height = image.size
+    with ExitStack() as stack:
+        crops = []
+        for box in boxes:
+            x0, y0, x1, y1 = _scaled(box, width, height)
+            line_height = y1 - y0
+            px = max(3, line_height * (.045 if narrow else .26))
+            py = max(2, line_height * (.36 if extended else .20))
+            top, bottom = y0 - py, y1 + py
+            if extended:
+                # Leave room for vowel points without pulling in adjacent rows.
+                for left, before, right, after in bounds:
+                    if min(right, x1) <= max(left, x0):
+                        continue
+                    if after <= y0:
+                        top = max(top, (after + y0) / 2)
+                    elif before >= y1:
+                        bottom = min(bottom, (before + y1) / 2)
+            crop = stack.enter_context(image.crop((max(0, floor(x0-px)), max(0, floor(top)),
+                                                   min(width, ceil(x1+px)), min(height, ceil(bottom)))))
+            if crop.height < 44:
+                crop = stack.enter_context(crop.resize((round(crop.width * 44 / crop.height), 44)))
+            crops.append(stack.enter_context(ImageOps.expand(crop, border=8, fill='white')))
+        try:
+            answers = list(recognize(crops))
+        except Exception:
+            answers = []
+        return [(answers[i] or '').split() if i < len(answers) else [] for i in range(len(boxes))]
+
+
+def recover(image, lines, recognize, cancel, *, pointed=False):
     """Retry uncovered print with line OCR; leave a boxed empty line on failure."""
     with image.convert('L') as preview:
         preview.thumbnail((1500, 1500))
@@ -219,31 +250,25 @@ def recover(image, lines, recognize, cancel):
     jobs.extend(extensions.values())
 
     width, height = image.size
+    bounds = [_scaled(line.box, width, height) for line in lines if line.box and line.words]
     additions = []
     for offset in range(0, len(jobs), 16):
         if cancel.is_set():
             return
         chunk = jobs[offset:offset+16]
-        with ExitStack() as stack:
-            crops = []
-            for _, box, _ in chunk:
-                x0, y0, x1, y1 = _scaled(box, width, height)
-                # Include detached vowel points and leave a light margin for line OCR.
-                px, py = max(3, (y1-y0)*.26), max(2, (y1-y0)*.2)
-                crop = image.crop((max(0, floor(x0-px)), max(0, floor(y0-py)),
-                                   min(width, ceil(x1+px)), min(height, ceil(y1+py))))
-                crop = stack.enter_context(crop)
-                if crop.height < 44:
-                    enlarged = crop.resize((round(crop.width * 44 / crop.height), 44))
-                    crop = stack.enter_context(enlarged)
-                crops.append(stack.enter_context(ImageOps.expand(crop, border=8, fill='white')))
-            try:
-                answers = recognize(crops)
-            except Exception:
-                # A failed crop read still has a place to review.
-                answers = []
-        for i, (line, box, gaps) in enumerate(chunk):
-            words = (answers[i] or '').split() if i < len(answers) else []
+        boxes = [box for _, box, _ in chunk]
+        answers = _read_crops(image, boxes, recognize, bounds)
+        if pointed:
+            for extended in (False, True):
+                empty = [i for i, words in enumerate(answers) if not words]
+                if not empty or cancel.is_set():
+                    break
+                retry = _read_crops(image, [boxes[i] for i in empty], recognize, bounds,
+                                    narrow=True, extended=extended)
+                for i, words in zip(empty, retry):
+                    if any('א' <= char <= 'ת' for word in words for char in word):
+                        answers[i] = words
+        for (line, box, gaps), words in zip(chunk, answers):
             if line is None and words:
                 additions.append(Line([Word(word) for word in words], box=box))
             elif line is not None and words:

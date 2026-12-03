@@ -96,6 +96,7 @@ def merge_current(draft: PageText, current: PageText) -> PageText:
 
     draft.notes = deepcopy(current.notes)
     draft.revision = current.revision
+    draft.repeat_answers = current.repeat_answers.copy()
     return draft
 
 

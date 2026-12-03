@@ -26,6 +26,15 @@ PASTED = "gemini-pasted"
 READY = 2.0  # seconds for which a reader's "ready" is remembered: the keychain isn't asked for every page
 
 
+class _ReviewExport:
+    """Read the same book text as the proofreader, including repeat choices."""
+
+    def __init__(self, session):
+        self.book = session.store.book
+        self.page = session.store.page
+        self.text = session._reviewed
+
+
 def set_consent(settings: Settings, consent: str, parts: Parts | None = None) -> None:
     """The person's answer about donating, at the start or later, with or without an open book. "no" deletes what waits at once."""
     if consent not in ("yes", "no"):
@@ -56,6 +65,7 @@ class Session:
         self._held = 0.0  # dollars of the paid readings being made now
         self._tried: set[tuple[str, str]] = set()  # failed in this session: asked again only by read_again
         self._undo: dict[str, list[PageText]] = {}
+        self._repeat_sources: dict[str, dict[str, str]] | None = None
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
         self._scans = threading.RLock()  # scans are made, and pages cut, one at a time
         self._ready: dict[str, tuple[float, str]] = {}
@@ -80,16 +90,16 @@ class Session:
         book = self.store.book()
         pages = []
         for page in book.pages:
-            text = self.store.text(page)
-            marks = [t.mark for t in text.tokens()] if text else []
-            pages.append({**dump(self.store.page(page)), "strong": marks.count("strong"), "soft": marks.count("soft"),
+            text = self._reviewed(page)
+            counts = editing.review_counts(text) if text else {"strong": 0, "soft": 0}
+            pages.append({**dump(self.store.page(page)), **counts,
                           "reader_family_count": text.reader_family_count if text else 0})
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
 
     def page_view(self, page: str) -> dict:
         """One page: its text with all choices and marks, and how each reader did."""
-        text = self.store.text(page)
+        text = self._reviewed(page)
         with self._lock:
             busy = [r for p, r in self._busy if p == page]
             undo = bool(self._undo.get(page))
@@ -97,6 +107,7 @@ class Session:
                     for r in self.store.readings(page).values()]
         return {"page": dump(self.store.page(page)), "text": dump(text) if text else None,
                 "reader_family_count": text.reader_family_count if text else 0,
+                "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
                 "readings": readings, "busy": busy, "undo": undo, "line_edits": True}
 
     def scan(self, page: str) -> Path:
@@ -112,7 +123,7 @@ class Session:
         marks = ("strong",) if strong_only else ("strong", "soft")
         pages = self.store.book().pages
         for at in pages[pages.index(page):]:
-            text = self.store.text(at)
+            text = self._reviewed(at)
             found = editing.next_place(text, after if at == page else None, marks) if text else None
             if found:
                 return {"page": at, "token": found}
@@ -160,9 +171,15 @@ class Session:
             else:
                 read = any(line.id == change.get("line") and line.text for line in text.lines)
                 new = (self.parts.deciding.replace_line(text, change["line"], change["text"]) if change.get("do") == "line" and read
-                       else editing.apply(text, change))
+                       else editing.apply(text, change, self._repeat_answers(page)
+                                          if change.get("do") in ("confirm", "confirm_rest") else None))
                 self._undo[page] = (self._undo.get(page, []) + [text])[-UNDO:]
             self.store.save_text(new, change)
+            if self._repeat_sources is not None:
+                if new.repeat_answers:
+                    self._repeat_sources[page] = new.repeat_answers.copy()
+                else:
+                    self._repeat_sources.pop(page, None)
             if self.store.page(page).state != "open":
                 self.store.change_page(page, state="open")
             return self.page_view(page)
@@ -186,8 +203,10 @@ class Session:
         """"Page done". Returns the next page, or None after the last."""
         with self._lock:
             before = self.store.page(page).state
-            text = self._text(page)
+            text = self._reviewed(page) or self._text(page)
             first = not (self.store.page_folder(page) / "text.done.json").is_file()
+            if before != "done" and any(token.review_source for token in text.tokens()):
+                self.store.save_text(text)
             self.store.keep_done(page)
             self.store.change_page(page, state="done")
             if first:  # a page teaches once
@@ -205,6 +224,7 @@ class Session:
         with self._scans, self._wake:
             old = [p for p in self.store.book().pages if self.store.page(p).source_index == source_index]
             pages = self.parts.intake.set_split(self.store, source_index, at, rotation)
+            self._repeat_sources = None
             for page in {*old, *pages}:
                 self._cut[page] = self._cut.get(page, 0) + 1
                 self._undo.pop(page, None)
@@ -213,9 +233,35 @@ class Session:
             return pages
 
     def export(self, target: str | Path) -> dict:
-        return self.parts.export.export_docx(self.store, Path(target))
+        with self._lock:
+            return self.parts.export.export_docx(_ReviewExport(self), Path(target))
 
     # -- helpers -----------------------------------------------------------------------------------
+
+    def _repeat_answers(self, page: str) -> dict[str, tuple[str, str]]:
+        if self._repeat_sources is None:
+            self._repeat_sources = {
+                p: text.repeat_answers for p in self.store.book().pages
+                if (text := self.store.text(p)) is not None and text.repeat_answers
+            }
+        answers = {}
+        conflicts = set()
+        for source, choices in self._repeat_sources.items():
+            for key, value in choices.items():
+                previous = answers.setdefault(key, (value, source))
+                if previous[0] != value:
+                    conflicts.add(key)
+        for key in conflicts:
+            del answers[key]
+        answers.update((key, (value, page)) for key, value in self._repeat_sources.get(page, {}).items())
+        return answers
+
+    def _reviewed(self, page: str) -> PageText | None:
+        with self._lock:
+            text = self.store.text(page)
+            if text and self.store.page(page).state != "done":
+                editing.apply_repeats(text, self._repeat_answers(page))
+            return text
 
     def _text(self, page: str) -> PageText:
         text = self.store.text(page)

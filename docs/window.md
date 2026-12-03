@@ -41,7 +41,7 @@ also use Alt+1 through Alt+7 from the line or a word on it, in this order:
 text, heading, verse, footnote, page number, running head, caption.
 To apply a type to several lines, turn on **Select lines**, choose their
 numbers with the mouse or with Tab and Space, then choose the type once.
-Undo steps back through the changed lines one at a time.
+One Undo restores the previous types of every line in that selection.
 
 ## Preview
 

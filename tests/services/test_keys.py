@@ -1,0 +1,36 @@
+import sys
+import uuid
+
+import pytest
+
+from heocr_proofreader.services.keys import MacKeychain, Memory, WindowsKeychain
+
+
+def exercise(store):
+    value = "invented-secret-for-test"
+    assert not store.has("gemini")
+    store.set("gemini", value)
+    assert store.has("gemini")
+    assert store.get("gemini") == value
+    assert value not in repr(store)
+    store.set("gemini", "replacement")
+    assert store.get("gemini") == "replacement"
+    store.forget("gemini")
+    store.forget("gemini")
+    assert not store.has("gemini")
+    with pytest.raises(ValueError):
+        store.set("invalid", value)
+
+
+def test_memory():
+    exercise(Memory())
+
+
+@pytest.mark.skipif(sys.platform not in ("darwin", "win32"), reason="system credential store only")
+def test_system_keychain():
+    cls = MacKeychain if sys.platform == "darwin" else WindowsKeychain
+    store = cls("HeOCR Proofreader test " + uuid.uuid4().hex)
+    try:
+        exercise(store)
+    finally:
+        store.forget("gemini")

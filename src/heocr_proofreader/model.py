@@ -39,10 +39,11 @@ class Book:
     """``book.json``."""
 
     id: str
-    title: str
+    title: str  # shown everywhere; the file's name until the proofreader writes one
     source: Source = field(default_factory=Source)
     pages: list[str] = field(default_factory=list)  # the ids of the pages, in reading order
     public_domain: Literal["yes", "no", "unknown"] = "unknown"  # only "yes" may ever be donated
+    donation_title: str = ""  # the title as the proofreader wrote it, never a file's name; ``Session.set_book`` keeps it
     scan_from: str = ""  # where the scan comes from, in the proofreader's words
     instructions: str = ""  # for this book; sent along to the services
     print: Print = "unknown"

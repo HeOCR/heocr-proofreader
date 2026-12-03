@@ -7,7 +7,8 @@ import unicodedata
 from collections import defaultdict
 from functools import cache
 
-from heocr_proofreader.model import Choice, PageText, Print, Reading, TextLine, Token, Weights
+from heocr_proofreader.deciding._refresh import merge_current
+from heocr_proofreader.model import Choice, PageText, Print, Reading, TextLine, Token, Weights, renumber
 from heocr_proofreader.parts import Pasted
 
 ORDER = ("gemini", "claude", "heocr")
@@ -32,6 +33,17 @@ def _form(s):
 
 def _letters(s):
     return ''.join(c for c in _form(s) if not unicodedata.combining(c))
+
+
+def _disagreement(values: list[str]) -> str:
+    if len({_form(value) for value in values}) < 2:
+        return ''
+    letters = {_letters(value) for value in values}
+    if len(letters) == 1:
+        return 'points'
+    if '' in letters:
+        return 'missing'
+    return 'split' if any(' ' in value for value in values) else 'letters'
 
 
 def _score(reader, kind, weights, print):
@@ -111,7 +123,7 @@ def _align_gap(left, right, similarity):
 def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:
     ordered = _lead({k: r for k, r in readings.items() if r.status == 'ok' and any(l.words for l in r.lines)})
     if not ordered:
-        return copy.deepcopy(current) if current else PageText(page=page)
+        return merge_current(PageText(page), current) if current is not None else PageText(page)
     local = [r for r in ordered if r.family == 'heocr']
     anchor = max(local, key=lambda r: (sum(w.box is not None for line in r.lines for w in line.words), r.reader == 'heocr-n2')) if local else ordered[0]
     # Each slot holds each reader's text and its original word objects.
@@ -182,33 +194,22 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             if pointed:
                 winner = max(pointed, key=lambda vote: _score(vote[1], 'points', weights, print))[0]
         choices.sort(key=lambda c: c.text != winner)
-        variants = {_letters(v) for v, _ in votes.values()}
-        forms = {v for v, _ in votes.values()}
-        why = ''
-        if paste_conflict:
-            why = 'paste_disagrees'
-        elif len(variants) > 1:
-            why = 'missing' if '' in variants else ('split' if any(' ' in v for v in forms) else 'letters')
-        elif len({_form(v) for v in forms}) > 1 and len(variants) == 1:
-            why = 'points'
-        elif len(families) == 1 and any(w.sure is not None and w.sure < .8 for ws, _ in vals.values() for w in ws):
-            why = 'one_family'
-        mark = ''
+        readings_by_family = [value for value, _ in votes.values()]
+        why = 'paste_disagrees' if paste_conflict else _disagreement(readings_by_family)
         if why:
-            counts = [sum(_letters(v) == k for v, _ in votes.values()) for k in variants]
-            mark = 'soft' if len(families) == 1 or (len(families) == 3 and max(counts) >= 2) else 'strong'
-        elif len(local) > 1:
-            # A second local reading is evidence for review, with no extra vote.
-            primary = read(representatives['heocr'])
-            alternative = next(read(r.reader) for r in local if r.reader != representatives['heocr'])
-            if _form(primary) != _form(alternative):
-                mark = 'soft'
-                if _letters(primary) == _letters(alternative):
-                    why = 'points'
-                elif not primary or not alternative:
-                    why = 'missing' if primary else 'extra'
-                else:
-                    why = 'split' if any(' ' in value for value in (primary, alternative)) else 'letters'
+            letter_votes = [_letters(value) for value in readings_by_family]
+            has_majority = len(letter_votes) > len(set(letter_votes))
+            mark = 'soft' if len(families) == 1 or (len(families) == 3 and has_majority) else 'strong'
+        else:
+            # A reader can raise a mark without giving its family another vote.
+            why = _disagreement([choice.text for choice in choices])
+            if why == 'missing' and not winner:
+                why = 'extra'
+            if not why and len(families) == 1 and any(
+                w.sure is not None and w.sure < .8 for ws, _ in vals.values() for w in ws
+            ):
+                why = 'one_family'
+            mark = 'soft' if why else ''
         anchor_words = vals.get(anchor.reader, ([], ''))[0]
         box = anchor_words[0].box if anchor_words else None
         exact = bool(anchor_words and anchor_words[0].exact)
@@ -225,34 +226,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             else:
                 token.box = left or right
     if current is not None:
-        old = list(current.tokens())
-        new = list(text.tokens())
-        old_words = [t.choices[0].text if t.by == 'user' and t.choices else t.text for t in old]
-        matches = _align(old_words, [t.text for t in new])
-        occupied = {t.id for t in old}
-        for index, token in enumerate(new):
-            token.id = f'new-{current.revision}-{index}'
-            while token.id in occupied:
-                token.id += '-'
-            occupied.add(token.id)
-        for a, b, c, d in matches:
-            paired = min(b-a, d-c)
-            for offset in range(paired):
-                before, after = old[a+offset], new[c+offset]
-                after.id = before.id
-                if before.by == 'user':
-                    after.text, after.by, after.mark, after.why = before.text, before.by, before.mark, before.why
-            for before in old[a+paired:b]:
-                if before.by == 'user' or any(note.token == before.id for note in current.notes):
-                    following = new[c+paired] if c+paired < len(new) else None
-                    target = next((line for line in text.lines if following is not None and following in line.tokens), text.lines[-1])
-                    at = target.tokens.index(following) if following in target.tokens else len(target.tokens)
-                    target.tokens.insert(at, copy.deepcopy(before))
-        for i, line in enumerate(text.lines):
-            if i < len(current.lines):
-                prior = current.lines[i]
-                line.id, line.kind, line.paragraph, line.note = prior.id, prior.kind, prior.paragraph, prior.note
-        text.notes, text.revision = copy.deepcopy(current.notes), current.revision
+        text = merge_current(text, current)
+    renumber(text.lines)
     return text
 
 

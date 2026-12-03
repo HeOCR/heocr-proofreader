@@ -1,0 +1,59 @@
+"""Find positive signs of a binding in a small grayscale preview."""
+
+from PIL import Image
+
+
+def _opens_at_edge(pixels, x: int, height: int, shoulder: int) -> bool:
+    for edge in (range(round(height * .22)), range(height - 1, round(height * .78), -1)):
+        papers = [min(pixels[x - 3 * shoulder, y], pixels[x + 3 * shoulder, y]) for y in edge]
+        for y, paper in zip(edge, papers):
+            # A binding can open into a wider cleft between the leaf edges.
+            if paper >= 155 and all(pixels[column, y] + 35 < paper
+                                    for column in range(x - shoulder, x + shoulder + 1)):
+                return True
+
+        # A tightly bound book may have no visible opening. Look for a
+        # curved shadow just inside the edge where paper meets dark backing.
+        start = next((i for i, paper in enumerate(papers) if paper >= 160), None)
+        if start is None or start < 2 or min(papers[:start]) > 95:
+            continue
+        contrast = sorted(min(pixels[x - 2 * shoulder, y], pixels[x + 2 * shoulder, y]) - pixels[x, y]
+                          for y in edge[start:start + round(.055 * height)])
+        if len(contrast) >= 8:
+            low, high = contrast[len(contrast) // 6], contrast[-1 - len(contrast) // 6]
+            if high >= 38 and high - low >= 25:
+                return True
+    return False
+
+
+def dark_fold(preview: Image.Image) -> float | None:
+    """Return a sustained dark fold with evidence of two separate leaves."""
+    width, height = preview.size
+    rows = range(round(height * .08), round(height * .92), 2)
+    if not rows or width < 80:
+        return None
+    shoulder = max(3, round(width * .014))
+    middle = range(round(width * .38), round(width * .62))
+    pixels = preview.load()
+    contrasts = [
+        sum(pixels[x, y] + 28 < min(pixels[x - shoulder, y], pixels[x + shoulder, y]) for y in rows)
+        for x in middle
+    ]
+    best = max(range(len(contrasts)), key=contrasts.__getitem__)
+    if contrasts[best] < .54 * len(rows):
+        return None
+    neighbours = contrasts[max(0, best - 1):best] + contrasts[best + 1:best + 2]
+    if max(neighbours, default=0) < .40 * len(rows):
+        return None
+
+    x = middle[best]
+    if not _opens_at_edge(pixels, x, height, shoulder):
+        return None
+    # Table rules or other ink joining both sides veto a vertical cut.
+    crossed = sum(
+        all(pixels[column, y] < 180 for column in range(x - 2 * shoulder, x + 2 * shoulder + 1))
+        for y in range(round(height * .08), round(height * .92))
+    )
+    if crossed >= 2:
+        return None
+    return x / width

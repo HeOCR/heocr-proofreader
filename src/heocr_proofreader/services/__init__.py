@@ -1,25 +1,11 @@
-"""Part C: Gemini and Claude with the person's own key. A PLACEHOLDER by the architect: no readers, keys forgotten at the end. Part C replaces this package."""
-
+"""Optional cloud readers and their system keychain."""
 from __future__ import annotations
 
 from heocr_proofreader.parts import KeyStore, Reader
+from heocr_proofreader.services.keys import system_store
+from heocr_proofreader.services.readers import CloudReader, check_service_key
 
-
-class _Memory:
-    def __init__(self) -> None:
-        self._keys: dict[str, str] = {}
-
-    def has(self, service: str) -> bool:
-        return service in self._keys
-
-    def set(self, service: str, key: str) -> None:
-        self._keys[service] = key
-
-    def forget(self, service: str) -> None:
-        self._keys.pop(service, None)
-
-
-_keys = _Memory()
+_keys = system_store()
 
 
 def keys() -> KeyStore:
@@ -27,8 +13,8 @@ def keys() -> KeyStore:
 
 
 def service_readers() -> list[Reader]:
-    return []
+    return [CloudReader("gemini", _keys), CloudReader("claude", _keys)]
 
 
 def check_key(service: str) -> str:
-    return "no_network"
+    return check_service_key(service, _keys)

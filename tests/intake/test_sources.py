@@ -52,6 +52,8 @@ def test_gutter_and_wide_table(tmp_path):
     for y in range(80, 620, 30):
         draw.rectangle((40, y, 430, y + 5), fill='black')
         draw.rectangle((490, y, 960, y + 5), fill='black')
+    draw.rectangle((226, 655, 234, 669), fill='black')
+    draw.rectangle((724, 655, 736, 669), fill='black')
     path = tmp_path / 'spread.png'
     spread.save(path)
     store = intake.create_book([path], tmp_path / 'books')

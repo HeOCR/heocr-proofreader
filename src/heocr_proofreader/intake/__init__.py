@@ -14,6 +14,7 @@ from tempfile import NamedTemporaryFile
 from defusedxml import ElementTree
 from PIL import Image, ImageOps
 
+from heocr_proofreader.intake._fold import dark_fold
 from heocr_proofreader.model import Page, Source
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import Store
@@ -86,40 +87,68 @@ def _open_source(store: Store, index: int, scale: float = 300 / 72) -> Image.Ima
 
 
 
+def _folio(ink: Image.Image, left: int, right: int) -> float | None:
+    """Locate an isolated, compact footer centred on one candidate leaf."""
+    width = right - left
+    height = ink.height
+    with ink.crop((left, 0, right, height)) as half:
+        rows = half.getprojection()[1]
+        last = next((y for y in range(height - 1, -1, -1) if rows[y]), None)
+        if last is None or not .82 * height <= last <= .98 * height:
+            return None
+        top = last
+        while top and rows[top - 1]:
+            top -= 1
+        if last - top >= .05 * height or any(rows[max(0, top - round(.02 * height)):top]):
+            return None
+        with half.crop((0, top, width, last + 1)) as mark:
+            x0, _, x1, _ = mark.getbbox()
+        if x1 - x0 <= .13 * width and abs((x0 + x1) / 2 - width / 2) <= .16 * width:
+            return (top + last) / (2 * height)
+    return None
+
+
 def _gutter(image: Image.Image) -> float | None:
-    """Find a sustained blank or dark strip with print on both sides."""
+    """Split only a supported binding or a clear gutter between paginated leaves."""
     if image.width / image.height < 1.18:
         return None
-    small = image.convert('L')
-    small.thumbnail((600, 600))
-    width, height = small.size
-    pixels = small.load()
-    top, bottom = int(height * .08), int(height * .92)
-    density = [sum(pixels[x, y] < 180 for y in range(top, bottom)) / (bottom - top)
-               for x in range(width)]
-    lo, hi = int(width * .35), int(width * .65)
-    runs = []
-    for dark in (False, True):
-        start = None
-        for x in range(lo, hi + 1):
-            good = x < hi and (density[x] > .85 if dark else density[x] < .008)
-            if good and start is None:
-                start = x
-            elif not good and start is not None:
-                if x - start >= width * .015:
-                    runs.append((start, x))
-                start = None
-    candidates = []
-    for left, right in runs:
-        # A gutter separates printed regions, not an empty landscape canvas.
-        left_ink = sum(density[int(width * .08):left])
-        right_ink = sum(density[right:int(width * .92)])
-        if left_ink > width * .004 and right_ink > width * .004:
-            candidates.append((left, right))
-    if not candidates:
-        return None
-    left, right = max(candidates, key=lambda run: (run[1] - run[0], -abs((run[0] + run[1]) / 2 - width / 2)))
-    return (left + right) / (2 * width)
+    with image.convert('L') as preview:
+        preview.thumbnail((550, 550))
+        if (fold := dark_fold(preview)) is not None:
+            return fold
+
+        # A light strip by itself can be the space between columns on one page.
+        # Require a clear cut from edge to edge and a separate folio on each leaf.
+        width, height = preview.size
+        lo, hi = round(width * .35), round(width * .65)
+        with preview.point([255 if value < 180 else 0 for value in range(256)], mode='1') as ink:
+            # Locate the main gap using the body. Check the proposed cut
+            # separately so a crossing title cannot move it into a side margin.
+            with ink.crop((lo, round(height * .08), hi, round(height * .82))) as middle:
+                pixels = middle.load()
+                quiet = [sum(bool(pixels[x, y]) for y in range(middle.height)) <= .015 * middle.height
+                         for x in range(middle.width)]
+            start = None
+            candidates = []
+            for x, blank in enumerate([*quiet, False], start=lo):
+                if blank and start is None:
+                    start = x
+                elif not blank and start is not None:
+                    if x - start >= width * .015:
+                        candidates.append((start, x))
+                    start = None
+            for left, right in sorted(candidates, key=lambda run: run[0] - run[1]):
+                cut = (left + right) // 2
+                clearance = max(1, (right - left) // 4)
+                with ink.crop((cut - clearance, 0, cut + clearance + 1, height)) as channel:
+                    if channel.getbbox():
+                        continue
+                left_folio = _folio(ink, 0, cut)
+                right_folio = _folio(ink, cut, width)
+                if left_folio is not None and right_folio is not None and abs(left_folio - right_folio) < .025:
+                    return (left + right) / (2 * width)
+    return None
+
 
 def create_book(paths: list[Path], library: Path, title: str | None = None) -> Store:
     paths = [Path(p) for p in paths]

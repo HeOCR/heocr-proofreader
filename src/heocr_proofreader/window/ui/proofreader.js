@@ -174,7 +174,16 @@ function markScan(scroll = false) {
   if (scroll) mark.scrollIntoView({block: "nearest", inline: "nearest"});
 }
 
-async function showPage(page, selected = null) {
+let positionSave = Promise.resolve();
+
+function rememberPosition() {
+  const {book, page, selected} = state;
+  positionSave = positionSave.then(() => request("remember", book.id, page, selected))
+    .catch(error => status(error.message));
+  return positionSave;
+}
+
+async function showPage(page, selected = null, showChoices = true) {
   closeEditor(false);
   state.page = page;
   state.selected = selected;
@@ -185,7 +194,8 @@ async function showPage(page, selected = null) {
   $("scan-status").textContent = t("pendingScan");
   drawPage(await call("show", page));
   revealPage(state.book.pages.findIndex(item => item.id === page));
-  if (selected) selectWord(selected);
+  if (currentToken()) selectWord(selected, showChoices);
+  else await rememberPosition();
   try {
     $("image").src = await request("scan", page);
     $("image-frame").hidden = false;
@@ -204,8 +214,9 @@ async function openBook(book, fresh = false) {
   $("welcome").hidden = true;
   $("book").hidden = false;
   $("library").hidden = $("book-details").hidden = $("readers").hidden = $("export").hidden = false;
-  await showPage(book.pages[0].id);
-  $("text").focus();
+  const position = book.position ?? {page: book.pages[0].id, token: null};
+  await showPage(position.page, position.token, false);
+  if (!state.selected) $("text").focus();
   if (fresh) showBookDetails();
 }
 
@@ -529,6 +540,17 @@ function pasteReport(report) {
   box.hidden = false;
 }
 
+function pasteTarget() {
+  return $("paste-scope").value === "page" ? state.page : null;
+}
+
+async function showPasteReport(report) {
+  if (!report) return;
+  drawPage(await call("page_view", state.page));
+  state.bookRefresh = true;
+  pasteReport(report);
+}
+
 function exportCounts(undone, strong) {
   $("export-counts").replaceChildren(el("li", t("exportUndone", {count: undone})),
                                    el("li", t("exportStrong", {count: strong})));
@@ -557,6 +579,7 @@ function selectWord(id, showEditor = true) {
   markScan(true);
   if (showEditor) openEditor({mode: "word", id, choices: token.choices, text: token.text, reason: token.mark && token.why});
   else closeEditor(false);
+  rememberPosition();
 }
 
 function changeText(change) {
@@ -891,16 +914,13 @@ $("read-all").onclick = () => act(async () => {
 });
 $("open-paste").onclick = showPaste;
 $("close-paste").onclick = () => $("paste-dialog").close();
+$("paste-word").onclick = () => act(async () => showPasteReport(await request("paste_word", pasteTarget())));
 $("paste-form").onsubmit = event => {
   event.preventDefault();
   act(async () => {
     const text = $("pasted-text").value;
     if (!text.trim()) return $("pasted-text").focus();
-    const page = $("paste-scope").value === "page" ? state.page : null;
-    const report = await call("paste", text, page);
-    drawPage(await call("page_view", state.page));
-    state.bookRefresh = true;
-    pasteReport(report);
+    await showPasteReport(await call("paste", text, pasteTarget()));
   });
 };
 $("cancel-book").onclick = () => $("book-dialog").close();

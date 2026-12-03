@@ -14,13 +14,14 @@ from heocr_proofreader import intake
 from heocr_proofreader.parts import Notify
 from heocr_proofreader.settings import Settings
 from heocr_proofreader.store import Store
-from heocr_proofreader.window import Api, _WindowSettings, page_html
+from heocr_proofreader.window import Api, page_html
 from heocr_proofreader.workflow import Session
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from support import SCANS, all_read, parts, wait_for
 
-METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference", "export_word"}
+METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key",
+           "preferences", "preference", "export_word", "paste_word", "remember"}
 BRIDGE = """
 window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (...args) => {
   const response = await fetch("/bridge", {
@@ -32,14 +33,17 @@ window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (..
 """
 
 
-class PreviewSettings(_WindowSettings):
+class PreviewSettings(Settings):
     def save(self) -> None:
         """Preferences only last for this preview process."""
 
 
 class Preview(Api):
+    def __init__(self, settings: Settings) -> None:
+        super().__init__(settings, position_file=settings.library_folder / "positions.json")
+
     def _make_session(self, store: Store, notify: Notify) -> Session:
-        donation = SimpleNamespace(page_done=lambda *_: False, send_waiting=lambda *_: 0)
+        donation = SimpleNamespace(page_done=lambda *_: False, send_waiting=lambda *_: 0, forget=lambda: None)
         return Session(store, Settings(consent="no"), notify, parts(donation=donation))
 
     def new_book(self, source: str = "files") -> dict:
@@ -56,6 +60,11 @@ class Preview(Api):
     def export_word(self) -> dict:
         with self._lock:
             return self._session.export(self._settings.library_folder / "preview.docx")
+
+    def _pick_pasted_word(self) -> Path:
+        target = self._settings.library_folder / "preview.docx"
+        self.export_word()
+        return target
 
 
 def handler_for(api: Preview, html: str, origin: str):

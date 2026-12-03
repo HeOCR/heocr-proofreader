@@ -810,15 +810,8 @@ function toggleKindLine(id) {
 }
 
 async function setLineKinds(kind, ids) {
-  const selected = new Set(ids);
-  const pending = lines().filter(line => selected.has(line.id) && (line.kind !== kind || line.by !== "user"));
-  let view;
-  try {
-    for (const line of pending) view = await call("edit", state.page, {do: "kind", line: line.id, kind});
-  } finally {
-    if (view) drawPage(view);
-    if (state.editor?.mode === "line") drawCurrentKind(lines().find(line => line.id === state.editor.id)?.kind);
-  }
+  await changeText({do: "kind", lines: Array.from(ids), kind});
+  if (state.editor?.mode === "line") drawCurrentKind(lines().find(line => line.id === state.editor.id)?.kind);
 }
 
 function openNote(token = null) {

@@ -16,7 +16,7 @@ from heocr_proofreader import intake, services
 from heocr_proofreader.parts import Notify, PartError
 from heocr_proofreader.settings import CONSENT_VERSION, Settings, app_folder
 from heocr_proofreader.store import Store
-from heocr_proofreader.workflow import Session, set_consent
+from heocr_proofreader.workflow import UNDO, Session, set_consent
 
 from .search import BookSearch
 from .word import read_word
@@ -74,6 +74,7 @@ class Api:
         self._shown_page: str | None = None
         self._page_ids: tuple[str, ...] = ()
         self._search = BookSearch()
+        self._undo_groups: dict[str, list[int]] = {}
         self._changed_transcripts: set[str] = set()
         try:
             saved = json.loads(self._position_file.read_text(encoding="utf-8"))
@@ -93,6 +94,7 @@ class Api:
         self._book_id = self._shown_page = None
         self._page_ids = ()
         self._search = BookSearch()
+        self._undo_groups.clear()
         with self._event_lock:
             self._generation += 1
             self._pending.clear()
@@ -283,6 +285,66 @@ class Api:
             changes = {**changes, "families": ["heocr", *(service for service in sorted(PAID) if service in families)]}
         return self._session.set_book(**changes)
 
+    def _page_with_undo(self, page: str, view: dict) -> dict:
+        if view.get("undo") is False:
+            self._undo_groups.pop(page, None)
+        elif self._undo_groups.get(page) == []:
+            # Only a fragment of an old group can remain in Session at this point.
+            return {**view, "undo": False}
+        return view
+
+    def _record_undo(self, page: str, count: int) -> None:
+        changes = self._undo_groups.setdefault(page, [])
+        changes.append(count)
+        while sum(changes) > UNDO:
+            changes.pop(0)
+
+    def _undo_edit(self, page: str) -> dict:
+        groups = self._undo_groups.get(page)
+        if groups is None:
+            return self._session.edit(page, {"do": "undo"})
+        view = self._session.page_view(page)
+        if not groups or view.get("undo") is False:
+            return self._page_with_undo(page, view)
+        while groups[-1]:
+            view = self._session.edit(page, {"do": "undo"})
+            groups[-1] -= 1
+        groups.pop()
+        return self._page_with_undo(page, view)
+
+    def _edit_page(self, page: str, change: dict) -> dict:
+        if not isinstance(change, dict):
+            raise PartError("bad_change")
+        if change.get("do") == "undo":
+            return self._undo_edit(page)
+        if change.get("do") != "kind" or "lines" not in change:
+            view = self._session.edit(page, change)
+            self._record_undo(page, 1)
+            return view
+        selected = change["lines"]
+        if (not isinstance(selected, list) or not 1 <= len(selected) <= UNDO
+                or not all(isinstance(line, str) for line in selected)):
+            raise PartError("bad_change")
+        view = self._session.page_view(page)
+        wanted = set(selected)
+        rows = [row for row in (view["text"] or {}).get("lines", []) if row["id"] in wanted]
+        if len(rows) != len(wanted):
+            raise PartError("no_such_place")
+        changed = 0
+        try:
+            for row in rows:
+                if row["kind"] != change["kind"] or row["by"] != "user":
+                    view = self._session.edit(page, {"do": "kind", "line": row["id"], "kind": change["kind"]})
+                    changed += 1
+        except (PartError, OSError, KeyError, TypeError, ValueError):
+            if changed:
+                self._record_undo(page, changed)
+                self._undo_edit(page)
+            raise
+        if changed:
+            self._record_undo(page, changed)
+        return self._page_with_undo(page, view)
+
     def call(self, name: str, *args) -> object:
         """The page-facing subset of Session's commands."""
         with self._lock:
@@ -296,14 +358,17 @@ class Api:
                     page, = args
                     view = self._session.show(page)
                     self._shown_page = page
-                    return view
+                    return self._page_with_undo(page, view)
+                if name == "page_view":
+                    page, = args
+                    return self._page_with_undo(page, self._session.page_view(page))
                 if name == "book_view":
                     book = self._session.book_view()
                     self._page_ids = tuple(page["id"] for page in book["pages"])
                     return book
                 if name == "edit":
                     page, change = args
-                    view = self._session.edit(page, change)
+                    view = self._edit_page(page, change)
                     self._search.invalidate(page)
                     return view
                 if name == "read_again":

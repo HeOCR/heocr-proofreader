@@ -61,6 +61,11 @@ line agrees with a local value or visibly frames the number with dashes.
 The two reader families can corroborate the same number while retaining
 their original transcriptions as choices. The body aligns separately.
 
+A local reader can return the right halves of several verse rows before
+their left halves. When a boxed peer reads the two fragments as one line
+on multiple rows, the draft puts those body fragments in scan order before
+aligning words. Separate columns without that evidence keep their reader order.
+
 ## Reviewing marks
 
 The draft retains main's marks and strengths. Metre signs and ornaments

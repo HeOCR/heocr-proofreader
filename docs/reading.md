@@ -2,7 +2,7 @@
 
 The local reader keeps heocr's words unchanged and uses `repairs=False`. heocr documents that this disables its repair rules and preserves extracted text; on the made-up poem both settings returned the same printed text, so that fixture alone does not distinguish them. Disabling repairs avoids changes to punctuation and spelling on other pages.
 
-Line kinds and paragraphs are inferred from position, size, indentation and spacing. A short margin line is a running head when a large gap separates it from the other lines or a similar line has already appeared on another page in the open book. Headings get first consideration. A page number must stand on its own, and a footnote must start with a printed mark in smaller type set apart from the body. Uncertain lines stay in the text. Word boxes come from gaps in the scan when the number of gaps matches the text; otherwise they are estimates. These inferences can be wrong and the proofreader can correct the text and its structure.
+Line kinds and paragraphs are inferred from position, size, indentation and spacing. A short margin line is a running head when a large gap separates it from the other lines or a similar line has already appeared on another page in the open book. An isolated folio can include a pair of decorative dashes. A footnote must start with a printed mark in smaller type set apart from the body. Uncertain lines stay in the text. Word boxes come from gaps in the scan when the number of gaps matches the text; otherwise they are estimates. These inferences can be wrong and the proofreader can correct the text and its structure.
 
 Run `python scripts/get_models.py` from a checkout to install the four pinned
 print models. The ordinary reader chooses modern-documents, old-print, pointed
@@ -74,3 +74,10 @@ connected drawing or along a dark facing-page edge. A picture alone does not
 add a review mark. Intact print beside a picture or scan edge can still be read
 as a crop. Nearby unread regions share one mark when no readable text separates
 them.
+
+An isolated folio framed by rules is assigned its page-number role before
+heading detection. When a full-width margin reading merges a running title and
+a possible folio, the scan gap guides separate crop reads. A long connected
+ornament stroke does not become a line of digits. On pointed pages, a failed
+crop is retried with more room above and below for detached vowel marks and
+with less ink from either side.

@@ -1,4 +1,5 @@
 import json
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -435,3 +436,19 @@ def test_session_reserves_split_only_after_counting_the_first_answer(server, tmp
         assert len(server.calls) == requests
     finally:
         session.close()
+
+
+def test_a_connection_that_died_silently_gives_the_reader_back(tmp_path, monkeypatch):
+    from heocr_proofreader.services import readers
+
+    monkeypatch.setattr(readers, "ANSWER_TIMEOUT", .4)
+    scan = tmp_path / "page.jpg"
+    Image.new("RGB", (30, 30)).save(scan)
+    keys = Memory()
+    keys.set("gemini", "invented-secret-for-test")
+    with socket.create_server(("127.0.0.1", 0)) as silent:  # takes the page and never answers
+        reader = CloudReader("gemini", keys, ("127.0.0.1", silent.getsockname()[1], False))
+        started = time.monotonic()
+        result = reader.read(PageJob("p1", scan), threading.Event())
+        assert (result.status, result.reason) == ("failed", "slow") and time.monotonic() - started < 5
+

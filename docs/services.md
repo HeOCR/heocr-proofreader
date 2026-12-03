@@ -25,7 +25,8 @@ Both services use their lowest supported thinking effort. Thinking and
 transcription share the output limit. The app calculates costs from the usage
 reported by the provider, including thinking. After submitting a page, the
 app waits for the response until the service finishes, the connection
-breaks, or the session closes. Claude keeps the connection open with its
+breaks, or the session closes, at most 15 minutes. A connection can die
+without a word when a laptop sleeps. Claude keeps the connection open with its
 streaming API. An interrupted request may have incurred a charge even when
 no usage report arrives. Temporary errors can be retried up to twice.
 

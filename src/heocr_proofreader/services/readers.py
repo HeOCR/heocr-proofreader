@@ -34,6 +34,9 @@ PROMPT = ("דיגיטציה מלאה של העמוד. אל תשנה דבר בט�
           "תעתק כל שורה מודפסת בשורה נפרדת. בשירה השאר שורה ריקה בין בתים.")
 FRAGMENT_PROMPT = "\nהתמונה מכילה רק חלק מן העמוד. תעתק רק את מה שנראה בה."
 TIMEOUT = 240
+ANSWER_TIMEOUT = 900
+"""A page that was sent may take long (the longest answer seen took 411 seconds). But a connection can die without a word, when
+a laptop sleeps or the network changes, and then the reader must be free again."""
 
 
 def prompt(job):
@@ -192,7 +195,7 @@ def claude_stream(data):
 
 
 def request(host, path, method, headers, body, cancel, endpoint=None, deadline=None, *, wait_for_answer=False):
-    """Bound short requests and let a submitted generation finish unless cancelled."""
+    """Bound the whole request. A submitted page gets much longer, so that an answer that is paid for isn't thrown away."""
     if cancel.is_set():
         return "no_network"
     result = []
@@ -230,14 +233,14 @@ def request(host, path, method, headers, body, cancel, endpoint=None, deadline=N
             done.set()
 
     until = deadline
-    if until is None and not wait_for_answer:
-        until = time.monotonic() + TIMEOUT
-    if until is not None and time.monotonic() >= until:
+    if until is None:
+        until = time.monotonic() + (ANSWER_TIMEOUT if wait_for_answer else TIMEOUT)
+    if time.monotonic() >= until:
         return "slow"
     thread = threading.Thread(target=run, daemon=True)
     thread.start()
     while not done.wait(0.1):
-        if cancel.is_set() or (until is not None and time.monotonic() >= until):
+        if cancel.is_set() or time.monotonic() >= until:
             conn = state.get("connection")
             sock = state.get("socket") or (conn.sock if conn else None)
             if sock:

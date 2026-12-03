@@ -54,6 +54,8 @@ def clean(text):
 
 def request(host, path, method, headers, body, cancel, endpoint=None):
     """Bound the entire operation, including DNS, while closing a live socket on cancellation."""
+    if cancel.is_set():
+        return "no_network"
     result = []
     done = threading.Event()
     state = {}
@@ -72,6 +74,8 @@ def request(host, path, method, headers, body, cancel, endpoint=None):
                 connection.request(method, path, body=body, headers=headers)
                 response = connection.getresponse()
                 result.append((response.status, response.read()))
+        except TimeoutError:
+            result.append("slow")
         except Exception:
             result.append(None)
         finally:

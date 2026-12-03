@@ -52,3 +52,106 @@ def test_read_page(server, tmp_path, caplog):
     assert secret not in repr(reading) and secret not in caplog.text
     assert body["generationConfig"]["temperature"] == 0
     assert "הוראה מומצאת" in body["contents"][0]["parts"][0]["text"]
+
+
+@pytest.mark.parametrize(("reply", "status", "reason"), [
+    ({"candidates": [{"finishReason": "SAFETY"}]}, "refused", "safety"),
+    ({"candidates": [{"finishReason": "RECITATION"}]}, "refused", "recitation"),
+    ({"candidates": [{"finishReason": "OTHER"}]}, "refused", "refused"),
+    ({"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "חלק"}]}}]}, "failed", "bad_answer"),
+    ({"promptFeedback": {"blockReason": "SAFETY"}}, "refused", "safety"),
+])
+def test_stops(server, tmp_path, reply, status, reason):
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    server.answers.append((200, reply))
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (20, 20)).save(scan)
+    reader = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False))
+    reading = reader.read(PageJob("p1", scan), threading.Event())
+    assert (reading.status, reading.reason) == (status, reason)
+
+
+@pytest.mark.parametrize(("http_status", "body", "reason"), [
+    (401, {}, "bad_key"), (403, {}, "bad_key"), (400, {"error": "API key not valid"}, "bad_key"),
+    (429, {"error": "daily quota"}, "no_quota"), (400, {"error": "billing"}, "no_quota"),
+    (400, {}, "bad_answer"),
+])
+def test_errors(server, tmp_path, http_status, body, reason):
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    server.answers.append((http_status, body))
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (20, 20)).save(scan)
+    reading = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False)).read(PageJob("p1", scan), threading.Event())
+    assert (reading.status, reading.reason) == ("failed", reason)
+
+
+def test_retries(server, tmp_path, monkeypatch):
+    from heocr_proofreader.services import readers
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    server.answers.extend([(429, {}), (503, {}), (200, {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "א"}]}}]})])
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (20, 20)).save(scan)
+    waits = []
+    class Cancel:
+        def is_set(self): return False
+        def wait(self, delay): waits.append(delay); return False
+    reading = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False)).read(PageJob("p1", scan), Cancel())
+    assert reading.status == "ok" and waits == [1, 2] and len(server.calls) == 3
+
+
+def test_cancel_and_timeout_during_response(monkeypatch):
+    import time
+    from heocr_proofreader.services import readers
+    entered = threading.Event()
+    release = threading.Event()
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            entered.set()
+            release.wait(3)
+        def log_message(self, *args): pass
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=http.serve_forever, daemon=True)
+    thread.start()
+    endpoint = ("127.0.0.1", http.server_port, False)
+    try:
+        cancel = threading.Event()
+        result = []
+        call = threading.Thread(target=lambda: result.append(readers.request("example.invalid", "/", "GET", {}, None, cancel, endpoint)))
+        call.start()
+        assert entered.wait(1)
+        start = time.monotonic()
+        cancel.set()
+        call.join(1.5)
+        assert not call.is_alive() and time.monotonic() - start < 2
+        assert result == ["no_network"]
+        monkeypatch.setattr(readers, "TIMEOUT", 0.2)
+        assert readers.request("example.invalid", "/", "GET", {}, None, threading.Event(), endpoint) == "slow"
+    finally:
+        release.set()
+        http.shutdown()
+        http.server_close()
+        thread.join()
+
+
+def test_connection_closed_mid_answer():
+    from heocr_proofreader.services.readers import request
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"partial")
+            self.close_connection = True
+        def log_message(self, *args): pass
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=http.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert request("example.invalid", "/", "GET", {}, None, threading.Event(), ("127.0.0.1", http.server_port, False)) == "no_network"
+    finally:
+        http.shutdown()
+        http.server_close()
+        thread.join()

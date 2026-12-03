@@ -296,10 +296,26 @@ def split_pasted(text: str, pages: list[tuple[str, Reading]]) -> Pasted:
 def learn(weights: Weights, print: Print, readings: dict[str, Reading], final: PageText) -> Weights:
     weights = copy.deepcopy(weights)
     for token in final.tokens():
-        if len(token.choices) > 1:
-            for choice in token.choices:
+        choices = [c for c in token.choices if c.readers]
+        letters = {_letters(c.text) for c in choices}
+        if len(letters) > 1:
+            for choice in choices:
                 for reader in choice.readers:
-                    count = weights.letters.setdefault(print, {}).setdefault(reader, [0, 0])
-                    count[0] += choice.text == token.text
-                    count[1] += 1
+                    if reader in readings and readings[reader].status == 'ok':
+                        count = weights.letters.setdefault(print, {}).setdefault(reader, [0, 0])
+                        count[0] += _letters(choice.text) == _letters(token.text)
+                        count[1] += 1
+        # Count point accuracy only among readings with the final letters, and
+        # only where at least two different pointings were actually offered.
+        same = [c for c in choices if _letters(c.text) == _letters(token.text)]
+        forms = {unicodedata.normalize('NFD', c.text.translate(str.maketrans({'״': '"', '׳': "'", '־': '-'}))) for c in same}
+        if len(forms) > 1:
+            final_form = unicodedata.normalize('NFD', token.text.translate(str.maketrans({'״': '"', '׳': "'", '־': '-'})))
+            for choice in same:
+                form = unicodedata.normalize('NFD', choice.text.translate(str.maketrans({'״': '"', '׳': "'", '־': '-'})))
+                for reader in choice.readers:
+                    if reader in readings and readings[reader].status == 'ok':
+                        count = weights.points.setdefault(print, {}).setdefault(reader, [0, 0])
+                        count[0] += form == final_form
+                        count[1] += 1
     return weights

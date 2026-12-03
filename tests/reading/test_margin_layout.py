@@ -236,3 +236,32 @@ def test_dashed_folio_stays_separate_from_first_body_word_in_draft():
     out = decide('p', r, 'old', Weights())
     assert out.lines[0].kind == 'page_number' and out.lines[0].text == '– 30 –'
     assert out.lines[1].text == 'למכולת הבאנו ספר חדש'
+
+
+def test_commentary_starts_at_the_rule_even_when_ocr_box_overlaps_it():
+    from PIL import ImageDraw
+
+    lines = [*prose(.54), printed('1) פירוש קצר לסוף הבית', .620, left=.18, right=.83, height=.016),
+             printed('כאן בא המשך הפירוש', .643, left=.18, right=.84, height=.016)]
+    with Image.new('L', (600, 800), 'white') as scan:
+        ImageDraw.Draw(scan).line((350, 497, 513, 497), fill=10, width=1)
+        out = reading.layout(lines, scan)
+    assert [(line.kind, line.note) for line in out[-2:]] == [('footnote', '1)'), ('footnote', None)]
+
+
+def test_footnote_continuation_does_not_cross_into_the_other_column():
+    body = prose(.45)
+    printed_note = printed('1) הנה פירוש הסימן', .65, left=.56, right=.88, height=.014)
+    other = printed('דברי הסבר שאין להם סימן', .655, left=.09, right=.44, height=.014)
+    following = printed('כאן ממשיך הפירוש', .675, left=.58, right=.88, height=.014)
+    assert kinds([*body, printed_note, other, following])[-3:] == ['footnote', 'text', 'footnote']
+
+
+def test_short_verse_subtitle_below_a_rule_does_not_start_footnotes():
+    from PIL import ImageDraw
+
+    subtitle = printed('בית אחרון', .63, left=.44, right=.57, height=.013)
+    with Image.new('L', (600, 800), 'white') as scan:
+        ImageDraw.Draw(scan).line((300, 500, 400, 500), fill=10)
+        reading.layout([*prose(.49), subtitle, *prose(.655)], scan)
+    assert subtitle.kind == 'text'

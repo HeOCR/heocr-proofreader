@@ -10,6 +10,7 @@ from dataclasses import replace
 from functools import cache
 
 from heocr_proofreader.deciding._doubt import doubt, n2_margin, prefer_known, weakest, word_evidence
+from heocr_proofreader.deciding._margin import folio_value, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins
 from heocr_proofreader.deciding._refresh import _covered, merge_current
 from heocr_proofreader.deciding._unread import RESERVED_KINDS, box_cloud_words, covers_word_line, place_cloud_lines
 from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, TextLine, Token, Weights, Word, renumber
@@ -308,12 +309,14 @@ def _draft_rows(anchor, local):
 _FOLIO = re.compile(r"""(?:\d{1,4}|[א-ת]['׳]|[א-ת]{1,3}["״][א-ת])""")
 
 
-def _line_guards(rows, reading):
+def _line_guards(rows, reading, margins, local):
     """A reserved scan line only aligns with a whole corresponding reader line."""
-    guards = {}
+    partners = margin_partners(reading, margins, local)
+    guards = {j: i for i, partner in partners.items()
+              for j, line in enumerate(reading.lines) if line is partner}
     texts = [_letters(line.text) for line in reading.lines]
     for i, (line, _, _) in enumerate(rows):
-        if line.kind not in RESERVED_KINDS or not line.words:
+        if i in partners or line.kind not in RESERVED_KINDS or not line.words:
             continue
         exact = [j for j, candidate in enumerate(reading.lines)
                  if j not in guards and candidate.kind == line.kind and candidate.words
@@ -370,15 +373,44 @@ def _review_unread(text, local, rows):
             marks.append(box)
 
 
+def _corroborated(readings, read, key):
+    values = defaultdict(set)
+    for reading in readings:
+        value = key(read(reading.reader))
+        if value:
+            values[value].add(reading.family)
+    shared = [value for value, families in values.items() if len(families) > 1]
+    return shared[0] if len(shared) == 1 else None
+
+
+def _without_metre(reading):
+    if reading.family == 'heocr':
+        return reading
+    symbols = frozenset('˘◡⏑-‐‑–—−')
+    lines = []
+    for line in reading.lines:
+        compact = ''.join(_form(line.text).split())
+        if not line.box and compact and set(compact) <= symbols:
+            continue
+        lines.append(line)
+    return replace(reading, lines=lines)
+
+
 def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:
+    readings = {key: _without_metre(reading) for key, reading in readings.items()}
     ordered = _lead({k: r for k, r in readings.items() if r.status == 'ok' and any(l.words or (r.family == 'heocr' and l.box) for l in r.lines)})
     if not ordered:
         return merge_current(PageText(page), current) if current is not None else PageText(page)
     local = [r for r in ordered if r.family == 'heocr']
     if len(local) > 1:
-        merged = {r.reader: replace(r, lines=_coalesce_fragments(
-            r.lines, [line for other in local if other is not r for line in other.lines if line.words]))
-                  for r in local}
+        merged = {}
+        for r in local:
+            peers = [other for other in local if other is not r]
+            aligned = r
+            for other in peers:
+                aligned = restore_local_margins(aligned, other)
+            lines = _coalesce_fragments(aligned.lines, [line for other in peers for line in other.lines if line.words])
+            merged[r.reader] = replace(aligned, lines=lines)
         ordered = [merged.get(r.reader, r) for r in ordered]
         local = [merged[r.reader] for r in local]
     with_words = [r for r in ordered if any(line.words for line in r.lines)]
@@ -389,20 +421,32 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     # Each slot holds each reader's text and its original word objects.
     rows = _draft_rows(anchor, local) if anchor in local and len(local) > 1 else [
         (line, anchor.reader, False) for line in anchor.lines]
+    margins = protected_margin_rows(rows) if anchor in local else {}
+    guarded = set(margins) | {i for i, (line, _, _) in enumerate(rows) if line.kind in RESERVED_KINDS}
+    first_body = next((i for i, (line, _, _) in enumerate(rows) if i not in guarded and line.words), None)
     slots = []
     for li, (line, reader, _) in enumerate(rows):
-        for word in _line_words(line):
-            slots.append({'line': li, 'guard': li if line.kind in RESERVED_KINDS else None,
-                          'values': {reader: ([word], word.text)},
+        words = _line_words(line)
+        groups = [words] if line.kind in RESERVED_KINDS and words else [[word] for word in words]
+        for group in groups:
+            slots.append({'line': li, 'guard': li if li in guarded else None,
+                          'values': {reader: (group, ' '.join(w.text for w in group))},
                           'cloud_lines': set(), 'local_boxes': set()})
     for reading in ordered:
         if reading is anchor:
             continue
-        indexed_words = [(li, w) for li, line in enumerate(reading.lines) for w in _line_words(line)]
+        if reading.family != 'heocr':
+            reading = split_cloud_margins(reading, margins, local, _letters)
+        guards = _line_guards(rows, reading, margins, local)
+        indexed_words = []
+        for li, line in enumerate(reading.lines):
+            words = _line_words(line)
+            if words and li in guards and rows[guards[li]][0].kind in RESERVED_KINDS:
+                words = [replace(words[0], text=line.text, box=line.box, exact=False)]
+            indexed_words.extend((li, word) for word in words)
         words = [word for _, word in indexed_words]
         old = slots
         slots = []
-        guards = _line_guards(rows, reading)
         before = [_key_in_line(next(iter(s['values'].values()))[1], s['guard']) for s in old]
         after = [_key_in_line(w.text, guards.get(li)) for li, w in indexed_words]
         for a, b, c, d in _align_keys(before, after):
@@ -426,6 +470,9 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                     slot['local_boxes'].update(reading.lines[li].box for li, _ in indexed_words[c:d]
                                                if reading.lines[li].box)
             slots.append(slot)
+        if margins:
+            # Insertions assigned past a guarded margin belong after it in reading order.
+            slots.sort(key=lambda slot: slot['line'])
     text = PageText(page=page, readings=[r.reader for r in ordered])
     if any(slot['line'] == len(rows) for slot in slots):
         rows.append((Line(), anchor.reader, False))
@@ -511,6 +558,16 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                     winner = max(pointed, key=lambda vote: _score(vote[1], 'points', weights, print))[0]
         if len(families) == len(deciding_votes) == 2 and not paste_conflict:
             winner = prefer_known(winner, deciding_votes, accuracy)
+        if line.kind == 'page_number' and not paste_conflict:
+            confirmed = _corroborated(readers, read, folio_value)
+            if confirmed is not None:
+                preferred = max((r for r in readers if folio_value(read(r.reader)) == confirmed),
+                                key=lambda r: (r.family == 'heocr', accuracy[r.reader]))
+                winner = read(preferred.reader)
+        elif margins and slot['line'] == first_body and not winner and not paste_conflict:
+            confirmed = _corroborated(readers, read, _letters)
+            if confirmed:
+                winner = next(read(r.reader) for r in readers if _letters(read(r.reader)) == confirmed)
         if review_row and read(row_reader):
             winner = read(row_reader)
         if print == 'pointed' and winner:

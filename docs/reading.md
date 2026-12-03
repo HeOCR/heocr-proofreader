@@ -81,3 +81,12 @@ a possible folio, the scan gap guides separate crop reads. A long connected
 ornament stroke does not become a line of digits. On pointed pages, a failed
 crop is retried with more room above and below for detached vowel marks and
 with less ink from either side.
+
+Regular rows of shallow, evenly spaced metre marks are detected above
+larger letter shapes. Separate mark-only OCR boxes are dropped, and retry
+crops omit the mark pixels. A verse row that shares a box with those marks
+keeps its printed words and the part of the box that covers the letters.
+
+A rule can establish the start of a small-type commentary block even when
+the first OCR box overlaps the rule. Note continuation follows the same
+column. This keeps the first lines of the commentary with its footnotes.

@@ -54,3 +54,9 @@ line, a later reading keeps that line and its text. Ambiguous boxes still need
 review.
 If exactly one unread box sits between two matched lines, it receives the
 intervening words even when all three are in one cloud paragraph.
+
+Local folio and running-head boxes reserve their own places in the draft.
+An unlocated transcription can support a folio when a standalone margin
+line agrees with a local value or visibly frames the number with dashes.
+The two reader families can corroborate the same number while retaining
+their original transcriptions as choices. The body aligns separately.

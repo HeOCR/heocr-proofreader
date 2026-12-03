@@ -221,3 +221,14 @@ def test_readings_that_would_fit_wait_for_the_ones_being_made(tmp_path):
         assert session.store.spent() <= 0.055
     finally:
         session.close()
+
+
+def test_a_yes_to_older_words_is_asked_for_again():
+    from heocr_proofreader.workflow import set_consent
+
+    settings = Settings()
+    set_consent(settings, "yes")
+    assert Settings.read().consent == "yes"
+    settings.consent_version = 0
+    settings.save()
+    assert Settings.read().consent == "unasked"

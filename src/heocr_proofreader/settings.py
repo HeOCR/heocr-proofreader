@@ -13,6 +13,9 @@ from typing import Literal
 
 from heocr_proofreader.model import dump, load
 
+CONSENT_VERSION = 1
+"""Of the words on the consent screen (window/ui/strings.json). One up whenever they, or what is sent, change: everyone is asked again."""
+
 
 def app_folder() -> Path:
     """The app's own files. ``HEOCR_PROOFREADER_HOME`` puts them elsewhere, for tests."""
@@ -29,6 +32,7 @@ def app_folder() -> Path:
 class Settings:
     consent: Literal["unasked", "yes", "no"] = "unasked"
     """To donate proofread pages of public-domain books. Only the person's own click sets "yes"; nothing is ticked beforehand."""
+    consent_version: int = 0  # of the words the person said yes to
     library: str = ""  # the folder with the books; "" = Documents/HeOCR Proofreader
     language: Literal["he", "en"] = "he"
     text_size: int = 22  # points, of the text being proofread
@@ -42,7 +46,10 @@ class Settings:
     @classmethod
     def read(cls) -> "Settings":
         try:
-            return load(cls, json.loads((app_folder() / "settings.json").read_text("utf-8")))
+            found = load(cls, json.loads((app_folder() / "settings.json").read_text("utf-8")))
+            if found.consent == "yes" and found.consent_version != CONSENT_VERSION:
+                found.consent = "unasked"  # they agreed to other words
+            return found
         except (OSError, ValueError):
             return cls()
 

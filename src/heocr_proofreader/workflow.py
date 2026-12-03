@@ -16,7 +16,7 @@ from pathlib import Path
 from heocr_proofreader import editing
 from heocr_proofreader.model import PageText, Reading, dump, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Reader
-from heocr_proofreader.settings import Settings
+from heocr_proofreader.settings import CONSENT_VERSION, Settings
 from heocr_proofreader.store import Store, now
 
 AHEAD = 4  # pages read before the proofreader gets there
@@ -31,6 +31,7 @@ def set_consent(settings: Settings, consent: str, parts: Parts | None = None) ->
     if consent not in ("yes", "no"):
         raise PartError("bad_change", "consent")
     settings.consent = consent
+    settings.consent_version = CONSENT_VERSION if consent == "yes" else 0
     settings.save()
     if consent == "no":
         (parts or Parts()).donation.forget()

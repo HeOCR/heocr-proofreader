@@ -85,5 +85,7 @@ panel's verified line boxes and saved reading windows. The local pass runs
 the measured heocr model and n2 at two scales with extra margin. It runs o1
 as a third engine for old print. Agreement across scales gives an engine
 one vote. The Gemini pass groups cropped places in a request and reserves
-the maximum charge before sending. The script reuses completed batches.
+the maximum charge before sending. Paid runs require `--public-domain`
+and an explicit key file. The script reuses completed batches. The report
+uses the action and error scorer from the review-group change.
 Session and settings integration requires the architect's handoff.

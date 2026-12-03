@@ -427,7 +427,7 @@ def report(args):
             rows = grouped[book]
             rows['base'].update(before)
             answers = {}
-            for file in args.output.glob(f'{reader}--{page}-{book}*.json'):
+            for file in sorted(args.output.glob(f'{reader}--{page}-{book}*.json')):
                 data = load_json(file)
                 answers.update({token: Answer(**answer) for token, answer in data['answers'].items()})
                 rows['expense'].update({key: data['cost'][key] for key in ('cost', 'seconds')})

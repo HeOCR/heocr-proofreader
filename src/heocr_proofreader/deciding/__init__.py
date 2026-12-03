@@ -228,8 +228,69 @@ def replace_line(text: PageText, line: str, new: str) -> PageText:
 
 
 def split_pasted(text: str, pages: list[tuple[str, Reading]]) -> Pasted:
-    parts = text.split("\f")
-    return Pasted(pages={page: part for (page, _), part in zip(pages, parts)}, left=parts[len(pages):])
+    import re
+    from collections import Counter
+    from bisect import bisect_left
+
+    matches = list(re.finditer(r'\S+', text))
+    words = [_letters(m.group()) for m in matches]
+    positions = defaultdict(list)
+    for i, word in enumerate(words):
+        positions[word].append(i)
+    result = Pasted()
+    cursor = 0
+    ranges = []
+    for page, reading in pages:
+        reference = [_letters(w.text) for line in reading.lines for w in line.words]
+        if reading.status != 'ok' or not reference:
+            result.unsure.append(page)
+            continue
+        # Rare words vote for a page start. Restricting common words bounds work
+        # on long books and makes repeated headers much less influential.
+        offsets = Counter()
+        for index, word in enumerate(reference):
+            hits = positions.get(word, [])
+            if len(hits) > 100:
+                continue
+            for position in hits[bisect_left(hits, cursor):]:
+                offsets[(position-index)//16] += 1
+        candidates = []
+        for bucket, _ in offsets.most_common(12):
+            start = max(cursor, bucket*16-24)
+            end = min(len(words), bucket*16+len(reference)+48)
+            if end <= start:
+                continue
+            matcher = difflib.SequenceMatcher(None, reference, words[start:end], autojunk=False)
+            blocks = [b for b in matcher.get_matching_blocks() if b.size]
+            if not blocks:
+                continue
+            count = sum(b.size for b in blocks)
+            first = start + blocks[0].b
+            last = start + blocks[-1].b + blocks[-1].size
+            candidates.append((count / len(reference), count, -first, first, last))
+        if not candidates:
+            result.unsure.append(page)
+            continue
+        score, count, _, first, last = max(candidates)
+        if score < .4 or count < min(3, len(reference)):
+            result.unsure.append(page)
+            continue
+        if score < .7:
+            result.unsure.append(page)
+        ranges.append((page, first, last))
+        cursor = last
+    char_cursor = 0
+    for page, first, last in ranges:
+        begin, end = matches[first].start(), matches[last-1].end()
+        gap = text[char_cursor:begin].strip()
+        if gap:
+            result.left.append(gap)
+        result.pages[page] = text[begin:end]
+        char_cursor = end
+    gap = text[char_cursor:].strip()
+    if gap:
+        result.left.append(gap)
+    return result
 
 
 def learn(weights: Weights, print: Print, readings: dict[str, Reading], final: PageText) -> Weights:

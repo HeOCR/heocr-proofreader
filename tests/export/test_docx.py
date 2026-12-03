@@ -135,11 +135,15 @@ def test_hyphen_needs_an_intact_word_and_verse_keeps_its_lines(tmp_path):
     store.save_page(Page('p1'))
     store.save_text(PageText('p1', [
         TextLine('a', [Token('a', 'שלום-')]),
+        TextLine('blank-spacing', [Token('blank-1', '', by='user')]),
         TextLine('b', [Token('b', 'הקורא')]),
         TextLine('c', [Token('c', 'מח-')], paragraph=1),
+        TextLine('blank-split-word', [Token('blank-2', '', by='user')], paragraph=1),
         TextLine('d', [Token('d', 'ברת.')], paragraph=1),
+        TextLine('blank-paragraph', [Token('blank-3', '', by='user')], paragraph=5),
         TextLine('e', [Token('e', 'מחברת')], paragraph=2),
         TextLine('f', [Token('f', 'מח-')], kind='verse', paragraph=3),
+        TextLine('blank-verse', [], kind='verse', paragraph=3),
         TextLine('g', [Token('g', 'ברת')], kind='verse', paragraph=3),
         TextLine('h', [Token('h', 'מח-', by='user')], paragraph=4),
         TextLine('i', [Token('i', 'ברת.')], paragraph=4),

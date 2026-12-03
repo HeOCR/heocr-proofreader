@@ -88,9 +88,10 @@ def export_docx(store: Store, target: Path) -> dict:
     footnotes: list[str] = []
     comments: list[str] = []
     pages = [store.text(page) for page in book.pages]
+    printed_lines = [[line for line in text.lines if line.text.strip()] if text else [] for text in pages]
     body_lines = [
-        [line for line in text.lines if line.kind not in ('running_head', 'page_number', 'footnote')] if text else []
-        for text in pages
+        [line for line in lines if line.kind not in ('running_head', 'page_number', 'footnote')]
+        for lines in printed_lines
     ]
     # Intact words in the book supply local evidence. Unresolved readings
     # and line-ending fragments cannot establish that a word is known.
@@ -111,11 +112,12 @@ def export_docx(store: Store, target: Path) -> dict:
         if not text:
             continue
         strong += sum(t.mark == "strong" for t in text.tokens())
-        number = ' '.join(line.text for line in text.lines if line.kind == 'page_number')
+        page_lines = printed_lines[page_index]
+        number = ' '.join(line.text for line in page_lines if line.kind == 'page_number')
         anchored = set()
         # Keep all footnote text, including its printed mark, in the footnote part.
         notes = []
-        for line in text.lines:
+        for line in page_lines:
             if line.kind == 'footnote':
                 if notes and line.note is None and notes[-1][0] == line.paragraph:
                     notes[-1][2].append(line.text)

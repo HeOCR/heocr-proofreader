@@ -147,7 +147,10 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
 
         lines = []
         for line in text.lines:
-            entry = {'text': line.text, 'kind': line.kind, 'paragraph': line.paragraph}
+            line_text = line.text
+            if not line_text.strip():
+                continue
+            entry = {'text': line_text, 'kind': line.kind, 'paragraph': line.paragraph}
             if line.kind == 'footnote':
                 entry['note'] = line.note
             lines.append(entry)

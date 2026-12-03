@@ -119,6 +119,7 @@ function drawPage(view) {
   drawStrip();
 
   const list = lines();
+  $("first-line").hidden = !view.line_edits || list.length > 0;
   $("lines").replaceChildren(...list.map((line, index) => {
     const row = el("div", "", `line line-${line.kind}`);
     if (index && line.paragraph !== list[index - 1].paragraph) row.classList.add("paragraph");
@@ -128,10 +129,11 @@ function drawPage(view) {
     number.setAttribute("aria-label", number.title);
     const words = el("div", "", "words");
     for (const token of line.tokens) {
-      const label = token.text || t("missingWord");
+      const unread = isUnread(token);
+      const label = token.text || t(unread ? "unread_line" : "missingWord");
       const word = button("", () => selectWord(token.id), `word ${token.mark}`);
       word.dataset.token = token.id;
-      word.append(el("bdi", token.text || "□"));
+      word.append(el("bdi", unread ? label : token.text || "□"));
       word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
       if (token.mark && token.why) word.title = t(token.why);
       words.append(word, " ");
@@ -159,10 +161,10 @@ function paintSelection() {
   const token = currentToken();
   const hint = $("reading-hint");
   hint.hidden = !state.view?.text;
-  hint.textContent = hint.hidden ? "" : t(token?.mark ? "markedWordHint"
+  hint.textContent = hint.hidden ? "" : t(isUnread(token) ? "unreadLineHint" : token?.mark ? "markedWordHint"
     : $("lines").querySelector(".word.soft, .word.strong") ? "startCheckingHint" : "editWordHint");
   $("next").textContent = t(token ? "skip" : "firstCheck");
-  $("confirm").disabled = !token?.mark;
+  $("confirm").disabled = !token?.mark || isUnread(token);
   markScan();
 }
 
@@ -181,7 +183,10 @@ function markScan(scroll = false) {
   mark.style.top = `calc(${y0 * 100}% - 3px)`;
   mark.style.width = `calc(${(x1 - x0) * 100}% + 6px)`;
   mark.style.height = `calc(${(y1 - y0) * 100}% + 6px)`;
-  if (scroll) mark.scrollIntoView({block: "nearest", inline: "nearest"});
+  if (scroll) {
+    const align = state.editor?.mode === "unread_line" ? "center" : "nearest";
+    mark.scrollIntoView({block: align, inline: align});
+  }
 }
 
 let positionSave = Promise.resolve();
@@ -635,17 +640,32 @@ async function showExport() {
   $("export-dialog").showModal();
 }
 
+function isUnread(token) {
+  return token?.why === "unread_line" && !token.text;
+}
+
 function selectWord(id, showEditor = true) {
   const token = tokens().find(word => word.id === id);
   if (!token) return;
+  closeEditor(false);
   state.selected = id;
   paintSelection();
   const node = wordNode(id);
   node.focus({preventScroll: true});
   node.scrollIntoView({block: "nearest", inline: "nearest"});
   markScan(true);
-  if (showEditor) openEditor({mode: "word", id, choices: token.choices, text: token.text, reason: token.mark && token.why});
-  else closeEditor(false);
+  if (showEditor && isUnread(token)) {
+    const line = lines().find(row => row.tokens.some(word => word.id === id));
+    openEditor({mode: "unread_line", id: line.id, text: "", previousZoom: state.zoom});
+    if (token.box) {
+      const [left, , right] = token.box;
+      state.zoom = Math.max(state.zoom, Math.min(4, .94 / (right - left)));
+      paintWordsOnScan();
+    }
+    $("editor-input").focus();
+  } else if (showEditor) {
+    openEditor({mode: "word", id, choices: token.choices, text: token.text, reason: token.mark && token.why});
+  }
   rememberPosition();
 }
 
@@ -655,7 +675,7 @@ function changeText(change) {
 
 async function moveNext(confirm) {
   const token = currentToken();
-  if (confirm && token?.mark) await changeText({do: "type", token: token.id, text: token.text});
+  if (confirm && token?.mark && !isUnread(token)) await changeText({do: "type", token: token.id, text: token.text});
   const target = await call("next_place", state.page, token?.id ?? null);
   closeEditor(false);
   if (!target) {
@@ -666,6 +686,10 @@ async function moveNext(confirm) {
   } else {
     await showPage(target.page, target.token);
   }
+}
+
+function splitPoints(line) {
+  return line?.tokens.filter(word => word.text).slice(0, -1) ?? [];
 }
 
 function openLine(id) {
@@ -683,8 +707,29 @@ function openLine(id) {
     $("line-kind").value = line.kind;
     $("paragraph").checked = index === 0 || line.paragraph !== lines()[index - 1].paragraph;
     $("paragraph").disabled = index === 0;
+    $("join-next").disabled = index === lines().length - 1;
+    const points = splitPoints(line);
+    $("split-after").replaceChildren(...points.map(word => new Option(word.text, word.id)));
+    if (points.some(word => word.id === state.selected)) $("split-after").value = state.selected;
+    $("split-line").disabled = $("split-after").options.length === 0;
     lineNode(id)?.focus({preventScroll: true});
   });
+}
+
+function insertLine(line, where) {
+  closeEditor(false);
+  openEditor({mode: "addLine", id: line, where, text: ""});
+  $("editor-input").focus();
+}
+
+async function reshapeLine(change) {
+  await changeText(change);
+  const current = lines().findIndex(line => line.id === change.line);
+  const edited = change.do === "insert_line"
+    ? change.line === null ? 0 : current + (change.where === "above" ? -1 : 1)
+    : current;
+  closeEditor(false);
+  (lineNode(lines()[edited]?.id) ?? $("text")).focus();
 }
 
 function openNote(token = null) {
@@ -729,13 +774,15 @@ function openEditor(editor) {
   const {mode, id, number, choices, text, reason} = editor;
   $("editor").dataset.mode = mode;
   $("editor-title").textContent = t(mode === "note" ? id ? "wordNote" : "pageNote" : mode, {number});
-  $("editor-label").textContent = t({word: "wordText", line: "lineText", note: "noteText"}[mode]);
+  $("editor-label").textContent = t({word: "wordText", note: "noteText"}[mode] ?? "lineText");
   $("editor-reason").textContent = reason ? t(reason) : "";
   $("editor-input").value = text;
   drawChoices(choices ?? []);
   $("line-options").hidden = mode !== "line";
+  $("line-structure").hidden = mode !== "line" || !state.view.line_edits;
+  $("line-structure").open = false;
   for (const name of ["word-note", "editor-confirm", "editor-next"]) $(name).hidden = mode !== "word";
-  const notes = state.view.text.notes.filter(note => note.token === (id ?? null));
+  const notes = (state.view.text?.notes ?? []).filter(note => note.token === (id ?? null));
   $("notes").replaceChildren(...notes.map(note => {
     const row = el("li");
     const text = el("bdi", note.text);
@@ -750,7 +797,7 @@ function openEditor(editor) {
 function editorAnchor() {
   const editor = state.editor;
   if (!editor) return null;
-  if (editor.mode === "line") return lineNode(editor.id);
+  if (["line", "unread_line", "addLine"].includes(editor.mode)) return lineNode(editor.id) ?? $("text");
   return wordNode(editor.id) ?? $("note");
 }
 
@@ -787,19 +834,32 @@ function positionEditor() {
 function closeEditor(focus = true) {
   if (!state.editor) return;
   if (focus) (editorAnchor() ?? $("text")).focus({preventScroll: true});
+  const {previousZoom} = state.editor;
   $("editor").hidden = true;
   state.editor = null;
+  if (previousZoom !== undefined) {
+    state.zoom = previousZoom;
+    paintWordsOnScan();
+  }
 }
 
 async function saveEditor(text) {
   const editor = state.editor;
   if (!editor) return;
   const {mode, id} = editor;
-  const change = mode === "line" ? {do: "line", line: id, text}
+  if (mode === "addLine") {
+    if (text.trim()) await reshapeLine({do: "insert_line", line: id, where: editor.where, text});
+    return;
+  }
+  const change = mode === "line" || mode === "unread_line" ? {do: "line", line: id, text}
     : {do: mode === "note" ? "note" : "type", token: id, text};
-  if (mode === "note" && !text.trim()) return;
+  if (["note", "unread_line"].includes(mode) && !text.trim()) return;
   await changeText(change);
   closeEditor();
+  if (mode === "unread_line") {
+    const first = lines().find(line => line.id === id)?.tokens[0];
+    if (first) selectWord(first.id, false);
+  }
   if (mode === "note") status("noteSaved");
 }
 
@@ -913,12 +973,22 @@ function keyboard(event) {
   const line = node.closest(".line-number");
   const place = word || line || node === $("text") || editor && $("editor").contains(node);
   const key = event.key;
+  const row = line?.dataset.line ?? (word && lines().find(item => item.tokens.some(token => token.id === word.dataset.token))?.id);
+  const index = lines().findIndex(item => item.id === row);
   let handler;
   if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "f") {
     handler = showFind;
+  } else if (state.view?.line_edits && event.altKey && !event.ctrlKey && !event.metaKey
+      && ["ArrowUp", "ArrowDown"].includes(key) && (row || node === $("text") && !lines().length)) {
+    handler = () => insertLine(row || null, key === "ArrowUp" ? "above" : "below");
+  } else if (state.view?.line_edits && event.altKey && key === "Enter" && word
+      && splitPoints(lines()[index]).some(token => token.id === word.dataset.token)) {
+    handler = () => act(() => reshapeLine({do: "split_line", line: row, after: word.dataset.token}));
+  } else if (state.view?.line_edits && event.altKey && event.code === "KeyJ" && row && index < lines().length - 1) {
+    handler = () => act(() => reshapeLine({do: "join_line", line: row}));
   } else if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "z" && state.view?.undo) {
     handler = () => act(() => changeText({do: "undo"}));
-  } else if (word && (key === "Enter" || key === "Tab" && !event.shiftKey && editor?.mode === "word" && word.matches(".soft, .strong"))) {
+  } else if (word && !event.altKey && (key === "Enter" || key === "Tab" && !event.shiftKey && editor?.mode === "word" && word.matches(".soft, .strong"))) {
     handler = () => act(() => {
       if (state.selected !== word.dataset.token) selectWord(word.dataset.token, false);
       return moveNext(key === "Enter");
@@ -1086,6 +1156,12 @@ $("editor-form").onsubmit = event => {
 };
 $("line-kind").onchange = event => act(() => changeText({do: "kind", line: state.editor.id, kind: event.target.value}));
 $("paragraph").onchange = event => act(() => changeText({do: "paragraph", line: state.editor.id, start: event.target.checked}));
+$("first-line").onclick = () => insertLine(null, "below");
+$("insert-above").onclick = () => insertLine(state.editor.id, "above");
+$("insert-below").onclick = () => insertLine(state.editor.id, "below");
+$("join-next").onclick = () => act(() => reshapeLine({do: "join_line", line: state.editor.id}));
+$("split-line").onclick = () => act(() => reshapeLine(
+  {do: "split_line", line: state.editor.id, after: $("split-after").value}));
 $("text").addEventListener("scroll", positionEditor);
 $("zoom-out").onclick = () => zoom(.8);
 $("zoom-in").onclick = () => zoom(1.25);

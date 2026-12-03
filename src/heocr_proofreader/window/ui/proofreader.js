@@ -166,6 +166,7 @@ function drawPage(view) {
   if (focusedWord || focusedLine) {
     (wordNode(focusedWord) ?? lineNode(focusedLine) ?? $("text")).focus({preventScroll: true});
   }
+  if (state.editor?.mode === "line") paintParagraph();
   positionEditor();
   drawReaderStatus();
   if ($("readers-dialog").open) drawReaders();
@@ -738,8 +739,7 @@ function openLine(id) {
     }
     openEditor({mode: "line", id, number: index + 1, choices, text: line.tokens.map(word => word.text).filter(Boolean).join(" ")});
     drawCurrentKind(line.kind);
-    $("paragraph").checked = index === 0 || line.paragraph !== lines()[index - 1].paragraph;
-    $("paragraph").disabled = index === 0;
+    paintParagraph();
     $("join-next").disabled = index === lines().length - 1;
     const points = splitPoints(line);
     $("split-after").replaceChildren(...points.map(word => new Option(word.text, word.id)));
@@ -747,6 +747,17 @@ function openLine(id) {
     $("split-line").disabled = $("split-after").options.length === 0;
     lineNode(id)?.focus({preventScroll: true});
   });
+}
+
+function paintParagraph() {
+  const list = lines();
+  const index = list.findIndex(line => line.id === state.editor.id);
+  if (index < 0) return;
+  const line = list[index];
+  const field = $("paragraph");
+  $("paragraph-label").textContent = t(index === 0 ? "continuesPreviousPage" : "paragraph");
+  field.indeterminate = index === 0 && line.starts == null;
+  field.checked = index === 0 ? line.starts === false : line.paragraph !== list[index - 1].paragraph;
 }
 
 function insertLine(line, where) {
@@ -1248,7 +1259,11 @@ $("select-lines").onclick = () => {
   drawKindSelection();
   if (state.selectingLines) $("lines").querySelector(".line-number")?.focus();
 };
-$("paragraph").onchange = event => act(() => changeText({do: "paragraph", line: state.editor.id, start: event.target.checked}));
+$("paragraph").onchange = event => act(() => {
+  const line = state.editor.id;
+  const first = lines()[0]?.id === line;
+  return changeText({do: "paragraph", line, start: first ? !event.target.checked : event.target.checked});
+});
 $("first-line").onclick = () => insertLine(null, "below");
 $("insert-above").onclick = () => insertLine(state.editor.id, "above");
 $("insert-below").onclick = () => insertLine(state.editor.id, "below");

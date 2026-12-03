@@ -144,7 +144,6 @@ class Heocr:
                              repairs=False, ocr_model=models.get(job.print, 'modern-literature'))
 
     def read(self, job: PageJob, cancel: threading.Event) -> Reading:
-        import heocr
         if cancel.is_set():
             return Reading(self.id, self.family, 'failed', reason='cancelled')
         result = queue.Queue(maxsize=1)
@@ -163,8 +162,14 @@ class Heocr:
         else:
             return Reading(self.id, self.family, 'failed', reason='cancelled')
         if error:
-            return Reading(self.id, self.family, 'failed', reason='bug')
+            reason = 'unreadable' if isinstance(error, OSError) else 'bug'
+            if isinstance(error, FileNotFoundError) and self.id == 'heocr-n2' and _n2_model() is None:
+                reason = 'no_model'
+            return Reading(self.id, self.family, 'failed', reason=reason)
         try:
+            import heocr
+            if any('route_unavailable' in (getattr(page, 'flags', None) or []) for page in doc.pages):
+                return Reading(self.id, self.family, 'failed', reason='no_model')
             size = {p.index: (p.width, p.height) for p in doc.pages}
             lines = []
             for block in doc.blocks:
@@ -178,6 +183,8 @@ class Heocr:
             with Image.open(job.scan) as image:
                 layout(lines, image)
             return Reading(self.id, self.family, 'ok' if lines else 'empty', lines=lines, version=heocr.__version__, raw=doc.text)
+        except OSError:
+            return Reading(self.id, self.family, 'failed', reason='unreadable')
         except Exception:
             return Reading(self.id, self.family, 'failed', reason='bug')
 

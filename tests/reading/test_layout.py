@@ -97,3 +97,11 @@ def test_real_heocr_word_places(tmp_path, monkeypatch):
                 measured += 1
     assert measured >= 30
     assert correct / measured >= .95
+
+
+def test_unreadable_page_is_not_a_bug(tmp_path, monkeypatch):
+    def missing(*args):
+        raise OSError('unreadable page')
+    monkeypatch.setattr(reading.Heocr, '_extract', missing)
+    result = reading.Heocr().read(PageJob('p', tmp_path / 'missing.jpg'), threading.Event())
+    assert (result.status, result.reason) == ('failed', 'unreadable')

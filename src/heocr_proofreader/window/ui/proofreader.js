@@ -637,6 +637,7 @@ function drawChoices(choices) {
 function openEditor(editor) {
   state.editor = editor;
   const {mode, id, number, choices, text, reason} = editor;
+  $("editor").dataset.mode = mode;
   $("editor-title").textContent = t(mode === "note" ? id ? "wordNote" : "pageNote" : mode, {number});
   $("editor-label").textContent = t({word: "wordText", line: "lineText", note: "noteText"}[mode]);
   $("editor-reason").textContent = reason ? t(reason) : "";

@@ -11,8 +11,15 @@ from heocr_proofreader.model import Choice, PageText, Print, Reading, TextLine, 
 from heocr_proofreader.parts import Pasted
 
 ORDER = ("gemini", "claude", "heocr")
-# Conservative priors, engineering estimates until proofreader corrections are available.
-PRIORS = {"gemini": .85, "gemini-pasted": .85, "claude": .82, "heocr-n2": .92, "heocr": .70}
+# Provisional estimates. The lead's comparison favors n2 for old print;
+# the lead chose Gemini as the starting reader for modern and unknown print.
+PRIORS = {
+    "gemini": {"default": .85},
+    "gemini-pasted": {"default": .85},
+    "claude": {"default": .82},
+    "heocr-n2": {"default": .81, "old": .92, "pointed": .92},
+    "heocr": {"default": .70},
+}
 
 
 def _lead(readings):
@@ -28,7 +35,8 @@ def _letters(s):
 
 
 def _score(reader, kind, weights, print):
-    prior = PRIORS.get(reader, .75)
+    priors = PRIORS.get(reader, {})
+    prior = priors.get(print, priors.get("default", .75))
     right, asked = getattr(weights, kind).get(print, {}).get(reader, [0, 0])
     return (prior * 20 + right) / (20 + asked)
 
@@ -131,7 +139,15 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             slots.append(slot)
     text = PageText(page=page, readings=[r.reader for r in ordered])
     text.lines = [TextLine(f'l{i}', [], l.kind, l.box, l.paragraph, l.note) for i, l in enumerate(anchor.lines)]
-    families = {r.family for r in ordered}
+    accuracy = {r.reader: _score(r.reader, 'letters', weights, print) for r in ordered}
+    representatives = {}
+    for r in ordered:
+        family = r.family
+        if family not in representatives or accuracy[r.reader] > accuracy[representatives[family]]:
+            representatives[family] = r.reader
+    families = representatives.keys()
+    two_family = families == {'gemini', 'heocr'}
+    has_paste_and_api = 'gemini-pasted' in accuracy and 'gemini' in accuracy
     for index, slot in enumerate(slots):
         vals = slot['values']
         choices = []
@@ -142,28 +158,29 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 choice = Choice(val, [])
                 choices.append(choice)
             choice.readers.append(r.reader)
-        votes = {}
-        for family in families:
-            candidates = [r for r in ordered if r.family == family]
-            selected = max(candidates, key=lambda r: _score(r.reader, 'letters', weights, print))
-            votes[family] = (vals.get(selected.reader, ([], ''))[1], selected)
-        paste = vals.get('gemini-pasted')
-        api = vals.get('gemini')
-        paste_conflict = bool(paste and api and _form(paste[1]) != _form(api[1]))
-        deciding_votes = {k: v for k, v in votes.items() if k != 'gemini'} if paste_conflict and len(votes) > 1 else votes
-        groups = defaultdict(float)
-        for value, r in deciding_votes.values():
-            confidence = _score(r.reader, 'letters', weights, print)
-            groups[_letters(value)] += confidence / max(1 - confidence, .01)
-        if families == {'gemini', 'heocr'} and not paste_conflict:
-            winner = votes['gemini'][0]
+        def read(reader):
+            return vals.get(reader, ([], ''))[1]
+
+        votes = {family: (read(reader), reader) for family, reader in representatives.items()}
+        paste_conflict = has_paste_and_api and _form(read('gemini-pasted')) != _form(read('gemini'))
+        if paste_conflict and len(votes) > 1:
+            deciding_votes = [vote for family, vote in votes.items() if family != 'gemini']
         else:
+            deciding_votes = list(votes.values())
+        if two_family:
+            winner = max(deciding_votes, key=lambda vote: accuracy[vote[1]])[0]
+        else:
+            groups = defaultdict(float)
+            ranked = sorted(deciding_votes, key=lambda vote: accuracy[vote[1]], reverse=True)
+            for value, reader in ranked:
+                confidence = accuracy[reader]
+                groups[_letters(value)] += confidence / max(1 - confidence, .01)
             best = max(groups, key=groups.get)
-            winner = next(value for value, r in sorted(deciding_votes.values(), key=lambda v: -_score(v[1].reader, 'letters', weights, print)) if _letters(value) == best)
-        # Prefer an actually read pointed form among votes with the same letters.
-        pointed = [(v, r) for v, r in deciding_votes.values() if _letters(v) == _letters(winner) and v != _letters(v)]
-        if pointed and winner and families != {'gemini', 'heocr'}:
-            winner = max(pointed, key=lambda vr: _score(vr[1].reader, 'points', weights, print))[0]
+            winner = next(value for value, _ in ranked if _letters(value) == best)
+            # Prefer an actually read pointed form among votes with the same letters.
+            pointed = [(v, r) for v, r in ranked if _letters(v) == best and v != best]
+            if pointed:
+                winner = max(pointed, key=lambda vote: _score(vote[1], 'points', weights, print))[0]
         choices.sort(key=lambda c: c.text != winner)
         variants = {_letters(v) for v, _ in votes.values()}
         forms = {v for v, _ in votes.values()}
@@ -180,6 +197,18 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         if why:
             counts = [sum(_letters(v) == k for v, _ in votes.values()) for k in variants]
             mark = 'soft' if len(families) == 1 or (len(families) == 3 and max(counts) >= 2) else 'strong'
+        elif len(local) > 1:
+            # A second local reading is evidence for review, with no extra vote.
+            primary = read(representatives['heocr'])
+            alternative = next(read(r.reader) for r in local if r.reader != representatives['heocr'])
+            if _form(primary) != _form(alternative):
+                mark = 'soft'
+                if _letters(primary) == _letters(alternative):
+                    why = 'points'
+                elif not primary or not alternative:
+                    why = 'missing' if primary else 'extra'
+                else:
+                    why = 'split' if any(' ' in value for value in (primary, alternative)) else 'letters'
         anchor_words = vals.get(anchor.reader, ([], ''))[0]
         box = anchor_words[0].box if anchor_words else None
         exact = bool(anchor_words and anchor_words[0].exact)

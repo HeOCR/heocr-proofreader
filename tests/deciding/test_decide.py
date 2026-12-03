@@ -125,3 +125,30 @@ def test_long_page_can_be_decided_again_promptly():
     assert perf_counter() - start < 3
     assert len(update.text.split()) >= 449
     assert update.text == draft.text
+
+
+def test_two_family_lead_varies_by_print_and_learning():
+    from heocr_proofreader.deciding import learn
+
+    readers = {r.reader: r for r in [reading('heocr-n2', 'heocr', 'ראשון'),
+                                       reading('gemini', 'gemini', 'אחרון')]}
+    weights = Weights()
+    for print_kind, expected in [('old', 'ראשון'), ('modern', 'אחרון'), ('unknown', 'אחרון')]:
+        draft = decide('p', readers, print_kind, weights)
+        token = next(draft.tokens())
+        assert token.text == expected
+        assert token.mark and token.why == 'letters'
+    draft = decide('p', readers, 'old', weights)
+    token = next(draft.tokens())
+    token.text, token.by = 'אחרון', 'user'
+    for _ in range(2):
+        weights = learn(weights, 'old', readers, draft)
+    assert decide('p', readers, 'old', weights).text == 'אחרון'
+
+
+def test_extra_heocr_reader_adds_a_soft_mark_without_a_vote():
+    readers = {r.reader: r for r in [reading('heocr-n2', 'heocr', 'ראשון'),
+                                       reading('heocr', 'heocr', 'אחרון'),
+                                       reading('gemini', 'gemini', 'ראשון')]}
+    token = next(decide('p', readers, 'old', Weights()).tokens())
+    assert (token.text, token.mark, token.why) == ('ראשון', 'soft', 'letters')

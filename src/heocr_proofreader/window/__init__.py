@@ -7,7 +7,7 @@ import hashlib
 import json
 import math
 import re
-from dataclasses import dataclass, fields, replace
+from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock
 
@@ -28,20 +28,6 @@ BOOK_FIELDS = {"public_domain", "scan_from", "instructions", "print", "families"
 PAID = {"gemini", "claude"}
 READERS = {"heocr", "heocr-n2"} | PAID
 KEY_CODES = {"bad_key", "no_network", "no_quota", "slow", "busy", "bad_answer", "bug", "no_key"}
-
-
-@dataclass
-class _WindowSettings(Settings):
-    scan_share: int = 50
-
-
-def _window_settings(settings: Settings) -> Settings:
-    if hasattr(settings, "scan_share"):
-        return settings
-    window_settings = _WindowSettings.read()
-    for field in fields(Settings):
-        setattr(window_settings, field.name, getattr(settings, field.name))
-    return window_settings
 
 
 def _strings() -> dict:
@@ -223,13 +209,6 @@ class Api:
                             or at is not None and (type(at) not in (int, float) or not 0 < at < 1)
                             or rotation not in (None, 0, 90, 180, 270)):
                         return {"error": "bad_change"}
-                    source_pages = [page for page in self._session.book_view()["pages"] if page["source_index"] == source]
-                    if not source_pages:
-                        return {"error": "bad_change"}
-                    if any(page["state"] in {"open", "done"} for page in source_pages):
-                        return {"error": "page_open"}
-                    if any(self._session.page_view(page["id"])["busy"] for page in source_pages):
-                        return {"error": "cut_busy"}
                 return getattr(self._session, name)(*args)
             except PartError as error:
                 return {"error": error.code}
@@ -282,7 +261,7 @@ class Api:
             "language": self._settings.language,
             "text_size": self._settings.text_size,
             "consent": self._settings.consent,
-            "scan_share": getattr(self._settings, "scan_share", 50),
+            "scan_share": self._settings.scan_share,
         }
 
     def preference(self, name: str, value: str | int) -> dict:
@@ -291,14 +270,13 @@ class Api:
             or name == "language" and value in ("he", "en")
             or name == "text_size" and type(value) is int and 18 <= value <= 44
             or name == "scan_share" and type(value) is int and 25 <= value <= 75
-            and hasattr(self._settings, "scan_share")
         )
         if not allowed:
             return {"error": "bad_change"}
         with self._lock:
             try:
                 if name == "consent":
-                    set_consent(self._settings, value)
+                    set_consent(self._settings, value, self._session.parts if self._session else None)
                     return self.preferences()
                 # Update the live Session settings only after the choice is saved.
                 replace(self._settings, **{name: value}).save()
@@ -376,7 +354,7 @@ class Api:
 def run(settings: Settings) -> None:
     import webview
 
-    api = Api(_window_settings(settings))
+    api = Api(settings)
     strings = _strings()
     title = strings.get(settings.language, strings["he"])["app"]
     api._window = webview.create_window(title, html=page_html(), js_api=api, width=1280,
@@ -388,6 +366,3 @@ def run(settings: Settings) -> None:
     finally:
         with api._lock:
             api._stop()
-            settings.language = api._settings.language
-            settings.text_size = api._settings.text_size
-            settings.consent = api._settings.consent

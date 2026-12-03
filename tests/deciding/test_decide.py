@@ -95,3 +95,9 @@ def test_weighted_reader_can_outvote_two_families():
                                        reading('claude', 'claude', 'שני')]}
     token = next(decide('p', readers, 'old', Weights()).tokens())
     assert token.text == 'אחד' and token.mark == 'soft'
+
+
+def test_print_signs_do_not_mark_pointed_words():
+    readers = {'heocr': reading('heocr', 'heocr', 'שָׁם־כָּאן'),
+               'gemini': reading('gemini', 'gemini', 'שָׁם-כָּאן')}
+    assert not next(decide('p', readers, 'pointed', Weights()).tokens()).mark

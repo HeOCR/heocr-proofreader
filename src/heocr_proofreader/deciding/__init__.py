@@ -18,8 +18,12 @@ def _lead(readings):
     return sorted(readings.values(), key=lambda r: (ORDER.index(r.family), r.reader))
 
 
+def _form(s):
+    return unicodedata.normalize('NFD', s).translate(str.maketrans({'״': '"', '׳': "'", '־': '-'}))
+
+
 def _letters(s):
-    return ''.join(c for c in unicodedata.normalize('NFD', s).translate(str.maketrans({'״': '"', '׳': "'", '־': '-'})) if not unicodedata.combining(c))
+    return ''.join(c for c in _form(s) if not unicodedata.combining(c))
 
 
 def _score(reader, kind, weights, print):
@@ -109,7 +113,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             votes[family] = (vals.get(selected.reader, ([], ''))[1], selected)
         paste = vals.get('gemini-pasted')
         api = vals.get('gemini')
-        paste_conflict = bool(paste and api and _letters(paste[1]) != _letters(api[1]))
+        paste_conflict = bool(paste and api and _form(paste[1]) != _form(api[1]))
         deciding_votes = {k: v for k, v in votes.items() if k != 'gemini'} if paste_conflict and len(votes) > 1 else votes
         groups = defaultdict(float)
         for value, r in deciding_votes.values():
@@ -121,7 +125,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             best = max(groups, key=groups.get)
             winner = next(value for value, r in sorted(deciding_votes.values(), key=lambda v: -_score(v[1].reader, 'letters', weights, print)) if _letters(value) == best)
         # Prefer an actually read pointed form among votes with the same letters.
-        pointed = [(v, r) for v, r in votes.values() if _letters(v) == _letters(winner) and v != _letters(v)]
+        pointed = [(v, r) for v, r in deciding_votes.values() if _letters(v) == _letters(winner) and v != _letters(v)]
         if pointed and winner and families != {'gemini', 'heocr'}:
             winner = max(pointed, key=lambda vr: _score(vr[1].reader, 'points', weights, print))[0]
         choices.sort(key=lambda c: c.text != winner)
@@ -132,7 +136,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             why = 'paste_disagrees'
         elif len(variants) > 1:
             why = 'missing' if '' in variants else ('split' if any(' ' in v for v in forms) else 'letters')
-        elif len({_letters(v) for v in forms}) == 1 and len(forms) > 1 and any(unicodedata.combining(c) for v in forms for c in unicodedata.normalize('NFD', v)):
+        elif len({_form(v) for v in forms}) > 1 and len(variants) == 1:
             why = 'points'
         elif len(families) == 1 and any(w.sure is not None and w.sure < .8 for ws, _ in vals.values() for w in ws):
             why = 'one_family'

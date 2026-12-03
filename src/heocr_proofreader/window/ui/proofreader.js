@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 const root = document.documentElement;
 const api = () => window.pywebview.api;
 const state = {
-  language: "he", size: 22, consent: "unasked", book: null, page: null, view: null, selected: null,
+  language: "he", size: 14, textSize: 0, consent: "unasked", book: null, page: null, view: null, selected: null,
   editor: null, zoom: 1, share: 50, busy: false, epoch: 0, refresh: false,
   bookRefresh: false, updatedAt: 0, dropped: false, stripIndex: 0,
   overCap: new Map(),
@@ -14,7 +14,8 @@ const state = {
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const services = ["gemini", "claude"];
-const pageWidth = 134;
+const pageWidth = 62;
+const pageStateMark = {new: "○", reading: "…", ready: "●", open: "◐", done: "✓"};
 
 function t(key, values = {}) {
   const value = STRINGS[state.language][key] ?? STRINGS[state.language].bug;
@@ -116,9 +117,7 @@ function drawPage(view) {
   const families = view.reader_family_count;
   const oneReader = Boolean(view.text) && families === 1;
   $("marks").textContent = view.text && !oneReader ? t("markCount", {strong, soft}) : "";
-  $("one-reader").hidden = !oneReader;
-  $("one-reader-notice").textContent = oneReader
-    ? t(strong + soft ? "oneReaderMarks" : "oneReaderNoMarks", {count: strong + soft}) : "";
+  $("review-page").hidden = !oneReader;
   $("review-page").disabled = !all.length;
   if (!oneReader) state.reviewAll = false;
   $("position").textContent = t("position", {
@@ -168,6 +167,7 @@ function drawPage(view) {
   }
   positionEditor();
   drawReaderStatus();
+  scheduleFit();
   if ($("readers-dialog").open) drawReaders();
 }
 
@@ -324,12 +324,15 @@ function drawStrip() {
     const marks = page.strong + page.soft;
     const count = t(page.reader_family_count === 1 && !marks ? "oneReaderShort" : "pageMarks", {count: marks});
     const summary = pageStatus(page);
-    const item = button(label, () => gotoPage(index), "page-item");
-    item.append(el("span", summary), el("span", count));
+    const item = button(String(index + 1), () => gotoPage(index), "page-item");
+    const mark = el("span", pageStateMark[page.state] ?? "○");
+    mark.setAttribute("aria-hidden", "true");
+    item.append(mark);
     item.style.insetInlineStart = `${index * pageWidth + 4}px`;
     item.dataset.pageIndex = index;
     item.tabIndex = index === tabIndex ? 0 : -1;
-    item.setAttribute("aria-label", `${label} · ${summary} · ${count}`);
+    item.title = `${label} · ${summary} · ${count}`;
+    item.setAttribute("aria-label", item.title);
     if (index === active) item.setAttribute("aria-current", "page");
     return item;
   }));
@@ -422,14 +425,20 @@ function costLabel(amount) {
 }
 
 function drawReaderStatus() {
-  const result = readerNotice(state.book, state.view, state.overCap.get(state.page));
-  const line = $("reader-status");
+  const view = state.view;
+  const result = readerNotice(state.book, view, state.overCap.get(state.page));
+  let message = "";
   if (result) {
     const reader = result.reader ? `\u2068${t(result.reader)}\u2069` : "";
-    const message = t(result.key, {reader});
-    if (line.textContent !== message) line.textContent = message;
+    message = t(result.key, {reader});
+  } else if (view?.text && view.reader_family_count === 1) {
+    const count = tokens().filter(token => token.mark).length;
+    message = t(count ? "oneReaderMarks" : "oneReaderNoMarks", {count});
   }
-  line.hidden = !result;
+  const line = $("reader-status");
+  if (line.textContent !== message) line.textContent = message;
+  line.title = message;
+  line.hidden = !message;
 }
 
 function readerMessage(reader, reading, busy) {
@@ -969,17 +978,59 @@ function setShare(value) {
   markScan(true);
 }
 
+function applyTextSize(size) {
+  state.size = size;
+  root.style.setProperty("--text-size", `${size}pt`);
+  $("text-smaller").disabled = size === 14;
+  $("text-larger").disabled = state.textSize === 44;
+}
+
+let fitFrame = 0;
+
+function scheduleFit() {
+  if (state.textSize || fitFrame) return;
+  fitFrame = requestAnimationFrame(() => {
+    fitFrame = 0;
+    const pane = $("text");
+    if (state.textSize || !pane.clientHeight) return;
+    const rows = Array.from($("lines").children);
+    if (!rows.length) return;
+    const words = rows.map(row => row.querySelector(".words"));
+    const style = getComputedStyle(pane);
+    const available = pane.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    const last = rows[Math.min(14, rows.length) - 1];
+    let low = 14;
+    let high = 24;
+    while (low < high) {
+      const size = Math.ceil((low + high) / 2);
+      applyTextSize(size);
+      const widthFits = words.every(line => line.scrollWidth <= line.clientWidth);
+      const heightFits = !last || last.getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top <= available;
+      if (widthFits && heightFits) low = size;
+      else high = size - 1;
+    }
+    applyTextSize(low);
+    positionEditor();
+  });
+}
+
 function setSize(value) {
-  state.size = Math.max(18, Math.min(44, value));
-  root.style.setProperty("--text-size", `${state.size}pt`);
-  $("smaller").disabled = state.size === 18;
-  $("larger").disabled = state.size === 44;
-  positionEditor();
+  state.textSize = value;
+  $("lines").classList.toggle("text-fit", !value);
+  $("text-fit").setAttribute("aria-pressed", String(!value));
+  if (value) {
+    applyTextSize(value);
+    positionEditor();
+  } else {
+    applyTextSize(14);
+    scheduleFit();
+  }
 }
 
 function changeSize(amount) {
   act(async () => {
-    const size = Math.max(18, Math.min(44, state.size + amount));
+    const size = amount ? Math.max(14, Math.min(44, state.size + amount)) : 0;
+    if (amount && size === state.size) return;
     setSize((await request("preference", "text_size", size)).text_size);
   });
 }
@@ -1041,6 +1092,12 @@ function keyboard(event) {
   if (event.key === "Escape" && editor) {
     event.preventDefault();
     closeEditor();
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && ["-", "+", "="].includes(event.key)
+      && ($("text-pane").contains(node) || $("editor").contains(node))) {
+    event.preventDefault();
+    changeSize(event.key === "-" ? -2 : 2);
     return;
   }
   if (node.matches("input, textarea, select, [contenteditable]") || state.busy) return;
@@ -1202,8 +1259,9 @@ sourceScan.onpointerdown = event => {
 sourceScan.onpointermove = event => {
   if (sourceScan.hasPointerCapture(event.pointerId)) dragCut(event);
 };
-$("smaller").onclick = () => changeSize(-2);
-$("larger").onclick = () => changeSize(2);
+$("text-smaller").onclick = () => changeSize(-2);
+$("text-fit").onclick = () => changeSize(0);
+$("text-larger").onclick = () => changeSize(2);
 $("settings").onclick = showConsent;
 $("consent-yes").onclick = () => chooseConsent("yes");
 $("consent-no").onclick = () => chooseConsent("no");
@@ -1379,6 +1437,8 @@ document.addEventListener("dragover", event => {
   if (event.dataTransfer.types.includes("Files")) event.preventDefault();
 });
 document.addEventListener("drop", event => event.preventDefault());
+new ResizeObserver(scheduleFit).observe($("text"));
+document.fonts.ready.then(scheduleFit);
 window.addEventListener("resize", () => {
   positionEditor();
   drawStrip();

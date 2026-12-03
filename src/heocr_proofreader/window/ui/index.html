@@ -15,8 +15,6 @@
   <button id="readers" data-t="readers" hidden></button>
   <button id="export" data-t="exportWord" hidden></button>
   <div class="spacer"></div>
-  <button id="smaller" data-title="smallerText" aria-controls="text">א−</button>
-  <button id="larger" data-title="largerText" aria-controls="text">א+</button>
   <button id="language" data-t="otherLanguage" lang="en"></button>
   <button id="settings" data-t="settings"></button>
 </header>
@@ -49,7 +47,7 @@
     <button id="find-book" data-t="findBook"></button>
     <button id="next-page" data-t="nextPage"></button>
   </nav>
-  <p id="reader-status" role="status" hidden></p>
+  <p id="reader-status" role="status" tabindex="0" hidden></p>
   <div id="spread">
     <section id="scan-pane" class="pane" data-label="scan">
       <div class="pane-bar">
@@ -75,13 +73,13 @@
         <h2 data-t="transcription"></h2>
         <div class="spacer"></div>
         <span id="marks"></span>
+        <button id="review-page" type="button" data-t="reviewPage" hidden></button>
         <button id="select-lines" type="button" aria-pressed="false" data-t="selectLines"></button>
+        <button id="text-smaller" type="button" data-title="smallerText" aria-controls="text">−</button>
+        <button id="text-fit" type="button" data-t="fitShort" data-label="fitText" aria-controls="text" aria-pressed="true"></button>
+        <button id="text-larger" type="button" data-title="largerText" aria-controls="text">+</button>
       </div>
-      <p id="reading-hint" hidden></p>
-      <div id="one-reader" class="quiet" hidden>
-        <p id="one-reader-notice" role="status"></p>
-        <button id="review-page" type="button" data-t="reviewPage"></button>
-      </div>
+      <p id="reading-hint" class="visually-hidden" hidden></p>
       <div id="bulk-kinds" class="kind-panel" hidden>
         <p id="selected-lines" class="quiet" role="status"></p>
         <div id="bulk-kind-buttons" class="kind-buttons" role="group" data-label="lineKind"></div>

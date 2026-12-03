@@ -372,9 +372,12 @@ class Api:
         consent = self._settings.consent
         if consent == "yes" and self._settings.consent_version != CONSENT_VERSION:
             consent = "unasked"
+        # Before Fit, 22 was the implicit default. Negative values retain an
+        # explicit choice even at 22, using the existing integer setting.
+        size = self._settings.text_size
         return {
             "language": self._settings.language,
-            "text_size": self._settings.text_size,
+            "text_size": 0 if size == 22 else abs(size),
             "consent": consent,
             "scan_share": self._settings.scan_share,
         }
@@ -383,7 +386,7 @@ class Api:
         allowed = (
             name == "consent" and value in ("yes", "no")
             or name == "language" and value in ("he", "en")
-            or name == "text_size" and type(value) is int and 18 <= value <= 44
+            or name == "text_size" and type(value) is int and (value == 0 or 14 <= value <= 44)
             or name == "scan_share" and type(value) is int and 25 <= value <= 75
         )
         if not allowed:
@@ -393,6 +396,8 @@ class Api:
                 if name == "consent":
                     set_consent(self._settings, value, self._session.parts if self._session else None)
                     return self.preferences()
+                if name == "text_size":
+                    value = -value
                 # Update the live Session settings only after the choice is saved.
                 replace(self._settings, **{name: value}).save()
             except OSError:

@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from support import SCANS, all_read, parts, wait_for
 
 METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key",
-           "preferences", "preference", "export_word", "paste_word"}
+           "preferences", "preference", "export_word", "paste_word", "remember"}
 BRIDGE = """
 window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (...args) => {
   const response = await fetch("/bridge", {
@@ -39,6 +39,9 @@ class PreviewSettings(Settings):
 
 
 class Preview(Api):
+    def __init__(self, settings: Settings) -> None:
+        super().__init__(settings, position_file=settings.library_folder / "positions.json")
+
     def _make_session(self, store: Store, notify: Notify) -> Session:
         donation = SimpleNamespace(page_done=lambda *_: False, send_waiting=lambda *_: 0, forget=lambda: None)
         return Session(store, Settings(consent="no"), notify, parts(donation=donation))

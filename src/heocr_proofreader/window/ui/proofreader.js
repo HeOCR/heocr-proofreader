@@ -174,7 +174,16 @@ function markScan(scroll = false) {
   if (scroll) mark.scrollIntoView({block: "nearest", inline: "nearest"});
 }
 
-async function showPage(page, selected = null) {
+let positionSave = Promise.resolve();
+
+function rememberPosition() {
+  const {book, page, selected} = state;
+  positionSave = positionSave.then(() => request("remember", book.id, page, selected))
+    .catch(error => status(error.message));
+  return positionSave;
+}
+
+async function showPage(page, selected = null, showChoices = true) {
   closeEditor(false);
   state.page = page;
   state.selected = selected;
@@ -185,7 +194,8 @@ async function showPage(page, selected = null) {
   $("scan-status").textContent = t("pendingScan");
   drawPage(await call("show", page));
   revealPage(state.book.pages.findIndex(item => item.id === page));
-  if (selected) selectWord(selected);
+  if (currentToken()) selectWord(selected, showChoices);
+  else await rememberPosition();
   try {
     $("image").src = await request("scan", page);
     $("image-frame").hidden = false;
@@ -204,8 +214,9 @@ async function openBook(book, fresh = false) {
   $("welcome").hidden = true;
   $("book").hidden = false;
   $("library").hidden = $("book-details").hidden = $("readers").hidden = $("export").hidden = false;
-  await showPage(book.pages[0].id);
-  $("text").focus();
+  const position = book.position ?? {page: book.pages[0].id, token: null};
+  await showPage(position.page, position.token, false);
+  if (!state.selected) $("text").focus();
   if (fresh) showBookDetails();
 }
 
@@ -568,6 +579,7 @@ function selectWord(id, showEditor = true) {
   markScan(true);
   if (showEditor) openEditor({mode: "word", id, choices: token.choices, text: token.text, reason: token.mark && token.why});
   else closeEditor(false);
+  rememberPosition();
 }
 
 function changeText(change) {

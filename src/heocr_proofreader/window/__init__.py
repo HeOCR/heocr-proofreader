@@ -17,6 +17,8 @@ from heocr_proofreader.settings import Settings
 from heocr_proofreader.store import Store
 from heocr_proofreader.workflow import Session
 
+from .word import read_word
+
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "edit", "done", "next_place", "line_choices",
@@ -284,6 +286,40 @@ class Api:
                 return {"error": "unreadable"}
             setattr(self._settings, name, value)
             return self.preferences()
+
+    def _pick_pasted_word(self) -> Path | None:
+        import webview
+
+        strings = _strings()
+        labels = strings.get(self._settings.language, strings["he"])
+        chosen = self._window.create_file_dialog(webview.FileDialog.OPEN,
+                                                 file_types=(f"{labels['wordFile']} (*.docx)",))
+        if not chosen:
+            return None
+        return Path(chosen if isinstance(chosen, str) else chosen[0])
+
+    def paste_word(self, page: str | None = None) -> dict | None:
+        """Open a native picker and give the selected document's text to Session."""
+        if page is not None and not isinstance(page, str):
+            return {"error": "bad_change"}
+        with self._lock:
+            session = self._session
+            if session is None:
+                return {"error": "bad_change"}
+        path = self._pick_pasted_word()
+        if path is None:
+            return None
+        with self._lock:
+            if self._session is not session or self._closing.is_set():
+                return {"error": "bad_change"}
+            try:
+                if page is not None:
+                    session.page_view(page)
+                return session.paste(read_word(path), page)
+            except PartError as error:
+                return {"error": error.code}
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
 
     def export_word(self) -> dict | None:
         import webview

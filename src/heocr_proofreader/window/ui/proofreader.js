@@ -529,6 +529,17 @@ function pasteReport(report) {
   box.hidden = false;
 }
 
+function pasteTarget() {
+  return $("paste-scope").value === "page" ? state.page : null;
+}
+
+async function showPasteReport(report) {
+  if (!report) return;
+  drawPage(await call("page_view", state.page));
+  state.bookRefresh = true;
+  pasteReport(report);
+}
+
 function exportCounts(undone, strong) {
   $("export-counts").replaceChildren(el("li", t("exportUndone", {count: undone})),
                                    el("li", t("exportStrong", {count: strong})));
@@ -888,16 +899,13 @@ $("read-all").onclick = () => act(async () => {
 });
 $("open-paste").onclick = showPaste;
 $("close-paste").onclick = () => $("paste-dialog").close();
+$("paste-word").onclick = () => act(async () => showPasteReport(await request("paste_word", pasteTarget())));
 $("paste-form").onsubmit = event => {
   event.preventDefault();
   act(async () => {
     const text = $("pasted-text").value;
     if (!text.trim()) return $("pasted-text").focus();
-    const page = $("paste-scope").value === "page" ? state.page : null;
-    const report = await call("paste", text, page);
-    drawPage(await call("page_view", state.page));
-    state.bookRefresh = true;
-    pasteReport(report);
+    await showPasteReport(await call("paste", text, pasteTarget()));
   });
 };
 $("cancel-book").onclick = () => $("book-dialog").close();

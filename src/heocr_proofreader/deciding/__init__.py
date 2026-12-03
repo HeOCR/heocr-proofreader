@@ -8,7 +8,7 @@ from collections import defaultdict
 from dataclasses import replace
 from functools import cache
 
-from heocr_proofreader.deciding._doubt import doubt, n2_margin, prefer_known, weakest
+from heocr_proofreader.deciding._doubt import doubt, n2_margin, prefer_known, weakest, word_evidence
 from heocr_proofreader.deciding._refresh import merge_current
 from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, TextLine, Token, Weights, Word, renumber
 from heocr_proofreader.parts import Pasted
@@ -265,7 +265,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 line = text.lines[slot['line']]
                 label = line.kind == 'page_number' or (line.kind == 'footnote' and winner == line.note)
                 warning = doubt(winner, confidence, label=label)
-                if rank is None and warning and (not mark or warning == 'strong'):
+                obvious = rank is not None and word_evidence(winner, label=label) == 'signs'
+                if (rank is None or obvious) and warning and (not mark or warning == 'strong'):
                     mark, why = warning, why or 'one_family'
         anchor_words = vals.get(anchor.reader, ([], ''))[0]
         box = anchor_words[0].box if anchor_words else None
@@ -280,7 +281,9 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             review.append((rank, index, token, warning))
         text.lines[slot['line']].tokens.append(token)
     # Use reading order for ties. Unscored fallback words retain their normal marks.
-    for _, _, token, warning in sorted(review)[:len(review) * 6 // 100]:
+    # Obvious sign marks do not consume the confidence budget.
+    unresolved = [item for item in review if not item[2].mark]
+    for _, _, token, warning in sorted(unresolved)[:len(review) * 6 // 100]:
         token.mark = 'strong' if warning == 'strong' else 'soft'
         token.why = 'one_family'
     # Estimate unlocated insertions from adjacent scan positions.

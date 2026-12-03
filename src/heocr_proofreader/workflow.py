@@ -118,6 +118,9 @@ class Session:
     # -- what the proofreader does -----------------------------------------------------------------
 
     def set_book(self, **changes) -> dict:
+        """``title`` only when the proofreader wrote one: it goes with the donated pages, and a file's name doesn't."""
+        if "title" in changes:
+            changes["donation_title"] = changes["title"]
         self.store.change_book(**changes)
         with self._wake:
             self._tried.clear()

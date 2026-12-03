@@ -13,7 +13,7 @@ from typing import Literal
 
 from heocr_proofreader.model import dump, load
 
-CONSENT_VERSION = 1
+CONSENT_VERSION = 2
 """Of the words on the consent screen (window/ui/strings.json). One up whenever they, or what is sent, change: everyone is asked again."""
 
 

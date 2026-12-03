@@ -5,7 +5,7 @@ import zipfile
 
 from heocr_proofreader import donation
 from heocr_proofreader.parts import PartError
-from heocr_proofreader.settings import Settings
+from heocr_proofreader.settings import CONSENT_VERSION, Settings
 from support import MADEUP, PAGES, Canned, all_read, open_madeup, parts, truth, wait_for
 
 
@@ -14,7 +14,7 @@ def words(session, page):
 
 
 def test_from_scans_to_word(tmp_path):
-    session = open_madeup(tmp_path / "books", Settings(consent="yes"), ("heocr", "gemini", "claude"), public_domain="yes", scan_from="ארכיון לדוגמה")
+    session = open_madeup(tmp_path / "books", Settings(consent="yes", consent_version=CONSENT_VERSION), ("heocr", "gemini", "claude"), public_domain="yes", scan_from="ארכיון לדוגמה")
     try:
         assert session.store.book().pages == PAGES  # the spread's right page first
         session.show(PAGES[0])
@@ -68,7 +68,7 @@ def test_without_keys_and_without_consent(tmp_path):
 
 def test_a_book_that_is_not_free_is_never_donated(tmp_path):
     for state in ("no", "unknown"):
-        session = open_madeup(tmp_path / state, Settings(consent="yes"), public_domain=state)
+        session = open_madeup(tmp_path / state, Settings(consent="yes", consent_version=CONSENT_VERSION), public_domain=state)
         try:
             session.show(PAGES[0])
             wait_for(lambda: session.store.page(PAGES[0]).state == "ready")
@@ -199,7 +199,7 @@ def test_an_answer_for_the_old_cut_is_thrown_away(tmp_path):
 def test_consent_taken_back_empties_the_line_at_once(tmp_path):
     from heocr_proofreader.workflow import set_consent
 
-    settings = Settings(consent="yes")
+    settings = Settings(consent="yes", consent_version=CONSENT_VERSION)
     session = open_madeup(tmp_path, settings, public_domain="yes", services=False)
     try:
         session.show(PAGES[0])
@@ -232,3 +232,14 @@ def test_a_yes_to_older_words_is_asked_for_again():
     settings.consent_version = 0
     settings.save()
     assert Settings.read().consent == "unasked"
+
+
+def test_only_a_title_the_proofreader_wrote_is_for_the_donation(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        session.set_book(public_domain="yes")
+        assert session.store.book().title == "ספר לדוגמה" and session.store.book().donation_title == ""
+        session.set_book(title="סיפורי הנמל")
+        assert session.store.book().title == session.store.book().donation_title == "סיפורי הנמל"
+    finally:
+        session.close()

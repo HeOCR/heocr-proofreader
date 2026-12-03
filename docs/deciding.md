@@ -19,6 +19,7 @@ For a page with n2 as its only reader, words with a letter margin use the
 n2 review queue. The score is the lowest letter margin, minus 10 for an unknown
 word. Within each page the lowest 6% of scored words are marked, rounded down,
 with reading order breaking ties. Unscored words keep the ordinary checks.
+Obvious sign faults get strong marks outside the confidence budget.
 An alternative from n2 can be offered as a suggestion with no vote and does not
 influence the draft or the learned weights.
 

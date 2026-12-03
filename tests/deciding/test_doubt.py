@@ -120,3 +120,15 @@ def test_local_disagreement_marks_the_n2_word_without_changing_it():
     assert not second.mark
     assert (third.text, third.mark, third.why) == ('אחרון', 'soft', 'missing')
     assert result.reader_family_count == 1
+
+
+def test_n2_obvious_signs_do_not_spend_the_confidence_budget():
+    line = ['שלןם', 'גד0ל', *(['שלום'] * 32)]
+    reading = reading_from_text(' '.join(line), 'heocr-n2', 'heocr')
+    for index, word in enumerate(reading.lines[0].words):
+        word.letter_margins = (0 if index == 0 else 100 if index == 1 else 85,)
+    result = decide('p', {'heocr-n2': reading}, 'old', Weights())
+    words = list(result.tokens())
+    assert [token.mark for token in words[:5]] == ['strong', 'strong', 'soft', 'soft', '']
+    assert sum(bool(token.mark) for token in words) == 4
+    assert result.text.split() == line

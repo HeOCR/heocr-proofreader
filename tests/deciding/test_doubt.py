@@ -149,7 +149,7 @@ def test_pointed_print_drafts_letters_and_niqqud_with_separate_weights():
     assert decide('p', readings, 'old', learned).text == local.text
 
 
-def test_pointed_print_can_keep_an_unpointed_word_from_the_other_local_reader():
+def test_a_bare_local_reading_cannot_remove_matching_points():
     n2 = reading_from_text('אוֹר חֶבֶר', 'heocr-n2', 'heocr')
     classic = reading_from_text('אור סֵפֶר', 'heocr', 'heocr')
     weights = Weights(
@@ -158,6 +158,6 @@ def test_pointed_print_can_keep_an_unpointed_word_from_the_other_local_reader():
     )
     result = decide('p', {'heocr-n2': n2, 'heocr': classic}, 'pointed', weights)
     first, second = result.lines[0].tokens
-    assert (first.text, first.why) == ('אור', 'points')
+    assert (first.text, first.why) == ('אוֹר', 'points')
     assert (second.text, second.why) == ('חֶבֶר', 'letters')
     assert result.reader_family_count == 1

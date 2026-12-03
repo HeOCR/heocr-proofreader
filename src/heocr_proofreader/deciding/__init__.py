@@ -52,6 +52,44 @@ def _letters(s):
     return ''.join(c for c in _form(s) if not unicodedata.combining(c))
 
 
+def _has_niqqud(word: str) -> bool:
+    return any('\u05b0' <= char <= '\u05c7' and unicodedata.combining(char) for char in _form(word))
+
+
+def _with_points(word: str, pointed: str) -> str:
+    """Transfer Hebrew marks between words already matched by their letters."""
+    if _form(word) == _form(pointed):
+        return word
+
+    points: list[list[str]] = []
+    hebrew_letter = False
+    for char in _form(pointed):
+        if not unicodedata.combining(char):
+            hebrew_letter = 'א' <= char <= 'ת'
+            if hebrew_letter:
+                points.append([])
+        elif hebrew_letter and '\u0591' <= char <= '\u05c7':
+            points[-1].append(char)
+
+    marks = iter(points)
+    result = []
+    hebrew_letter = False
+    for char in word:
+        if ord(char) in BIDI_CONTROLS:
+            result.append(char)
+        elif not unicodedata.combining(char):
+            base = unicodedata.normalize('NFD', char)[0]
+            hebrew_letter = 'א' <= base <= 'ת'
+            if hebrew_letter:
+                result.append(base)
+                result.extend(next(marks))
+            else:
+                result.append(char)
+        elif not (hebrew_letter and '\u0591' <= char <= '\u05c7'):
+            result.append(char)
+    return ''.join(result)
+
+
 def _disagreement(values: list[str]) -> str:
     if len({_form(value) for value in values}) < 2:
         return ''
@@ -72,6 +110,15 @@ def _score(reader, kind, weights, print):
         prior = priors.get(print, priors.get("default", .75))
     right, asked = getattr(weights, kind).get(print, {}).get(reader, [0, 0])
     return (prior * 20 + right) / (20 + asked)
+
+
+def _pointed_word(winner, letters, forms, weights):
+    has_niqqud = _has_niqqud(winner)
+    pointed_votes = [vote for vote in forms if _has_niqqud(vote[0])
+                     and (has_niqqud or _letters(vote[0]) == letters)]
+    pointed = max(pointed_votes, key=lambda vote: (_score(vote[1], 'points', weights, 'pointed'),
+                                                  vote[0] == winner), default=(winner, ''))[0]
+    return _with_points(winner, pointed) if _letters(pointed) == letters else winner
 
 
 def _align(a, b):
@@ -467,12 +514,12 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         if review_row and read(row_reader):
             winner = read(row_reader)
         if print == 'pointed' and winner:
-            # Point weights choose an original form of the winning letters.
+            # Keep the chosen letters and compare the readers' pointing.
             letters = _letters(winner)
             forms = [(read(r.reader), r.reader) for r in readers
                      if not (paste_conflict and len(votes) > 1 and r.family == 'gemini')
-                     and _letters(read(r.reader)) == letters]
-            winner = max(forms, key=lambda vote: (_score(vote[1], 'points', weights, print), vote[0] == winner))[0]
+                     and read(r.reader)]
+            winner = _pointed_word(winner, letters, forms, weights)
         choices.sort(key=lambda c: c.text != winner)
         readings_by_family = [value for value, _ in votes.values()]
         why = 'paste_disagrees' if paste_conflict else _disagreement(readings_by_family)
@@ -507,6 +554,9 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         box = source_words[0].box if source_words else None
         exact = bool(source_words and source_words[0].exact)
         n2_words = vals.get('heocr-n2', ([], ''))[0]
+        if all(choice.text != winner for choice in choices):
+            # Reader IDs belong to the original readings.
+            choices.insert(0, Choice(winner))
         if len(n2_words) == 1:
             alternative = n2_words[0].alternative
             if alternative and all(_form(c.text) != _form(alternative) for c in choices):

@@ -35,8 +35,14 @@ two incorrect observations to smooth it toward 0.5. Pasted Gemini starts with
 Gemini's rates. Readers outside the comparison start at the pooled rates.
 Voting and learning use
 Unicode canonical order for points and ignore invisible direction controls.
-Meteg and the two holam forms keep their distinctions. The point score chooses
-among original readings of the winning letters, including both local readers.
+Meteg and the two holam forms keep their distinctions. The point weights choose
+a reader independently, including both local readers. The draft keeps the
+letter winner's letters and punctuation. When the two winners agree on the
+letters, the draft copies the marks onto those letters. A bare reading never
+supplies points. A bare letter winner takes the highest-weight pointing
+available for its letters. A pointed letter winner keeps its own points
+when the point winner read different letters. Choices retain the readers'
+original texts.
 A tie keeps the letter winner's form. Proofread pages can teach different
 weights.
 

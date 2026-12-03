@@ -84,8 +84,9 @@ def _folder():
 
 
 def _clear():
-    for item in _folder().glob('*.json'):
-        item.unlink(missing_ok=True)
+    for pattern in ('*.json', '*.new'):
+        for item in _folder().glob(pattern):
+            item.unlink(missing_ok=True)
     # The first version used one directory per page. Remove only its known files.
     for folder in _folder().iterdir() if _folder().is_dir() else ():
         if folder.is_dir() and not folder.is_symlink():

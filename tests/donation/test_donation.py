@@ -43,8 +43,10 @@ def test_queue_privacy_replace_and_revocation(book):
     book.save_text(PageText('p1', [TextLine('a', [Token('t', 'אחרת')])]))
     assert donation.page_done(book, 'p1', settings) and donation.waiting() == 1
     assert json.loads(path.read_bytes())['lines'][0]['tokens'][0]['text'] == 'אחרת'
+    (donation._folder() / 'interrupted.new').write_bytes(b'partial')
     settings.consent = 'no'
     assert donation.send_waiting(settings, threading.Event()) == 0 and donation.waiting() == 0
+    assert not (donation._folder() / 'interrupted.new').exists()
 
 
 def test_network_failure_and_refusal_stay_queued(book, monkeypatch):

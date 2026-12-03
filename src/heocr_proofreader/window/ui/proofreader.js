@@ -245,13 +245,19 @@ async function showPage(page, selected = null, showChoices = true) {
   }
 }
 
+function showBookTitle(title) {
+  const heading = $("title");
+  heading.textContent = title;
+  heading.title = title;
+}
+
 async function openBook(book, fresh = false) {
   state.book = book;
   state.overCap.clear();
   state.dirtyCards.clear();
   state.stripIndex = 0;
   state.refresh = state.bookRefresh = false;
-  $("title").textContent = book.title;
+  showBookTitle(book.title);
   $("welcome").hidden = true;
   $("book").hidden = false;
   $("library").hidden = $("book-details").hidden = $("readers").hidden = $("export").hidden = false;
@@ -1233,7 +1239,7 @@ $("book-form").onsubmit = event => {
     const title = $("book-title-input").value.trim();
     if (title && title !== state.book.donation_title) changes.title = title;
     state.book = await call("set_book", changes);
-    $("title").textContent = state.book.title;
+    showBookTitle(state.book.title);
     $("book-dialog").close();
     drawStrip();
   });

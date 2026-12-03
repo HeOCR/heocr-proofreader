@@ -46,7 +46,7 @@ def test_local_reading_fills_unread_first_row_and_marks_only_its_words():
     out = draft([opening, following, tail], [unread, following, neural_tail, bottom])
     assert [line.text for line in out.lines[:2]] == [opening.text, following.text]
     assert len(out.lines[0].tokens) == 9
-    assert all(t.mark and t.why == 'missing' and t.box for t in out.lines[0].tokens)
+    assert all(t.mark == 'strong' and t.why == 'missing' and t.box for t in out.lines[0].tokens)
     assert all(t.text and not t.mark for t in out.lines[1].tokens)
 
 

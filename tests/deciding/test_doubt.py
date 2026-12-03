@@ -4,7 +4,6 @@ from importlib.resources import files
 
 import pytest
 
-from heocr_proofreader import deciding
 from heocr_proofreader.deciding import decide
 from heocr_proofreader.model import PageText, Weights, reading_from_text
 from support import PAGES, all_read, open_madeup, wait_for
@@ -24,9 +23,7 @@ def test_unexpected_signs_are_strong_and_never_rewritten(word):
 
 def test_vocabulary_handles_niqqud_prefixes_and_joined_words():
     result = draft('שָׁלוֹם וּשֶׁבַּבַּיִת בְּשָׁלוֹם־בַּבַּיִת י״ד 17 קרפנטזב')
-    tokens = list(result.tokens())
-    assert [token.review_cause for token in tokens] == ['', '', '', '', '', 'vocabulary']
-    assert tokens[-1].mark
+    assert [token.mark for token in result.tokens()] == ['', '', '', '', '', 'soft']
 
 
 def test_weakest_letter_and_fallback_line_confidence():
@@ -85,24 +82,18 @@ def test_known_alternative_breaks_only_a_near_tie_between_families():
     assert token.text == 'קרפנטזב' and token.mark
 
 
-def test_single_n2_uses_margin_and_vocabulary_without_spending_a_quota(monkeypatch):
-    monkeypatch.setattr(deciding, 'REVIEW_RATES', {
-        ('confidence', 'n2:lt35'): (8, 20),
-        ('confidence', 'n2:ge70'): (0, 20),
-        ('confidence', 'vocabulary:00'): (4, 20),
-    })
+def test_single_n2_uses_the_lowest_margin_with_lexical_penalty_and_ties():
     reading = reading_from_text(' '.join(['שלום', 'קרפנטזב', *(['שלום'] * 32)]), 'heocr-n2', 'heocr')
     words = reading.lines[0].words
     for word in words:
         word.letter_margins = (96, 96)
-    words[0].letter_margins = (29, 99)
-    words[1].letter_margins = (65, 99)
-    words[2].letter_margins = (29, 99)
+    words[0].letter_margins = (89, 99)
+    words[1].letter_margins = (98, 99)  # 98 - 10, ahead of 89
+    words[2].letter_margins = (89, 99)  # tied with word 0
     words[1].alternative = 'שלום'
     result = decide('p', {'heocr-n2': reading}, 'old', Weights())
     marks = [i for i, token in enumerate(result.tokens()) if token.mark]
-    assert marks == [0, 1, 2]
-    assert [token.mark for token in result.lines[0].tokens[:3]] == ['strong', 'soft', 'strong']
+    assert marks == [0, 1]  # floor(34 * .06)
     token = result.lines[0].tokens[1]
     assert token.text == words[1].text
     assert [(c.text, c.readers) for c in token.choices] == [(words[1].text, ['heocr-n2']), ('שלום', [])]
@@ -127,23 +118,19 @@ def test_local_disagreement_marks_the_n2_word_without_changing_it():
     first, second, third = result.lines[0].tokens
     assert (first.text, first.mark, first.why) == ('קשר', 'soft', 'letters')
     assert not second.mark
-    assert third.mark and (third.text, third.why) == ('אחרון', 'missing')
+    assert (third.text, third.mark, third.why) == ('אחרון', 'soft', 'missing')
     assert result.reader_family_count == 1
 
 
-def test_n2_obvious_signs_stay_reviewable_even_at_high_margin(monkeypatch):
-    monkeypatch.setattr(deciding, 'REVIEW_RATES', {
-        ('signs',): (6, 20),
-        ('confidence', 'n2:ge70'): (0, 20),
-    })
+def test_n2_obvious_signs_do_not_spend_the_confidence_budget():
     line = ['שלןם', 'גד0ל', *(['שלום'] * 32)]
     reading = reading_from_text(' '.join(line), 'heocr-n2', 'heocr')
     for index, word in enumerate(reading.lines[0].words):
         word.letter_margins = (0 if index == 0 else 100 if index == 1 else 85,)
     result = decide('p', {'heocr-n2': reading}, 'old', Weights())
     words = list(result.tokens())
-    assert [token.mark for token in words[:5]] == ['strong', 'strong', '', '', '']
-    assert sum(bool(token.mark) for token in words) == 2
+    assert [token.mark for token in words[:5]] == ['strong', 'strong', 'soft', 'soft', '']
+    assert sum(bool(token.mark) for token in words) == 4
     assert result.text.split() == line
 
 

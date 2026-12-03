@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from heocr_proofreader import editing
-from heocr_proofreader.deciding._review import SlotEvidence, review_features, review_strength, set_review_priorities
+from heocr_proofreader.deciding._review import set_review_priorities
 from heocr_proofreader.model import Choice, Page, PageText, TextLine, Token
 from heocr_proofreader.settings import Settings
 from heocr_proofreader.store import Store
@@ -9,46 +9,23 @@ from heocr_proofreader.workflow import Session
 from support import parts
 
 
-def test_review_strength_has_no_page_quota_and_keeps_the_niqqud_group():
+def test_review_keeps_strength_and_distinguishes_scansion_from_punctuation():
     words = [Token(f"w{i}", "השער", mark="strong", why="letters", review_cause="letters") for i in range(300)]
     points = [Token(f"p{i}", "שָׁם", mark="strong", why="points", review_cause="points") for i in range(3)]
     metre = [Token("m1", "˘", mark="strong"), Token("m2", "–", mark="strong")]
     dash = Token("d", "–", mark="strong", review_cause="punctuation")
     text = PageText("p", [TextLine("a", words + points + [dash]), TextLine("b", metre)])
-    rates = {('letters',): (5, 20), ('punctuation',): (2, 20)}
-    set_review_priorities(text, 'old', {}, rates)
-    assert all(token.mark == 'strong' for token in words)
-    assert [token.mark for token in points] == ["soft"] * 3
+    set_review_priorities(text)
+    assert all(token.mark for token in words)
+    assert [token.mark for token in points] == ["strong"] * 3
     assert [token.mark for token in metre] == ["", ""]
     assert [token.text for token in metre] == ["˘", "–"]
-    assert dash.mark == "soft"
+    assert dash.mark == "strong"
     actions = editing.review_groups(text)
-    assert len(actions["strong"]) == 300 and len(actions["soft"]) == 2
+    assert len(actions["strong"]) == 304 and actions["soft"] == []
     assert set(sum(actions["strong"] + actions["soft"], [])) == {
         token.id for token in words + points + [dash]
     }
-
-
-def test_sparse_reader_pattern_uses_supported_broader_kind():
-    features = ('letters', 'old', 'gemini', ('body',))
-    specific = ('letters', 'old', 'gemini', 'body')
-    rates = {specific: (0, 14), ('letters', 'old'): (4, 16)}
-    assert review_strength(features, rates, '') == 'strong'
-    rates[specific] = (1, 15)
-    assert review_strength(features, rates, '') == 'soft'
-    rates[specific] = (0, 15)
-    assert review_strength(features, rates, 'strong') == ''
-
-
-def test_review_evidence_identifies_adjacent_omission_and_letter_pair():
-    gap = Token('gap', 'הסירה', [Choice('הסירה', ['gemini']), Choice('', ['heocr-n2'])],
-                'strong', 'missing', review_cause='omission')
-    neighbour = Token('near', 'קטנה', [Choice('הסירה', ['heocr-n2']), Choice('קטנה', ['gemini'])])
-    letters = _word('letter', first='הדר', second='הדד')
-    text = PageText('p', [TextLine('l', [gap, neighbour, letters])])
-    features = {t.id: f for t, f in review_features(text, 'old', {'gap': SlotEvidence(margin=27, ink=True)})}
-    assert {'absent:heocr-n2', 'shift', 'n2:lt35'} <= set(features['gap'][3])
-    assert 'pair:דר' in features['letter'][3]
 
 
 def _word(token, first="הסירה", second="הטירה", mark="strong"):

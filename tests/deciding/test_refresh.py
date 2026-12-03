@@ -146,8 +146,7 @@ def test_split_and_joined_lines_stay_so_and_still_show_the_late_differences():
     text, _ = drafts('אחד שני שלישי רביעי\nחמישי שישי', '')
     change = {'do': 'split_line', 'line': 0, 'after': text.lines[0].tokens[1].id}
     _, text = drafts('אחד שני שלישי רביעי\nחמישי שישי', 'אחד שני שלישו רביעי\nחמישי שישי', change)
-    assert [len(x.tokens) for x in text.lines] == [2, 2, 2]
-    assert text.lines[1].tokens[0].mark and text.lines[1].tokens[0].why == 'letters'
+    assert [len(x.tokens) for x in text.lines] == [2, 2, 2] and text.lines[1].tokens[0].mark == 'strong'
     _, text = drafts('אחד שני\nשלישי רביעי', 'אחד שני\nחדש שלישי רביעי', {'do': 'join_line', 'line': 0})
     assert [x.text.split() for x in text.lines] == [['אחד', 'שני', 'חדש', 'שלישי', 'רביעי']]
 

@@ -2,25 +2,28 @@
 
 The deciding package uses Python’s standard library and reads only its bundled vocabulary at runtime. It anchors matching words across the page and aligns changed spans in a narrow band, allowing a one-to-two-word match, and uses heocr's line structure and places when available. Missing places are estimated from nearby boxes. Choices retain the actual reader forms, including printing errors; similar-looking quotation marks and hyphens compare alike. A split reading may occupy one token containing two words.
 
-Each family gets one vote. The two heocr readers are represented by their higher-weight reader. When pasted Gemini and API Gemini disagree, the other families choose. When only Gemini and heocr vote, the family with the higher letter weight for the print kind supplies the displayed reading. Old print (including pre-1950 literature) starts with a higher weight for heocr-n2. Modern and unknown print start with a higher weight for Gemini. Learning can change the lead. With two independent votes within five percentage points, a known Hebrew word can replace a vocabulary miss. This rule leaves missing words, unusual signs, family majorities, and paste conflicts to the usual voting rules. Disagreements within a family also supply review evidence. For three families the sum of the reader confidence odds selects the letters. Pointing is compared separately, and an actual pointed reading with matching letters can be selected. The initial confidence estimates are deliberately provisional; twenty prior observations smooth learned counts for each print type. `learn` records only disputed places and keeps letter and point counts separate.
+Each family gets one vote. The two heocr readers are represented by their higher-weight reader. When pasted Gemini and API Gemini disagree, the other families choose and the place is marked. When only Gemini and heocr vote, the family with the higher letter weight for the print kind supplies the displayed reading. Old print (including pre-1950 literature) starts with a higher weight for heocr-n2. Modern and unknown print start with a higher weight for Gemini. Learning can change the lead. With two independent votes within five percentage points, a known Hebrew word can replace a vocabulary miss. This rule leaves missing words, unusual signs, family majorities, and paste conflicts to the usual voting rules. Any disagreement between the two families is marked. A disagreement found only among a family's other readings gets a soft mark and does not affect the vote. For three families the sum of the reader confidence odds selects the letters; a majority is marked soft even when a higher weight changes the selection. Pointing is compared separately, and an actual pointed reading with matching letters can be selected. The initial confidence estimates are deliberately provisional; twenty prior observations smooth learned counts for each print type. `learn` records only disputed places and keeps letter and point counts separate.
 
 When a new answer arrives, alignment maps existing places to the new draft, retaining user tokens, their IDs and notes. Matched lines keep their IDs and the proofreader's paragraph overrides. A line keeps its earlier kind and footnote marker only if the proofreader set its kind. Paragraph numbers are then recomputed from the new reading and the overrides. Line replacement keeps unchanged tokens, gives inserted words new IDs and estimates their boxes.
 
 Pasted-book matching indexes page words and searches likely page locations in order. Unmatched material is returned as `left` and weak or missing matches are `unsure`. It is a heuristic: highly repetitive pages, moved footnotes and insertions inside a matched span can require manual review.
 
 
-With a single reader family, unexpected letters or mixed digits, a bare Hebrew letter, a final letter in the middle of a word, and a vocabulary miss supply review evidence. The vocabulary covers Hebrew prefixes and ignores vowel points when checking membership. Hebrew abbreviations written with geresh or gershayim are exempt from vocabulary checks. The shown text always stays as read. See the [vocabulary licence and build recipe](../src/heocr_proofreader/deciding/LEXICON-LICENSE.md).
+With a single reader family, unexpected letters or mixed digits, a bare Hebrew letter, and a final letter in the middle of a word are strong marks. A vocabulary miss is a soft mark. The vocabulary covers Hebrew prefixes and ignores vowel points when checking membership. Hebrew abbreviations written with geresh or gershayim are exempt from vocabulary checks. The shown text always stays as read. See the [vocabulary licence and build recipe](../src/heocr_proofreader/deciding/LEXICON-LICENSE.md).
 
-When a reader supplies letter scores, the weakest is used. A reader can supply the weakest letter at word level through `Word.sure` or at line level through `Line.sure`. The line value is a fallback for missing word scores. Confidence below 0.85 supplies review evidence. Missing scores leave the sign and vocabulary checks available.
+When a reader supplies letter scores, the weakest is used. A reader can supply the weakest letter at word level through `Word.sure` or at line level through `Line.sure`. The line value is a fallback for missing word scores. Below 0.80 is strong and below 0.85 is soft. The current heocr document API does not expose these scores to the app. Missing scores leave the sign and vocabulary checks available.
 
 The window receives `reader_family_count` on `page_view` and on each `book_view.pages` item. A count of one means the draft has no independent comparison, even if it has zero marks. A count of zero means there is no usable draft. The existing strong and soft counts still count places to review.
 
-With n2 as the only reader, measured letter margins supply review evidence
-for each word. The smallest margin is used. The word's margin and vocabulary
-class determine its rate without a page quota. An alternative from n2 can
-be offered as a suggestion with no vote.
+For a page with n2 as its only reader, words with a letter margin use the
+n2 review queue. The score is the lowest letter margin, minus 10 for an unknown
+word. Within each page the lowest 6% of scored words are marked, rounded down,
+with reading order breaking ties. Unscored words keep the ordinary checks.
+Obvious sign faults get strong marks outside the confidence budget.
+An alternative from n2 can be offered as a suggestion with no vote and does not
+influence the draft or the learned weights.
 
-When both local engines return text, their disagreements supply evidence even when n2
+When both local engines return text, their disagreements are marks even when n2
 supplies the shown word. Agreeing local words do not get single-reader doubt
 marks. The local engines still share one family vote.
 
@@ -60,18 +63,9 @@ their original transcriptions as choices. The body aligns separately.
 
 ## Reviewing marks
 
-Review strength follows the rate of wrong displayed forms for the closest
-kind with at least 15 checked places. The lookup uses print kind, agreement
-among readers and the evidence for that disagreement before backing off to
-broader kinds. Omission evidence includes the readers without a word, nearby
-shifted readings, short note signs and boxed ink. Letter differences also use
-the substituted pair, vocabulary evidence and n2's margin when available.
-Rates of at least one in four are strong, rates from one in fifteen are soft,
-and lower rates leave the place unmarked.
-
-Niqqud-only differences stay soft. Metre signs and ornaments retain their
-printed forms and carry no word mark. Whole unread scan lines remain strong
-because they are requests to transcribe a region.
+The draft retains main's marks and strengths. Metre signs and ornaments
+retain their printed forms and carry no word mark. Causes are kept as
+review data.
 
 `page_view.review_groups` lists the token IDs for each strong or soft review
 action. It groups repeated alternatives and puts the page's niqqud differences
@@ -107,10 +101,8 @@ script compares the probes by letters and the complete pages by letters and
 printed form. Omitted text with no token is included in the unmarked error
 count. The made-up fixture runs alongside the trial by default.
 
-Use `--validate` to leave each book out of the fit and count the actions and
-errors left after the strong-only and all-marked passes. The strong-only
-count includes one action to confirm the rest when soft places remain.
-The simulation counts a repeat as one action only when its checked members
-have the same available correct choice. `--development` adds JSON line cases
-with a book, page, reference words and saved text by reader. `--fit-rates`
-exports the supported aggregate counts for the application.
+Use `--validate` to report the actions and errors left after the strong-only
+and all-marked passes. The strong-only count includes the action to confirm
+the rest. A repeat counts as one action only when its checked members have
+the same available correct choice. Use `--no-repeat-credit` for the main
+baseline.

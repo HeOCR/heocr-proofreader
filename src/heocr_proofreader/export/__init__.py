@@ -173,8 +173,8 @@ def export_docx(store: Store, target: Path) -> dict:
                 parts.append(page_number(number))
                 first = False
             nonempty = [t for t in line.tokens if t.text.strip()]
-            marker = line.id in markers
-            if marker and line.box and .4 <= (line.box[0] + line.box[2]) / 2 <= .6:
+            if (all(token.id in markers for token in nonempty) and line.box
+                    and .4 <= (line.box[0] + line.box[2]) / 2 <= .6):
                 parts.append(TAB)
             joined_next = review_end = False
             if line.kind == 'text' and nonempty:
@@ -193,7 +193,7 @@ def export_docx(store: Store, target: Path) -> dict:
                     parts.append(f'<w:commentRangeStart w:id="{cid}"/>')
                 last = index == len(nonempty) - 1
                 value = token.text.rstrip()[:-1] if last and joined_next else token.text
-                for ref in ([] if marker else refs):
+                for ref in (() if token.id in markers else refs):
                     mark, ident, used = ref
                     # A numeric mark must not match a digit inside a number.
                     match = re.search(r'(?<!\d)' + re.escape(mark) + r'(?!\d)' if mark and mark.isdigit() else re.escape(mark or '\0'), value) if not used else None

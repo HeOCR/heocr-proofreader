@@ -159,12 +159,15 @@ def test_verse_rows_stanzas_title_and_footnote(tmp_path):
         TextLine('short', [Token('short', 'טוֹב')], kind='verse', box=(.76, .32, .90, .34), paragraph=1),
         TextLine('two', [Token('two', '2')], kind='verse', paragraph=2),
         TextLine('last', [Token('last', 'וְגַם פְּרִי2')], kind='verse', paragraph=2, starts=True),
+        TextLine('three', [Token('three', 'יג.')], kind='verse', box=(.91, .4, .95, .42), paragraph=3),
+        TextLine('right3', [Token('right3', 'רֵיחַ')], kind='verse', box=(.64, .4, .90, .42), paragraph=3),
+        TextLine('left3', [Token('left3', 'פְּרָחִים')], kind='verse', box=(.22, .4, .42, .42), paragraph=3),
         TextLine('foot', [Token('foot', '* נוֹצָה')], kind='footnote', note='*', paragraph=3),
         TextLine('foot2', [Token('foot2', '2 פֵּרוּשׁ')], kind='footnote', note='2', paragraph=4),
     ], notes=[Note('note', 'הערת הגהה', 'left')]))
     target = tmp_path / 'verse.docx'
     export.export_docx(store, target)
-    section, title, subtitle, stanza, second = read(target, 'document').iter(W + 'p')
+    section, title, subtitle, stanza, second, third = read(target, 'document').iter(W + 'p')
     assert section.find('.//' + W + 'pStyle').get(W + 'val') == 'Heading1'
     assert title.find('.//' + W + 'pStyle').get(W + 'val') == 'Heading2'
     assert subtitle.find('.//' + W + 'pStyle') is None
@@ -177,6 +180,7 @@ def test_verse_rows_stanzas_title_and_footnote(tmp_path):
 
     assert verse_text(stanza) == '\tא׳\nיָשַׁב צִפּוֹר*\tעַל הַגָּדֵר\nוּבַגַּן פֶּרַח-\tצָהֹב\nטוֹב'
     assert verse_text(second) == '2\nוְגַם פְּרִי2'
+    assert verse_text(third) == 'יג. רֵיחַ\tפְּרָחִים'
     for p in (stanza, second):
         assert p.find(f'./{W}pPr/{W}tabs/{W}tab').get(W + 'pos') == '4500'
         assert int(p.find(f'./{W}pPr/{W}spacing').get(W + 'after')) > 0

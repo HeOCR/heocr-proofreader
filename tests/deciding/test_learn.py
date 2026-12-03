@@ -11,3 +11,10 @@ def test_letters_and_points_learn_separately_without_mutating_input():
     assert original == Weights()
     assert result.letters['pointed'] == {'heocr': [1, 1], 'gemini': [0, 1]}
     assert result.points['pointed'] == {'heocr': [1, 1], 'gemini': [0, 1]}
+
+
+def test_learning_ignores_the_same_point_encoding_differences_as_voting():
+    texts = {'heocr': 'ש\u05b8\u05bc\u05c1ם', 'gemini': 'שׁ\u200f\u05bc\u05b8ם'}
+    readings = {reader: reading_from_text(text, reader, reader) for reader, text in texts.items()}
+    token = Token('a', texts['heocr'], [Choice(text, [reader]) for reader, text in texts.items()])
+    assert learn(Weights(), 'pointed', readings, PageText('p', [TextLine('l', [token])])) == Weights()

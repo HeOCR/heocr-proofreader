@@ -132,3 +132,32 @@ def test_n2_obvious_signs_do_not_spend_the_confidence_budget():
     assert [token.mark for token in words[:5]] == ['strong', 'strong', 'soft', 'soft', '']
     assert sum(bool(token.mark) for token in words) == 4
     assert result.text.split() == line
+
+
+def test_pointed_print_drafts_letters_and_niqqud_with_separate_weights():
+    local = reading_from_text('שָׁם חֶבֶר', 'heocr-n2', 'heocr')
+    service = reading_from_text('שֵׁם סֵפֶר', 'gemini', 'gemini')
+    readings = {'heocr-n2': local, 'gemini': service}
+    learned = Weights(
+        letters={'pointed': {'gemini': [0, 40], 'heocr-n2': [40, 40]}},
+        points={'pointed': {'gemini': [40, 40], 'heocr-n2': [0, 40]}},
+    )
+    result = decide('p', readings, 'pointed', learned)
+    same_letters, different_letters = result.lines[0].tokens
+    assert (same_letters.text, same_letters.why) == ('שֵׁם', 'points')
+    assert (different_letters.text, different_letters.why) == ('חֶבֶר', 'letters')
+    assert decide('p', readings, 'old', learned).text == local.text
+
+
+def test_pointed_print_can_keep_an_unpointed_word_from_the_other_local_reader():
+    n2 = reading_from_text('אוֹר חֶבֶר', 'heocr-n2', 'heocr')
+    classic = reading_from_text('אור סֵפֶר', 'heocr', 'heocr')
+    weights = Weights(
+        letters={'pointed': {'heocr': [0, 40], 'heocr-n2': [40, 40]}},
+        points={'pointed': {'heocr': [40, 40], 'heocr-n2': [0, 40]}},
+    )
+    result = decide('p', {'heocr-n2': n2, 'heocr': classic}, 'pointed', weights)
+    first, second = result.lines[0].tokens
+    assert (first.text, first.why) == ('אור', 'points')
+    assert (second.text, second.why) == ('חֶבֶר', 'letters')
+    assert result.reader_family_count == 1

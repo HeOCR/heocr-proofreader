@@ -106,6 +106,21 @@ def test_print_signs_do_not_mark_pointed_words():
     assert not next(decide('p', readers, 'pointed', Weights()).tokens()).mark
 
 
+def test_point_comparison_ignores_encoding_and_direction_controls():
+    readers = {
+        'heocr': reading('heocr', 'heocr', 'ש\u05b8\u05bc\u05c1ם'),
+        'gemini': reading('gemini', 'gemini', 'שׁ\u200f\u05bc\u05b8ם'),
+    }
+    assert not next(decide('p', readers, 'pointed', Weights()).tokens()).mark
+
+
+def test_point_comparison_distinguishes_printed_meteg_and_holam():
+    readers = {'heocr': reading('heocr', 'heocr', 'שָֽׁם וֹרֶד'),
+               'gemini': reading('gemini', 'gemini', 'שָׁם וֺרֶד')}
+    tokens = list(decide('p', readers, 'pointed', Weights()).tokens())
+    assert [token.why for token in tokens] == ['points', 'points']
+
+
 def test_long_page_can_be_decided_again_promptly():
     from time import perf_counter
 

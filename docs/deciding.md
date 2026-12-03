@@ -26,3 +26,16 @@ influence the draft or the learned weights.
 When both local engines return text, their disagreements are marks even when n2
 supplies the shown word. Agreeing local words do not get single-reader doubt
 marks. The local engines still share one family vote.
+
+In pointed print the letters and niqqud use separate scores. The starting
+weights come from disagreements on 30 development pages from ten scan items
+absent from n2's training list. Point accuracy uses only readers with the
+correct letters when their pointing differs. Each rate adds two correct and
+two incorrect observations to smooth it toward 0.5. Pasted Gemini starts with
+Gemini's rates. Readers outside the comparison start at the pooled rates.
+Voting and learning use
+Unicode canonical order for points and ignore invisible direction controls.
+Meteg and the two holam forms keep their distinctions. The point score chooses
+among original readings of the winning letters, including both local readers.
+A tie keeps the letter winner's form. Proofread pages can teach different
+weights.

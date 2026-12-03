@@ -14,14 +14,26 @@ from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, Text
 from heocr_proofreader.parts import Pasted
 
 ORDER = ("gemini", "claude", "heocr")
+COMPARE_SIGNS = str.maketrans({'״': '"', '׳': "'", '־': '-'})
+BIDI_CONTROLS = str.maketrans('', '', '\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069')
 # Provisional estimates. The lead's comparison favors n2 for old print;
 # the lead chose Gemini as the starting reader for modern and unknown print.
 PRIORS = {
     "gemini": {"default": .85},
     "gemini-pasted": {"default": .85},
     "claude": {"default": .82},
-    "heocr-n2": {"default": .81, "old": .92, "pointed": .92},
+    "heocr-n2": {"default": .81, "old": .92},
     "heocr": {"default": .70},
+}
+
+# Accuracy at disagreements on 30 pointed development pages from ten books.
+# Add two correct and two incorrect observations to each rate, including the
+# pooled rate used for readers outside the comparison.
+POINTED_PRIORS = {
+    "heocr": {"letters": 0.286, "points": 0.329},
+    "heocr-n2": {"letters": 0.464, "points": 0.636},
+    "gemini": {"letters": 0.857, "points": 0.549},
+    "default": {"letters": 0.537, "points": 0.506},
 }
 
 
@@ -30,7 +42,8 @@ def _lead(readings):
 
 
 def _form(s):
-    return unicodedata.normalize('NFD', s).translate(str.maketrans({'״': '"', '׳': "'", '־': '-'}))
+    """Compare the printed form independently of directional controls and encoding."""
+    return unicodedata.normalize('NFD', s.translate(BIDI_CONTROLS)).translate(COMPARE_SIGNS)
 
 
 def _letters(s):
@@ -49,8 +62,12 @@ def _disagreement(values: list[str]) -> str:
 
 
 def _score(reader, kind, weights, print):
-    priors = PRIORS.get(reader, {})
-    prior = priors.get(print, priors.get("default", .75))
+    if print == 'pointed':
+        source = 'gemini' if reader == 'gemini-pasted' else reader
+        prior = POINTED_PRIORS.get(source, POINTED_PRIORS['default'])[kind]
+    else:
+        priors = PRIORS.get(reader, {})
+        prior = priors.get(print, priors.get("default", .75))
     right, asked = getattr(weights, kind).get(print, {}).get(reader, [0, 0])
     return (prior * 20 + right) / (20 + asked)
 
@@ -368,15 +385,23 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 groups[_letters(value)] += confidence / max(1 - confidence, .01)
             best = max(groups, key=groups.get)
             winner = next(value for value, _ in ranked if _letters(value) == best)
-            # Prefer an actually read pointed form among votes with the same letters.
-            pointed = [(v, r) for v, r in ranked if _letters(v) == best and v != best]
-            if pointed:
-                winner = max(pointed, key=lambda vote: _score(vote[1], 'points', weights, print))[0]
+            if print != 'pointed':
+                # Prefer an actually read pointed form among votes with the same letters.
+                pointed = [(v, r) for v, r in ranked if _letters(v) == best and v != best]
+                if pointed:
+                    winner = max(pointed, key=lambda vote: _score(vote[1], 'points', weights, print))[0]
         if len(families) == len(deciding_votes) == 2 and not paste_conflict:
             winner = prefer_known(winner, deciding_votes, accuracy)
         _, row_reader, review_row = rows[slot['line']]
         if review_row and read(row_reader):
             winner = read(row_reader)
+        if print == 'pointed' and winner:
+            # Point weights choose an original form of the winning letters.
+            letters = _letters(winner)
+            forms = [(read(r.reader), r.reader) for r in ordered
+                     if not (paste_conflict and len(votes) > 1 and r.family == 'gemini')
+                     and _letters(read(r.reader)) == letters]
+            winner = max(forms, key=lambda vote: (_score(vote[1], 'points', weights, print), vote[0] == winner))[0]
         choices.sort(key=lambda c: c.text != winner)
         readings_by_family = [value for value, _ in votes.values()]
         why = 'paste_disagrees' if paste_conflict else _disagreement(readings_by_family)
@@ -573,11 +598,11 @@ def learn(weights: Weights, print: Print, readings: dict[str, Reading], final: P
         # Count point accuracy only among readings with the final letters, and
         # only where at least two different pointings were actually offered.
         same = [c for c in choices if _letters(c.text) == _letters(token.text)]
-        forms = {unicodedata.normalize('NFD', c.text.translate(str.maketrans({'״': '"', '׳': "'", '־': '-'}))) for c in same}
+        forms = {_form(c.text) for c in same}
         if len(forms) > 1:
-            final_form = unicodedata.normalize('NFD', token.text.translate(str.maketrans({'״': '"', '׳': "'", '־': '-'})))
+            final_form = _form(token.text)
             for choice in same:
-                form = unicodedata.normalize('NFD', choice.text.translate(str.maketrans({'״': '"', '׳': "'", '־': '-'})))
+                form = _form(choice.text)
                 for reader in choice.readers:
                     if reader in readings and readings[reader].status == 'ok':
                         count = weights.points.setdefault(print, {}).setdefault(reader, [0, 0])

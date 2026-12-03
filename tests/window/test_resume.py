@@ -1,0 +1,34 @@
+from types import SimpleNamespace
+
+from heocr_proofreader.settings import Settings
+from heocr_proofreader.window import Api
+
+
+def test_each_book_resumes_its_saved_page_and_word(tmp_path, monkeypatch):
+    pages = [{"id": "p0001", "state": "done"}, {"id": "p0002", "state": "open"},
+             {"id": "p0003", "state": "ready"}]
+    position_file = tmp_path / "where.json"
+
+    def new_api():
+        api = Api(Settings(), position_file=position_file)
+        monkeypatch.setattr(api, "_make_session", lambda book, notify: SimpleNamespace(
+            book_view=lambda: {"id": book, "pages": pages},
+            show=lambda page: {"page": page},
+            close=lambda: None,
+        ))
+        return api
+
+    api = new_api()
+    assert api._open("first")["position"] == {"page": "p0002", "token": None}
+    api.call("show", "p0003")
+    api.remember("first", "p0003", "t7")
+    api._open("second")
+    api.call("show", "p0002")
+    api.remember("second", "p0002", "t3")
+    api.remember("first", "p0002", "t1")  # delayed click from the closed book
+
+    reopened = new_api()
+    assert reopened._open("first")["position"] == {"page": "p0003", "token": "t7"}
+    assert reopened._open("second")["position"] == {"page": "p0002", "token": "t3"}
+    pages.pop()
+    assert reopened._open("first")["position"] == {"page": "p0002", "token": None}

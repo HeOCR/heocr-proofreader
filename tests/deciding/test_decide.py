@@ -1,3 +1,5 @@
+import pytest
+
 from heocr_proofreader.deciding import decide
 from heocr_proofreader.model import Weights, reading_from_text
 from support import PAGES, canned
@@ -43,7 +45,8 @@ def test_every_arrival_order_keeps_user_words_and_ids():
         token.text, token.by = 'מילהשלי', 'user'
         current.lines[0].tokens.insert(1, Token('added', 'נוסףשלי', by='user'))
         current.lines[0].kind = 'heading'
-        current.lines[0].paragraph = 17
+        current.lines[0].by = 'user'
+        current.lines[0].starts = False
         current.notes = [Note('note', 'בדיקה', token.id)]
         original_id = token.id
         for name in order[1:]:
@@ -54,7 +57,7 @@ def test_every_arrival_order_keeps_user_words_and_ids():
             assert found['added'].text == 'נוסףשלי'
             assert len(found) == len(list(current.tokens()))
             assert current.notes[0].token == original_id
-            assert current.lines[0].kind == 'heading' and current.lines[0].paragraph == 17
+            assert current.lines[0].kind == 'heading' and current.lines[0].starts is False
 
 
 def test_line_choices_and_replacement_keep_matching_tokens():
@@ -152,3 +155,22 @@ def test_extra_heocr_reader_adds_a_soft_mark_without_a_vote():
                                        reading('gemini', 'gemini', 'ראשון')]}
     token = next(decide('p', readers, 'old', Weights()).tokens())
     assert (token.text, token.mark, token.why) == ('ראשון', 'soft', 'letters')
+
+
+@pytest.mark.parametrize(('shown', 'correction', 'why'), [
+    ('כתר', 'קשר', 'letters'),
+    ('שָׁם', 'שֵׁם', 'points'),
+    ('מיותר', '', 'missing'),
+])
+def test_disagreement_from_any_secondary_reader_is_marked(shown, correction, why):
+    agreed = f'לפני {shown} אחרי'
+    differing = f'לפני {correction} אחרי'
+    readers = {r.reader: r for r in [
+        reading('heocr-n2', 'heocr', agreed),
+        reading('heocr', 'heocr', agreed),
+        reading('heocr-extra', 'heocr', differing),
+        reading('gemini', 'gemini', agreed),
+    ]}
+    token = next(t for t in decide('p', readers, 'old', Weights()).tokens() if t.text == shown)
+    assert any(c.text == correction and c.readers == ['heocr-extra'] for c in token.choices)
+    assert (token.mark, token.why) == ('soft', why)

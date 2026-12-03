@@ -6,16 +6,19 @@ import base64
 import hashlib
 import json
 import math
+import os
 import re
-from dataclasses import dataclass, fields, replace
+from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock
 
 from heocr_proofreader import intake, services
 from heocr_proofreader.parts import Notify, PartError
-from heocr_proofreader.settings import Settings
+from heocr_proofreader.settings import Settings, app_folder
 from heocr_proofreader.store import Store
 from heocr_proofreader.workflow import Session, set_consent
+
+from .word import read_word
 
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
@@ -26,20 +29,6 @@ BOOK_FIELDS = {"public_domain", "scan_from", "instructions", "print", "families"
 PAID = {"gemini", "claude"}
 READERS = {"heocr", "heocr-n2"} | PAID
 KEY_CODES = {"bad_key", "no_network", "no_quota", "slow", "busy", "bad_answer", "bug", "no_key"}
-
-
-@dataclass
-class _WindowSettings(Settings):
-    scan_share: int = 50
-
-
-def _window_settings(settings: Settings) -> Settings:
-    if hasattr(settings, "scan_share"):
-        return settings
-    window_settings = _WindowSettings.read()
-    for field in fields(Settings):
-        setattr(window_settings, field.name, getattr(settings, field.name))
-    return window_settings
 
 
 def _strings() -> dict:
@@ -70,7 +59,7 @@ def page_html(bridge: str = "") -> str:
 class Api:
     """Only public methods are callable from the page."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, position_file: Path | None = None) -> None:
         self._settings, self._window, self._session = settings, None, None
         self._lock = Lock()
         self._event_lock = Lock()
@@ -79,6 +68,14 @@ class Api:
         self._dropped: list[Path] = []
         self._generation = 0
         self._pending: dict[tuple, dict] = {}
+        self._position_file = position_file or app_folder() / "window-positions.json"
+        self._book_id: str | None = None
+        self._shown_page: str | None = None
+        try:
+            saved = json.loads(self._position_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        self._positions = saved if isinstance(saved, dict) else {}
 
     def _event(self, generation: int, name: str, data: dict) -> None:
         # Session can call this while holding its own lock. Never call back from here.
@@ -87,6 +84,7 @@ class Api:
                 self._pending[name, data.get("page"), data.get("reader")] = {"name": name, **data}
 
     def _stop(self) -> None:
+        self._book_id = self._shown_page = None
         with self._event_lock:
             self._generation += 1
             self._pending.clear()
@@ -98,7 +96,17 @@ class Api:
         self._stop()
         generation = self._generation
         self._session = self._make_session(store, lambda name, data: self._event(generation, name, data))
-        return self._session.book_view()
+        book = self._session.book_view()
+        self._book_id = book["id"]
+        saved = self._positions.get(self._book_id)
+        pages = book["pages"]
+        if (isinstance(saved, dict) and any(page["id"] == saved.get("page") for page in pages)
+                and (saved.get("token") is None or isinstance(saved["token"], str))):
+            book["position"] = saved
+        else:
+            page = next((page for page in pages if page["state"] != "done"), pages[0] if pages else None)
+            book["position"] = {"page": page["id"], "token": None} if page else None
+        return book
 
     def _make_session(self, store: Store, notify: Notify) -> Session:
         return Session(store, self._settings, notify)
@@ -109,6 +117,27 @@ class Api:
             events = list(self._pending.values())
             self._pending.clear()
             return events
+
+    def remember(self, book: str, page: str, token: str | None) -> None | dict:
+        """Keep the last place for each book in the window's app data."""
+        if not isinstance(book, str) or not isinstance(page, str) or token is not None and not isinstance(token, str):
+            return {"error": "bad_change"}
+        with self._lock:
+            if (book, page) != (self._book_id, self._shown_page):
+                return None  # a delayed click from a page that has been left
+            position = {"page": page, "token": token}
+            if self._positions.get(book) == position:
+                return None
+            saved = {**self._positions, book: position}
+            temp = self._position_file.with_suffix(".new")
+            try:
+                temp.parent.mkdir(parents=True, exist_ok=True)
+                temp.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+                os.replace(temp, self._position_file)
+            except OSError:
+                return {"error": "positionNotSaved"}
+            self._positions = saved
+        return None
 
     def _register_drop(self) -> None:
         from webview.dom import DOMEventHandler
@@ -209,6 +238,11 @@ class Api:
                 if name == "set_book":
                     changes, = args
                     return self._set_book(changes)
+                if name == "show":
+                    page, = args
+                    view = self._session.show(page)
+                    self._shown_page = page
+                    return view
                 if name == "read_again":
                     page, reader = args
                     if reader not in READERS:
@@ -221,13 +255,6 @@ class Api:
                             or at is not None and (type(at) not in (int, float) or not 0 < at < 1)
                             or rotation not in (None, 0, 90, 180, 270)):
                         return {"error": "bad_change"}
-                    source_pages = [page for page in self._session.book_view()["pages"] if page["source_index"] == source]
-                    if not source_pages:
-                        return {"error": "bad_change"}
-                    if any(page["state"] in {"open", "done"} for page in source_pages):
-                        return {"error": "page_open"}
-                    if any(self._session.page_view(page["id"])["busy"] for page in source_pages):
-                        return {"error": "cut_busy"}
                 return getattr(self._session, name)(*args)
             except PartError as error:
                 return {"error": error.code}
@@ -280,7 +307,7 @@ class Api:
             "language": self._settings.language,
             "text_size": self._settings.text_size,
             "consent": self._settings.consent,
-            "scan_share": getattr(self._settings, "scan_share", 50),
+            "scan_share": self._settings.scan_share,
         }
 
     def preference(self, name: str, value: str | int) -> dict:
@@ -289,14 +316,13 @@ class Api:
             or name == "language" and value in ("he", "en")
             or name == "text_size" and type(value) is int and 18 <= value <= 44
             or name == "scan_share" and type(value) is int and 25 <= value <= 75
-            and hasattr(self._settings, "scan_share")
         )
         if not allowed:
             return {"error": "bad_change"}
         with self._lock:
             try:
                 if name == "consent":
-                    set_consent(self._settings, value)
+                    set_consent(self._settings, value, self._session.parts if self._session else None)
                     return self.preferences()
                 # Update the live Session settings only after the choice is saved.
                 replace(self._settings, **{name: value}).save()
@@ -304,6 +330,40 @@ class Api:
                 return {"error": "unreadable"}
             setattr(self._settings, name, value)
             return self.preferences()
+
+    def _pick_pasted_word(self) -> Path | None:
+        import webview
+
+        strings = _strings()
+        labels = strings.get(self._settings.language, strings["he"])
+        chosen = self._window.create_file_dialog(webview.FileDialog.OPEN,
+                                                 file_types=(f"{labels['wordFile']} (*.docx)",))
+        if not chosen:
+            return None
+        return Path(chosen if isinstance(chosen, str) else chosen[0])
+
+    def paste_word(self, page: str | None = None) -> dict | None:
+        """Open a native picker and give the selected document's text to Session."""
+        if page is not None and not isinstance(page, str):
+            return {"error": "bad_change"}
+        with self._lock:
+            session = self._session
+            if session is None:
+                return {"error": "bad_change"}
+        path = self._pick_pasted_word()
+        if path is None:
+            return None
+        with self._lock:
+            if self._session is not session or self._closing.is_set():
+                return {"error": "bad_change"}
+            try:
+                if page is not None:
+                    session.page_view(page)
+                return session.paste(read_word(path), page)
+            except PartError as error:
+                return {"error": error.code}
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
 
     def export_word(self) -> dict | None:
         import webview
@@ -340,7 +400,7 @@ class Api:
 def run(settings: Settings) -> None:
     import webview
 
-    api = Api(_window_settings(settings))
+    api = Api(settings)
     strings = _strings()
     title = strings.get(settings.language, strings["he"])["app"]
     api._window = webview.create_window(title, html=page_html(), js_api=api, width=1280,
@@ -352,6 +412,3 @@ def run(settings: Settings) -> None:
     finally:
         with api._lock:
             api._stop()
-            settings.language = api._settings.language
-            settings.text_size = api._settings.text_size
-            settings.consent = api._settings.consent

@@ -91,10 +91,7 @@ def review_groups(text: PageText) -> dict[str, list[list[str]]]:
         else:
             group = ("token", token.id)
         groups[token.mark].setdefault(group, []).append(token.id)
-    strong, soft = (list(groups[mark].values()) for mark in ("strong", "soft"))
-    if len(soft) > 25:
-        soft = soft[:24] + [[token for group in soft[24:] for token in group]]
-    return {"strong": strong, "soft": soft}
+    return {mark: list(items.values()) for mark, items in groups.items()}
 
 
 def review_counts(text: PageText) -> dict[str, int]:

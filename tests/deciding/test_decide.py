@@ -219,12 +219,12 @@ def test_two_family_lead_varies_by_print_and_learning():
     assert decide('p', readers, 'old', weights).text == 'אחרון'
 
 
-def test_extra_heocr_reader_adds_a_soft_mark_without_a_vote():
+def test_extra_heocr_reader_adds_review_evidence_without_a_vote():
     readers = {r.reader: r for r in [reading('heocr-n2', 'heocr', 'ראשון'),
                                        reading('heocr', 'heocr', 'אחרון'),
                                        reading('gemini', 'gemini', 'ראשון')]}
     token = next(decide('p', readers, 'old', Weights()).tokens())
-    assert (token.text, token.mark, token.why) == ('ראשון', 'soft', 'letters')
+    assert (token.text, token.review_cause, token.why) == ('ראשון', 'letters', 'letters')
 
 
 @pytest.mark.parametrize(('shown', 'correction', 'why'), [
@@ -243,4 +243,4 @@ def test_disagreement_from_any_secondary_reader_is_marked(shown, correction, why
     ]}
     token = next(t for t in decide('p', readers, 'old', Weights()).tokens() if t.text == shown)
     assert any(c.text == correction and c.readers == ['heocr-extra'] for c in token.choices)
-    assert (token.mark, token.why) == ('soft', why)
+    assert token.mark and token.why == why

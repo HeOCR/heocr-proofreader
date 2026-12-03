@@ -11,7 +11,8 @@ from functools import cache
 
 from heocr_proofreader.deciding._doubt import SOFT_CONFIDENCE, doubt, n2_margin, prefer_known, weakest, word_evidence
 from heocr_proofreader.deciding._margin import folio_value, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins
-from heocr_proofreader.deciding._review import format_cause, set_review_priorities
+from heocr_proofreader.deciding._review import SlotEvidence, format_cause, set_review_priorities
+from heocr_proofreader.deciding._review_rates import REVIEW_RATES
 from heocr_proofreader.deciding._refresh import _covered, merge_current
 from heocr_proofreader.deciding._unread import RESERVED_KINDS, box_cloud_words, covers_word_line, place_cloud_lines
 from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, TextLine, Token, Weights, Word, renumber
@@ -398,10 +399,20 @@ def _without_metre(reading):
 
 
 def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:
+    text, evidence = _draft(page, readings, print, weights, current)
+    set_review_priorities(text, print, evidence, REVIEW_RATES)
+    if current is not None:
+        text = merge_current(text, current)
+    renumber(text.lines)
+    return text
+
+
+def _draft(page, readings, print, weights, current=None, *, baseline=False):
+    """Align the unchanged reader votes and record evidence for review."""
     readings = {key: _without_metre(reading) for key, reading in readings.items()}
     ordered = _lead({k: r for k, r in readings.items() if r.status == 'ok' and any(l.words or (r.family == 'heocr' and l.box) for l in r.lines)})
     if not ordered:
-        return merge_current(PageText(page), current) if current is not None else PageText(page)
+        return PageText(page), {}
     local = [r for r in ordered if r.family == 'heocr']
     if len(local) > 1:
         merged = {}
@@ -496,6 +507,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     n2_only = len(ordered) == 1 and ordered[0].reader == 'heocr-n2'
     unread_boxes = {r.reader: [line.box for line in r.lines if not line.words and line.box] for r in local}
     review = []
+    review_evidence = {}
     for index, slot in enumerate(slots):
         vals = slot['values']
         rank = None
@@ -627,11 +639,15 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             values = [_letters(choice.text) for choice in choices if choice.readers]
             cause = 'omission' if not values or '' in values or why in ('missing', 'extra') else format_cause(values)
         token = Token(f't{index}', winner, choices, mark, why, box, exact, review_cause=cause)
-        if rank is not None:
+        if mark or rank is not None:
+            margin = min((min(word.letter_margins) for word in n2_words if word.letter_margins), default=None)
+            ink = any(word.box for words, _ in vals.values() for word in words)
+            recovered_ink = review_row and any(_covered(line.box, gap) for boxes in unread_boxes.values() for gap in boxes)
+            review_evidence[token.id] = SlotEvidence(margin, ink, rank is not None, recovered_ink)
+        if baseline and rank is not None:
             review.append((rank, index, token, warning))
         line.tokens.append(token)
-    # Use reading order for ties. Unscored fallback words retain their normal marks.
-    # Obvious sign marks do not consume the confidence budget.
+    # Reproduce main's confidence quota only when counting the baseline.
     unresolved = [item for item in review if not item[2].mark]
     for _, _, token, warning in sorted(unresolved)[:len(review) * 6 // 100]:
         token.mark = 'strong' if warning == 'strong' else 'soft'
@@ -662,11 +678,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 token.box = tuple((a+b)/2 for a, b in zip(left, right))
             else:
                 token.box = left or right
-    if current is not None:
-        text = merge_current(text, current)
-    set_review_priorities(text)
     renumber(text.lines)
-    return text
+    return text, review_evidence
 
 
 def line_choices(text: PageText, line: str, readings: dict[str, Reading]) -> list[Choice]:

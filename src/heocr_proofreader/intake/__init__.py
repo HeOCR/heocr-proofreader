@@ -1,60 +1,164 @@
-"""Part A: pages from files. A FIRST VERSION by the architect: images only, a spread is cut in the middle. Part A replaces this package."""
-
+"""Turn supported sources into lazily rendered pages."""
 from __future__ import annotations
 
+import io
+from contextlib import closing
+import posixpath
+import re
 import shutil
+import zipfile
 from pathlib import Path
 
+from defusedxml import ElementTree
 from PIL import Image, ImageOps
 
 from heocr_proofreader.model import Page, Source
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import Store
 
-IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+IMAGES = {'.png', '.jpg', '.jpeg', '.tif', '.tiff'}
+
+
+def _natural(path: Path):
+    return [int(s) if s.isdigit() else s.casefold() for s in re.split(r'(\d+)', path.name)]
+
+
+def _pictures(path: Path) -> list[bytes]:
+    """Pictures referenced in the main Word document, in document order."""
+    with zipfile.ZipFile(path) as archive:
+        rels = ElementTree.fromstring(archive.read('word/_rels/document.xml.rels'))
+        targets = {r.get('Id'): r.get('Target') for r in rels if r.get('TargetMode') != 'External'}
+        document = ElementTree.fromstring(archive.read('word/document.xml'))
+        ids = []
+        for element in document.iter():
+            if element.tag.endswith('}blip'):
+                ids.append(element.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed'))
+            elif element.tag.endswith('}imagedata'):
+                ids.append(element.get('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id'))
+        names = [posixpath.normpath(posixpath.join('word', targets[i])) for i in ids if i in targets]
+        return [archive.read(name) for name in names]
+
+
+def _image_sources(path: Path):
+    if path.suffix.lower() == '.docx':
+        return [io.BytesIO(data) for data in _pictures(path)]
+    return [path]
+
+
+def _open_source(store: Store, index: int, scale: float = 300 / 72) -> Image.Image:
+    source = store.book().source
+    path = store.source / source.files[0] if source.kind in ('pdf', 'docx') else None
+    if source.kind == 'pdf':
+        import pypdfium2 as pdfium
+        with pdfium.PdfDocument(path) as pdf:
+            with closing(pdf[index]) as page:
+                bitmap = page.render(scale=scale)
+                try:
+                    return bitmap.to_pil().copy()
+                finally:
+                    bitmap.close()
+    if source.kind == 'docx':
+        image_source = _image_sources(path)[index]
+        with Image.open(image_source) as image:
+            return ImageOps.exif_transpose(image).convert('RGB')
+    # Repeated names represent successive TIFF frames.
+    name = source.files[index]
+    frame = sum(1 for previous in source.files[:index] if previous == name)
+    with Image.open(store.source / name) as image:
+        image.seek(frame)
+        return ImageOps.exif_transpose(image).convert('RGB')
 
 
 def create_book(paths: list[Path], library: Path, title: str | None = None) -> Store:
     paths = [Path(p) for p in paths]
-    files = [p for path in paths for p in (sorted(path.iterdir()) if path.is_dir() else [path])]
-    files = [f for f in files if f.suffix.lower() in IMAGES]
-    if not files:
-        raise PartError("not_supported")
-    store = Store.create(library, title or paths[0].stem, Source(kind="images" if len(files) > 1 else "image", files=[f.name for f in files]))
-    for f in files:
-        shutil.copy2(f, store.source / f.name)
-    for index, f in enumerate(files):
-        with Image.open(f) as image:
-            spread = image.width > image.height
-        set_split(store, index, 0.5 if spread else None)
-    return store
+    if not paths:
+        raise PartError('not_supported')
+    files = [p for path in paths for p in (sorted(path.iterdir(), key=_natural) if path.is_dir() else [path])]
+    files = [p for p in files if p.is_file() and p.suffix.lower() in IMAGES | {'.pdf', '.docx'}]
+    if not files or (len(files) > 1 and any(p.suffix.lower() not in IMAGES for p in files)):
+        raise PartError('not_supported')
+    files.sort(key=_natural)
+    suffix = files[0].suffix.lower()
+    kind = 'pdf' if suffix == '.pdf' else 'docx' if suffix == '.docx' else 'images' if len(files) > 1 else 'image'
+    names = []
+    try:
+        if kind == 'pdf':
+            import pypdfium2 as pdfium
+            try:
+                with pdfium.PdfDocument(files[0]) as pdf:
+                    count = len(pdf)
+            except pdfium.PdfiumError as exc:
+                if 'password' in str(exc).lower():
+                    raise PartError('encrypted') from exc
+                raise
+            names = [files[0].name]
+        elif kind == 'docx':
+            count = len(_pictures(files[0]))
+            names = [files[0].name]
+        else:
+            for file in files:
+                if file.name in names:
+                    raise PartError('unreadable')
+                with Image.open(file) as image:
+                    names.extend([file.name] * getattr(image, 'n_frames', 1))
+            count = len(names)
+        if not count:
+            raise PartError('no_pages')
+        store = Store.create(library, title or paths[0].stem, Source(kind=kind, files=names))
+        for file in files:
+            shutil.copy2(file, store.source / file.name)
+        pages = []
+        for index in range(count):
+            if kind == 'pdf':
+                with pdfium.PdfDocument(files[0]) as pdf:
+                    with closing(pdf[index]) as pdf_page:
+                        wide = pdf_page.get_width() > pdf_page.get_height()
+            else:
+                with _open_source(store, index) as image:
+                    wide = image.width > image.height
+            number = f'p{index + 1:04}'
+            made = ([Page(number + 'r', index, 'right', (0.5, 0, 1, 1)),
+                     Page(number + 'l', index, 'left', (0, 0, 0.5, 1))] if wide
+                    else [Page(number, index)])
+            for page in made:
+                store.save_page(page)
+                pages.append(page.id)
+        store.change_book(pages=pages)
+        return store
+    except PartError:
+        raise
+    except Exception as exc:
+        raise PartError('unreadable') from exc
 
 
 def prepare_scan(store: Store, page: str) -> Path:
     scan = store.scan(page)
     if not scan.is_file():
         p = store.page(page)
-        with Image.open(store.source / store.book().source.files[p.source_index]) as image:
-            image = ImageOps.exif_transpose(image).convert("RGB").rotate(-p.rotation, expand=True)
+        with _open_source(store, p.source_index) as image:
+            image = image.rotate(-p.rotation, expand=True)
             x0, y0, x1, y1 = p.crop
             image = image.crop((round(x0 * image.width), round(y0 * image.height), round(x1 * image.width), round(y1 * image.height)))
-            image.save(scan, quality=92)
+            image.thumbnail((4500, 4500))
+            image.convert('RGB').save(scan, quality=92)
             store.change_page(page, width=image.width, height=image.height)
     return scan
 
 
 def set_split(store: Store, source_index: int, at: float | None, rotation: int | None = None) -> list[str]:
     book = store.book()
-    number = f"p{source_index + 1:04}"
-    old = [p for p in book.pages if p.startswith(number)]
+    number = f'p{source_index + 1:04}'
+    old = [p for p in book.pages if p in (number, number + 'r', number + 'l')]
     pages = [store.page(p) for p in old]
-    if any(p.state in ("open", "done") for p in pages):
-        raise PartError("page_open")
+    if any(p.state in ('open', 'done') for p in pages):
+        raise PartError('page_open')
     turn = rotation if rotation is not None else pages[0].rotation if pages else 0
+    if turn not in (0, 90, 180, 270) or (at is not None and not 0 < at < 1):
+        raise ValueError('invalid split or rotation')
     for p in old:
         shutil.rmtree(store.page_folder(p))
     new = ([Page(number, source_index, rotation=turn)] if at is None else
-           [Page(number + "r", source_index, "right", (at, 0.0, 1.0, 1.0), turn), Page(number + "l", source_index, "left", (0.0, 0.0, at, 1.0), turn)])
+           [Page(number + 'r', source_index, 'right', (at, 0.0, 1.0, 1.0), turn), Page(number + 'l', source_index, 'left', (0.0, 0.0, at, 1.0), turn)])
     for p in new:
         store.save_page(p)
     where = book.pages.index(old[0]) if old else len(book.pages)

@@ -14,7 +14,7 @@ from heocr_proofreader import intake
 from heocr_proofreader.parts import Notify
 from heocr_proofreader.settings import Settings
 from heocr_proofreader.store import Store
-from heocr_proofreader.window import Api, _WindowSettings, page_html
+from heocr_proofreader.window import Api, page_html
 from heocr_proofreader.workflow import Session
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
@@ -33,14 +33,14 @@ window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (..
 """
 
 
-class PreviewSettings(_WindowSettings):
+class PreviewSettings(Settings):
     def save(self) -> None:
         """Preferences only last for this preview process."""
 
 
 class Preview(Api):
     def _make_session(self, store: Store, notify: Notify) -> Session:
-        donation = SimpleNamespace(page_done=lambda *_: False, send_waiting=lambda *_: 0)
+        donation = SimpleNamespace(page_done=lambda *_: False, send_waiting=lambda *_: 0, forget=lambda: None)
         return Session(store, Settings(consent="no"), notify, parts(donation=donation))
 
     def new_book(self, source: str = "files") -> dict:

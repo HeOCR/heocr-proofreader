@@ -44,11 +44,13 @@ def test_paste_word_rejects_unreadable_document(tmp_path, monkeypatch):
     api._session.paste.assert_not_called()
 
 
-def test_recut_preserves_the_old_cut_while_a_reader_is_busy():
+def test_recut_is_delegated_to_the_session_even_when_a_reader_is_busy():
     api = Api(Settings())
     api._session = Mock()
     api._session.book_view.return_value = {"pages": [{"id": "p0001r", "source_index": 0, "state": "reading"}]}
     api._session.page_view.return_value = {"busy": ["heocr"]}
 
-    assert api.call("set_split", 0, .4, 0) == {"error": "cut_busy"}
-    api._session.set_split.assert_not_called()
+    api._session.set_split.return_value = ["p0001r", "p0001l"]
+    assert api.call("set_split", 0, .4, 0) == ["p0001r", "p0001l"]
+    api._session.set_split.assert_called_once_with(0, .4, 0)
+    api._session.page_view.assert_not_called()

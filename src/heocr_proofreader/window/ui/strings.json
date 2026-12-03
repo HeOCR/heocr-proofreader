@@ -172,7 +172,6 @@
     "wordFile": "קובץ Word",
     "untitled": "ספר",
     "docx_extension": "יש לבחור שם קובץ שמסתיים ב־.docx.",
-    "cut_busy": "הקוראים עדיין קוראים את הסריקה הזאת. אפשר לנסות שוב אחרי שיסיימו.",
     "failed": "הקריאה לא הצליחה.",
     "ok": "הקריאה הסתיימה.",
     "empty": "לא נמצא טקסט בעמוד."
@@ -350,7 +349,6 @@
     "wordFile": "Word document",
     "untitled": "Book",
     "docx_extension": "Choose a filename ending in .docx.",
-    "cut_busy": "Readers are working on this scan. Try again when they finish.",
     "failed": "The reading failed.",
     "ok": "The reading finished.",
     "empty": "No text was found on the page."

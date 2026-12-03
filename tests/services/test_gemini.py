@@ -227,3 +227,12 @@ def test_echoed_credential_is_never_saved(server, tmp_path, caplog):
     assert (reading.status, reading.reason) == ("failed", "bad_answer")
     if secret in repr(reading) or secret in caplog.text:
         raise AssertionError("credential was exposed")
+
+
+def test_cached_input_is_billed_at_cached_price():
+    reader = CloudReader("gemini", Memory())
+    answer = {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "א"}]}}],
+              "usageMetadata": {"promptTokenCount": 5000, "cachedContentTokenCount": 4500,
+                                "candidatesTokenCount": 10, "thoughtsTokenCount": 5}}
+    reading = reader._answer(answer, "invented-secret-for-test")
+    assert reading.cost_usd == pytest.approx((500 * 4 + 4500 * 0.2 + 15 * 20) / 1_000_000)

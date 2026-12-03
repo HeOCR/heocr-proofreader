@@ -21,8 +21,8 @@ from heocr_proofreader.model import Reading, reading_from_text
 # https://aistudio.google.com/docs/pricing#gemini-4-carbon
 # https://platform.claude.com/docs/en/models/overview
 MODELS = {
-    "gemini": ("gemini-4-carbon", 4.0, 20.0),
-    "claude": ("claude-fable-5-2", 8.0, 40.0),
+    "gemini": ("gemini-4-carbon", 4.0, 20.0, 0.20),
+    "claude": ("claude-fable-5-2", 8.0, 40.0, 0.20),
 }
 PROMPT = ("דיגיטציה מלאה של העמוד. אל תשנה דבר בטקסט: לא כתיב, לא ניקוד ולא פיסוק, גם אם משהו נראה כשגיאה. "
           "שמור על חלוקה לפסקאות, השאר את מספר העמוד ואת הערות השוליים במקומן. החזר טקסט טהור בלבד. "
@@ -127,7 +127,7 @@ class CloudReader:
         # Gemini's entire context bounds its input, including any image tiling.
         # Claude documents a maximum of 4,784 image tokens; allow framing and
         # one token per UTF-8 byte for the prompt. Both output caps include thinking.
-        _, inp, out = MODELS[self.id]
+        _, inp, out, cached_rate = MODELS[self.id]
         text_bound = len(prompt(job).encode("utf-8")) + 4096
         input_bound = 1_048_576 if self.id == "gemini" else 4784 + text_bound
         return (input_bound * inp + MAX_OUTPUT * out) / 1_000_000
@@ -203,15 +203,17 @@ class CloudReader:
             return self._failure("bad_answer")
 
     def _answer(self, answer, key):
-        _, inp, out = MODELS[self.id]
+        _, inp, out, cached_rate = MODELS[self.id]
         if self.id == "gemini":
             usage = answer.get("usageMetadata", {})
             input_tokens = usage.get("promptTokenCount", 0)
+            cached_tokens = usage.get("cachedContentTokenCount", 0)
             output_tokens = usage.get("candidatesTokenCount", 0) + usage.get("thoughtsTokenCount", 0)
         else:
             usage = answer.get("usage", {})
             input_tokens, output_tokens = usage.get("input_tokens", 0), usage.get("output_tokens", 0)
-        cost = (input_tokens * inp + output_tokens * out) / 1_000_000
+            cached_tokens = 0
+        cost = ((input_tokens - cached_tokens) * inp + cached_tokens * cached_rate + output_tokens * out) / 1_000_000
         if self.id == "gemini":
             candidates = answer.get("candidates") or []
             candidate = candidates[0] if candidates else {}

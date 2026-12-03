@@ -1,9 +1,10 @@
 const HOST = 'donate.heocr.org';
 const LIMIT = 12 * 1024 * 1024;
-const READERS = new Set(['heocr', 'heocr-n2', 'gemini', 'gemini-pasted', 'claude']);
+const CONSENT_VERSION = 1;
+const PRINTS = new Set(['modern', 'old', 'pointed', 'unknown']);
 const KINDS = new Set(['text', 'heading', 'verse', 'footnote', 'running_head', 'page_number', 'caption']);
 const keys = (value, names) => value !== null && typeof value === 'object' && !Array.isArray(value) &&
-  Object.keys(value).sort().join(',') === names.slice().sort().join(',');
+  Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name));
 const str = (value, max) => typeof value === 'string' && value.length <= max;
 const array = (value, max, check) => Array.isArray(value) && value.length <= max && value.every(check);
 
@@ -41,19 +42,35 @@ function jpeg(bytes) {
   return false;
 }
 
+function decodeImage(encoded) {
+  if (!str(encoded, LIMIT) || encoded.length % 4 !== 0) return null;
+  const padding = encoded.indexOf('=');
+  if (padding !== -1 && !['=', '=='].includes(encoded.slice(padding))) return null;
+  if (/[^A-Za-z0-9+/=]/.test(encoded)) return null;
+  try {
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(encoded, {lastChunkHandling: 'strict'});
+    const decoded = atob(encoded);
+    const bytes = new Uint8Array(decoded.length);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = decoded.charCodeAt(i);
+    return bytes;
+  } catch {
+    return null;
+  }
+}
+
+function validLine(line) {
+  const fields = line?.kind === 'footnote' ? ['text', 'kind', 'paragraph', 'note'] : ['text', 'kind', 'paragraph'];
+  return keys(line, fields) && KINDS.has(line.kind) && str(line.text, 100000) &&
+    Number.isSafeInteger(line.paragraph) && line.paragraph >= 0 && line.paragraph <= 100000 &&
+    (line.kind !== 'footnote' || line.note === null || str(line.note, 100));
+}
+
 function valid(data) {
-  if (!keys(data, ['book_id', 'page_id', 'title', 'scan_from', 'app_version', 'scan_jpeg', 'lines', 'readings'])) return false;
-  if (!/^[a-f0-9]{16}$/.test(data.book_id) || !/^[a-f0-9]{32}$/.test(data.page_id) ||
-      !str(data.title, 1000) || !str(data.scan_from, 2000) || !str(data.app_version, 100) ||
-      !str(data.scan_jpeg, LIMIT) || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data.scan_jpeg)) return false;
-  let image;
-  try { image = Uint8Array.from(atob(data.scan_jpeg), c => c.charCodeAt(0)); } catch { return false; }
-  if (!jpeg(image)) return false;
-  const choice = c => keys(c, ['text', 'readers']) && str(c.text, 10000) && array(c.readers, 5, r => READERS.has(r));
-  const token = t => keys(t, ['text', 'choices']) && str(t.text, 10000) && array(t.choices, 30, choice);
-  const line = l => keys(l, ['kind', 'paragraph', 'tokens']) && KINDS.has(l.kind) && Number.isSafeInteger(l.paragraph) && l.paragraph >= 0 && l.paragraph <= 100000 && array(l.tokens, 10000, token);
-  const reading = r => keys(r, ['reader', 'lines']) && READERS.has(r.reader) && array(r.lines, 10000, l => str(l, 100000));
-  return array(data.lines, 10000, line) && array(data.readings, 5, reading);
+  if (!keys(data, ['page_id', 'scan_jpeg', 'lines', 'print', 'app_version', 'consent_version'])) return false;
+  if (data.consent_version !== CONSENT_VERSION || !str(data.page_id, 32) || !/^[a-f0-9]{32}$/.test(data.page_id) ||
+      !PRINTS.has(data.print) || !str(data.app_version, 100) || !data.app_version || !array(data.lines, 10000, validLine)) return false;
+  const image = decodeImage(data.scan_jpeg);
+  return image !== null && jpeg(image);
 }
 
 async function bodyBytes(request) {
@@ -85,8 +102,12 @@ export default {
     let data;
     try { data = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes)); } catch { return new Response('Bad request', {status: 400}); }
     if (!valid(data)) return new Response('Bad request', {status: 400});
-    const id = crypto.randomUUID();
-    await env.PAGES.put(`v1/${data.book_id}/${data.page_id}/${id}.json`, bytes, {httpMetadata: {contentType: 'application/json'}});
+    // Re-serialize the validated object so only its accepted fields reach R2.
+    try {
+      await env.PAGES.put(`v1/${data.page_id}/page.json`, JSON.stringify(data), {httpMetadata: {contentType: 'application/json'}});
+    } catch {
+      return new Response('Try again', {status: 503});
+    }
     return new Response('OK', {status: 201});
   },
 };

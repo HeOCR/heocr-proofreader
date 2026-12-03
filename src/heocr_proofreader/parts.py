@@ -151,6 +151,9 @@ class Donation(Protocol):
         """Put a finished page in the line to be sent, if ``settings.consent == "yes"`` and the book's ``public_domain == "yes"``.
         Returns whether it did. Does not wait for the network."""
 
+    def page_reopened(self, store: Store, page: str) -> None:
+        """Remove an undone page from the queue. A request already started can finish."""
+
     def send_waiting(self, settings: Settings, cancel: threading.Event) -> int:
         """Send what waits; called in the background. What can't be sent stays for the next time. Checks the consent again for
         each page: with "no", everything that waits is thrown away."""

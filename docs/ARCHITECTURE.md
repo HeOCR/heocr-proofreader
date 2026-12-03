@@ -51,7 +51,7 @@ Arrows between parts always go through `workflow.Session`. No part imports anoth
 - **Book**: title, source files, the pages' ids in reading order, the two questions (public domain, where the scan is from), the instructions, the families of readers switched on, the cap.
 - **Page**: which source page, its cut and its turn, and its state: `new → reading → ready → open → done`.
 - **Reading**: what one reader saw on one page: lines of words, a kind for each line, a place for each word when the reader knows it. Never changed afterwards.
-- **PageText**: the text being proofread: lines of **tokens**. A token is one place in the text with what stands there now, all the ways it was read and by whom, a mark (`""`, `soft`, `strong`), and whether the proofreader settled it (`by="user"`).
+- **PageText**: the text being proofread: lines of **tokens**. A token records its text, reader choices and mark. A settled token has `by="user"` and `settled_by="word"` for an individual decision or `"page"` for a whole-page review. Older user tokens load as word decisions. `looked` records a reported visit to a place.
 - **Lines**: their kind and their paragraphs come from the readings each time the draft is made. Only what the proofreader said is kept: a kind with `by="user"`, and `starts`, which is their word on whether a paragraph begins there. `paragraph` is counted from both by `model.renumber`. So the draft is the same in whatever order the readers answer.
 - **Weights**: how often each reader was right, by kind of print, letters and niqqud apart. Only counts.
 
@@ -90,6 +90,7 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 |---|---|
 | `{"do": "choose", "token", "choice"}` | take the choice with this number |
 | `{"do": "type", "token", "text"}` | type it (several words are fine) |
+| `{"do": "read_page"}` | settle the displayed page and finish it in one undo step |
 | `{"do": "confirm", "token"}` | it's right as it stands |
 | `{"do": "remove", "token"}` | it isn't printed; the empty place stays and can be filled again |
 | `{"do": "insert", "after" or "line", "text"}` | a word after a token, or at the start of a line |
@@ -101,6 +102,16 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 | `{"do": "join_line", "line"}` | this line and the next one become one |
 | `{"do": "note", "token" or null, "text"}`, `{"do": "unnote", "note"}` | a remark, never part of the text |
 | `{"do": "undo"}` | back one change |
+
+`page_view.review` contains `places` (with token and line IDs and each place's
+kind), an `unseen` count, and a `required` count. An unread line or an empty
+marked place backed by a measured scan box requires its own decision.
+`looked(page, tokens, revision)` records cursor or scan visits independently
+of decisions and undo. A report for an older revision is ignored.
+The `read_page` edit rejects outstanding required places. It saves the
+finished snapshot, and undo restores the previous page state and marks,
+subtracts the page's own learning if it was new, and removes its pending
+donation. A donation whose request has started can finish.
 
 ### Events (the workflow tells the window)
 
@@ -119,6 +130,7 @@ Parts never write sentences for the person. They give codes, and the window has 
 | `page_open` | `set_split` | a page was already worked on |
 | `file_open` | `export_docx` | the Word file can't be replaced: it's open somewhere |
 | `not_read_yet`, `read_first`, `no_such_place`, `bad_change` | `Session` | too early, or the place is gone |
+| `unread_places` | `Session.edit` | resolve the remaining unread lines or measured empty places before finishing by page review |
 | `no_key`, `no_model`, `no_tesseract` | `Reader.ready` | the reader can't be used now |
 | `model_fallback` | an `ok` local Reading | the requested model was unavailable and a different model read the page |
 | `safety`, `recitation`, `refused` | a `refused` Reading | the service won't read this page (its filter; "too close to a known text"; any other refusal) |
@@ -137,6 +149,7 @@ A part that needs another code asks for it in its PR.
 - `workflow.set_consent(settings, "yes" | "no")` is the one way to change the consent, with or without an open book. "no" deletes what waits before it returns (`donation.forget`).
 - **What is sent is what the consent screen says, not more:** the page's picture and the corrected text (each line's text, kind, paragraph and footnote mark), the kind of print, the book's title as the proofreader wrote it (`Book.donation_title`; empty while the book has only its file's name), the versions of the app and of the consent's words, and a random id for the page. No readings, no choices, no source and no book id. Other companies' answers may not go into open training data, and heocr's own can be made again from the picture.
 - Who changes the words or the fields changes both in the same PR, and counts `settings.CONSENT_VERSION` up. A yes to older words is asked for again.
+- A page settled through `read_page` is a finished page under the same consent. The local finished snapshot used to prepare the donation retains `settled_by` and `looked`; the consented payload sends the existing line text and layout fields.
 - The endpoint stores no time, address or header of its own. R2 notes the moment of each upload, which can't be switched off; only the account's owner sees it, and the privacy text says so. A Worker's binding to a bucket can always read: so the bucket is private, holds nothing else, and the Worker has no route that reads.
 - The endpoint checks a picture's structure and size, not every pixel. Whoever works with the donated pages decodes them as untrusted files.
 

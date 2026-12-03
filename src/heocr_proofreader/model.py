@@ -147,6 +147,12 @@ class Token:
     by: Literal["draft", "user"] = "draft"  # "user": the proofreader chose, typed or confirmed it; the draft never touches it again
     review_cause: str = ""
     review_source: str | None = None  # page that supplied a repeated choice in the current view
+    settled_by: Literal["", "page", "word"] = ""
+    looked: bool = False
+
+    def __post_init__(self) -> None:
+        if self.by == "user" and not self.settled_by:
+            self.settled_by = "word"
 
 
 @dataclass

@@ -8,6 +8,7 @@ import os
 import secrets
 import threading
 from io import BytesIO
+from pathlib import Path
 from typing import BinaryIO
 
 from PIL import Image
@@ -135,10 +136,14 @@ def _consented(settings: Settings) -> bool:
             and getattr(app_settings, 'CONSENT_VERSION', None) == CONSENT_VERSION)
 
 
-def _page_id(book: str, page: str) -> str:
+def _id_file(book: str, page: str) -> Path:
     # The hash is a local lookup key. Only the independently generated ID goes on the wire.
     local = hashlib.sha256(f'{book}:{page}'.encode('utf-8')).hexdigest()
-    path = app_folder() / 'donation-ids' / local
+    return app_folder() / 'donation-ids' / local
+
+
+def _page_id(book: str, page: str) -> str:
+    path = _id_file(book, page)
     if path.is_file():
         return path.read_text(encoding='utf-8')
     ident = secrets.token_hex(16)
@@ -147,6 +152,14 @@ def _page_id(book: str, page: str) -> str:
     new.write_text(ident, encoding='utf-8')
     os.replace(new, path)
     return ident
+
+
+def page_reopened(store: Store, page: str) -> None:
+    with _lock:
+        path = _id_file(store.book().id, page)
+        if path.is_file():
+            ident = path.read_text(encoding='utf-8')
+            (_folder() / (_prefix() + ident + '.page')).unlink(missing_ok=True)
 
 
 def page_done(store: Store, page: str, settings: Settings) -> bool:
@@ -158,7 +171,7 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
         book = store.book()
         if not _consented(settings) or book.public_domain != 'yes':
             return False
-        text, meta = store.text(page), store.page(page)
+        text, meta = store.done_text(page) or store.text(page), store.page(page)
         if text is None or meta.state != 'done':
             return False
 

@@ -40,6 +40,42 @@ def _line(text: PageText, line: str) -> int:
 def _settle(token: Token, text: str) -> None:
     token.text, token.by, token.mark = " ".join(text.split()), "user", ""
     token.review_source = None
+    token.settled_by = "word"
+
+
+def required_review(token: Token) -> str | None:
+    """An empty place that cannot be settled by reading the displayed text."""
+    if token.by != "user" and not token.text:
+        if token.why == "unread_line":
+            return "unread_line"
+        if token.mark and token.exact and token.box:
+            return "empty_ink"
+    return None
+
+
+def page_review(text: PageText | None) -> dict:
+    places = []
+    if text is not None:
+        for line in text.lines:
+            for token in line.tokens:
+                required = required_review(token)
+                if required or token.mark:
+                    places.append({"line": line.id, "token": token.id, "kind": required or token.mark,
+                                   "looked": token.looked, "required": bool(required)})
+    return {"places": places, "unseen": sum(not place["looked"] for place in places),
+            "required": sum(place["required"] for place in places)}
+
+
+def read_page(text: PageText) -> PageText:
+    """Settle the presented draft as one page-level decision."""
+    blocker = next((token for token in text.tokens() if required_review(token)), None)
+    if blocker:
+        raise PartError("unread_places", blocker.id)
+    text = copy.deepcopy(text)
+    for token in text.tokens():
+        if token.by != "user":
+            token.by, token.settled_by, token.mark = "user", "page", ""
+    return text
 
 
 def _repeat_form(text: str) -> str:
@@ -199,9 +235,10 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
         if kind not in (None, "points"):
             raise PartError("bad_change", "unknown review kind")
         for token in text.tokens():
-            if token.mark == "soft" and (kind is None or (token.review_cause or token.why) == kind):
+            if token.mark == "soft" and not required_review(token) and (kind is None or (token.review_cause or token.why) == kind):
                 match = _repeated_choice(token, answers)
                 _settle(token, match[0] if match else token.text)
+                token.settled_by = "page"
     elif do == "forget_repeat":
         line, i = _token(text, change["token"])
         text.repeat_answers.pop(repeat_key(line.tokens[i]), None)

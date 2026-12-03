@@ -174,7 +174,18 @@ class Store:
     def keep_done(self, page: str) -> None:
         text = self.text(page)
         if text is not None:
-            self._write(self.page_folder(page) / "text.done.json", text)
+            self.restore_done(page, text)
+
+    def done_text(self, page: str) -> PageText | None:
+        path = self.page_folder(page) / "text.done.json"
+        return load(PageText, self._read(path)) if path.is_file() else None
+
+    def restore_done(self, page: str, text: PageText | None) -> None:
+        path = self.page_folder(page) / "text.done.json"
+        if text is None:
+            path.unlink(missing_ok=True)
+        else:
+            self._write(path, text)
 
     # -- weights and costs -------------------------------------------------------------------------
 

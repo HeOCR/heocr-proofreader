@@ -246,6 +246,26 @@ def action_report(items, *, repeats):
     return result
 
 
+def read_page_report(inputs):
+    """Estimate corrections and individually required places, with one finish per page."""
+    result = {}
+    for book, page, kind, readings, weights, reference in inputs:
+        if reference is None or isinstance(reference, dict):
+            continue
+        draft = deciding.decide(page, readings, kind, weights)
+        tokens = list(draft.tokens())
+        blocked = {i: reason for i, token in enumerate(tokens) if (reason := editing.required_review(token))}
+        row = Counter(blocked.values())
+        for indices, wrong, _, has_word, _ in aligned_errors(reference, tokens, exact=True):
+            if wrong and has_word:
+                row['corrections'] += 1
+                row['overlap'] += any(i in blocked for i in indices)
+        row['finish'] = 1
+        row['actions'] = row['corrections'] + len(blocked) - row['overlap'] + row['finish']
+        result.setdefault(book, {})[page] = row
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--trial', type=Path, help='folder of saved .heocrbook readings')
@@ -254,12 +274,15 @@ def main():
     parser.add_argument('--madeup', type=Path, default=Path('tests/madeup'))
     parser.add_argument('--development', type=Path, help='JSON list of checked lines from additional books')
     parser.add_argument('--validate', action='store_true', help='report actions and remaining errors on checked pages')
+    parser.add_argument('--read-page', action='store_true', help='count corrections, required places and one page finish')
     parser.add_argument('--no-repeat-credit', action='store_true', help='count repeated choices separately for the main baseline')
     args = parser.parse_args()
     refs = json.loads(args.references.read_text(encoding='utf-8')) if args.references else {}
     probes = json.loads(args.probes.read_text(encoding='utf-8')) if args.probes else {}
     inputs = cases(args.trial, refs, args.madeup, probes)
-    if args.validate:
+    if args.read_page:
+        print(json.dumps(read_page_report(inputs), indent=2, sort_keys=True))
+    elif args.validate:
         development = json.loads(args.development.read_text(encoding='utf-8')) if args.development else []
         samples = checked_samples(inputs, development)
         print(json.dumps(action_report(samples, repeats=not args.no_repeat_credit), indent=2, sort_keys=True))

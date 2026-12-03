@@ -23,7 +23,7 @@ from .word import read_word
 
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
-    "book_view", "page_view", "show", "edit", "done", "next_place", "line_choices",
+    "book_view", "page_view", "show", "edit", "done", "next_place", "line_choices", "looked",
     "set_book", "set_split", "read_all", "read_again", "paste",
 }
 BOOK_FIELDS = {"title", "public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}
@@ -359,9 +359,8 @@ class Api:
                     view = self._session.show(page)
                     self._shown_page = page
                     return self._page_with_undo(page, view)
-                if name == "page_view":
-                    page, = args
-                    return self._page_with_undo(page, self._session.page_view(page))
+                if name in ("page_view", "looked"):
+                    return self._page_with_undo(args[0], getattr(self._session, name)(*args))
                 if name == "book_view":
                     book = self._session.book_view()
                     self._page_ids = tuple(page["id"] for page in book["pages"])

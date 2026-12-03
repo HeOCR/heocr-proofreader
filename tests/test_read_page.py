@@ -1,0 +1,127 @@
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image
+
+from heocr_proofreader import donation
+from heocr_proofreader.model import Choice, Page, PageText, Reading, TextLine, Token, Weights
+from heocr_proofreader.parts import PartError, Parts
+from heocr_proofreader.settings import CONSENT_VERSION, Settings
+from heocr_proofreader.store import Store
+from heocr_proofreader.window import Api
+from heocr_proofreader.workflow import Session
+
+
+BOX = (.1, .2, .4, .3)
+
+
+@pytest.fixture
+def session(tmp_path, monkeypatch):
+    monkeypatch.setattr(donation, 'app_folder', lambda: tmp_path / 'app')
+    store = Store.create(tmp_path, 'ספר קצר')
+    store.change_book(pages=['p1', 'p2'], public_domain='yes')
+    for page in ('p1', 'p2'):
+        store.save_page(Page(page, state='ready'))
+        store.save_text(PageText(page, [TextLine('line', [
+            Token('first', 'ברק', [Choice('ברק', ['heocr']), Choice('פרק', ['gemini'])], 'strong', 'letters'),
+            Token('second', 'ענן', mark='soft'),
+            Token('third', 'טל'),
+        ])]))
+        for reader in ('heocr', 'gemini'):
+            store.save_reading(page, Reading(reader, reader))
+        Image.new('RGB', (8, 8), 'white').save(store.scan(page))
+    parts = Parts(
+        reading=SimpleNamespace(local_readers=lambda: ()),
+        services=SimpleNamespace(service_readers=lambda: ()),
+        donation=SimpleNamespace(page_done=donation.page_done, page_reopened=donation.page_reopened,
+                                 send_waiting=lambda settings, cancel: 0),
+    )
+    session = Session(store, Settings(consent='yes', consent_version=CONSENT_VERSION), parts=parts)
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+def test_a_page_read_is_one_undoable_completion(session):
+    session.edit('p1', {'do': 'type', 'token': 'first', 'text': 'אור'})
+    finished = session.edit('p1', {'do': 'read_page'})
+    assert finished['page']['state'] == 'done'
+    assert finished['review']['places'] == []
+    tokens = list(session.store.done_text('p1').tokens())
+    assert [(t.text, t.settled_by, t.mark) for t in tokens] == [
+        ('אור', 'word', ''), ('ענן', 'page', ''), ('טל', 'page', ''),
+    ]
+    assert all(t.by == 'user' for t in tokens)
+    assert donation.waiting() == 1
+
+    session.edit('p2', {'do': 'read_page'})
+    opened = session.edit('p1', {'do': 'undo'})
+    assert opened['page']['state'] == 'open'
+    assert opened['review']['unseen'] == 1
+    assert session.store.done_text('p1') is None
+    assert session.store.done_text('p2') is not None
+    assert session.store.weights() == Weights(letters={'unknown': {'heocr': [1, 1], 'gemini': [0, 1]}})
+    assert donation.waiting() == 1
+    assert next(session.store.text('p1').tokens()).text == 'אור'
+
+
+def test_empty_ink_and_unread_lines_require_individual_actions(session):
+    draft = session.store.text('p1')
+    draft.lines[0].tokens.extend([
+        Token('ink', '', mark='soft', why='missing', box=BOX, exact=True),
+        Token('estimated', '', mark='soft', why='missing', box=BOX),
+    ])
+    draft.lines.append(TextLine('unread', [Token('gap', '', mark='strong', why='unread_line', box=BOX)]))
+    session.store.save_text(draft)
+    review = session.looked('p1', ['ink', 'gap'])['review']
+    assert review['unseen'] == 3
+    assert review['required'] == 2
+    assert [(p['kind'], p['looked']) for p in review['places'] if p['required']] == [
+        ('empty_ink', True), ('unread_line', True),
+    ]
+    session.edit('p1', {'do': 'confirm_rest'})
+    with pytest.raises(PartError, match='unread_places'):
+        session.edit('p1', {'do': 'read_page'})
+    assert session.store.done_text('p1') is None
+    assert donation.waiting() == 0
+    session.edit('p1', {'do': 'remove', 'token': 'ink'})
+    with pytest.raises(PartError, match='unread_places'):
+        session.edit('p1', {'do': 'read_page'})
+    session.edit('p1', {'do': 'line', 'line': 'unread', 'text': 'הר קטן'})
+    finished = session.edit('p1', {'do': 'read_page'})
+    assert finished['page']['state'] == 'done'
+    assert [t['settled_by'] for t in finished['text']['lines'][1]['tokens']] == ['word', 'word']
+
+
+def test_direct_typing_and_next_place_through_the_bridge(session, tmp_path):
+    api = Api(session.settings, position_file=tmp_path / 'position.json')
+    api._session = session
+    page = session.page_view('p1')
+    updated = api.call('looked', 'p1', ['first'], page['text']['revision'])
+    assert updated['review']['unseen'] == 1
+    assert updated['undo'] is False
+    assert session.store.page('p1').state == 'ready'
+    assert not (session.store.page_folder('p1') / 'log.jsonl').exists()
+
+    typed = api.call('edit', 'p1', {'do': 'type', 'token': 'first', 'text': 'אור'})
+    token = typed['text']['lines'][0]['tokens'][0]
+    assert (token['text'], token['settled_by'], token['mark']) == ('אור', 'word', '')
+    assert api.call('next_place', 'p1', 'first') == {'page': 'p1', 'token': 'second'}
+    api.call('looked', 'p1', ['second'], page['text']['revision'])
+    assert not list(session.store.text('p1').tokens())[1].looked  # stale view
+    api.call('looked', 'p1', ['second'])
+    undo = api.call('edit', 'p1', {'do': 'undo'})
+    assert not undo['undo']
+    assert undo['review']['unseen'] == 0
+    assert next(session.store.text('p1').tokens()).text == 'ברק'
+
+
+def test_read_page_donation_respects_consent_and_public_domain(session):
+    session.settings.consent = 'none'
+    assert session.edit('p1', {'do': 'read_page'})['page']['state'] == 'done'
+    assert donation.waiting() == 0
+    session.settings.consent = 'yes'
+    session.store.change_book(public_domain='no')
+    assert session.edit('p2', {'do': 'read_page'})['page']['state'] == 'done'
+    assert donation.waiting() == 0

@@ -14,7 +14,7 @@ from threading import Event, Lock
 
 from heocr_proofreader import intake, services
 from heocr_proofreader.parts import Notify, PartError
-from heocr_proofreader.settings import Settings, app_folder
+from heocr_proofreader.settings import CONSENT_VERSION, Settings, app_folder
 from heocr_proofreader.store import Store
 from heocr_proofreader.workflow import Session, set_consent
 
@@ -369,10 +369,13 @@ class Api:
             return {"error": "key_access"}
 
     def preferences(self) -> dict:
+        consent = self._settings.consent
+        if consent == "yes" and self._settings.consent_version != CONSENT_VERSION:
+            consent = "unasked"
         return {
             "language": self._settings.language,
             "text_size": self._settings.text_size,
-            "consent": self._settings.consent,
+            "consent": consent,
             "scan_share": self._settings.scan_share,
         }
 

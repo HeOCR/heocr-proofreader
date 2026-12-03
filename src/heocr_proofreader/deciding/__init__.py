@@ -170,6 +170,9 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     text.reader_families = list(families)
     two_family = families == {'gemini', 'heocr'}
     has_paste_and_api = 'gemini-pasted' in accuracy and 'gemini' in accuracy
+    # Both local engines can disagree, even though heocr still has one family vote.
+    local_voices = {r.reader for r in local if any(line.words for line in r.lines)}
+    single_voice = len(families) == 1 and not {'heocr', 'heocr-n2'} <= local_voices
     n2_only = len(ordered) == 1 and ordered[0].reader == 'heocr-n2'
     review = []
     for index, slot in enumerate(slots):
@@ -222,7 +225,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             if why == 'missing' and not winner:
                 why = 'extra'
             mark = 'soft' if why else ''
-            if len(families) == 1 and winner:
+            if single_voice and winner:
                 displayed = [w for words, value in vals.values() if value == winner for w in words]
                 confidence = weakest(displayed)
                 if n2_only and len(displayed) == 1:

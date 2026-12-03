@@ -21,3 +21,7 @@ word. Within each page the lowest 6% of scored words are marked, rounded down,
 with reading order breaking ties. Unscored words keep the ordinary checks.
 An alternative from n2 can be offered as a suggestion with no vote and does not
 influence the draft or the learned weights.
+
+When both local engines return text, their disagreements are marks even when n2
+supplies the shown word. Agreeing local words do not get single-reader doubt
+marks. The local engines still share one family vote.

@@ -130,7 +130,8 @@ A part that needs another code asks for it in its PR.
 ## The donation
 
 - `workflow.set_consent(settings, "yes" | "no")` is the one way to change the consent, with or without an open book. "no" deletes what waits before it returns (`donation.forget`).
-- **What is sent is what the consent screen says, not more.** Who changes one changes the other in the same PR.
+- **What is sent is what the consent screen says, not more:** the page's picture and the corrected text (each line's text, kind, paragraph and footnote mark), the kind of print, the book's title as the proofreader wrote it, the versions of the app and of the consent's words, and a random id for the page. No readings, no choices, no source and no book id. Other companies' answers may not go into open training data, and heocr's own can be made again from the picture.
+- Who changes the words or the fields changes both in the same PR, and counts `settings.CONSENT_VERSION` up. A yes to older words is asked for again.
 - The endpoint stores no time, address or header of its own. R2 notes the moment of each upload, which can't be switched off; only the account's owner sees it, and the privacy text says so. A Worker's binding to a bucket can always read: so the bucket is private, holds nothing else, and the Worker has no route that reads.
 - The endpoint checks a picture's structure and size, not every pixel. Whoever works with the donated pages decodes them as untrusted files.
 

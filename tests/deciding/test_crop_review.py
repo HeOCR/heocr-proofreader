@@ -1,4 +1,4 @@
-from heocr_proofreader.deciding.crop_review import Answer, UNKNOWN, consensus, frames, judge
+from heocr_proofreader.deciding.crop_review import Answer, UNKNOWN, consensus, frames, judge, plan
 from heocr_proofreader.model import Choice, PageText, TextLine, Token
 
 
@@ -72,6 +72,18 @@ def test_positive_blank_can_select_an_existing_omission():
     token = Token('t', 'טל', [Choice('טל', ['gemini']), Choice('', ['heocr'])], 'strong', 'extra')
     result = next(judge(page(token), {'t': Answer('blank')}, pointed=False, mode='gemini').tokens())
     assert (result.text, result.mark) == ('', 'soft')
+
+
+def test_a_review_plan_expires_when_a_reader_or_the_proofreader_changes_the_draft():
+    draft = page(disputed(), disputed('unplanned'))
+    outside = next(t for t in draft.tokens() if t.id == 'unplanned')
+    outside.box = None
+    review = plan(draft, (1000, 1000), mode='gemini')
+    answers = {t.id: Answer('word', 'מִטָּה') for t in draft.tokens()}
+    applied = judge(draft, answers, pointed=True, mode='gemini', review_plan=review)
+    assert [token.text for token in applied.tokens()] == ['מִטָּה', 'מַטֶּה']
+    outside.text = 'טל'
+    assert judge(draft, answers, pointed=True, mode='gemini', review_plan=review) is draft
 
 
 def test_local_consensus_is_more_than_half_and_uses_same_print_normalization():

@@ -3,6 +3,7 @@
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from math import ceil, floor, isfinite
 from typing import Literal
 
@@ -19,6 +20,12 @@ class Frame:
     bounds: Pixels
     target: Pixels
     gap: bool
+
+
+@dataclass(frozen=True)
+class ReviewPlan:
+    revision: bytes
+    frames: tuple[Frame, ...]
 
 
 @dataclass(frozen=True)
@@ -117,6 +124,15 @@ def form(text: str, pointed: bool) -> str:
     return (_form(text) if pointed else _letters(text)).strip()
 
 
+def _revision(draft: PageText) -> bytes:
+    return sha256(repr(draft).encode('utf-8')).digest()
+
+
+def plan(draft: PageText, size: tuple[int, int], *, mode: Mode = 'off',
+         ink: Callable[[Pixels], list[tuple[int, int]]] | None = None) -> ReviewPlan:
+    return ReviewPlan(_revision(draft), tuple(frames(draft, size, mode=mode, ink=ink)))
+
+
 def consensus(answers: list[Answer], *, pointed: bool) -> Answer:
     """Combine scales within an engine before using independent engines as votes."""
     keys = [(a.status, form(a.text, pointed)) for a in answers if a.status != 'unknown']
@@ -146,10 +162,14 @@ def _resolved(token: Token, answer: Answer, pointed: bool, clear: bool) -> Token
 
 
 def judge(draft: PageText, answers: dict[str, Answer], *, pointed: bool,
-          mode: Mode = 'off', clear_confirmed: bool = False) -> PageText:
+          mode: Mode = 'off', clear_confirmed: bool = False, review_plan: ReviewPlan | None = None) -> PageText:
     """Apply independent evidence to the same draft that supplied the frames."""
     if mode == 'off' or not answers:
         return draft
+    if review_plan is not None:
+        if review_plan.revision != _revision(draft):
+            return draft
+        answers = {frame.token: answers[frame.token] for frame in review_plan.frames if frame.token in answers}
     return replace(draft, lines=[
         replace(line, tokens=[
             _resolved(token, answers[token.id], pointed, clear_confirmed)

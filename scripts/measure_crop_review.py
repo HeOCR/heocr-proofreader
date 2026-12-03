@@ -23,6 +23,7 @@ from heocr_proofreader.model import Line, PageText, Reading, Weights, Word, load
 from heocr_proofreader.services.readers import MODELS, request
 
 GEMINI_HOST = 'generativelanguage.googleapis.com'
+POLICIES = ('base', 'direct', 'agreements', 'keep_changes_strong', 'other_family', 'other_family_letters')
 PILOT_PROMPT = (
     'Transcribe only the print inside each magenta frame in these Hebrew scans. '
     'Use nearby print only to locate the frame. Preserve spelling, errors and punctuation. '
@@ -215,6 +216,8 @@ def load_json(path):
 def pages(args):
     for book, book_pages in load_json(args.references).items():
         for page, lines in book_pages.items():
+            if args.page and args.page != page:
+                continue
             scan = Image.open(args.scans / f'{book}-{page}.jpg')
             draft, mode = trial_draft(args.trial / f'{book}.heocrbook', page)
             yield book, page, mode, scan, [(draft, ' '.join(lines).split())]
@@ -223,6 +226,8 @@ def pages(args):
     for row in load_json(args.panel_cases):
         by_page[row['book'], row['page']].append(row)
     for (book, page), rows in by_page.items():
+        if args.page and args.page != page:
+            continue
         scan = Image.open(args.panel_scans / f'{page}.jpg')
         guide = metadata[page]['gold']
         drafts = [(panel_draft(row, guide[row['line']].get('box'), scan), row['reference']) for row in rows]
@@ -385,24 +390,33 @@ def judged_drafts(drafts, answers, mode, policy, reader):
                         line.tokens[i] = original
                     if policy == 'keep_changes_strong' and token.text != original.text:
                         line.tokens[i] = replace(token, mark='strong')
+                    if policy in ('other_family', 'other_family_letters'):
+                        corroborated = any(
+                            form(choice.text, pointed) == form(token.text, pointed)
+                            and any((name.startswith('gemini') if reader == 'local'
+                                     else name.startswith('heocr')) for name in choice.readers)
+                            for choice in token.choices
+                        )
+                        if (token.mark != 'soft' or not corroborated or not token.text
+                                or policy == 'other_family_letters' and original.why != 'letters'):
+                            line.tokens[i] = original
         result.append((tried, reference))
     return result
 
 
 def choose_policy(scores, excluded):
-    policies = ('base', 'direct', 'agreements', 'keep_changes_strong')
-    costs = {policy: 0 for policy in policies}
-    allowed = set(policies)
+    costs = {policy: 0 for policy in POLICIES}
+    allowed = set(POLICIES)
     for book, rows in scores.items():
         if book == excluded:
             continue
-        for policy in policies:
+        for policy in POLICIES:
             total = rows[policy]
             costs[policy] += total['strong_actions']
             if any(total[key] > rows['base'][key] for key in
                    ('strong_errors', 'strong_letter_errors', 'strong_point_errors')):
                 allowed.discard(policy)
-    return min((costs[policy], i, policy) for i, policy in enumerate(policies) if policy in allowed)[-1]
+    return min((costs[policy], i, policy) for i, policy in enumerate(POLICIES) if policy in allowed)[-1]
 
 
 def report(args):
@@ -419,7 +433,7 @@ def report(args):
                 rows['expense'].update({key: data['cost'][key] for key in ('cost', 'seconds')})
             rows['expense']['crops'] += len(answers)
             rows['expense']['answered'] += sum(answer.status != 'unknown' for answer in answers.values())
-            for policy in ('direct', 'agreements', 'keep_changes_strong'):
+            for policy in POLICIES[1:]:
                 rows[policy].update(page_score(judged_drafts(drafts, answers, mode, policy, reader)))
     result = {}
     for reader, grouped in scores.items():
@@ -437,6 +451,8 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--run', choices=('pilot', 'inventory', 'local', 'gemini', 'report'), default='pilot')
     parser.add_argument('--key-file', type=Path)
+    parser.add_argument('--public-domain', action='store_true', help='attest that all scans sent are public-domain')
+    parser.add_argument('--page', help='limit the benchmark to this page ID')
     parser.add_argument('--references', type=Path)
     parser.add_argument('--panel-boxes', type=Path)
     parser.add_argument('--panel-cases', type=Path)
@@ -446,6 +462,8 @@ def main():
     parser.add_argument('--tesseract', default='tesseract')
     parser.add_argument('--cap', type=float, default=0.3)
     args = parser.parse_args()
+    if args.run in ('pilot', 'gemini') and not (args.key_file and args.public_domain):
+        parser.error('the paid run requires --public-domain and --key-file')
     args.output.mkdir(exist_ok=True)
     if args.run == 'pilot':
         pilot(args)

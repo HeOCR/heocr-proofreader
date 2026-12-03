@@ -74,8 +74,8 @@ form as soft, or leave the place strong if it is uncertain or new to the
 readers. An explicitly empty frame can corroborate a reader's omission.
 Pointed books use the same niqqud normalization as voting. The default keeps
 confirmed places soft. Applying answers preserves user tokens and their IDs.
-The caller should apply results to the same draft revision used to build the
-crops. A later reading or edit calls for a fresh plan.
+Pass the immutable `ReviewPlan` back when applying asynchronous answers. Its
+revision check discards answers if a later reading or edit changed the draft.
 
 `scripts/measure_crop_review.py` runs the pilot, inventory, local and
 Gemini passes, and leave-one-book-out report. Supply public-domain scans and

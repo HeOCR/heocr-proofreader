@@ -10,6 +10,7 @@ import socket
 import ssl
 import threading
 import time
+from dataclasses import replace
 
 from PIL import Image
 import truststore
@@ -30,6 +31,7 @@ MODELS = {
 PROMPT = ("דיגיטציה מלאה של העמוד. אל תשנה דבר בטקסט: לא כתיב, לא ניקוד ולא פיסוק, גם אם משהו נראה כשגיאה. "
           "שמור על חלוקה לפסקאות, השאר את מספר העמוד ואת הערות השוליים במקומן. החזר טקסט טהור בלבד. "
           "בשירה שמור כל שורה בשורה נפרדת ושורה ריקה בין בתים.")
+FRAGMENT_PROMPT = "\nהתמונה מכילה רק חלק מן העמוד. תעתק רק את מה שנראה בה."
 TIMEOUT = 240
 
 
@@ -37,13 +39,38 @@ def prompt(job):
     return PROMPT + ("\n\nהוראות מאת המגיה לספר זה:\n" + job.instructions if job.instructions else "")
 
 
+def _jpeg_image(image):
+    image = image.convert("RGB")
+    image.thumbnail((3072, 3072), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    image.save(out, format="JPEG", quality=92)
+    return base64.b64encode(out.getvalue()).decode("ascii")
+
+
 def jpeg(path):
     with Image.open(path) as image:
-        image = image.convert("RGB")
-        image.thumbnail((3072, 3072), Image.Resampling.LANCZOS)
-        out = io.BytesIO()
-        image.save(out, format="JPEG", quality=92)
-        return base64.b64encode(out.getvalue()).decode("ascii")
+        return _jpeg_image(image)
+
+
+def jpeg_halves(path):
+    """Split top to bottom at a quiet row near the middle, without overlap."""
+    with Image.open(path) as image:
+        width, height = image.size
+        if height < 2:
+            return ()
+        sample = image.convert("L")
+        sample.thumbnail((256, 512))
+        middle = sample.height // 2
+        lo, hi = max(0, middle - sample.height // 10), min(sample.height, middle + sample.height // 10 + 1)
+
+        def ink(y):
+            histogram = sample.crop((0, y, sample.width, y + 1)).histogram()
+            return sum(histogram[:170]), abs(y - middle)
+
+        row = min(range(lo, hi), key=ink)
+        cut = max(1, min(height - 1, round(row * height / sample.height)))
+        return (_jpeg_image(image.crop((0, 0, width, cut))),
+                _jpeg_image(image.crop((0, cut, width, height))))
 
 
 def clean(text):
@@ -167,21 +194,26 @@ class CloudReader:
 
     def estimate(self, job):
         _, inp, out, _, max_output, image_tokens = MODELS[self.id]
-        input_tokens = image_tokens + len(prompt(job).encode("utf-8"))
-        margin = 2 if self.id == "gemini" else 1
-        return margin * (input_tokens * inp + max_output * out) / 1_000_000
+        def request_cost(instructions):
+            input_tokens = image_tokens + len(instructions.encode("utf-8"))
+            return (input_tokens * inp + max_output * out) / 1_000_000
+
+        instructions = prompt(job)
+        full = request_cost(instructions)
+        return full + 2 * request_cost(instructions + FRAGMENT_PROMPT) if self.id == "gemini" else full
 
     def _failure(self, reason, status="failed", cost=0.0):
         return Reading(reader=self.id, family=self.family, status=status, reason=reason, version=MODELS[self.id][0], cost_usd=cost)
 
     def read(self, job, cancel):
-        deadline = time.monotonic() + TIMEOUT
+        deadline = time.monotonic() + TIMEOUT * (3 if self.id == "gemini" else 1)
         result = []
+        billed = []
         done = threading.Event()
 
         def run():
             try:
-                result.append(self._read(job, cancel, deadline))
+                result.append(self._read(job, cancel, deadline, billed))
             finally:
                 done.set()
 
@@ -190,54 +222,80 @@ class CloudReader:
         threading.Thread(target=run, daemon=True).start()
         while not done.wait(0.1):
             if cancel.is_set():
-                return self._failure("no_network")
+                return self._failure("no_network", cost=sum(billed))
             if time.monotonic() >= deadline:
-                return self._failure("slow")
-        return result[0] if result else self._failure("bad_answer")
+                return self._failure("slow", cost=sum(billed))
+        return result[0] if result else self._failure("bad_answer", cost=sum(billed))
 
-    def _read(self, job, cancel, deadline):
+    def _read(self, job, cancel, deadline, billed):
+        hit_limit = False
         try:
             if cancel.is_set():
                 return self._failure("no_network")
             key = self._store.get(self.id)
             if not key:
                 return self._failure("bad_key")
-            image = jpeg(job.scan)
-            model, _, _, _, max_output, _ = MODELS[self.id]
-            if self.id == "gemini":
-                payload = {"contents": [{"parts": [{"text": prompt(job)}, {"inline_data": {"mime_type": "image/jpeg", "data": image}}]}],
-                           "generationConfig": {"temperature": 0, "maxOutputTokens": max_output},
-                           "safetySettings": [{"category": category, "threshold": "OFF"} for category in (
-                               "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")]}
-                host = "generativelanguage.googleapis.com"
-                path = "/v1beta/models/" + model + ":generateContent"
-                headers = {"Content-Type": "application/json", "x-goog-api-key": key}
-            else:
-                payload = {"model": model, "max_tokens": max_output, "messages": [{"role": "user", "content": [
-                    {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
-                    {"type": "text", "text": prompt(job)}]}]}
-                host, path = "api.anthropic.com", "/v1/messages"
-                headers = {"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"}
-            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-            for attempt in range(3):
-                response = request(host, path, "POST", headers, body, cancel, self._endpoint, deadline)
-                if isinstance(response, str):
-                    return self._failure(response)
-                status, data = response
-                if status == 200:
-                    return self._answer(json.loads(data), key)
-                reason = error_reason(self.id, status, data)
-                if reason != "busy" or attempt == 2:
-                    return self._failure(reason)
-                delay = 2 ** attempt
-                if self.id == "gemini" and status == 429:
-                    delay = max(delay, gemini_quota(data)[1])
-                if time.monotonic() + delay >= deadline:
-                    return self._failure("slow")
-                if cancel.wait(delay):
-                    return self._failure("no_network")
+            instructions = prompt(job)
+            full = self._send(key, jpeg(job.scan), instructions, cancel, min(deadline, time.monotonic() + TIMEOUT))
+            billed.append(full.cost_usd)
+            hit_limit = full.reason == "output_limit"
+            if not hit_limit:
+                return full
+            halves = []
+            for half in jpeg_halves(job.scan):
+                if cancel.is_set():
+                    return self._failure("no_network", cost=sum(billed))
+                reading = self._send(key, half, instructions + FRAGMENT_PROMPT, cancel,
+                                     min(deadline, time.monotonic() + TIMEOUT), attempts=1)
+                billed.append(reading.cost_usd)
+                if reading.status != "ok":
+                    return replace(full, cost_usd=sum(billed))
+                halves.append(reading)
+            if len(halves) != 2:
+                return full
+            first, second = halves
+            paragraph = first.lines[-1].paragraph
+            return replace(first, lines=first.lines + [replace(line, paragraph=paragraph + line.paragraph)
+                                                        for line in second.lines],
+                           raw="\n".join(half.raw for half in halves),
+                           reason="split_output_limit", cost_usd=sum(billed))
         except Exception:
-            return self._failure("bad_answer")
+            return self._failure("output_limit" if hit_limit else "bad_answer", cost=sum(billed))
+
+    def _send(self, key, image, instructions, cancel, deadline, attempts=3):
+        model, _, _, _, max_output, _ = MODELS[self.id]
+        if self.id == "gemini":
+            payload = {"contents": [{"parts": [{"text": instructions}, {"inline_data": {"mime_type": "image/jpeg", "data": image}}]}],
+                       "generationConfig": {"temperature": 0, "maxOutputTokens": max_output},
+                       "safetySettings": [{"category": category, "threshold": "OFF"} for category in (
+                           "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")]}
+            host = "generativelanguage.googleapis.com"
+            path = "/v1beta/models/" + model + ":generateContent"
+            headers = {"Content-Type": "application/json", "x-goog-api-key": key}
+        else:
+            payload = {"model": model, "max_tokens": max_output, "messages": [{"role": "user", "content": [
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
+                {"type": "text", "text": instructions}]}]}
+            host, path = "api.anthropic.com", "/v1/messages"
+            headers = {"Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01"}
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        for attempt in range(attempts):
+            response = request(host, path, "POST", headers, body, cancel, self._endpoint, deadline)
+            if isinstance(response, str):
+                return self._failure(response)
+            status, data = response
+            if status == 200:
+                return self._answer(json.loads(data), key)
+            reason = error_reason(self.id, status, data)
+            if reason != "busy" or attempt + 1 == attempts:
+                return self._failure(reason)
+            delay = 2 ** attempt
+            if self.id == "gemini" and status == 429:
+                delay = max(delay, gemini_quota(data)[1])
+            if time.monotonic() + delay >= deadline:
+                return self._failure("slow")
+            if cancel.wait(delay):
+                return self._failure("no_network")
 
     def _answer(self, answer, key):
         _, inp, out, cached_rate, _, _ = MODELS[self.id]
@@ -258,7 +316,7 @@ class CloudReader:
             if stop in ("SAFETY", "RECITATION"):
                 return self._failure(stop.lower(), "refused", cost)
             if stop == "MAX_TOKENS":
-                return self._failure("bad_answer", cost=cost)
+                return self._failure("output_limit", cost=cost)
             raw = "".join(part.get("text", "") for part in candidate.get("content", {}).get("parts", []) if not part.get("thought"))
         else:
             stop = answer.get("stop_reason", "")

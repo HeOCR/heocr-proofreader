@@ -18,6 +18,8 @@ assert.deepEqual(readerNotice(book, {...view, busy: ["gemini"]}), {key:"noticeRe
 assert.deepEqual(readerNotice(book, view, new Set(["gemini"])), {key:"noticeCap", reader:"gemini"});
 assert.deepEqual(readerNotice(book, {...view, readings: [{status:"failed", reason:"slow", reader:"gemini"}]}),
   {key:"noticeSlow", reader:"gemini"});
+assert.deepEqual(readerNotice(book, {...view, readings: [{status:"failed", reason:"output_limit", reader:"gemini"}]}),
+  {key:"noticeOutputLimit", reader:"gemini"});
 assert.deepEqual(readerNotice({...book, readers:[{...reader, ready:"no_key"}]}, view),
   {key:"noticeKey", reader:"gemini"});
 const disabled = {...book, families:[]};

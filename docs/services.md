@@ -25,3 +25,10 @@ thinking. An interrupted request may have incurred a charge even when no usage
 report arrives. The app retries temporary errors up to twice and waits at least
 as long as Gemini asks for when it reports a temporary rate limit. A refused or
 incomplete answer is left out of the draft.
+
+If Gemini reports its output limit, the partial answer is discarded. The reader
+tries the top and bottom parts once each, splitting near the center at a quiet
+row. A failed part ends that attempt. The estimate reserves enough for the full
+request and both parts. Any reported charges count toward the book's total, even
+when no complete reading is produced. The window identifies output-limit
+failures separately from a generic retry.

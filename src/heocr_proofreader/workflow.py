@@ -309,11 +309,11 @@ class Session:
         try:
             started = time.monotonic()
             reading = reader.read(job, self._closing)
+            if reading.cost_usd:
+                self.store.add_cost(reader.id, page, reading.cost_usd)
             if self._closing.is_set() and reading.status != "ok":
                 return
             reading = replace(reading, seconds=round(time.monotonic() - started, 1), created=reading.created or now())
-            if reading.cost_usd:
-                self.store.add_cost(reader.id, page, reading.cost_usd)
         finally:
             with self._wake:
                 self._held -= most

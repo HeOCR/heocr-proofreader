@@ -35,6 +35,17 @@ def _letters(s):
     return ''.join(c for c in _form(s) if not unicodedata.combining(c))
 
 
+def _disagreement(values: list[str]) -> str:
+    if len({_form(value) for value in values}) < 2:
+        return ''
+    letters = {_letters(value) for value in values}
+    if len(letters) == 1:
+        return 'points'
+    if '' in letters:
+        return 'missing'
+    return 'split' if any(' ' in value for value in values) else 'letters'
+
+
 def _score(reader, kind, weights, print):
     priors = PRIORS.get(reader, {})
     prior = priors.get(print, priors.get("default", .75))
@@ -183,33 +194,22 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             if pointed:
                 winner = max(pointed, key=lambda vote: _score(vote[1], 'points', weights, print))[0]
         choices.sort(key=lambda c: c.text != winner)
-        variants = {_letters(v) for v, _ in votes.values()}
-        forms = {v for v, _ in votes.values()}
-        why = ''
-        if paste_conflict:
-            why = 'paste_disagrees'
-        elif len(variants) > 1:
-            why = 'missing' if '' in variants else ('split' if any(' ' in v for v in forms) else 'letters')
-        elif len({_form(v) for v in forms}) > 1 and len(variants) == 1:
-            why = 'points'
-        elif len(families) == 1 and any(w.sure is not None and w.sure < .8 for ws, _ in vals.values() for w in ws):
-            why = 'one_family'
-        mark = ''
+        readings_by_family = [value for value, _ in votes.values()]
+        why = 'paste_disagrees' if paste_conflict else _disagreement(readings_by_family)
         if why:
-            counts = [sum(_letters(v) == k for v, _ in votes.values()) for k in variants]
-            mark = 'soft' if len(families) == 1 or (len(families) == 3 and max(counts) >= 2) else 'strong'
-        elif len(local) > 1:
-            # A second local reading is evidence for review, with no extra vote.
-            primary = read(representatives['heocr'])
-            alternative = next(read(r.reader) for r in local if r.reader != representatives['heocr'])
-            if _form(primary) != _form(alternative):
-                mark = 'soft'
-                if _letters(primary) == _letters(alternative):
-                    why = 'points'
-                elif not primary or not alternative:
-                    why = 'missing' if primary else 'extra'
-                else:
-                    why = 'split' if any(' ' in value for value in (primary, alternative)) else 'letters'
+            letter_votes = [_letters(value) for value in readings_by_family]
+            has_majority = len(letter_votes) > len(set(letter_votes))
+            mark = 'soft' if len(families) == 1 or (len(families) == 3 and has_majority) else 'strong'
+        else:
+            # A reader can raise a mark without giving its family another vote.
+            why = _disagreement([choice.text for choice in choices])
+            if why == 'missing' and not winner:
+                why = 'extra'
+            if not why and len(families) == 1 and any(
+                w.sure is not None and w.sure < .8 for ws, _ in vals.values() for w in ws
+            ):
+                why = 'one_family'
+            mark = 'soft' if why else ''
         anchor_words = vals.get(anchor.reader, ([], ''))[0]
         box = anchor_words[0].box if anchor_words else None
         exact = bool(anchor_words and anchor_words[0].exact)

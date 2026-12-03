@@ -1,6 +1,7 @@
 import io
 import json
 import threading
+from random import Random
 from functools import partial
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -188,6 +189,55 @@ def test_withdrawal_between_scan_and_text(book, consent, receiver):
 def test_jpeg_metadata_removed_without_touching_scan_data():
     image = b'\xff\xd8\xff\xe1\x00\x10PRIVATE-NOTE!!\xff\xda\x00\x02\x12\xff\x00\x34\xff\xd9'
     assert donation._clean_jpeg(image) == b'\xff\xd8\xff\xda\x00\x02\x12\xff\x00\x34\xff\xd9'
+
+
+def test_small_scan_keeps_its_jpeg_encoding():
+    original = io.BytesIO()
+    Image.new('L', (60, 90), 160).save(original, format='JPEG', quality=97)
+    assert donation._donation_jpeg(original) == donation._clean_jpeg(original.getvalue())
+
+
+@pytest.mark.parametrize(('size', 'noisy'), [((3200, 1600), False), ((2300, 2300), True)])
+def test_donation_scan_caps_dimensions_and_bytes(size, noisy):
+    if noisy:
+        image = Image.frombytes('L', size, Random(17).randbytes(size[0] * size[1]))
+    else:
+        image = Image.new('L', size, 220)
+    original = io.BytesIO()
+    image.save(original, format='JPEG', quality=97)
+    if noisy:
+        assert len(original.getvalue()) > donation.MAX_SCAN_BYTES
+    encoded = donation._donation_jpeg(original)
+    assert len(encoded) <= 2_500_000
+    with Image.open(io.BytesIO(encoded)) as result:
+        assert result.format == 'JPEG'
+        assert max(result.size) <= 3000
+        assert all(output <= source for output, source in zip(result.size, size))
+        if not noisy:
+            assert result.size == (3000, 1500)
+        result.load()
+
+
+def test_legacy_queued_scan_is_resized_before_sending(book, consent, receiver):
+    assert donation.page_done(book, 'p1', consent)
+    entry = next(donation._folder().glob('*.page'))
+    text, _, _ = entry.read_bytes().partition(b'\n')
+    old_scan = io.BytesIO()
+    Image.new('L', (3600, 2400), 220).save(old_scan, format='JPEG', quality=90)
+    entry.write_bytes(text + b'\n' + old_scan.getvalue())
+    uploads = []
+
+    def record(path, headers, body):
+        uploads.append((path, body))
+        return 201
+
+    receiver(record)
+    assert donation.send_waiting(consent, threading.Event()) == 1
+    assert uploads[0][0].endswith('/scan')
+    assert len(uploads[0][1]) <= 2_500_000
+    with Image.open(io.BytesIO(uploads[0][1])) as result:
+        assert result.size == (3000, 2000)
+    assert uploads[1][1] == text
 
 
 def test_forget_cancels_a_sender_that_is_connecting(book, consent, monkeypatch):

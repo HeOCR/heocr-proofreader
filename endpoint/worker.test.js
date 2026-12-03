@@ -121,11 +121,22 @@ test('checks split JPEG markers and actual stream length before publishing', asy
 
 test('rejects oversized parts, other routes and rate-limited requests', async () => {
   const env = environment();
-  assert.equal((await worker.fetch(request('scan', jpeg, {'content-length': String(12 * 1024 * 1024 + 1)}), env)).status, 413);
+  const scan = await worker.fetch(request('scan', jpeg, {'content-length': '4000001'}), env);
+  assert.equal(scan.status, 413);
+  assert.equal(await scan.text(), 'JPEG exceeds the 4 MB limit');
   assert.equal((await worker.fetch(request('text', payload(), {'content-length': String(256 * 1024 + 1)}), env)).status, 413);
   assert.equal((await worker.fetch(request('scan', jpeg, {}, 'https://donate.heocr.org/v1/page'), env)).status, 404);
   assert.equal((await worker.fetch(request('scan', jpeg), environment(false))).status, 429);
   assert.equal(env.written.size, 0);
+});
+
+test('accepts a scan at the 4 MB limit', async () => {
+  const env = environment();
+  const body = new Uint8Array(4_000_000);
+  body.set([0xff, 0xd8]);
+  body.set([0xff, 0xd9], body.length - 2);
+  assert.equal((await worker.fetch(request('scan', body), env)).status, 201);
+  assert.equal(env.written.get(prefix + 'scan.jpg').content.length, 4_000_000);
 });
 
 test('keeps the final marker together across a buffer boundary', async () => {

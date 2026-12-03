@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import queue
@@ -223,7 +224,7 @@ class HeocrN2(Heocr):
     id = 'heocr-n2'
 
     def ready(self) -> str:
-        if _n2_model() is None:
+        if _n2_model() is None or any(importlib.util.find_spec(name) is None for name in ('numpy', 'onnxruntime', 'bidi')):
             return 'no_model'
         return super().ready()
 

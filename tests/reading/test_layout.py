@@ -55,6 +55,7 @@ def test_n2_requires_verified_model(tmp_path, monkeypatch):
     digest = hashlib.sha256(model.read_bytes()).hexdigest()
     (model_dir / 'models.json').write_text(json.dumps({'files': {'n2': {'sha256': digest}}}), encoding='utf-8')
     monkeypatch.setattr(reading, 'tesseract', lambda: 'tesseract')
+    monkeypatch.setattr(reading.importlib.util, 'find_spec', lambda name: True)
     assert reader.ready() == ''
     model.write_bytes(b'changed model')
     assert reader.ready() == 'no_model'

@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 from heocr_proofreader.intake import create_book
-from heocr_proofreader.model import TextLine, Token
+from heocr_proofreader.model import PageText, TextLine, Token
 from heocr_proofreader.settings import Settings
 from heocr_proofreader.window import Api
 from heocr_proofreader.workflow import Session
@@ -68,5 +68,30 @@ def test_line_structure_operations_and_undo_through_the_window(tmp_path):
         assert text(rows) == ["שחר עולה", "רוח קרירה", "שקט בנמל"]
         rows, _ = edit({"do": "undo"})
         assert text(rows) == ["שחר עולה", "רוח", "קרירה", "שקט בנמל"]
+    finally:
+        session.close()
+
+
+def test_dismissing_unread_removes_the_word_export_mark_and_is_undoable(tmp_path):
+    store = create_book(SCANS, tmp_path, "ספר לדוגמה")
+    fixture = parts(services=False, reading=SimpleNamespace(local_readers=lambda: []))
+    session = Session(store, Settings(), parts=fixture)
+    api = Api(Settings())
+    api._session = session
+    page = store.book().pages[0]
+    box = (.1, .2, .7, .23)
+    store.save_text(PageText(page, [TextLine("line", [
+        Token("unread", "", mark="strong", why="unread_line", box=box),
+    ], box=box)]))
+    try:
+        assert session.export(tmp_path / "before.docx")["strong"] == 1
+        view = api.call("edit", page, {"do": "remove", "token": "unread"})
+        token = view["text"]["lines"][0]["tokens"][0]
+        assert token["mark"] == "" and token["text"] == "" and token["by"] == "user"
+        assert api.call("next_place", page) is None
+        assert session.export(tmp_path / "after.docx")["strong"] == 0
+        api.call("edit", page, {"do": "undo"})
+        assert api.call("next_place", page) == {"page": page, "token": "unread"}
+        assert session.export(tmp_path / "undone.docx")["strong"] == 1
     finally:
         session.close()

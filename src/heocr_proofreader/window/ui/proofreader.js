@@ -90,7 +90,7 @@ function lines() {
 }
 
 function tokens() {
-  return lines().flatMap(line => line.tokens);
+  return lines().flatMap(line => line.tokens).filter(token => !dismissedUnread(token));
 }
 
 function currentToken() {
@@ -134,7 +134,7 @@ function drawPage(view) {
   state.dirtyCards.delete(state.page);
   drawStrip();
 
-  const list = lines();
+  const list = lines().filter(line => !line.tokens.length || !line.tokens.every(dismissedUnread));
   $("first-line").hidden = !view.line_edits || list.length > 0;
   $("lines").replaceChildren(...list.map((line, index) => {
     const row = el("div", "", `line line-${line.kind}`);
@@ -148,6 +148,7 @@ function drawPage(view) {
     number.setAttribute("aria-label", number.title);
     const words = el("div", "", "words");
     for (const token of line.tokens) {
+      if (dismissedUnread(token)) continue;
       const unread = isUnread(token);
       const label = token.text || t(unread ? "unread_line" : "missingWord");
       const word = button("", () => selectWord(token.id), `word ${token.mark}`);
@@ -667,7 +668,11 @@ async function showExport() {
 }
 
 function isUnread(token) {
-  return token?.why === "unread_line" && !token.text;
+  return token?.why === "unread_line" && !token.text && Boolean(token.mark);
+}
+
+function dismissedUnread(token) {
+  return token.why === "unread_line" && !token.text && !token.mark && token.by === "user";
 }
 
 function selectWord(id, showEditor = true) {
@@ -682,7 +687,7 @@ function selectWord(id, showEditor = true) {
   markScan(true);
   if (showEditor && isUnread(token)) {
     const line = lines().find(row => row.tokens.some(word => word.id === id));
-    openEditor({mode: "unread_line", id: line.id, text: "", previousZoom: state.zoom});
+    openEditor({mode: "unread_line", id: line.id, token: id, text: "", previousZoom: state.zoom});
     if (token.box) {
       const [left, , right] = token.box;
       state.zoom = Math.max(state.zoom, Math.min(4, .94 / (right - left)));
@@ -854,6 +859,7 @@ function openEditor(editor) {
   $("editor-input").value = text;
   drawChoices(choices ?? []);
   $("line-options").hidden = mode !== "line";
+  $("dismiss-unread").hidden = mode !== "unread_line";
   $("line-structure").hidden = mode !== "line" || !state.view.line_edits;
   $("line-structure").open = false;
   for (const name of ["word-note", "editor-confirm", "editor-next"]) $(name).hidden = mode !== "word";
@@ -936,6 +942,13 @@ async function saveEditor(text) {
     if (first) selectWord(first.id, false);
   }
   if (mode === "note") status("noteSaved");
+}
+
+async function dismissUnread() {
+  const editor = state.editor;
+  if (editor?.mode !== "unread_line") return;
+  await changeText({do: "remove", token: editor.token});
+  closeEditor();
 }
 
 function pageDone() {
@@ -1038,6 +1051,11 @@ function keyboard(event) {
   if (!state.page || event.isComposing || document.querySelector("dialog[open]")) return;
   const node = event.target;
   const editor = state.editor;
+  if (editor?.mode === "unread_line" && event.altKey && event.code === "KeyX") {
+    event.preventDefault();
+    act(dismissUnread);
+    return;
+  }
   if (event.key === "Escape" && editor) {
     event.preventDefault();
     closeEditor();
@@ -1236,6 +1254,7 @@ $("done-dialog").onclose = () => {
   if ($("done-dialog").returnValue === "done") act(finishPage);
 };
 $("close-editor").onclick = () => closeEditor();
+$("dismiss-unread").onclick = () => act(dismissUnread);
 $("word-note").onclick = () => openNote(state.editor.id);
 $("editor-form").onsubmit = event => {
   event.preventDefault();

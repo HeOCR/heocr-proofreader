@@ -28,7 +28,8 @@ Save as Word shows the number of unfinished pages and remaining strong marks bef
 ## Editing lines
 
 A marked unread line opens a line field and enlarges its place on the scan.
-Enter saves the line. Escape closes the field, and Ctrl/Cmd+Z undoes a saved edit.
+Enter saves the line. Use **No text here** or Alt+X if the scan has no text
+there. Escape closes the field, and Ctrl/Cmd+Z undoes a saved edit.
 
 Open a line by its number. Use
 **Add, split and join lines** for the controls. With focus on a line or word,

@@ -101,3 +101,27 @@ def test_print_signs_do_not_mark_pointed_words():
     readers = {'heocr': reading('heocr', 'heocr', 'שָׁם־כָּאן'),
                'gemini': reading('gemini', 'gemini', 'שָׁם-כָּאן')}
     assert not next(decide('p', readers, 'pointed', Weights()).tokens()).mark
+
+
+def test_long_page_can_be_decided_again_promptly():
+    from time import perf_counter
+
+    words = [f'מילה{i:03d}' for i in range(450)]
+    readings = {}
+    for index, (reader, family) in enumerate([
+        ('heocr-n2', 'heocr'), ('heocr', 'heocr'), ('gemini', 'gemini'), ('claude', 'claude'),
+    ]):
+        changed = words.copy()
+        for position in range(20 + index, 440, 25):
+            changed[position] += 'ט'
+        changed[100:104] = [f'קטע{index}{i}' for i in range(4)]
+        changed[210:212] = [''.join(changed[210:212])]
+        changed.insert(315 + index, 'נוסף')
+        readings[reader] = reading(reader, family, ' '.join(changed))
+
+    start = perf_counter()
+    draft = decide('p', readings, 'old', Weights())
+    update = decide('p', readings, 'old', Weights(), current=draft)
+    assert perf_counter() - start < 3
+    assert len(update.text.split()) >= 449
+    assert update.text == draft.text

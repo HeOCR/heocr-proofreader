@@ -5,6 +5,7 @@ import copy
 import difflib
 import unicodedata
 from collections import defaultdict
+from functools import cache
 
 from heocr_proofreader.model import Choice, PageText, Print, Reading, TextLine, Token, Weights
 from heocr_proofreader.parts import Pasted
@@ -33,35 +34,70 @@ def _score(reader, kind, weights, print):
 
 
 def _align(a, b):
-    """Global alignment, including one-to-two word matches."""
-    n, m = len(a), len(b)
-    costs = [[0.0] * (m + 1) for _ in range(n + 1)]
-    back = [[None] * (m + 1) for _ in range(n + 1)]
-    for i in range(n + 1):
-        for j in range(m + 1):
-            if not i and not j:
+    """Pin equal words, then align changes between them."""
+    left, right = [_letters(word) for word in a], [_letters(word) for word in b]
+    matches = difflib.SequenceMatcher(None, left, right, autojunk=False).get_matching_blocks()
+
+    @cache
+    def similarity(x, y):
+        return difflib.SequenceMatcher(None, x, y, autojunk=False).ratio()
+
+    result = []
+    start_left = start_right = 0
+    for i, j, size in matches:
+        gap = _align_gap(left[start_left:i], right[start_right:j], similarity)
+        result.extend((start_left+a, start_left+b, start_right+c, start_right+d) for a, b, c, d in gap)
+        result.extend((i+k, i+k+1, j+k, j+k+1) for k in range(size))
+        start_left, start_right = i+size, j+size
+    return result
+
+
+def _align_gap(left, right, similarity):
+    """Align a changed span with gaps, substitutions, splits and joins."""
+    n, m = len(left), len(right)
+    if m > n:
+        return [(c, d, a, b) for a, b, c, d in _align_gap(right, left, similarity)]
+    if not m:
+        return [(i, i+1, 0, 0) for i in range(n)]
+
+    left_pairs = [a+b for a, b in zip(left, left[1:])]
+    right_pairs = [a+b for a, b in zip(right, right[1:])]
+    steps = ((1, 0), (0, 1), (1, 1), (2, 1), (1, 2))
+    costs = {(0, 0): 0.0}
+    back = {}
+    for i in range(n+1):
+        # Aim at the end of the span even if one reader skipped many words.
+        center = i*m//n
+        for j in range(max(0, center-8), min(m, center+8)+1):
+            if not (i or j):
                 continue
             options = []
-            if i:
-                options.append((costs[i-1][j] + .8, i-1, j))
-            if j:
-                options.append((costs[i][j-1] + .8, i, j-1))
-            for x, y in ((1, 1), (1, 2), (2, 1)):
-                if i >= x and j >= y:
-                    left = _letters(''.join(a[i-x:i]))
-                    right = _letters(''.join(b[j-y:j]))
-                    sim = difflib.SequenceMatcher(None, left, right, autojunk=False).ratio()
-                    if x == y or sim >= .8:
-                        options.append((costs[i-x][j-y] + (1-sim)*1.3 + (.12 if x != y else 0), i-x, j-y))
-            cost, pi, pj = min(options)
-            costs[i][j], back[i][j] = cost, (pi, pj)
+            for x, y in steps:
+                prev = i-x, j-y
+                if prev not in costs:
+                    continue
+                penalty = .8
+                if x and y:
+                    a = left[i-1] if x == 1 else left_pairs[i-2]
+                    b = right[j-1] if y == 1 else right_pairs[j-2]
+                    # A split below this bound cannot reach the threshold.
+                    if x != y and 2*min(len(a), len(b)) < .8*(len(a)+len(b)):
+                        continue
+                    sim = 1.0 if a == b else similarity(a, b)
+                    if x != y and sim < .8:
+                        continue
+                    penalty = (1-sim)*1.3 + (.12 if x != y else 0)
+                options.append((costs[prev]+penalty, prev))
+            if options:
+                costs[i, j], back[i, j] = min(options)
+
     result = []
     i, j = n, m
     while i or j:
-        pi, pj = back[i][j]
-        result.append((pi, i, pj, j))
-        i, j = pi, pj
-    return list(reversed(result))
+        previous_i, previous_j = back[i, j]
+        result.append((previous_i, i, previous_j, j))
+        i, j = previous_i, previous_j
+    return result[::-1]
 
 
 def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:

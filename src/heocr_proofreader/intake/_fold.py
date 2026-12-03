@@ -4,14 +4,24 @@ from PIL import Image
 
 
 def _opens_at_edge(pixels, x: int, height: int, shoulder: int) -> bool:
-    # A binding can open into a wider notch where the leaves meet the
-    # background. A shadow of constant width could just be a crease.
     for edge in (range(round(height * .22)), range(height - 1, round(height * .78), -1)):
-        for y in edge:
-            paper = min(pixels[x - 3 * shoulder, y], pixels[x + 3 * shoulder, y])
-            if paper < 155:
-                continue
-            if all(pixels[column, y] + 35 < paper for column in range(x - shoulder, x + shoulder + 1)):
+        papers = [min(pixels[x - 3 * shoulder, y], pixels[x + 3 * shoulder, y]) for y in edge]
+        for y, paper in zip(edge, papers):
+            # A binding can open into a wider cleft between the leaf edges.
+            if paper >= 155 and all(pixels[column, y] + 35 < paper
+                                    for column in range(x - shoulder, x + shoulder + 1)):
+                return True
+
+        # A tightly bound book may have no visible opening. Look for a
+        # curved shadow just inside the edge where paper meets dark backing.
+        start = next((i for i, paper in enumerate(papers) if paper >= 160), None)
+        if start is None or start < 2 or min(papers[:start]) > 95:
+            continue
+        contrast = sorted(min(pixels[x - 2 * shoulder, y], pixels[x + 2 * shoulder, y]) - pixels[x, y]
+                          for y in edge[start:start + round(.055 * height)])
+        if len(contrast) >= 8:
+            low, high = contrast[len(contrast) // 6], contrast[-1 - len(contrast) // 6]
+            if high >= 38 and high - low >= 25:
                 return True
     return False
 

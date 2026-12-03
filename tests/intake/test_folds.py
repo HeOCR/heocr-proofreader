@@ -5,13 +5,19 @@ from heocr_proofreader import intake
 
 
 @pytest.mark.parametrize("suffix", ["png", "pdf"])
-def test_scan_with_blank_half_splits_at_dark_fold(tmp_path, suffix):
+@pytest.mark.parametrize("binding", ["notch", "shadow"])
+def test_scan_with_blank_half_splits_at_dark_fold(tmp_path, suffix, binding):
     path = tmp_path / f"spread.{suffix}"
     with Image.new("RGB", (1000, 700), "white") as image:
         draw = ImageDraw.Draw(image)
         draw.rectangle((0, 0, 999, 15), fill="#302925")
-        draw.polygon([(430, 15), (490, 15), (460, 54)], fill="#302925")
-        draw.rectangle((455, 20, 465, 680), fill="#60504a")
+        if binding == "notch":
+            draw.polygon([(430, 15), (490, 15), (460, 54)], fill="#302925")
+            draw.rectangle((455, 20, 465, 680), fill="#60504a")
+        else:
+            for y in range(16, 681):
+                shade = max(88, 235 - 8 * (y - 16))
+                draw.line((455, y, 465, y), fill=(shade,) * 3)
         for y in range(140, 560, 31):
             draw.rectangle((555, y, 885, y + 5), fill="black")
         image.save(path)
@@ -79,6 +85,20 @@ def test_print_in_the_gutter_vetoes_automatic_cut(tmp_path):
             draw.rectangle((550, y, 950, y + 5), fill="black")
         draw.text((250, 650), "1", fill="black", font_size=24)
         draw.text((750, 650), "2", fill="black", font_size=24)
+        image.save(path)
+
+    assert intake.create_book([path], tmp_path / "books").book().pages == ["p0001"]
+
+
+def test_uniform_crease_extending_to_paper_edges_stays_whole(tmp_path):
+    path = tmp_path / "crease.png"
+    with Image.new("RGB", (1000, 700), "#332a27") as image:
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((20, 25, 980, 675), fill="#e7d8b0")
+        draw.rectangle((493, 25, 506, 675), fill="#685a4b")
+        for y in range(95, 610, 29):
+            draw.rectangle((65, y, 420, y + 5), fill="black")
+            draw.rectangle((575, y, 925, y + 5), fill="black")
         image.save(path)
 
     assert intake.create_book([path], tmp_path / "books").book().pages == ["p0001"]

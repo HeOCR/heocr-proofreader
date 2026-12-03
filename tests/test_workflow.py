@@ -243,3 +243,35 @@ def test_only_a_title_the_proofreader_wrote_is_for_the_donation(tmp_path):
         assert session.store.book().title == session.store.book().donation_title == "סיפורי הנמל"
     finally:
         session.close()
+
+
+def test_lines_are_put_in_split_and_joined_with_undo(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        session.show(PAGES[0])
+        wait_for(lambda: len(session.store.readings(PAGES[0])) == 2 and not session.page_view(PAGES[0])["busy"])
+        view = session.page_view(PAGES[0])
+        before, line = view["text"]["lines"], view["text"]["lines"][2]
+        assert view["line_edits"]
+        for change in ({"do": "insert_line", "line": line["id"], "where": "above", "text": "שורה שאבדה"},
+                       {"do": "split_line", "line": line["id"], "after": line["tokens"][0]["id"]}, {"do": "join_line", "line": line["id"]}):
+            after = session.edit(PAGES[0], change)["text"]["lines"]
+            assert len(after) == len(before) + (-1 if change["do"] == "join_line" else 1)
+            assert session.edit(PAGES[0], {"do": "undo"})["text"]["lines"] == before
+    finally:
+        session.close()
+
+
+def test_a_page_that_nobody_could_read_is_typed_by_hand(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        session.store.change_page(PAGES[2], state="open")
+        assert session.page_view(PAGES[2])["text"] is None
+        view = session.edit(PAGES[2], {"do": "insert_line", "line": None, "where": "below", "text": "השורה הראשונה"})
+        view = session.edit(PAGES[2], {"do": "insert_line", "line": view["text"]["lines"][0]["id"], "where": "below", "text": "והשנייה"})
+        assert [len(x["tokens"]) for x in view["text"]["lines"]] == [2, 1]
+        session.edit(PAGES[2], {"do": "undo"})
+        assert session.edit(PAGES[2], {"do": "undo"})["text"]["lines"] == []
+        session.edit(PAGES[2], {"do": "undo"})
+    finally:
+        session.close()

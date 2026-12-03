@@ -80,6 +80,8 @@ With three families the majority decides, and the place is marked softly. The st
 4. `edit(page, change)` is one change by the proofreader. The old text is kept for undo.
 5. `done(page)` marks the page, teaches the weights (once a page), puts it in line for the donation when both the consent and the book allow it, and returns the next page.
 
+**Later readings and the lines.** A new answer makes the draft again, with the readings' lines. Once the proofreader has inserted, split, joined or filled a line, the page is `PageText.shaped`: its lines stay as they are, and the new answer brings only its words, its choices and its marks, and lines that nobody had (`deciding/_refresh.py`).
+
 A paid reader says what a page will cost at most (`estimate`). The Session doesn't ask it when that would pass the book's cap, and tells the window (`over_cap`).
 
 ### Changes (`Session.edit`)
@@ -94,6 +96,9 @@ A paid reader says what a page will cost at most (`estimate`). The Session doesn
 | `{"do": "line", "line", "text"}` | the whole line, from a choice of `line_choices` or typed |
 | `{"do": "kind", "line", "kind"}` | heading, verse, footnote, … |
 | `{"do": "paragraph", "line", "start"}` | a new paragraph (stanza) starts here, or not; on a page's first line: it goes on from the page before, or not |
+| `{"do": "insert_line", "line", "where", "text"}` | a line nobody read, `"above"` or `"below"` this one; with `"line": null` the page's first line, also when nothing was read |
+| `{"do": "split_line", "line", "after"}` | two lines, the second one begins after this token |
+| `{"do": "join_line", "line"}` | this line and the next one become one |
 | `{"do": "note", "token" or null, "text"}`, `{"do": "unnote", "note"}` | a remark, never part of the text |
 | `{"do": "undo"}` | back one change |
 

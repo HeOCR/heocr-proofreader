@@ -7,7 +7,7 @@ from difflib import SequenceMatcher
 from itertools import count
 from unicodedata import combining, normalize
 
-from heocr_proofreader.model import PageText, Token
+from heocr_proofreader.model import PageText, TextLine, Token
 
 SIGNS = str.maketrans({'״': '"', '׳': "'", '־': '-'})
 
@@ -30,6 +30,8 @@ def merge_current(draft: PageText, current: PageText) -> PageText:
         return draft
     if not draft.lines:
         return deepcopy(current)
+    if current.shaped:
+        return _merge_shaped(draft, current)
 
     old = [(line, token) for line, row in enumerate(current.lines) for token in row.tokens]
     new = [(line, token) for line, row in enumerate(draft.lines) for token in row.tokens]
@@ -104,3 +106,75 @@ def _keep_line(line, prior):
         line.by = prior.by
         line.kind = prior.kind
         line.note = prior.note
+
+
+def _merge_shaped(draft: PageText, current: PageText) -> PageText:
+    """The proofreader made these lines. A new draft brings words, choices and marks into them, and whole lines that nobody had."""
+    text = deepcopy(current)
+    text.readings, text.reader_families = draft.readings, draft.reader_families
+    filled = [line.box for line in text.lines if line.box and any(t.by == 'user' and t.text for t in line.tokens)]
+    old = [(line, token) for line in text.lines for token in line.tokens]
+    new = [(line, token) for line in draft.lines for token in line.tokens
+           if not (token.why == 'unread_line' and not token.text and any(_covered(line.box, box) for box in filled))]
+    matched: dict[int, int] = {}  # old place -> new place
+    matcher = SequenceMatcher(None, [_key(t) for _, t in old], [_key(t) for _, t in new], autojunk=False)
+    for op, a, b, c, d in matcher.get_opcodes():
+        # A word that only the proofreader has goes with the same word, or with one that stands exactly in its place.
+        slots = range(a, b) if op == 'equal' or b - a == d - c else [i for i in range(a, b) if old[i][1].choices or old[i][1].by != 'user']
+        matched.update(zip(slots, range(c, d)))
+    back = {j: i for i, j in matched.items()}
+    noted = {note.token for note in text.notes}
+    known = {id(new[j][0]) for j in back}  # the draft's lines that are here already, at least in part
+    line_ids, token_ids = _ids('l', {line.id for line in text.lines}), _ids('t', {t.id for _, t in old})
+
+    for i, (line, token) in enumerate(old):
+        if i in matched:
+            fresh = new[matched[i]][1]
+            if token.by == 'user':
+                token.choices = token.choices or fresh.choices
+                token.box, token.exact = (fresh.box, fresh.exact) if fresh.box else (token.box, token.exact)
+            else:
+                at = next(n for n, t in enumerate(line.tokens) if t is token)
+                fresh = line.tokens[at] = replace(deepcopy(fresh), id=token.id)
+                old[i] = line, fresh
+        elif token.by != 'user':
+            if token.id in noted:
+                token.text, token.mark, token.why = '', '', ''
+            else:
+                line.tokens = [t for t in line.tokens if t is not token]
+
+    last: tuple[TextLine | None, Token | None] = (None, None)  # the place after which the next new word goes
+    made: dict[int, TextLine] = {}
+    for j, (line, token) in enumerate(new):
+        if j in back:
+            last = old[back[j]]
+            continue
+        token = replace(deepcopy(token), id=next(token_ids))
+        if id(line) in known:
+            if not j or new[j - 1][0] is not line:
+                # It stands before the first word that is here: at the start of that word's line.
+                home = next((old[back[k]][0] for k in range(j, len(new)) if k in back and new[k][0] is line), last[0])
+                home.tokens.insert(0, token)
+                last = home, token
+            else:
+                last[0].tokens.insert(next(n for n, t in enumerate(last[0].tokens) if t is last[1]) + 1, token)
+                last = last[0], token
+            continue
+        if id(line) not in made:
+            fresh = made[id(line)] = replace(deepcopy(line), id=next(line_ids), tokens=[])
+            at = next(n for n, x in enumerate(text.lines) if x is last[0]) + 1 if last[0] is not None else 0
+            beside = text.lines[at - 1] if at else text.lines[0] if text.lines else None
+            fresh.paragraph = beside.paragraph if beside is not None and beside.kind == fresh.kind else -1 - j
+            text.lines.insert(at, fresh)
+        made[id(line)].tokens.append(token)
+        last = made[id(line)], token
+    text.lines = [line for line in text.lines if line.tokens]
+    return text
+
+
+def _covered(inner, outer) -> bool:
+    """Whether most of a place is inside another, or the other way round."""
+    if not inner or not outer:
+        return False
+    both = max(0, min(inner[2], outer[2]) - max(inner[0], outer[0])) * max(0, min(inner[3], outer[3]) - max(inner[1], outer[1]))
+    return both >= .5 * min((b[2] - b[0]) * (b[3] - b[1]) for b in (inner, outer))

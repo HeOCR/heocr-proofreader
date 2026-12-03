@@ -57,3 +57,46 @@ def test_paragraphs_are_counted_from_what_the_readings_and_the_proofreader_say()
     renumber(lines)
     renumber(lines)  # twice changes nothing
     assert [x.paragraph for x in lines] == [0, 1, 2, 2, 2]
+
+
+def lines(text):
+    return [x.text for x in text.lines]
+
+
+def test_a_lost_line_is_put_in_above_and_below():
+    before = page()
+    before.lines[1].box = (.1, .5, .9, .54)
+    above = apply(before, {"do": "insert_line", "line": "l1", "where": "above", "text": "שורה  שאבדה"})
+    assert lines(above) == ["הגדול קם", "שורה שאבדה", "ראשון", "ואחריו"] and [x.paragraph for x in above.lines] == [0, 0, 0, 1]
+    new = above.lines[1]
+    assert new.box == pytest.approx((.1, .46, .9, .5)) and all(t.by == "user" and not t.mark for t in new.tokens) and above.shaped
+    assert new.tokens[0].box[2] == pytest.approx(.9) and new.tokens[1].box[0] == pytest.approx(.1)  # from right to left
+    assert lines(apply(before, {"do": "insert_line", "line": "l2", "where": "below", "text": "סוף"}))[-1] == "סוף"
+    first = apply(before, {"do": "insert_line", "line": "l2", "where": "above", "text": "פתח"})  # the paragraph begins with it
+    assert [x.paragraph for x in first.lines] == [0, 0, 1, 1]
+    assert lines(before) == ["הגדול קם", "ראשון", "ואחריו"] and not before.shaped
+
+
+def test_an_inserted_line_is_what_its_neighbour_is():
+    text = PageText("p", [TextLine("h", [Token("a", "פרק")], "heading"), TextLine("v", [Token("b", "שיר")], "verse", paragraph=1),
+                          TextLine("f", [Token("c", "1 ראו")], "footnote", paragraph=2, note="1")])
+    below = apply(text, {"do": "insert_line", "line": "h", "where": "below", "text": "בית"})
+    assert [(x.kind, x.paragraph) for x in below.lines] == [("heading", 0), ("verse", 1), ("verse", 1), ("footnote", 2)]
+    note = apply(text, {"do": "insert_line", "line": "f", "where": "below", "text": "שם"}).lines[-1]
+    assert (note.kind, note.note, note.paragraph) == ("footnote", None, 2)
+    alone = apply(PageText("p"), {"do": "insert_line", "line": None, "where": "below", "text": "שורה ראשונה"})
+    assert lines(alone) == ["שורה ראשונה"] and alone.lines[0].kind == "text"
+
+
+def test_lines_are_split_and_joined():
+    cut = apply(page(), {"do": "split_line", "line": "l0", "after": "t0"})
+    assert lines(cut) == ["הגדול", "קם", "ראשון", "ואחריו"] and [x.paragraph for x in cut.lines] == [0, 0, 0, 1]
+    assert cut.lines[0].tokens[0].mark == "strong"  # what had to be checked still has to be
+    whole = apply(cut, {"do": "join_line", "line": "l0"})
+    assert lines(whole) == lines(page()) and [x.paragraph for x in whole.lines] == [0, 0, 1]
+    text = apply(page(), {"do": "insert_line", "line": "l2", "where": "below", "text": "עוד"})
+    assert [x.paragraph for x in apply(text, {"do": "join_line", "line": "l1"}).lines] == [0, 0, 0]
+    for change in ({"do": "join_line", "line": "l2"}, {"do": "split_line", "line": "l0", "after": "t1"}, {"do": "split_line", "line": "l0", "after": "t3"},
+                   {"do": "insert_line", "line": "l0", "where": "above", "text": "  "}, {"do": "insert_line", "line": "l0", "where": "here", "text": "א"}):
+        with pytest.raises(PartError):
+            apply(page(), change)

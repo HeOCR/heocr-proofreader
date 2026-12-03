@@ -97,7 +97,7 @@ class Session:
                     for r in self.store.readings(page).values()]
         return {"page": dump(self.store.page(page)), "text": dump(text) if text else None,
                 "reader_family_count": text.reader_family_count if text else 0,
-                "readings": readings, "busy": busy, "undo": undo}
+                "readings": readings, "busy": busy, "undo": undo, "line_edits": True}
 
     def scan(self, page: str) -> Path:
         with self._scans:
@@ -152,13 +152,14 @@ class Session:
     def edit(self, page: str, change: dict) -> dict:
         """One change (``editing.apply``), or {"do": "line", "line", "text"}, or {"do": "undo"}."""
         with self._lock:
-            text = self._text(page)
+            text = self.store.text(page) or PageText(page) if change.get("do") in ("insert_line", "undo") else self._text(page)
             if change.get("do") == "undo":
                 if not self._undo.get(page):
                     return self.page_view(page)
                 new = replace(self._undo[page].pop(), revision=text.revision)
             else:
-                new = (self.parts.deciding.replace_line(text, change["line"], change["text"]) if change.get("do") == "line"
+                read = any(line.id == change.get("line") and line.text for line in text.lines)
+                new = (self.parts.deciding.replace_line(text, change["line"], change["text"]) if change.get("do") == "line" and read
                        else editing.apply(text, change))
                 self._undo[page] = (self._undo.get(page, []) + [text])[-UNDO:]
             self.store.save_text(new, change)

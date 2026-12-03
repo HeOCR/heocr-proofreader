@@ -1,8 +1,11 @@
+import base64
+import io
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from PIL import Image
 
 from heocr_proofreader import donation
 from heocr_proofreader.model import Choice, Line, Note, Page, PageText, Reading, TextLine, Token, Word
@@ -15,7 +18,7 @@ def book(tmp_path):
     store = Store.create(tmp_path, 'ספר מומצא')
     store.change_book(pages=['p1'], scan_from='מקור מומצא', public_domain='yes', instructions='SECRET-PROMPT')
     store.save_page(Page('p1', state='done'))
-    store.scan('p1').write_bytes(b'\xff\xd8\xff\xd9')
+    Image.new('RGB', (2, 2), 'white').save(store.scan('p1'), format='JPEG')
     store.save_text(PageText('p1', [TextLine('a', [Token('t', 'מילה', [Choice('גרסה', ['heocr'])])])], [Note('n', 'PRIVATE-NOTE', 't')]))
     store.save_reading('p1', Reading('heocr', 'heocr', lines=[Line([Word('קריאה')])], raw='SECRET-RAW'))
     return store
@@ -39,6 +42,8 @@ def test_queue_privacy_replace_and_revocation(book):
     for secret in (b'PRIVATE-NOTE', b'SECRET-PROMPT', b'SECRET-RAW', b'filename', b'email', b'path', b'key', b'note'):
         assert secret not in data
     payload = json.loads(data)
+    with Image.open(io.BytesIO(base64.b64decode(payload['scan_jpeg']))) as image:
+        image.verify()
     assert payload['title'] == 'ספר מומצא' and payload['readings'][0]['lines'] == ['קריאה']
     book.save_text(PageText('p1', [TextLine('a', [Token('t', 'אחרת')])]))
     assert donation.page_done(book, 'p1', settings) and donation.waiting() == 1

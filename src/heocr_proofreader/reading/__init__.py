@@ -401,6 +401,20 @@ def _route_unavailable(document) -> bool:
     return any('route_unavailable' in page.flags for page in document.pages)
 
 
+def _side_by_side(document) -> bool:
+    """Whether most lines of a page have another line beside them: columns, or verse in two halves."""
+    width = {page.index: page.width for page in document.pages}
+    lines = [(block.page or 0, *line.bbox) for block in document.blocks for line in block.lines or []
+             if line.bbox[2] - line.bbox[0] > .12 * width.get(block.page or 0, 1)]
+
+    def beside(a, b):
+        return (a[0] == b[0] and min(a[4], b[4]) - max(a[2], b[2]) > .5 * min(a[4] - a[2], b[4] - b[2])
+                and (a[3] <= b[1] or b[3] <= a[1]))
+
+    paired = sum(any(beside(a, b) for b in lines if b is not a) for a in lines)
+    return len(lines) >= 6 and paired > .5 * len(lines)
+
+
 class Heocr:
     id, family, paid = 'heocr', 'heocr', False
 
@@ -428,8 +442,20 @@ class Heocr:
 
     def _extract(self, job: PageJob, model: str):
         import heocr
-        return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
-                             repairs=False, ocr_model=model)
+
+        def read(**more):
+            return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
+                                 repairs=False, ocr_model=model, **more)
+
+        doc = read()
+        if any('ocr_photo_pieces' in page.flags for page in doc.pages):
+            # heocr takes old paper for a photo. Its photo reader reads the letters better, but it runs narrow columns
+            # together and takes verse in two halves apart (heocr 0.4.0 and 0.4.1). When the ordinary reading sees the
+            # page otherwise, the ordinary one is right about it.
+            ordinary = read(ocr_photo_pieces=False)
+            if _side_by_side(ordinary) != _side_by_side(doc):
+                return ordinary
+        return doc
 
     def _read_document(self, job: PageJob, cancel: threading.Event):
         models = self._models(job)

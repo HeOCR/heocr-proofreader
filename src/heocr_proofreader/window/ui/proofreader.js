@@ -9,6 +9,7 @@ const state = {
   bookRefresh: false, updatedAt: 0, dropped: false, stripIndex: 0,
   overCap: new Map(),
   stripPages: [], dirtyCards: new Set(),
+  reviewAll: false,
 };
 const kinds = ["text", "heading", "verse", "footnote", "running_head", "page_number", "caption"];
 const services = ["gemini", "claude"];
@@ -104,7 +105,14 @@ function drawPage(view) {
   const all = tokens();
   const strong = all.filter(word => word.mark === "strong").length;
   const soft = all.filter(word => word.mark === "soft").length;
-  $("marks").textContent = view.text ? t("markCount", {strong, soft}) : "";
+  const families = view.reader_family_count;
+  const oneReader = Boolean(view.text) && families === 1;
+  $("marks").textContent = view.text && !oneReader ? t("markCount", {strong, soft}) : "";
+  $("one-reader").hidden = !oneReader;
+  $("one-reader-notice").textContent = oneReader
+    ? t(strong + soft ? "oneReaderMarks" : "oneReaderNoMarks", {count: strong + soft}) : "";
+  $("review-page").disabled = !all.length;
+  if (!oneReader) state.reviewAll = false;
   $("position").textContent = t("position", {
     number: state.book.pages.findIndex(page => page.id === state.page) + 1,
     total: state.book.pages.length,
@@ -114,7 +122,7 @@ function drawPage(view) {
   $("undo").disabled = !view.undo;
   $("note").disabled = $("next").disabled = $("done").disabled = !view.text;
   const index = state.book.pages.findIndex(page => page.id === state.page);
-  if (index >= 0) state.book.pages[index] = {...view.page, strong, soft};
+  if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, reader_family_count: families};
   state.dirtyCards.delete(state.page);
   drawStrip();
 
@@ -163,7 +171,7 @@ function paintSelection() {
   hint.hidden = !state.view?.text;
   hint.textContent = hint.hidden ? "" : t(isUnread(token) ? "unreadLineHint" : token?.mark ? "markedWordHint"
     : $("lines").querySelector(".word.soft, .word.strong") ? "startCheckingHint" : "editWordHint");
-  $("next").textContent = t(token ? "skip" : "firstCheck");
+  $("next").textContent = t(state.reviewAll ? "nextWord" : token ? "skip" : "firstCheck");
   $("confirm").disabled = !token?.mark || isUnread(token);
   markScan();
 }
@@ -203,6 +211,7 @@ async function showPage(page, selected = null, showChoices = true) {
   state.page = page;
   state.selected = selected;
   $("reader-status").hidden = true;
+  state.reviewAll = false;
   $("text").scrollTop = 0;
   $("scan").scrollTo(0, 0);
   $("image-frame").hidden = true;
@@ -298,7 +307,8 @@ function drawStrip() {
   items.replaceChildren(...visible.map((page, offset) => {
     const index = first + offset;
     const label = t("pageShort", {number: index + 1});
-    const count = t("pageMarks", {count: page.strong + page.soft});
+    const marks = page.strong + page.soft;
+    const count = t(page.reader_family_count === 1 && !marks ? "oneReaderShort" : "pageMarks", {count: marks});
     const summary = pageStatus(page);
     const item = button(label, () => gotoPage(index), "page-item");
     item.append(el("span", summary), el("span", count));
@@ -676,6 +686,13 @@ function changeText(change) {
 async function moveNext(confirm) {
   const token = currentToken();
   if (confirm && token?.mark && !isUnread(token)) await changeText({do: "type", token: token.id, text: token.text});
+  if (state.reviewAll) {
+    const words = tokens();
+    const next = words[words.findIndex(word => word.id === token?.id) + 1];
+    if (next) selectWord(next.id, isUnread(next));
+    else status("reviewEnd");
+    return;
+  }
   const target = await call("next_place", state.page, token?.id ?? null);
   closeEditor(false);
   if (!target) {
@@ -1142,6 +1159,12 @@ $("language").onclick = () => act(async () => {
 });
 $("undo").onclick = () => act(() => changeText({do: "undo"}));
 $("note").onclick = () => openNote();
+$("review-page").onclick = () => {
+  const first = tokens()[0];
+  if (!first) return;
+  state.reviewAll = true;
+  selectWord(first.id, isUnread(first));
+};
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
 $("confirm").onclick = $("editor-confirm").onclick = () => act(() => moveNext(true));
 $("done").onclick = pageDone;

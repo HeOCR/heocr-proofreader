@@ -71,3 +71,93 @@ def test_doubtful_footnotes_and_page_numbers_stay_in_body():
         printed('יש כאן עוד שורה', .925),
     ]
     assert kinds(lines) == ['text'] * 6
+
+
+def test_large_wide_centred_verse_does_not_become_heading():
+    title = printed('שיר על הגשר', .05, left=.35, right=.65, height=.047)
+    verses = [printed(text, .17 + i * .033, left=(1-width)/2, right=(1+width)/2, height=.030)
+              for i, (width, text) in enumerate((
+                  (.62, 'סירה קטנה נסחפה עם רוח הערב'),
+                  (.56, 'כוכב אחד נשאר מעל הדרך'),
+                  (.68, 'את הקול שמעתי עד קצה הנמל הזה'),
+              ))]
+    assert kinds([title, *verses, *prose(.46)])[:4] == ['heading', 'verse', 'verse', 'verse']
+
+
+def test_footnote_block_can_start_above_bottom_fifth_after_a_rule():
+    from PIL import ImageDraw
+
+    lines = [
+        *prose(.515),
+        printed('שורה אחרונה לפני הפירוש', .605),
+        printed('1) זהו הפירוש הראשון', .646, height=.013),
+        printed('כאן ממשיכים לפרש את העניין', .670, height=.013),
+        printed('2) כאן מתחיל פירוש אחר', .694, height=.013),
+    ]
+    with Image.new('L', (500, 700), 'white') as scan:
+        ImageDraw.Draw(scan).line((300, 445, 438, 445), fill=30, width=2)
+        out = reading.layout(lines, scan)
+    assert [(line.kind, line.note) for line in out[-3:]] == [
+        ('footnote', '1)'), ('footnote', None), ('footnote', '2)'),
+    ]
+
+
+def test_page_number_and_running_head_are_separated_using_scan_gap():
+    from PIL import ImageDraw
+
+    for folio_on_left in (True, False):
+        left, right = (.08, .64) if folio_on_left else (.39, .90)
+        combined = printed('12 מכתבים מהחוף', .040, left=left, right=right, height=.020)
+        with Image.new('L', (500, 700), 'white') as scan:
+            draw = ImageDraw.Draw(scan)
+            x = 40 if folio_on_left else 435
+            draw.rectangle((x, 29, x + 13, 37), fill=0)
+            for x in (196, 211, 226, 267, 284, 302):
+                draw.rectangle((x, 29, x + 7, 39), fill=0)
+            lines = reading.layout([combined, *prose(.115)], scan)
+        assert {line.kind: line.text for line in lines[:2]} == {
+            'page_number': '12', 'running_head': 'מכתבים מהחוף',
+        }
+        number = next(line for line in lines if line.kind == 'page_number')
+        assert (number.box[2] < .25) if folio_on_left else (number.box[0] > .75)
+
+
+def test_already_separate_folio_and_head_on_same_row_keep_their_roles():
+    number = printed('12', .048, left=.84, right=.87, height=.016)
+    head = printed('מכתבים מהחוף', .047, left=.38, right=.63, height=.017)
+    assert kinds([number, head, *prose(.117)])[:2] == ['page_number', 'running_head']
+
+
+def test_folio_absent_in_page_ocr_can_be_read_from_margin_crop():
+    from PIL import ImageDraw
+
+    head = printed('מכתבים מהחוף', .04, left=.38, right=.63, height=.023)
+    with Image.new('L', (500, 700), 'white') as scan:
+        draw = ImageDraw.Draw(scan)
+        draw.rectangle((40, 29, 53, 38), fill=0)
+        for x in (196, 216, 232, 269, 293):
+            draw.rectangle((x, 29, x + 7, 39), fill=0)
+
+        def recognize(crops):
+            assert len(crops) == 1 and crops[0].width < 75
+            return ['12']
+
+        lines = reading.layout([head, *prose(.120)], scan, recognize=recognize)
+    assert {line.kind: line.text for line in lines[:2]} == {
+        'page_number': '12', 'running_head': 'מכתבים מהחוף',
+    }
+
+
+def test_rule_and_small_type_identify_block_when_marker_was_not_read():
+    from PIL import ImageDraw
+
+    lines = [
+        *prose(.515),
+        printed('שורה אחרונה של השיר', .605),
+        printed('כאן בא הפירוש הראשון', .647, height=.013),
+        printed('המשך הפירוש כאן', .671, height=.013),
+    ]
+    with Image.new('L', (500, 700), 'white') as scan:
+        ImageDraw.Draw(scan).line((300, 445, 438, 445), fill=30, width=2)
+        out = reading.layout(lines, scan)
+    assert all(line.kind == 'footnote' and line.note is None for line in out[-2:])

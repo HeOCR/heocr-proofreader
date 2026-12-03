@@ -10,15 +10,18 @@ import re
 import stat
 import statistics
 import threading
+from contextlib import contextmanager
 from difflib import SequenceMatcher
 from functools import lru_cache
 from inspect import signature
+from itertools import groupby
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from heocr_proofreader.model import Box, Line, Reading, Word
 from heocr_proofreader.parts import PageJob, Reader
+from heocr_proofreader.reading._coverage import recover
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
 os.environ['HEOCR_MODELS'] = str(RESOURCES / 'models')
@@ -111,7 +114,7 @@ def _attach_confidence(line: Line, source) -> None:
 
 MarginText = tuple[str, float]
 _NUMBER = re.compile(r"""(?:\d{1,4}|[א-ת][׳']|[א-ת]{1,3}[״"][א-ת])""")
-_NOTE_MARK = re.compile(r"^(\*+|\d{1,3}[.)\]]?|[א-תA-Za-z][.)\]])\s+\S")
+_NOTE_MARK = re.compile(r"^(\*+|\(?\d{1,3}[.)\]]?|[א-תA-Za-z][.)\]])\s*\S")
 
 
 def _margin_text(line: Line) -> MarginText | None:
@@ -138,61 +141,217 @@ def _matches_margin(candidate: MarginText, other: MarginText) -> bool:
                                 and SequenceMatcher(None, text, previous).ratio() >= .87)
 
 
-def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginText, ...] = ()) -> list[Line]:
-    """Use positive evidence before assigning a kind that export might omit."""
-    positioned = sorted((line for line in lines if line.box), key=lambda line: line.box[1])
+def _ink(image, box):
+    left, top, right, bottom = box
+    with image.crop((round(left * image.width), round(top * image.height),
+                     round(right * image.width), round(bottom * image.height))) as crop:
+        return crop.point([255 if value < 135 else 0 for value in range(256)], '1')
+
+
+def _split_folio(line, gray, recognize=None):
+    """Separate a compact outside folio across an actual gap in the ink."""
+    left, top, right, bottom = line.box
+    if (top >= .15 and bottom <= .90) or not 1 <= len(line.words) <= 9:
+        return None
+    number = next((word for word in (line.words[0], line.words[-1]) if _NUMBER.fullmatch(word.text)), None)
+    if number is None:
+        if recognize is None or right - left > .35 or abs((left + right) / 2 - .5) >= .18:
+            return None
+        left, right = .025, .975
+    elif len(line.words) == 1:
+        return None
+    with _ink(gray, (left, top, right, bottom)) as mask:
+        columns = mask.getprojection()[0]
+    active = [i for i, ink in enumerate(columns) if ink]
+    if not active or len(columns) < 2:
+        return None
+    for last, first in sorted(zip(active, active[1:]), key=lambda gap: gap[0] - gap[1]):
+        if (first - last) / gray.width < max(.045, bottom - top):
+            break
+        left_box = (left + active[0] / gray.width, top, left + (last + 1) / gray.width, bottom)
+        right_box = (left + first / gray.width, top, left + (active[-1] + 1) / gray.width, bottom)
+        for folio, title in ((left_box, right_box), (right_box, left_box)):
+            if (folio[2] - folio[0] < .10 and abs((folio[0] + folio[2]) / 2 - .5) > .24
+                    and abs((title[0] + title[2]) / 2 - .5) < .18 and title[2] - title[0] < .43):
+                if number is None:
+                    if title[2] < line.box[0] or title[0] > line.box[2]:
+                        continue
+                    width, height = gray.size
+                    x0, y0, x1, y1 = folio
+                    with gray.crop((round(x0*width)-1, round(y0*height)-2,
+                                    round(x1*width)+1, round(y1*height)+2)) as crop:
+                        with crop.resize((round(44*crop.width/crop.height), 44)) as enlarged:
+                            with ImageOps.expand(enlarged, border=8, fill=255) as padded:
+                                try:
+                                    words = recognize([padded])
+                                except Exception:
+                                    continue
+                    if not words or not _NUMBER.fullmatch((words[0] or '').strip()):
+                        continue
+                    return [line, Line([Word(words[0].strip())], 'page_number', folio)]
+                return [Line([word for word in line.words if word is not number], box=title),
+                        Line([number], 'page_number', folio)]
+    return None
+
+
+def _rule_above(gray, box, normal):
+    left, top, right, _ = box
+    bounds = max(0, left-.09), max(0, top-1.8*normal), min(1, right+.09), max(0, top-.12*normal)
+    with _ink(gray, bounds) as mask:
+        for y in range(mask.height):
+            with mask.crop((0, y, mask.width, y+1)) as row:
+                if any(len(list(run)) >= .09 * gray.width for ink, run in groupby(row.getprojection()[0]) if ink):
+                    return True
+    return False
+
+
+def _density(gray, box):
+    with _ink(gray, box) as mask:
+        return mask.histogram()[255] / max(1, mask.width * mask.height)
+
+
+def _ink_height(gray, box):
+    """Middle 80% of ink by row, ignoring a few high accents or low specks."""
+    with _ink(gray, box) as mask, mask.convert('L') as light:
+        weights = list(light.resize((1, light.height), Image.Resampling.BOX).tobytes())
+    total = sum(weights)
+    if not total:
+        return 0
+    mass, rows = 0, 0
+    for weight in weights:
+        mass += weight
+        rows += .10 * total <= mass <= .90 * total
+    return rows / gray.height
+
+
+def _verse_runs(lines, spacing):
+    # Keep the normal short-line signal and recognize repeated pairs of verse halves.
+    candidates = [line.kind == 'text' and line.box and line.words for line in lines]
+    for nearby, group in groupby(enumerate(lines), key=lambda pair: bool(
+        candidates[pair[0]] and pair[1].box[2] - pair[1].box[0] < .48 and pair[1].box[2] < .82
+    )):
+        run = [line for _, line in group]
+        if nearby and len(run) >= 3:
+            for line in run:
+                line.kind = 'verse'
+
+    rows = []
+    for i, line in sorted(enumerate(lines), key=lambda item: item[1].box[1] if item[1].box else 2):
+        if not candidates[i]:
+            continue
+        if not rows or line.box[1] - rows[-1][0].box[1] > .4 * spacing:
+            rows.append([])
+        rows[-1].append(line)
+    def shape(row):
+        if len(row) == 2:
+            left, right = sorted(row, key=lambda line: line.box[0])
+            if right.box[0] - left.box[2] > .045:
+                return 'paired'
+        if len(row) == 1:
+            left, _, right, _ = row[0].box
+            if abs((right + left)/2 - .5) < .08 and right-left < .70:
+                return 'centred'
+        return ''
+
+    run, previous = [], ''
+    for row in [*rows, []]:
+        mode = shape(row)
+        if mode != previous or (run and row[0].box[1] - run[-1][0].box[1] > 1.65 * spacing):
+            if len(run) >= 3:
+                widths = [r[0].box[2] - r[0].box[0] for r in run]
+                if previous == 'paired' or max(widths)-min(widths) >= .045:
+                    for parts in run:
+                        for line in parts:
+                            line.kind = 'verse'
+            run = []
+        if mode:
+            run.append(row)
+        previous = mode
+
+
+def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginText, ...] = (),
+           recognize=None) -> list[Line]:
+    """Only call a line a heading or margin role when its geometry supports it."""
+    positioned = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])
     if not positioned:
         return lines
-    heights = [line.box[3] - line.box[1] for line in positioned]
-    normal = statistics.median(heights)
+    main = [line for line in positioned if .14 < line.box[1] < .54] or positioned
+    normal = statistics.median(line.box[3] - line.box[1] for line in main)
     increments = [after.box[1] - before.box[1] for before, after in zip(positioned, positioned[1:])]
     spacing = statistics.median(
         [gap for gap in (increments[1:-1] or increments) if gap >= .8 * normal] or [1.2 * normal]
     )
-    body = [line for line in positioned if line.box[1] < .78]
-    right_margin = max((line.box[2] for line in body), default=.9)
+    right_margin = max((line.box[2] for line in positioned if line.box[1] < .78), default=.9)
 
-    for i, line in enumerate(positioned):
-        left, top, right, bottom = box = line.box
-        line.words = word_places(line.text, box, image)
-        line.kind, line.note = 'text', None
-        height = bottom - top
-        centered = abs((left + right) / 2 - .5) < .12
-        before = positioned[i - 1] if i else None
-        after_gap = increments[i] if i < len(increments) else 0
-        before_gap = increments[i - 1] if i else 0
-        edge = (i == 0 and top < .13) or (i == len(positioned) - 1 and bottom > .90)
-        edge_gap = after_gap if i == 0 else before_gap
-        number = _NUMBER.fullmatch(line.text)
-        mark = _NOTE_MARK.match(line.text)
-        if height > normal * 1.18 and centered:
-            line.kind = 'heading'
-        elif edge and edge_gap > 1.35 * spacing and right - left < .10 and number:
-            line.kind = 'page_number'
-        elif (top > .78 and height < normal * .9 and before and not number
-              and ((mark and before_gap > 1.55 * spacing)
-                   or (before.kind == 'footnote' and before_gap <= 1.55 * spacing))):
-            line.kind = 'footnote'
-            line.note = mark.group(1) if mark else None
-        elif edge and height <= normal * 1.1 and len(positioned) > 1:
-            candidate = _margin_text(line)
-            if candidate and (edge_gap > 1.55 * spacing
-                              or any(_matches_margin(candidate, previous) for previous in other_margins)):
+    with image.convert('L') as gray:
+        ink_density = statistics.median(_density(gray, line.box) for line in main)
+        ink_heights = {id(line): _ink_height(gray, line.box) for line in positioned}
+        body_ink = statistics.median(ink_heights[id(line)] for line in main)
+
+        def small(line):
+            ink = ink_heights.get(id(line), 0)
+            return (0 < ink < .87 * body_ink) or line.box[3] - line.box[1] < .90 * normal
+
+        folios, headers = set(), set()
+        for edge in (positioned[0], positioned[-1]):
+            y = edge.box[1]
+            peers = [line for line in positioned if abs(line.box[1] - y) <= .45 * spacing]
+            others = [abs(line.box[1] - y) for line in positioned if line not in peers]
+            isolated = bool(others and min(others) > 1.35 * spacing)
+            if not (y < .15 or edge.box[3] > .90):
+                continue
+            for line in peers:
+                split = _split_folio(line, gray, recognize if len(peers) == 1 else None)
+                if split:
+                    i = lines.index(line)
+                    lines[i:i+1] = sorted(split, key=lambda part: -part.box[2])
+                    headers.add(id(split[0]))
+                    folios.add(id(split[1]))
+                elif isolated and abs((line.box[0] + line.box[2]) / 2 - .5) > .24 and _NUMBER.fullmatch(line.text):
+                    titles = [p for p in peers if p is not line and _margin_text(p)
+                              and abs((p.box[0] + p.box[2]) / 2 - .5) < .18]
+                    if titles:
+                        folios.add(id(line))
+                        headers.update(id(p) for p in titles)
+
+        positioned = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])
+        for i, line in enumerate(positioned):
+            left, top, right, bottom = box = line.box
+            line.words = word_places(line.text, box, gray)
+            line.kind, line.note = 'text', None
+            height = bottom - top
+            centered = abs((left + right) / 2 - .5) < .12
+            before = positioned[i - 1] if i else None
+            next_line = positioned[i + 1] if i < len(positioned) - 1 else None
+            before_gap = top - before.box[1] if before else float('inf')
+            after_gap = next_line.box[1] - top if next_line else float('inf')
+            edge = (i == 0 and top < .13) or (next_line is None and bottom > .90)
+            edge_gap = after_gap if i == 0 else before_gap
+            number = _NUMBER.fullmatch(line.text)
+            mark = _NOTE_MARK.match(line.text)
+            if id(line) in folios or edge and edge_gap > 1.35 * spacing and right - left < .10 and number:
+                line.kind = 'page_number'
+            elif id(line) in headers:
                 line.kind = 'running_head'
+            elif top > .46 and before and not number and (
+                (small(line) and mark and before_gap > 1.55 * spacing)
+                or (small(line) and next_line and small(next_line)
+                    and (_rule_above(gray, box, normal)
+                         or (before_gap > 1.6 * spacing and not small(before))))
+                or (before.kind == 'footnote' and small(line) and before_gap <= 1.55 * spacing)
+            ):
+                line.kind = 'footnote'
+                line.note = mark.group(1) if mark else None
+            elif (centered and len(positioned) > 1 and before_gap > 1.4 * spacing and after_gap > 1.4 * spacing
+                  and (height > normal * 1.18 or (ink_density > 0 and _density(gray, box) > 1.45 * ink_density))):
+                line.kind = 'heading'
+            elif edge and height <= normal * 1.1 and len(positioned) > 1:
+                candidate = _margin_text(line)
+                if candidate and (edge_gap > 1.55 * spacing
+                                  or any(_matches_margin(candidate, previous) for previous in other_margins)):
+                    line.kind = 'running_head'
 
-    # Consecutive short lines aligned away from the prose margin suggest verse.
-    candidates = [i for i, line in enumerate(lines) if line.kind == 'text' and line.box
-                  and line.box[2] - line.box[0] < .48 and line.box[2] < .82]
-    groups = []
-    for i in candidates:
-        if groups and i == groups[-1][-1] + 1:
-            groups[-1].append(i)
-        else:
-            groups.append([i])
-    for group in groups:
-        if len(group) >= 3:
-            for i in group:
-                lines[i].kind = 'verse'
+    _verse_runs(lines, spacing)
     paragraph = 0
     previous = None
     for line in lines:
@@ -225,9 +384,9 @@ class Heocr:
         # The workflow creates one set of readers per open book.
         self._page_margins: dict[str, tuple[MarginText, ...]] = {}
 
-    def _layout(self, page: str, lines: list[Line], image: Image.Image) -> None:
+    def _layout(self, page: str, lines: list[Line], image: Image.Image, recognize=None) -> None:
         others = tuple(margin for name, margins in self._page_margins.items() if name != page for margin in margins)
-        layout(lines, image, others)
+        layout(lines, image, others, recognize)
         positioned = sorted((line for line in lines if line.box), key=lambda line: line.box[1])
         edges = [positioned[0], positioned[-1]] if len(positioned) > 1 else positioned
         self._page_margins[page] = tuple(margin for line in edges if (margin := _margin_text(line)))
@@ -266,13 +425,14 @@ class Heocr:
         result = queue.Queue(maxsize=1)
         def run():
             try:
-                result.put((self._read_document(job, cancel), None))
+                doc, model, fallback = self._read_document(job, cancel)
+                result.put((self._finish(job, doc, model, fallback, cancel), None))
             except Exception as exc:
                 result.put((None, exc))
         threading.Thread(target=run, daemon=True).start()
         while not cancel.is_set():
             try:
-                document, error = result.get(timeout=.1)
+                reading, error = result.get(timeout=.1)
                 break
             except queue.Empty:
                 continue
@@ -283,7 +443,9 @@ class Heocr:
             if isinstance(error, FileNotFoundError) and self.id == 'heocr-n2' and self.ready() == 'no_model':
                 reason = 'no_model'
             return Reading(self.id, self.family, 'failed', reason=reason)
-        doc, model, fallback = document
+        return reading
+
+    def _finish(self, job, doc, model, fallback, cancel):
         if cancel.is_set():
             return Reading(self.id, self.family, 'failed', reason='cancelled')
         try:
@@ -304,8 +466,11 @@ class Heocr:
                         scored.append((final, line))
             if cancel.is_set():
                 return Reading(self.id, self.family, 'failed', reason='cancelled')
-            with Image.open(job.scan) as image:
-                self._layout(job.page, lines, image)
+            with Image.open(job.scan) as image, self._line_reader(doc, cancel) as recognize:
+                recover(image, lines, recognize, cancel)
+                if cancel.is_set():
+                    return Reading(self.id, self.family, 'failed', reason='cancelled')
+                self._layout(job.page, lines, image, recognize)
             for line, source in scored:
                 _attach_confidence(line, source)
             return Reading(self.id, self.family, 'ok' if lines else 'empty',
@@ -315,6 +480,39 @@ class Heocr:
             return Reading(self.id, self.family, 'failed', reason='unreadable')
         except Exception:
             return Reading(self.id, self.family, 'failed', reason='bug')
+
+    @contextmanager
+    def _line_reader(self, doc, cancel):
+        from heocr.ocr.tesseract import OcrUnavailable, Tesseract, _temporary_models
+
+        engine = getattr(doc, '_ocr_engine', None)
+
+        def recognize(crops):
+            nonlocal engine
+            if self.id == 'heocr-n2' and (crnn := getattr(doc, '_crnn', None)) is not None:
+                return crnn.recognize_many(crops)
+            if engine is None:
+                return []
+            # extract() closes its temporary traineddata when the page read ends.
+            if not engine.tessdata.is_dir():
+                previous = engine
+                engine = Tesseract.find(previous.cmd, model=previous.released.name if previous.released else None)
+                engine.hebrew_page = previous.hebrew_page
+            try:
+                results = engine.recognize_line_batch(crops, dpi=300)
+            except OcrUnavailable:
+                results = []
+                for crop in crops:
+                    if cancel.is_set():
+                        break
+                    try:
+                        results.append(engine.recognize(crop, dpi=300, psm=7))
+                    except OcrUnavailable:
+                        results.append(None)
+            return [' '.join(line.text for line in result.lines) if result else '' for result in results]
+
+        with _temporary_models():
+            yield recognize
 
 
 def _file_stamp(path: Path) -> tuple[int, ...] | None:

@@ -102,3 +102,20 @@ def test_uniform_crease_extending_to_paper_edges_stays_whole(tmp_path):
         image.save(path)
 
     assert intake.create_book([path], tmp_path / "books").book().pages == ["p0001"]
+
+
+def test_two_weaker_binding_shadows_support_a_cut(tmp_path):
+    path = tmp_path / "faint-binding.png"
+    with Image.new("RGB", (1000, 700), "#302925") as image:
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 22, 999, 677), fill=(230,) * 3)
+        for y in range(22, 678):
+            shade = 154 + round(max(0, 1-(y-22)/38) * 28) + round(max(0, 1-(677-y)/38) * 15)
+            draw.line((455, y, 465, y), fill=(shade,) * 3)
+        for y in range(110, 620, 31):
+            draw.rectangle((620, y, 855, y + 4), fill="black")
+        image.save(path)
+
+    store = intake.create_book([path], tmp_path / "books")
+    assert store.book().pages == ["p0001r", "p0001l"]
+    assert abs(store.page("p0001r").crop[0] - .46) < .01

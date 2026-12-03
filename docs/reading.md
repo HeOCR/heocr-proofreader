@@ -34,3 +34,41 @@ layout has set their boxes. The word and letter probabilities are saved on a
 0–1 scale. Letter margins retain the upstream 0–100 scale. A recognized word
 with no confidence leaves those fields empty. The heocr 0.4.x extraction path
 works with or without the optional argument.
+
+## Recovering missed lines
+
+After local OCR, the scan is checked for groups of similarly sized ink components
+outside the reported line boxes. The same recognizer retries those areas as
+line crops. The ordinary reader reopens the same model for the crops, and n2
+uses the CRNN already loaded for the page. Nearby ink on the same row can
+extend an existing line when the retry also retains its first reading.
+Unreadable candidates stay in the draft as boxed, strong review marks. The
+mark is editable and is not copied into the text as a word.
+
+To repeat the synthetic coverage comparison, install the print models and use
+an OFL-licensed Hebrew font such as Noto Serif Hebrew:
+
+```sh
+PYTHONPATH=src python tests/reading/coverage_trial.py --font /path/to/font.ttf --scratch /path/to/scratch
+```
+
+The script measures first-pass lines, lines with a matching reading after
+recovery, and geometric coverage (which includes unread candidates). It
+generates deterministic pages with exact ink bounds and removes those generated
+pages afterward. Optional `--trial-images` writes inspection overlays in the
+scratch folder without treating those pages as ground truth.
+
+## Historical page layout
+
+Heading recognition requires an isolated line and larger or visibly heavier
+type. Repeated short lines, paired half-lines and ragged centred stanzas can
+remain verse instead. A folio and running title can share a row when scan ink
+shows a clear gap between the page edge and the title. A small note block can
+start well above the bottom margin when a printed rule or a marked line after
+a gap separates it from the body.
+
+Coverage checks ignore clipped fragments, small dirt, and ink inside a large
+connected drawing or along a dark facing-page edge. A picture alone does not
+add a review mark. Intact print beside a picture or scan edge can still be read
+as a crop. Nearby unread regions share one mark when no readable text separates
+them.

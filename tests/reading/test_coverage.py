@@ -1,0 +1,88 @@
+from threading import Event
+
+from PIL import Image, ImageDraw
+
+from heocr_proofreader import deciding
+from heocr_proofreader.model import Line, Reading, Weights, Word
+from heocr_proofreader.reading._coverage import recover
+
+
+def _letters(draw, a, y):
+    for x in range(a, a + 84, 12):
+        draw.rectangle((x, y, x+4, y+11), fill=25)
+        draw.rectangle((x+4, y+2, x+7, y+4), fill=25)
+
+
+def test_uncovered_rows_and_halves_are_read_as_crops():
+    with Image.new('L', (500, 640), 243) as scan:
+        draw = ImageDraw.Draw(scan)
+        _letters(draw, 330, 100)
+        _letters(draw, 80, 100)
+        _letters(draw, 330, 132)
+        _letters(draw, 330, 164)
+        draw.line((270, 184, 435, 184), fill=0)
+        draw.ellipse((145, 290, 185, 325), fill=50)
+        lines = [Line([Word('סירה')], box=(330/500, 100/640, 414/500, 112/640))]
+
+        def recognize(crops):
+            assert len(crops) == 3
+            assert all(crop.width > crop.height for crop in crops)
+            return ['חוף', 'אור', None]
+
+        recover(scan, lines, recognize, Event())
+
+    assert [line.text for line in lines] == ['סירה', 'חוף', 'אור', '']
+    assert lines[-1].kind == 'text' and lines[-1].box[1] > .25
+    draft = deciding.decide('p1', {'heocr': Reading('heocr', 'heocr', lines=lines)}, 'old', Weights())
+    mark = draft.lines[-1].tokens[0]
+    assert (mark.text, mark.mark, mark.why, mark.box) == ('', 'strong', 'unread_line', lines[-1].box)
+
+
+def test_ink_beside_a_line_can_extend_the_existing_line():
+    with Image.new('L', (500, 640), 243) as scan:
+        draw = ImageDraw.Draw(scan)
+        _letters(draw, 300, 112)
+        _letters(draw, 216, 112)
+        lines = [Line([Word('סירה')], box=(.60, .175, .77, .195))]
+        recover(scan, lines, lambda crops: ['סירה קטנה'] * len(crops), Event())
+    assert len(lines) == 1
+    assert lines[0].text == 'סירה קטנה' and lines[0].box[0] < .45
+
+
+def test_a_page_where_nothing_can_be_read_still_has_a_review_mark():
+    with Image.new('L', (500, 640), 243) as scan:
+        _letters(ImageDraw.Draw(scan), 120, 144)
+        lines = []
+
+        def failed(crops):
+            raise RuntimeError('OCR unavailable for the crop')
+
+        recover(scan, lines, failed, Event())
+    assert len(lines) == 1 and not lines[0].words
+    page = deciding.decide('p1', {'heocr': Reading('heocr', 'heocr', lines=lines)}, 'old', Weights())
+    assert page.lines[0].tokens[0].why == 'unread_line'
+
+
+def test_n2_passes_line_images_to_the_loaded_crnn():
+    from types import SimpleNamespace
+    from heocr_proofreader.reading import HeocrN2
+
+    with Image.new('L', (120, 40), 255) as crop:
+        def read(images):
+            assert images == [crop]
+            return ['סִירָה']
+
+        doc = SimpleNamespace(_crnn=SimpleNamespace(recognize_many=read))
+        with HeocrN2()._line_reader(doc, Event()) as recognize:
+            assert recognize([crop]) == ['סִירָה']
+
+
+def test_unlocated_second_reading_cannot_clear_an_unread_scan_region():
+    from heocr_proofreader.model import reading_from_text
+
+    lines = [Line(box=(.1, .2, .8, .24))]
+    readings = {'heocr': Reading('heocr', 'heocr', lines=lines),
+                'gemini': reading_from_text('טקסט אחר', 'gemini', 'gemini')}
+    draft = deciding.decide('p1', readings, 'old', Weights())
+    assert any(t.why == 'unread_line' and t.mark == 'strong' for t in draft.tokens())
+    assert 'טקסט אחר' in draft.text

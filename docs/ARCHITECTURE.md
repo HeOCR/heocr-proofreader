@@ -102,6 +102,7 @@ Parts never write sentences for the person. They give codes, and the window has 
 |---|---|---|
 | `not_supported`, `no_pages`, `unreadable`, `encrypted` | `create_book` | the file can't be opened as a book |
 | `page_open` | `set_split` | a page was already worked on |
+| `file_open` | `export_docx` | the Word file can't be replaced: it's open somewhere |
 | `not_read_yet`, `read_first`, `no_such_place`, `bad_change` | `Session` | too early, or the place is gone |
 | `no_key`, `no_model`, `no_tesseract` | `Reader.ready` | the reader can't be used now |
 | `safety`, `recitation`, `refused` | a `refused` Reading | the service won't read this page (its filter; "too close to a known text"; any other refusal) |

@@ -173,6 +173,9 @@ dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
 .fields { display: grid; gap: .35rem }
 .fields input, .fields select, .fields textarea { width: 100%; padding: .35rem .5rem }
 .fields label:not(:first-child) { margin-top: .35rem }
+#book-form { gap: .25rem }
+#book-form label:not(:first-child) { margin-top: .2rem }
+#book-form .dialog-actions { margin-top: .65rem }
 #split-dialog { width: min(41rem, calc(100vw - 32px)) }
 #split-preview {
   display: grid;

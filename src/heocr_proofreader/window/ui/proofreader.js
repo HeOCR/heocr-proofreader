@@ -261,6 +261,10 @@ async function showLibrary() {
 function showBookDetails(first = false) {
   closeEditor(false);
   const book = state.book;
+  const title = $("book-title-input");
+  title.value = book.donation_title;
+  title.required = Boolean(book.donation_title);
+  $("book-title-label").textContent = t(title.required ? "bookTitle" : "bookTitleOptional");
   $("public-domain").value = book.public_domain;
   $("scan-from").value = book.scan_from;
   $("book-print").value = book.print;
@@ -992,10 +996,14 @@ $("cancel-book").onclick = () => $("book-dialog").close();
 $("book-form").onsubmit = event => {
   event.preventDefault();
   act(async () => {
-    state.book = await call("set_book", {
+    const changes = {
       public_domain: $("public-domain").value, scan_from: $("scan-from").value,
       print: $("book-print").value, instructions: $("instructions").value,
-    });
+    };
+    const title = $("book-title-input").value.trim();
+    if (title && title !== state.book.donation_title) changes.title = title;
+    state.book = await call("set_book", changes);
+    $("title").textContent = state.book.title;
     $("book-dialog").close();
     drawStrip();
   });

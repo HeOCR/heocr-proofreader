@@ -139,6 +139,8 @@
 <dialog id="book-dialog" aria-labelledby="book-dialog-title">
   <form id="book-form" class="fields">
     <h2 id="book-dialog-title" data-t="bookDetails"></h2>
+    <label for="book-title-input" id="book-title-label"></label>
+    <input id="book-title-input" dir="auto" pattern=".*\S.*">
     <label for="public-domain" data-t="publicDomain"></label>
     <select id="public-domain" aria-describedby="domain-hint">
       <option value="unknown" data-t="unknown"></option>
@@ -156,7 +158,7 @@
       <option value="pointed" data-t="pointed"></option>
     </select>
     <label for="instructions" data-t="instructions"></label>
-    <textarea id="instructions" rows="3" dir="auto"></textarea>
+    <textarea id="instructions" rows="2" dir="auto"></textarea>
     <p class="dialog-status quiet" role="status"></p>
     <div class="dialog-actions">
       <button id="cancel-book" type="button" data-t="close"></button>

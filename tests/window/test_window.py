@@ -13,12 +13,12 @@ from heocr_proofreader.window import UI, Api, page_html
 
 def test_only_expected_bridge_methods_are_public():
     assert {name for name, _ in inspect.getmembers(Api) if not name.startswith("_")} == {
-        "library", "open_book", "new_book", "call", "scan", "updates",
+        "library", "open_book", "new_book", "call", "scan", "updates", "key",
     }
 
 
 def test_open_scan_edit_and_close_without_calling_js(tmp_path, monkeypatch):
-    from support import SCANS, parts
+    from support import SCANS, all_read, parts, wait_for
     from heocr_proofreader.workflow import Session
 
     monkeypatch.setattr("heocr_proofreader.window.Session",
@@ -33,14 +33,22 @@ def test_open_scan_edit_and_close_without_calling_js(tmp_path, monkeypatch):
         entry, = api.library()
         assert api.open_book("../elsewhere") == {"error": "unreadable"}
         assert api.open_book(entry["id"])["id"] == book["id"]
+        wait_for(lambda: all_read(api._session, 2))
         assert api.call("set_book", {"instructions": "נוסח לדוגמה", "print": "old"})["print"] == "old"
         assert api.call("set_book", {"pages": []}) == {"error": "bad_change"}
+        assert api.call("set_book", {"cap_usd": -1}) == {"error": "bad_change"}
+        assert api.call("set_book", {"families": ["gemini"], "cap_usd": 3})["families"] == ["heocr", "gemini"]
+        assert api.call("read_again", page, "../../elsewhere") == {"error": "bad_change"}
+        assert api.key("unrecognised", "status") == {"error": "bad_change"}
         assert api.call("show", page)["page"]["id"] == page
         assert api.scan(page).startswith("data:image/jpeg;base64,")
         assert api.call("close") == {"error": "bad_change"}
         assert api.call("export", "outside.docx") == {"error": "bad_change"}
         assert api.call("show", "unknown") == {"error": "bad_change"}
         assert api.call("set_split", 0, .4, 0) == ["p0001r", "p0001l"]
+        wait_for(lambda: all_read(api._session, 2))
+        view = api.call("edit", page, {"do": "note", "token": None, "text": "הערה לדוגמה"})
+        assert view["undo"] and view["text"]["notes"][0]["text"] == "הערה לדוגמה"
         api._event(api._generation, "page", {"page": page})
         api._event(api._generation, "page", {"page": page})
         assert api.updates().count({"name": "page", "page": page}) == 1

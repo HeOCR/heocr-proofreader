@@ -12,6 +12,7 @@
   <div class="identity"><span class="book-icon" aria-hidden="true">▤</span><strong data-t="app"></strong></div>
   <button id="library" data-t="library" hidden></button>
   <button id="book-details" data-t="bookDetails" hidden></button>
+  <button id="readers" data-t="readers" hidden></button>
   <div class="spacer"></div>
   <button id="smaller" data-title="smallerText" aria-controls="text">א−</button>
   <button id="larger" data-title="largerText" aria-controls="text">א+</button>
@@ -149,6 +150,48 @@
     <button id="keep-whole" data-t="keepWhole"></button>
     <button id="apply-cut" class="primary" data-t="applyCut"></button>
   </div>
+</dialog>
+<dialog id="readers-dialog" aria-labelledby="readers-title">
+  <div class="editor-bar">
+    <h2 id="readers-title" data-t="readers"></h2>
+    <div class="spacer"></div>
+    <button id="close-readers" data-title="close">×</button>
+  </div>
+  <div id="reader-results" class="reader-results"></div>
+  <form id="cap-form" class="inline-form">
+    <label for="cap" data-t="cap"></label>
+    <input id="cap" type="number" min="0" step="0.01" required dir="ltr">
+    <button type="submit" data-t="save"></button>
+    <span id="spent" class="quiet"></span>
+  </form>
+  <div class="reader-actions">
+    <button id="read-all"></button>
+    <button id="open-paste" data-t="pasteTitle"></button>
+  </div>
+  <label class="check-row"><input type="checkbox" id="gemini-with-paste"> <span data-t="geminiWithPaste"></span></label>
+  <details id="key-panel">
+    <summary data-t="keys"></summary>
+    <div id="key-forms"></div>
+  </details>
+  <p class="dialog-status quiet" role="status"></p>
+</dialog>
+<dialog id="paste-dialog" aria-labelledby="paste-title">
+  <form id="paste-form" class="fields">
+    <h2 id="paste-title" data-t="pasteTitle"></h2>
+    <label for="paste-scope" data-t="pasteScope"></label>
+    <select id="paste-scope">
+      <option value="page" data-t="thisPage"></option>
+      <option value="book" data-t="wholeBook"></option>
+    </select>
+    <label for="pasted-text" data-t="pastedText"></label>
+    <textarea id="pasted-text" dir="auto" rows="6" required spellcheck="false"></textarea>
+    <p class="dialog-status quiet" role="status"></p>
+    <div id="paste-report" aria-live="polite" hidden></div>
+    <div class="dialog-actions">
+      <button id="close-paste" type="button" data-t="close"></button>
+      <button type="submit" class="primary" data-t="importText"></button>
+    </div>
+  </form>
 </dialog>
 <footer id="status" role="status" aria-live="polite"></footer>
 <script>INLINE_SCRIPT</script>

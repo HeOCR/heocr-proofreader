@@ -5,18 +5,25 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 from pathlib import Path
 from threading import Event, Lock
 
-from heocr_proofreader import intake
+from heocr_proofreader import intake, services
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.settings import Settings
 from heocr_proofreader.store import Store
 from heocr_proofreader.workflow import Session
 
 UI = Path(__file__).resolve().parent / "ui"
-SESSION_CALLS = {"book_view", "page_view", "show", "edit", "done", "next_place", "line_choices", "set_book", "set_split"}
-BOOK_FIELDS = {"public_domain", "scan_from", "instructions", "print"}
+SESSION_CALLS = {
+    "book_view", "page_view", "show", "edit", "done", "next_place", "line_choices",
+    "set_book", "set_split", "read_all", "read_again", "paste",
+}
+BOOK_FIELDS = {"public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}
+PAID = {"gemini", "claude"}
+READERS = {"heocr", "heocr-n2"} | PAID
+KEY_CODES = {"bad_key", "no_network", "no_quota", "slow", "busy", "bad_answer", "bug", "no_key"}
 
 
 def page_html(bridge: str = "") -> str:
@@ -147,26 +154,53 @@ class Api:
                     return {"error": "unreadable"}
         return None
 
+    def _set_book(self, changes: dict) -> dict:
+        if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS:
+            return {"error": "bad_change"}
+        if any(not isinstance(changes.get(field, ""), str) for field in ("scan_from", "instructions")):
+            return {"error": "bad_change"}
+        if changes.get("public_domain", "unknown") not in {"yes", "no", "unknown"}:
+            return {"error": "bad_change"}
+        if changes.get("print", "unknown") not in {"unknown", "modern", "old", "pointed"}:
+            return {"error": "bad_change"}
+        cap = changes.get("cap_usd", 0)
+        if type(cap) not in (float, int) or not math.isfinite(cap) or cap < 0:
+            return {"error": "bad_change"}
+        if not isinstance(changes.get("api_despite_paste", False), bool):
+            return {"error": "bad_change"}
+        if "families" in changes:
+            families = changes["families"]
+            if not isinstance(families, list) or not set(families) <= {"heocr"} | PAID:
+                return {"error": "bad_change"}
+            changes = {**changes, "families": ["heocr", *(service for service in sorted(PAID) if service in families)]}
+        return self._session.set_book(**changes)
+
     def call(self, name: str, *args) -> object:
         """The page-facing subset of Session's commands."""
         with self._lock:
-            if self._session is None or name not in SESSION_CALLS:
+            if self._session is None or not isinstance(name, str) or name not in SESSION_CALLS:
                 return {"error": "bad_change"}
             try:
                 if name == "set_book":
                     changes, = args
-                    if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS:
+                    return self._set_book(changes)
+                if name == "read_again":
+                    page, reader = args
+                    if reader not in READERS:
                         return {"error": "bad_change"}
-                    if any(not isinstance(value, str) for value in changes.values()):
+                    if self._session.page_view(page)["page"]["state"] == "done":
+                        return {"error": "page_open"}
+                if name == "set_split":
+                    source, at, rotation = args
+                    if (type(source) is not int or source < 0
+                            or at is not None and (type(at) not in (int, float) or not 0 < at < 1)
+                            or rotation not in (None, 0, 90, 180, 270)):
                         return {"error": "bad_change"}
-                    if changes.get("public_domain", "unknown") not in {"yes", "no", "unknown"}:
-                        return {"error": "bad_change"}
-                    if changes.get("print", "unknown") not in {"unknown", "modern", "old", "pointed"}:
-                        return {"error": "bad_change"}
-                    return self._session.set_book(**changes)
                 return getattr(self._session, name)(*args)
             except PartError as error:
                 return {"error": error.code}
+            except StopIteration:
+                return {"error": "no_such_place"}
             except (KeyError, IndexError, TypeError, ValueError):
                 return {"error": "bad_change"}
             except OSError:
@@ -183,6 +217,31 @@ class Api:
             except (OSError, ValueError):
                 return {"error": "unreadable"}
             return "data:image/jpeg;base64," + base64.b64encode(scan).decode("ascii")
+
+    def key(self, service: str, action: str, value: str | None = None) -> dict:
+        """Return keychain presence and check codes without exposing a key."""
+        if not isinstance(service, str) or service not in PAID:
+            return {"error": "bad_change"}
+        try:
+            store = services.keys()
+            if action == "status":
+                return {"stored": store.has(service)}
+            if action == "forget":
+                store.forget(service)
+                return {"stored": False, "result": "keyDeleted"}
+            if action == "save":
+                if not isinstance(value, str) or not value.strip():
+                    return {"error": "bad_key"}
+                store.set(service, value.strip())
+            elif action != "check":
+                return {"error": "bad_change"}
+            if not store.has(service):
+                return {"stored": False, "result": "no_key"}
+            code = services.check_key(service)
+            return {"stored": True, "result": "keyValid" if not code else code if code in KEY_CODES else "bug"}
+        except Exception:
+            # Neither pywebview nor a keychain backend error should display the input value.
+            return {"error": "key_access"}
 
 
 def run(settings: Settings) -> None:

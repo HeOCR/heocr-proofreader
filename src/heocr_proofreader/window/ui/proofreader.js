@@ -7,8 +7,10 @@ const state = {
   language: "he", size: 26, book: null, page: null, view: null, selected: null,
   editor: null, zoom: 1, share: 50, busy: false, epoch: 0, refresh: false,
   bookRefresh: false, updatedAt: 0, dropped: false, stripIndex: 0,
+  overCap: new Map(),
 };
 const kinds = ["text", "heading", "verse", "footnote", "running_head", "page_number", "caption"];
+const services = ["gemini", "claude"];
 const pageWidth = 134;
 
 function t(key, values = {}) {
@@ -141,6 +143,7 @@ function drawPage(view) {
     (wordNode(focusedWord) ?? lineNode(focusedLine) ?? $("text")).focus({preventScroll: true});
   }
   positionEditor();
+  if ($("readers-dialog").open) drawReaders();
 }
 
 function paintSelection() {
@@ -194,12 +197,13 @@ async function showPage(page, selected = null) {
 
 async function openBook(book, fresh = false) {
   state.book = book;
+  state.overCap.clear();
   state.stripIndex = 0;
   state.refresh = state.bookRefresh = false;
   $("title").textContent = book.title;
   $("welcome").hidden = true;
   $("book").hidden = false;
-  $("library").hidden = $("book-details").hidden = false;
+  $("library").hidden = $("book-details").hidden = $("readers").hidden = false;
   await showPage(book.pages[0].id);
   $("text").focus();
   if (fresh) showBookDetails();
@@ -215,7 +219,7 @@ function chooseFile(source = "files", fresh = true) {
 async function showLibrary() {
   closeEditor(false);
   $("book").hidden = true;
-  $("library").hidden = $("book-details").hidden = true;
+  $("library").hidden = $("book-details").hidden = $("readers").hidden = true;
   $("welcome").hidden = false;
   state.book = state.view = state.page = null;
   state.refresh = state.bookRefresh = false;
@@ -351,6 +355,177 @@ async function setCut(at, rotate = false) {
   await showPage(ids[0]);
   if (rotate) await drawSpread();
   else $("split-dialog").close();
+}
+
+function costLabel(amount) {
+  return new Intl.NumberFormat(state.language, {style: "currency", currency: "USD", maximumFractionDigits: 4}).format(amount);
+}
+
+function readerMessage(reader, reading, busy) {
+  if (busy) return t("readerBusy");
+  if (state.overCap.get(state.page)?.has(reader.id)) return t("over_cap");
+  if (reading?.status === "ok") return t("readerOk");
+  if (reading?.status === "empty") return t("readerEmpty");
+  if (reading) {
+    const others = state.view.readings.some(item => item.reader !== reader.id && item.status === "ok")
+      || state.view.busy.some(id => id !== reader.id);
+    return `${t(reading.reason || reading.status)}${others ? " " + t("readerMore") : ""}`;
+  }
+  if (reader.paid && !state.book.families.includes(reader.family)) return t("readerOff");
+  return t(reader.ready || "readerWaiting");
+}
+
+function drawReaders() {
+  const {view, book} = state;
+  if (!view || !book) return;
+  const current = document.activeElement.dataset.readerControl;
+  const perReader = new Map(view.readings.map(reading => [reading.reader, reading]));
+  const rows = new Map(book.readers.map(reader => [reader.id, reader]));
+  for (const id of services) {
+    if (!rows.has(id)) rows.set(id, {id, family: id, paid: true, ready: "readerUnavailable"});
+  }
+  for (const [id, reading] of perReader) {
+    if (!rows.has(id)) rows.set(id, {id, family: reading.family, paid: false});
+  }
+  $("reader-results").replaceChildren(...Array.from(rows.values(), reader => {
+    const id = reader.id;
+    const title = t(id);
+    const reading = perReader.get(id);
+    const busy = view.busy.includes(id);
+    const enabled = !reader.paid || book.families.includes(reader.family);
+    const row = el("div", "", "reader-row");
+    const about = el("div");
+    const name = el("strong");
+    name.append(el("bdi", title));
+    about.append(name, el("p", readerMessage(reader, reading, busy), "reader-summary"));
+    row.append(about);
+    const controls = el("div", "", "reader-buttons");
+    if (reader.paid) {
+      const label = el("label");
+      const input = el("input");
+      input.type = "checkbox";
+      input.checked = enabled;
+      input.dataset.readerControl = `enable-${id}`;
+      input.disabled = reader.ready === "readerUnavailable";
+      input.setAttribute("aria-label", t("readerEnabled", {reader: title}));
+      input.onchange = () => act(() => {
+        const families = new Set(state.book.families);
+        if (input.checked) families.add(reader.family);
+        else families.delete(reader.family);
+        return setReaderBook({families: Array.from(families)});
+      });
+      label.append(input, " ", t("readerOn"));
+      controls.append(label);
+    }
+    if (id !== "gemini-pasted" && enabled && !reader.ready && !busy && view.page.state !== "done") {
+      const retry = button(t("readerRetry"), () => act(async () => {
+        state.overCap.get(state.page)?.delete(id);
+        await call("read_again", state.page, id);
+        drawPage(await call("page_view", state.page));
+        status("readerQueued");
+      }));
+      retry.setAttribute("aria-label", t("readerRetryNamed", {reader: title}));
+      retry.dataset.readerControl = `retry-${id}`;
+      controls.append(retry);
+    }
+    row.append(controls);
+    return row;
+  }));
+  $("spent").textContent = t("spent", {cost: costLabel(book.spent_usd)});
+  $("read-all").textContent = t(book.reading_all ? "stopAll" : "readAll");
+  if (current) {
+    ($("reader-results").querySelector(`[data-reader-control="${current}"]`) ?? $("read-all")).focus({preventScroll: true});
+  }
+}
+
+async function setReaderBook(changes) {
+  state.book = await call("set_book", changes);
+  state.overCap.clear();
+  drawReaders();
+}
+
+function keyForm(service) {
+  const form = el("form", "", "key-form");
+  const label = el("label", t("keyLabel", {reader: t(service)}));
+  const input = el("input");
+  input.id = `key-${service}`;
+  input.type = "password";
+  input.autocomplete = "off";
+  input.spellcheck = false;
+  input.dir = "ltr";
+  label.htmlFor = input.id;
+  const output = el("p", "", "quiet");
+  output.setAttribute("role", "status");
+  const check = button(t("key_check"), () => changeKey("check"));
+  const forget = button(t("key_forget"), () => changeKey("forget"));
+  const save = el("button", t("key_save"));
+  save.type = "submit";
+  const fields = el("div", "", "inline-form");
+  fields.append(input, save, check, forget);
+  form.append(label, fields, output);
+
+  function display(result) {
+    check.disabled = forget.disabled = !result.stored;
+    output.textContent = t(result.result || (result.stored ? "keyStored" : "no_key"));
+  }
+  function changeKey(action) {
+    return act(async () => {
+      // Read and clear the password field before calling the native bridge.
+      const value = action === "save" ? input.value : null;
+      input.value = "";
+      const result = await request("key", service, action, value);
+      display(result);
+      await call("show", state.page); // wake the Session if a reader just became ready
+      state.book = await call("book_view");
+      drawReaders();
+    });
+  }
+  form.onsubmit = event => {
+    event.preventDefault();
+    changeKey("save");
+  };
+  check.disabled = forget.disabled = true;
+  request("key", service, "status").then(display).catch(error => { output.textContent = t(error.message); });
+  return form;
+}
+
+function showReaders() {
+  closeEditor(false);
+  $("cap").value = state.book.cap_usd;
+  $("gemini-with-paste").checked = state.book.api_despite_paste;
+  $("readers-dialog").querySelector(".dialog-status").textContent = "";
+  $("key-panel").open = false;
+  $("key-forms").replaceChildren();
+  drawReaders();
+  $("readers-dialog").showModal();
+}
+
+function showPaste() {
+  $("readers-dialog").close();
+  $("paste-form").reset();
+  $("paste-report").hidden = true;
+  $("paste-dialog").querySelector(".dialog-status").textContent = "";
+  $("paste-dialog").showModal();
+}
+
+function pasteReport(report) {
+  const pageNames = ids => ids.map(id => state.book.pages.findIndex(page => page.id === id) + 1).filter(Boolean).join(", ");
+  const matched = report.pages.length ? t("pasteMatched", {count: report.pages.length, pages: pageNames(report.pages)}) : t("pasteNoMatch");
+  const box = $("paste-report");
+  box.replaceChildren(el("p", matched));
+  if (report.unsure.length) box.append(el("p", t("pasteUnsure", {pages: pageNames(report.unsure)})));
+  if (report.left.length) {
+    const details = el("details");
+    const list = el("ul");
+    for (const part of report.left) {
+      const item = el("li", part);
+      item.dir = "auto";
+      list.append(item);
+    }
+    details.append(el("summary", t("pasteLeft", {count: report.left.length})), list);
+    box.append(details);
+  }
+  box.hidden = false;
 }
 
 function selectWord(id, showEditor = true) {
@@ -622,6 +797,40 @@ $("welcome-open").onclick = () => chooseFile();
 $("open-folder").onclick = () => chooseFile("folder");
 $("library").onclick = () => act(showLibrary);
 $("book-details").onclick = showBookDetails;
+$("readers").onclick = showReaders;
+$("close-readers").onclick = () => $("readers-dialog").close();
+$("readers-dialog").onclose = () => $("key-forms").replaceChildren();
+$("key-panel").ontoggle = () => {
+  if ($("key-panel").open && !$("key-forms").hasChildNodes()) {
+    $("key-forms").append(...services.map(keyForm));
+  }
+};
+$("cap-form").onsubmit = event => {
+  event.preventDefault();
+  act(() => setReaderBook({cap_usd: $("cap").valueAsNumber}));
+};
+$("gemini-with-paste").onchange = event => act(() => setReaderBook({api_despite_paste: event.target.checked}));
+$("read-all").onclick = () => act(async () => {
+  const enabled = !state.book.reading_all;
+  await call("read_all", enabled);
+  state.book = await call("book_view");
+  drawReaders();
+  status(enabled ? "readAllOn" : "readAllOff");
+});
+$("open-paste").onclick = showPaste;
+$("close-paste").onclick = () => $("paste-dialog").close();
+$("paste-form").onsubmit = event => {
+  event.preventDefault();
+  act(async () => {
+    const text = $("pasted-text").value;
+    if (!text.trim()) return $("pasted-text").focus();
+    const page = $("paste-scope").value === "page" ? state.page : null;
+    const report = await call("paste", text, page);
+    drawPage(await call("page_view", state.page));
+    state.bookRefresh = true;
+    pasteReport(report);
+  });
+};
 $("cancel-book").onclick = () => $("book-dialog").close();
 $("book-form").onsubmit = event => {
   event.preventDefault();
@@ -742,6 +951,7 @@ async function poll() {
   try {
     if (!state.busy) {
       const epoch = state.epoch;
+      const bookId = state.book?.id;
       const page = state.page;
       const events = await request("updates");
       state.dropped ||= events.some(event => event.name === "drop");
@@ -749,8 +959,16 @@ async function poll() {
         state.dropped = false;
         if (!$("welcome").hidden) await chooseFile("drop");
       }
-      state.refresh ||= page !== null && events.some(event => event.name === "page" && event.page === page);
-      state.bookRefresh ||= page !== null && events.some(event => event.name === "page");
+      if (bookId && state.book?.id === bookId) {
+        for (const event of events) {
+          if (event.name === "over_cap") {
+            if (!state.overCap.has(event.page)) state.overCap.set(event.page, new Set());
+            state.overCap.get(event.page).add(event.reader);
+          }
+        }
+        state.refresh ||= events.some(event => event.name === "page" && event.page === state.page);
+        state.bookRefresh ||= events.some(event => event.name === "page");
+      }
       if (state.refresh && state.epoch === epoch) {
         const view = await call("page_view", page);
         if (state.epoch === epoch) {
@@ -765,6 +983,7 @@ async function poll() {
           state.bookRefresh = false;
           state.updatedAt = Date.now();
           drawStrip();
+          if ($("readers-dialog").open) drawReaders();
         }
       }
     }

@@ -179,3 +179,29 @@ dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
   .pane-bar { gap: .3rem; padding-inline: .45rem }
   .pane-bar button { padding-inline: .38rem }
 }
+#readers-dialog { width: min(40rem, calc(100vw - 32px)) }
+#readers-dialog .editor-bar h2 { margin: 0 }
+.reader-results { margin-block: .55rem .75rem }
+.reader-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: .4rem .75rem;
+  border-bottom: 1px solid var(--edge);
+  padding: .55rem 0;
+}
+.reader-summary { font-size: .9rem }
+.reader-buttons, .reader-actions, .inline-form { display: flex; align-items: center; gap: .45rem; flex-wrap: wrap }
+.inline-form input { width: 5.8rem; padding: .35rem .5rem }
+.reader-actions, .check-row { margin-top: .65rem }
+.check-row { display: block }
+input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; vertical-align: middle }
+#key-panel { border-top: 1px solid var(--edge); margin-top: .65rem; padding-top: .55rem }
+#key-panel summary { cursor: pointer; font-weight: 650 }
+.key-form { margin-block: .7rem }
+.key-form input { flex: 1; min-width: 9rem; width: 9rem; padding: .35rem .5rem }
+.key-form p, .dialog-status { margin-top: .3rem }
+.dialog-status:empty { display: none }
+#paste-report { background: #edf1e8; border: 1px solid #c0cbb7; border-radius: 6px; padding: .65rem }
+#paste-report p + p { margin-top: .35rem }
+#paste-report li { white-space: pre-wrap; overflow-wrap: anywhere }

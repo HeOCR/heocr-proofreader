@@ -18,6 +18,8 @@ The scan is on the left and the transcription is on the right. Select a word in 
 
 The word and line editors both have a Save button. Line numbers open the line’s readings, kind and paragraph options. Use the page or word note button for an annotation. The Page done button saves the page and opens the next. It asks for confirmation when strong marks remain.
 
+Readers shows how each reader did on the open page and offers retries. The cost cap applies to the current book. For whole-book reading, Stop reading the rest of the book leaves the current page and the nearby reading queue running. Under Service keys, the app clears the password field when you save and displays the result of the key check. Paste text from Gemini accepts one page or a whole book and lists the pages it matched.
+
 ## Preview
 
 From an installed checkout run `python scripts/preview_window.py`, then open the printed loopback URL in a browser. It opens the invented fixture through `tests/support.py`. Use `--home` to see the opening screen. Stop the preview with Ctrl+C to close the session and remove its temporary book. The desktop window embeds the same HTML, CSS and JavaScript in the system web view.

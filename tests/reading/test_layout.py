@@ -1,0 +1,167 @@
+import json
+import threading
+import time
+from pathlib import Path
+
+from PIL import Image
+
+from heocr_proofreader import intake, reading
+from heocr_proofreader.model import Line, Word
+from heocr_proofreader.parts import PageJob
+
+MADEUP = Path(__file__).parents[1] / 'madeup'
+
+
+def test_truth_layout(tmp_path):
+    truth = json.loads((MADEUP / 'truth.json').read_text('utf-8'))
+    store = intake.create_book([MADEUP / 'scans'], tmp_path)
+    for page in store.book().pages:
+        lines = [Line([Word(w['text']) for w in item['words']], box=tuple(item['box'])) for item in truth[page]]
+        with Image.open(intake.prepare_scan(store, page)) as image:
+            reading.layout(lines, image)
+        assert [line.kind for line in lines] == [item['kind'] for item in truth[page]]
+        assert [line.paragraph for line in lines] == [item['paragraph'] for item in truth[page]]
+        assert [line.note for line in lines] == [item['note'] for item in truth[page]]
+        for line, expected in zip(lines, truth[page]):
+            assert [w.text for w in line.words] == [w['text'] for w in expected['words']]
+            for word, expected_word in zip(line.words, expected['words']):
+                a, b = word.box, expected_word['box']
+                overlap = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+                assert overlap >= .5 * (b[2] - b[0]) * (b[3] - b[1])
+
+
+def test_cancel_during_read(tmp_path, monkeypatch):
+    def slow(*args):
+        time.sleep(2)
+    monkeypatch.setattr(reading.Heocr, '_extract', slow)
+    cancel = threading.Event()
+    threading.Timer(.1, cancel.set).start()
+    start = time.monotonic()
+    result = reading.Heocr().read(PageJob('p', tmp_path / 'scan.jpg'), cancel)
+    assert result.status == 'failed'
+    assert time.monotonic() - start < 1
+
+
+def test_n2_requires_verified_model(tmp_path, monkeypatch):
+    import hashlib
+    monkeypatch.delenv('HEOCR_PROOFREADER_DEV_N2', raising=False)
+    monkeypatch.setattr(reading, 'RESOURCES', tmp_path)
+    model_dir = tmp_path / 'models'
+    model_dir.mkdir()
+    model = model_dir / 'n2.onnx'
+    model.write_bytes(b'invented model')
+    reader = reading.HeocrN2()
+    assert reader.ready() == 'no_model'
+    digest = hashlib.sha256(model.read_bytes()).hexdigest()
+    (model_dir / 'models.json').write_text(json.dumps({'files': {'n2': {'sha256': digest}}}), encoding='utf-8')
+    monkeypatch.setattr(reading, 'tesseract', lambda: 'tesseract')
+    monkeypatch.setattr(reading, '_n2_runtime_available', lambda: True)
+    assert reader.ready() == ''
+    with monkeypatch.context() as patch:
+        def unexpected_hash():
+            raise AssertionError('unchanged model was hashed again')
+        patch.setattr(reading.hashlib, 'sha256', unexpected_hash)
+        assert reader.ready() == ''
+        assert reading.HeocrN2().ready() == ''
+    model.write_bytes(b'changed model')
+    assert reader.ready() == 'no_model'
+    updated = hashlib.sha256(model.read_bytes()).hexdigest()
+    (model_dir / 'models.json').write_text(json.dumps({'files': {'n2': {'sha256': updated}}}), encoding='utf-8')
+    assert reader.ready() == ''
+    monkeypatch.setenv('HEOCR_PROOFREADER_DEV_N2', str(model))
+    assert reader.ready() == ''
+
+
+def test_n2_requires_the_new_heocr_crnn_runtime(monkeypatch):
+    from heocr.ocr import crnn
+
+    monkeypatch.setattr(reading, '_n2_model', lambda: (Path('n2.onnx'), 'invented digest'))
+    monkeypatch.setattr(reading, 'tesseract', lambda: 'tesseract')
+    monkeypatch.setattr(reading.importlib.util, 'find_spec', lambda name: True)
+    try:
+        monkeypatch.delattr(crnn, 'display', raising=False)
+        reading._n2_runtime_available.cache_clear()
+        assert reading.HeocrN2().ready() == 'no_model'
+        monkeypatch.setattr(crnn, 'display', lambda text: text, raising=False)
+        reading._n2_runtime_available.cache_clear()
+        assert reading.HeocrN2().ready() == ''
+    finally:
+        reading._n2_runtime_available.cache_clear()
+
+
+def test_model_selection_and_faithful_text(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import heocr
+
+    calls = []
+
+    def extract(*args, **kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(flags=[], pages=[])
+
+    monkeypatch.setattr(heocr, 'extract', extract)
+    for kind in ('modern', 'old', 'pointed', 'unknown'):
+        reading.Heocr()._read_document(PageJob('p', tmp_path / 'scan.jpg', kind), threading.Event())
+    assert [call['ocr_model'] for call in calls] == ['modern-documents', 'old-print', 'pointed', 'modern-literature']
+    assert all(call['repairs'] is False for call in calls)
+
+
+def test_missing_requested_model_still_produces_a_noticed_reading(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import heocr
+
+    called = []
+
+    def extract(*args, ocr_model, **kwargs):
+        called.append(ocr_model)
+        if ocr_model == 'modern-literature':
+            return SimpleNamespace(flags=[], pages=[SimpleNamespace(flags=['route_unavailable'])])
+        line = SimpleNamespace(text='הסירה שבה', bbox=(10, 10, 90, 20))
+        page = SimpleNamespace(flags=[], width=100, height=140, index=0)
+        return SimpleNamespace(flags=[], pages=[page], blocks=[SimpleNamespace(page=0, lines=[line])],
+                               text=line.text)
+
+    monkeypatch.setattr(heocr, 'extract', extract)
+    scan = tmp_path / 'scan.jpg'
+    with Image.new('L', (100, 140), 'white') as image:
+        image.save(scan)
+    result = reading.Heocr().read(PageJob('p', scan), threading.Event())
+
+    assert called == ['modern-literature', 'modern-documents']
+    assert (result.status, result.reason, result.text) == ('ok', 'model_fallback', 'הסירה שבה')
+    assert 'modern-documents' in result.version
+
+
+def test_real_heocr_word_places(tmp_path, monkeypatch):
+    import shutil
+    import pytest
+    pytest.importorskip('heocr')
+    tesseract = shutil.which('tesseract')
+    if not tesseract:
+        pytest.skip('Tesseract is not installed')
+    monkeypatch.setenv('HEOCR_PROOFREADER_DEV_TESSERACT', tesseract)
+    truth = json.loads((MADEUP / 'truth.json').read_text('utf-8'))
+    store = intake.create_book([MADEUP / 'scans'], tmp_path)
+    correct = measured = 0
+    for page in store.book().pages:
+        result = reading.Heocr().read(PageJob(page, intake.prepare_scan(store, page), 'modern'), threading.Event())
+        assert result.status == 'ok'
+        assert result.text
+        for line, expected in zip(result.lines, truth[page]):
+            for word, true_word in zip(line.words, expected['words']):
+                if word.text != true_word['text'] or word.box is None:
+                    continue
+                a, b = word.box, true_word['box']
+                overlap = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+                correct += overlap >= .5 * (b[2] - b[0]) * (b[3] - b[1])
+                measured += 1
+    assert measured >= 30
+    assert correct / measured >= .95
+
+
+def test_unreadable_page_is_not_a_bug(tmp_path, monkeypatch):
+    def missing(*args):
+        raise OSError('unreadable page')
+    monkeypatch.setattr(reading.Heocr, '_extract', missing)
+    result = reading.Heocr().read(PageJob('p', tmp_path / 'missing.jpg'), threading.Event())
+    assert (result.status, result.reason) == ('failed', 'unreadable')

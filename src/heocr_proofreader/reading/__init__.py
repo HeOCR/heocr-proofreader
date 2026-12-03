@@ -1,62 +1,376 @@
-"""Part A: heocr on this computer. A FIRST VERSION by the architect: heocr's lines, with the words' places estimated. Part A replaces this package."""
-
+"""Local heocr readers and scan-based line layout."""
 from __future__ import annotations
 
+import hashlib
+import importlib.util
+import json
 import os
+import queue
+import re
+import stat
+import statistics
 import threading
+from difflib import SequenceMatcher
+from functools import lru_cache
 from pathlib import Path
+
+from PIL import Image
 
 from heocr_proofreader.model import Box, Line, Reading, Word
 from heocr_proofreader.parts import PageJob, Reader
 
-RESOURCES = Path(__file__).resolve().parent.parent / "resources"
+RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
+os.environ['HEOCR_MODELS'] = str(RESOURCES / 'models')
+if (RESOURCES / 'tessdata').is_dir():
+    os.environ['TESSDATA_PREFIX'] = str(RESOURCES / 'tessdata')
 
 
 def tesseract() -> str | None:
-    for name in ("tesseract", "tesseract.exe"):
-        if (RESOURCES / "tesseract" / name).is_file():
-            return str(RESOURCES / "tesseract" / name)
-    return os.environ.get("HEOCR_PROOFREADER_DEV_TESSERACT")
+    for name in ('tesseract', 'tesseract.exe'):
+        if (RESOURCES / 'tesseract' / name).is_file():
+            return str(RESOURCES / 'tesseract' / name)
+    return os.environ.get('HEOCR_PROOFREADER_DEV_TESSERACT')
 
 
 def spread_words(text: str, box: Box) -> list[Word]:
-    """The words of a right-to-left line, each with a share of its box by length."""
     words = text.split()
-    total = sum(len(w) for w in words) + 0.6 * max(0, len(words) - 1)
+    total = sum(len(w) for w in words) + .6 * max(0, len(words) - 1)
     x0, y0, x1, y1 = box
     out, at = [], 0.0
-    for w in words:
-        out.append(Word(w, (x1 - (at + len(w)) / total * (x1 - x0), y0, x1 - at / total * (x1 - x0), y1)))
-        at += len(w) + 0.6
+    for word in words:
+        out.append(Word(word, (x1 - (at + len(word)) / total * (x1 - x0), y0, x1 - at / total * (x1 - x0), y1)))
+        at += len(word) + .6
     return out
 
 
+def word_places(text: str, box: Box, image: Image.Image) -> list[Word]:
+    """Find word-sized runs of ink; fall back when gaps are ambiguous."""
+    words = text.split()
+    if not words:
+        return []
+    width, height = image.size
+    x0, y0, x1, y1 = box
+    left, right = max(0, int(x0 * width)), min(width, round(x1 * width))
+    top, bottom = max(0, int(y0 * height)), min(height, round(y1 * height))
+    if right <= left or bottom <= top:
+        return spread_words(text, box)
+    crop = image.crop((left, top, right, bottom)).convert('L')
+    pixels = crop.load()
+    ink = [any(pixels[x, y] < 180 for y in range(crop.height)) for x in range(crop.width)]
+    gaps, start = [], None
+    for x, filled in enumerate(ink + [True]):
+        if not filled and start is None:
+            start = x
+        elif filled and start is not None:
+            if start > 0 and x < len(ink):
+                gaps.append((start, x))
+            start = None
+    # Word gaps must be significantly wider than inter-letter gaps.
+    minimum = max(2, round((bottom - top) * .16))
+    gaps = [g for g in gaps if g[1] - g[0] >= minimum]
+    if len(gaps) != len(words) - 1:
+        return spread_words(text, box)
+    boundaries = [0] + [round((a + b) / 2) for a, b in gaps] + [right - left]
+    places = []
+    for i, word in enumerate(words):
+        a, b = boundaries[-2-i], boundaries[-1-i]
+        places.append(Word(word, ((left + a) / width, y0, (left + b) / width, y1), exact=True))
+    return places
+
+
+MarginText = tuple[str, float]
+_NUMBER = re.compile(r"""(?:\d{1,4}|[א-ת][׳']|[א-ת]{1,3}[״"][א-ת])""")
+_NOTE_MARK = re.compile(r"^(\*+|\d{1,3}[.)\]]?|[א-תA-Za-z][.)\]])\s+\S")
+
+
+def _margin_text(line: Line) -> MarginText | None:
+    if not line.box or line.kind not in ('text', 'running_head'):
+        return None
+    left, top, right, bottom = line.box
+    if (top >= .13 and bottom <= .90) or right - left > .36 or len(line.words) > 5:
+        return None
+    words = line.text.split()
+    if words and _NUMBER.fullmatch(words[0]):
+        words.pop(0)
+    if words and _NUMBER.fullmatch(words[-1]):
+        words.pop()
+    text = ' '.join(words)
+    return (text, (top + bottom) / 2) if text else None
+
+
+def _matches_margin(candidate: MarginText, other: MarginText) -> bool:
+    text, y = candidate
+    previous, previous_y = other
+    if abs(y - previous_y) > .025:
+        return False
+    return text == previous or (min(len(text), len(previous)) >= 8
+                                and SequenceMatcher(None, text, previous).ratio() >= .87)
+
+
+def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginText, ...] = ()) -> list[Line]:
+    """Use positive evidence before assigning a kind that export might omit."""
+    positioned = sorted((line for line in lines if line.box), key=lambda line: line.box[1])
+    if not positioned:
+        return lines
+    heights = [line.box[3] - line.box[1] for line in positioned]
+    normal = statistics.median(heights)
+    increments = [after.box[1] - before.box[1] for before, after in zip(positioned, positioned[1:])]
+    spacing = statistics.median(
+        [gap for gap in (increments[1:-1] or increments) if gap >= .8 * normal] or [1.2 * normal]
+    )
+    body = [line for line in positioned if line.box[1] < .78]
+    right_margin = max((line.box[2] for line in body), default=.9)
+
+    for i, line in enumerate(positioned):
+        left, top, right, bottom = box = line.box
+        line.words = word_places(line.text, box, image)
+        line.kind, line.note = 'text', None
+        height = bottom - top
+        centered = abs((left + right) / 2 - .5) < .12
+        before = positioned[i - 1] if i else None
+        after_gap = increments[i] if i < len(increments) else 0
+        before_gap = increments[i - 1] if i else 0
+        edge = (i == 0 and top < .13) or (i == len(positioned) - 1 and bottom > .90)
+        edge_gap = after_gap if i == 0 else before_gap
+        number = _NUMBER.fullmatch(line.text)
+        mark = _NOTE_MARK.match(line.text)
+        if height > normal * 1.18 and centered:
+            line.kind = 'heading'
+        elif edge and edge_gap > 1.35 * spacing and right - left < .10 and number:
+            line.kind = 'page_number'
+        elif (top > .78 and height < normal * .9 and before and not number
+              and ((mark and before_gap > 1.55 * spacing)
+                   or (before.kind == 'footnote' and before_gap <= 1.55 * spacing))):
+            line.kind = 'footnote'
+            line.note = mark.group(1) if mark else None
+        elif edge and height <= normal * 1.1 and len(positioned) > 1:
+            candidate = _margin_text(line)
+            if candidate and (edge_gap > 1.55 * spacing
+                              or any(_matches_margin(candidate, previous) for previous in other_margins)):
+                line.kind = 'running_head'
+
+    # Consecutive short lines aligned away from the prose margin suggest verse.
+    candidates = [i for i, line in enumerate(lines) if line.kind == 'text' and line.box
+                  and line.box[2] - line.box[0] < .48 and line.box[2] < .82]
+    groups = []
+    for i in candidates:
+        if groups and i == groups[-1][-1] + 1:
+            groups[-1].append(i)
+        else:
+            groups.append([i])
+    for group in groups:
+        if len(group) >= 3:
+            for i in group:
+                lines[i].kind = 'verse'
+    paragraph = 0
+    previous = None
+    for line in lines:
+        if previous and line.box and previous.box:
+            gap = line.box[1] - previous.box[1]
+            indent = line.kind == 'text' and previous.kind == 'text' and line.box[2] < right_margin - .025 and previous.box[2] >= right_margin - .025
+            if line.kind != previous.kind or gap > normal * 1.8 or indent:
+                paragraph += 1
+        line.paragraph = paragraph
+        previous = line
+    return lines
+
+
+PRINT_MODELS = {
+    'modern': 'modern-documents',
+    'old': 'old-print',
+    'pointed': 'pointed',
+    'unknown': 'modern-literature',
+}
+
+
+def _route_unavailable(document) -> bool:
+    return any('route_unavailable' in page.flags for page in document.pages)
+
+
 class Heocr:
-    id, family, paid = "heocr", "heocr", False
+    id, family, paid = 'heocr', 'heocr', False
+
+    def __init__(self) -> None:
+        # The workflow creates one set of readers per open book.
+        self._page_margins: dict[str, tuple[MarginText, ...]] = {}
+
+    def _layout(self, page: str, lines: list[Line], image: Image.Image) -> None:
+        others = tuple(margin for name, margins in self._page_margins.items() if name != page for margin in margins)
+        layout(lines, image, others)
+        positioned = sorted((line for line in lines if line.box), key=lambda line: line.box[1])
+        edges = [positioned[0], positioned[-1]] if len(positioned) > 1 else positioned
+        self._page_margins[page] = tuple(margin for line in edges if (margin := _margin_text(line)))
 
     def ready(self) -> str:
-        return "" if tesseract() else "no_tesseract"
+        return '' if tesseract() else 'no_tesseract'
 
     def estimate(self, job: PageJob) -> float:
         return 0.0
 
-    def read(self, job: PageJob, cancel: threading.Event) -> Reading:
-        import heocr
+    def _models(self, job: PageJob) -> tuple[str, ...]:
+        preferred = PRINT_MODELS.get(job.print, PRINT_MODELS['unknown'])
+        others = (model for model in PRINT_MODELS.values() if model != preferred)
+        return preferred, *others, 'heb'
 
-        os.environ["HEOCR_MODELS"] = str(RESOURCES / "models")
-        if (RESOURCES / "tessdata").is_dir():
-            os.environ["TESSDATA_PREFIX"] = str(RESOURCES / "tessdata")
-        doc = heocr.extract(str(job.scan), tesseract=tesseract(), convert=False)
-        size = {p.index: (p.width, p.height) for p in doc.pages}
-        lines = []
-        for number, block in enumerate(doc.blocks):
-            w, h = size.get(block.page or 0, (1, 1))
-            for line in block.lines or []:
-                x0, y0, x1, y1 = line.bbox
-                box = (x0 / w, y0 / h, x1 / w, y1 / h)
-                lines.append(Line(spread_words(line.text, box), "heading" if block.kind == "heading" else "text", box, number))
-        return Reading("heocr", "heocr", "ok" if lines else "empty", lines=lines, version=heocr.__version__, raw=doc.text)
+    def _extract(self, job: PageJob, model: str):
+        import heocr
+        return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
+                             repairs=False, ocr_model=model)
+
+    def _read_document(self, job: PageJob, cancel: threading.Event):
+        models = self._models(job)
+        for model in models:
+            if cancel.is_set():
+                return None, model, False
+            doc = self._extract(job, model)
+            # A bundled model can already have fallen back to stock inside heocr.
+            # Try the other print models first in that case.
+            if not _route_unavailable(doc) and 'bundled_model_unavailable' not in doc.flags:
+                break
+        return doc, model, model != models[0]
+
+    def read(self, job: PageJob, cancel: threading.Event) -> Reading:
+        if cancel.is_set():
+            return Reading(self.id, self.family, 'failed', reason='cancelled')
+        result = queue.Queue(maxsize=1)
+        def run():
+            try:
+                result.put((self._read_document(job, cancel), None))
+            except Exception as exc:
+                result.put((None, exc))
+        threading.Thread(target=run, daemon=True).start()
+        while not cancel.is_set():
+            try:
+                document, error = result.get(timeout=.1)
+                break
+            except queue.Empty:
+                continue
+        else:
+            return Reading(self.id, self.family, 'failed', reason='cancelled')
+        if error:
+            reason = 'unreadable' if isinstance(error, OSError) else 'bug'
+            if isinstance(error, FileNotFoundError) and self.id == 'heocr-n2' and self.ready() == 'no_model':
+                reason = 'no_model'
+            return Reading(self.id, self.family, 'failed', reason=reason)
+        doc, model, fallback = document
+        if cancel.is_set():
+            return Reading(self.id, self.family, 'failed', reason='cancelled')
+        try:
+            import heocr
+            if _route_unavailable(doc):
+                return Reading(self.id, self.family, 'failed', reason='no_model')
+            size = {p.index: (p.width, p.height) for p in doc.pages}
+            lines = []
+            for block in doc.blocks:
+                w, h = size.get(block.page or 0, (1, 1))
+                for line in block.lines or []:
+                    x0, y0, x1, y1 = line.bbox
+                    box = (x0 / w, y0 / h, x1 / w, y1 / h)
+                    lines.append(Line(spread_words(line.text, box), box=box))
+            if cancel.is_set():
+                return Reading(self.id, self.family, 'failed', reason='cancelled')
+            with Image.open(job.scan) as image:
+                self._layout(job.page, lines, image)
+            return Reading(self.id, self.family, 'ok' if lines else 'empty',
+                           reason='model_fallback' if fallback and lines else '', lines=lines,
+                           version=f'{heocr.__version__} ({model})', raw=doc.text)
+        except OSError:
+            return Reading(self.id, self.family, 'failed', reason='unreadable')
+        except Exception:
+            return Reading(self.id, self.family, 'failed', reason='bug')
+
+
+def _file_stamp(path: Path) -> tuple[int, ...] | None:
+    try:
+        info = path.stat()
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_dev, info.st_ino
+
+
+_n2_lock = threading.Lock()
+
+
+def _n2_model() -> tuple[Path, str] | None:
+    """Return a verified model, rechecking only when the files change."""
+    development = os.environ.get('HEOCR_PROOFREADER_DEV_N2')
+    path = Path(os.path.abspath(os.path.expanduser(development))) if development else RESOURCES / 'models' / 'n2.onnx'
+    manifest = None if development else path.with_name('models.json')
+    with _n2_lock:
+        stamp = _file_stamp(path)
+        if stamp is None:
+            return None
+        manifest_stamp = _file_stamp(manifest) if manifest else None
+        if manifest and manifest_stamp is None:
+            return None
+        return _verified_n2(path, stamp, manifest, manifest_stamp)
+
+
+@lru_cache(maxsize=1)
+def _verified_n2(path: Path, stamp: tuple[int, ...], manifest: Path | None,
+                 manifest_stamp: tuple[int, ...] | None) -> tuple[Path, str] | None:
+    # The stamps are part of the cache key, and guard against changes during hashing.
+    expected = None
+    if manifest:
+        try:
+            data = json.loads(manifest.read_text(encoding='utf-8'))
+            entries = data.get('files', data)
+            entry = data.get('n2', entries.get('n2.onnx', entries.get('n2', {})))
+            expected = entry.get('sha256') if isinstance(entry, dict) else entry
+            if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', expected):
+                return None
+        except (OSError, ValueError, AttributeError):
+            return None
+    digest = hashlib.sha256()
+    try:
+        with path.open('rb') as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b''):
+                digest.update(chunk)
+    except OSError:
+        return None
+    actual = digest.hexdigest()
+    if expected and actual != expected.lower():
+        return None
+    if _file_stamp(path) != stamp or (manifest and _file_stamp(manifest) != manifest_stamp):
+        return None
+    return path, actual
+
+
+@lru_cache(maxsize=1)
+def _n2_runtime_available() -> bool:
+    try:
+        from heocr.ocr import crnn
+    except ImportError:
+        return False
+    # heocr#339 exposes its own display function in the CRNN module.
+    return callable(getattr(crnn, 'display', None)) and all(
+        importlib.util.find_spec(name) is not None for name in ('numpy', 'onnxruntime')
+    )
+
+
+class HeocrN2(Heocr):
+    id = 'heocr-n2'
+
+    def ready(self) -> str:
+        if _n2_model() is None or not _n2_runtime_available():
+            return 'no_model'
+        return super().ready()
+
+    def _models(self, job: PageJob) -> tuple[str, ...]:
+        return ('modern-literature',)
+
+    def _extract(self, job: PageJob, model: str):
+        import heocr
+        weights = _n2_model()
+        if weights is None or not _n2_runtime_available():
+            raise FileNotFoundError('n2 model or runtime unavailable')
+        path, digest = weights
+        return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
+                             repairs=False, ocr_model=model,
+                             crnn_model=str(path), crnn_sha256=digest)
 
 
 def local_readers() -> list[Reader]:
-    return [Heocr()]
+    return [HeocrN2(), Heocr()]

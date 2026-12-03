@@ -17,34 +17,19 @@ files at pinned revisions, each with its NOTICE and LICENSE, every file checked 
 
 from __future__ import annotations
 
-import hashlib
 import json
 import shutil
 import subprocess
 import sys
-import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-RESOURCES = ROOT / "src" / "heocr_proofreader" / "resources"
-PINS = json.loads((ROOT / "tesseract" / "pins.json").read_text("utf-8"))
+from get_models import PINS, RESOURCES, ROOT, download, install_models, sha256
+
 CACHE = ROOT / "build" / "tessdata-cache"
 
 
-def sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def model(name: str, pin: dict) -> Path:
-    cached = CACHE / name
-    if not cached.is_file() or sha256(cached) != pin["sha256"]:
-        CACHE.mkdir(parents=True, exist_ok=True)
-        print("fetch", pin["url"], flush=True)
-        with urllib.request.urlopen(pin["url"], timeout=120) as response:  # noqa: S310 - pinned https
-            cached.write_bytes(response.read())
-    if sha256(cached) != pin["sha256"]:
-        sys.exit(f"sha256 mismatch for {name}")
-    return cached
+    return download(CACHE / name, pin)
 
 
 def heocr_model_table() -> dict:
@@ -88,24 +73,6 @@ def check_heocr_pins() -> dict:
     return MODELS
 
 
-def heocr_models(resources: Path) -> None:
-    """The four HeOCR models with their NOTICE and LICENSE, into ``resources/models`` and ``licenses``.
-
-    Each file is saved under heocr's model name, so heocr finds it when the app sets ``HEOCR_MODELS``
-    to that folder (``heocr_proofreader.models``). A model heocr's own wheel holds (``bundled``) is not copied
-    a second time: heocr looks in its package after that folder."""
-    table = check_heocr_pins()
-    folder = resources / "models"
-    folder.mkdir()
-    for key, pin in PINS["heocr_models"]["files"].items():
-        if not table[pin["heocr_name"]].bundled:
-            shutil.copy2(model(pin["file"], pin), folder / f"{pin['heocr_name']}.traineddata")
-        for part in ("notice", "license"):
-            text = model(f"{key}-{part.upper()}", pin[part])
-            shutil.copy2(text, resources / "licenses" / f"heocr-model-{key}-{part.upper()}.txt")
-    (folder / "models.json").write_text(json.dumps(PINS["heocr_models"], indent=2) + "\n", "utf-8")
-
-
 def main(dirs: list[str]) -> None:
     with_models = "--models" in dirs
     builds = [Path(d).resolve() for d in dirs if d != "--models"]
@@ -141,7 +108,9 @@ def main(dirs: list[str]) -> None:
     info = [json.loads((b / "BUILD_INFO.json").read_text("utf-8")) for b in builds]
     (resources / "BUILD_INFO.json").write_text(json.dumps({"tesseract_builds": info, "tessdata": PINS["tessdata"]}, indent=2) + "\n", "utf-8")
     if with_models:
-        heocr_models(resources)
+        table = check_heocr_pins()
+        bundled = frozenset(name for name, released in table.items() if released.bundled)
+        install_models(resources, cache=CACHE, bundled=bundled)
     shutil.copy2(ROOT / "THIRD_PARTY_LICENSES.md", resources / "THIRD_PARTY_LICENSES.md")
     print("resources ready:", sorted(str(p.relative_to(resources)) for p in resources.rglob("*") if p.is_file() and "configs" not in p.parts and "licenses" not in p.parts), "executable:", target)
 

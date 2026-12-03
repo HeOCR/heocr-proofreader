@@ -25,6 +25,10 @@
   },
   "heocr_models": {
     "source": "HeOCR's released models (owner decision 2026-11-28: one app, automatic by default). Bundled with --models under heocr's model names (heocr_name), into the folder the app gives heocr as HEOCR_MODELS; the pins must equal heocr's own (heocr.models.MODELS).",
+    "n2": {
+      "url": "",
+      "sha256": ""
+    },
     "files": {
       "modern": {
         "name": "HeOCR modern MEASURED v1.0",

@@ -193,14 +193,12 @@ class CloudReader:
             return "no_key"
 
     def estimate(self, job):
-        _, inp, out, _, max_output, image_tokens = MODELS[self.id]
-        def request_cost(instructions):
-            input_tokens = image_tokens + len(instructions.encode("utf-8"))
-            return (input_tokens * inp + max_output * out) / 1_000_000
+        return self._request_cost(prompt(job))
 
-        instructions = prompt(job)
-        full = request_cost(instructions)
-        return full + 2 * request_cost(instructions + FRAGMENT_PROMPT) if self.id == "gemini" else full
+    def _request_cost(self, instructions):
+        _, inp, out, _, max_output, image_tokens = MODELS[self.id]
+        input_tokens = image_tokens + len(instructions.encode("utf-8"))
+        return (input_tokens * inp + max_output * out) / 1_000_000
 
     def _failure(self, reason, status="failed", cost=0.0):
         return Reading(reader=self.id, family=self.family, status=status, reason=reason, version=MODELS[self.id][0], cost_usd=cost)
@@ -241,11 +239,14 @@ class CloudReader:
             hit_limit = full.reason == "output_limit"
             if not hit_limit:
                 return full
+            fragment = instructions + FRAGMENT_PROMPT
+            if not job.reserve_retry or not job.reserve_retry(full.cost_usd, 2 * self._request_cost(fragment)):
+                return full
             halves = []
             for half in jpeg_halves(job.scan):
                 if cancel.is_set():
                     return self._failure("no_network", cost=sum(billed))
-                reading = self._send(key, half, instructions + FRAGMENT_PROMPT, cancel,
+                reading = self._send(key, half, fragment, cancel,
                                      min(deadline, time.monotonic() + TIMEOUT), attempts=1)
                 billed.append(reading.cost_usd)
                 if reading.status != "ok":

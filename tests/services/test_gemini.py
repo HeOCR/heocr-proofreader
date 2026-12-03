@@ -142,16 +142,13 @@ def test_retry_delay_past_deadline_is_not_attempted(server, tmp_path):
     assert len(server.calls) == 1
 
 
-def test_gemini_estimate_includes_picture_prompt_output_and_margin(tmp_path):
-    from heocr_proofreader.services.readers import FRAGMENT_PROMPT, prompt
+def test_gemini_estimate_reserves_one_picture_prompt_and_answer(tmp_path):
+    from heocr_proofreader.services.readers import prompt
 
     job = PageJob("p1", tmp_path / "scan.jpg", instructions="הוראה מומצאת")
     estimate = CloudReader("gemini", Memory()).estimate(job)
     prompt_bytes = len(prompt(job).encode("utf-8"))
-    fragment_bytes = len(FRAGMENT_PROMPT.encode("utf-8"))
-    assert estimate == pytest.approx((3 * ((1120 + prompt_bytes) * 4 + 16_384 * 20)
-                                     + 2 * fragment_bytes * 4) / 1_000_000)
-    assert estimate * 3 < 5
+    assert estimate == pytest.approx(((1120 + prompt_bytes) * 4 + 16_384 * 20) / 1_000_000)
 
 
 def test_cancel_and_timeout_during_response(monkeypatch):
@@ -300,7 +297,7 @@ def test_output_limit_reads_two_halves_once_and_keeps_total_cost(server, tmp_pat
     server.answers.extend([_completion("MAX_TOKENS", "חלק שלא יישמר"),
                            _completion("STOP", "אור\n\nחוף"), _completion("STOP", "ים\n\nגלים")])
     reader = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False))
-    result = reader.read(PageJob("p1", scan), threading.Event())
+    result = reader.read(PageJob("p1", scan, reserve_retry=lambda first, parts: True), threading.Event())
     assert (result.status, result.reason, result.text) == ("ok", "split_output_limit", "אור\nחוף\nים\nגלים")
     assert [line.paragraph for line in result.lines] == [0, 1, 1, 2]
     assert result.cost_usd == pytest.approx(3 * .0024)
@@ -321,7 +318,45 @@ def test_output_limit_does_not_repeat_a_failed_half(server, tmp_path, half_reply
     Image.new("RGB", (128, 180), "white").save(scan)
     server.answers.extend([_completion("MAX_TOKENS", "תחילה"), half_reply])
     reader = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False))
-    result = reader.read(PageJob("p1", scan), threading.Event())
+    result = reader.read(PageJob("p1", scan, reserve_retry=lambda first, parts: True), threading.Event())
     assert (result.status, result.reason, result.text, result.raw) == ("failed", "output_limit", "", "")
     assert result.cost_usd == pytest.approx(.0048 if half_reply[0] == 200 else .0024)
     assert len(server.calls) == 2
+
+
+@pytest.mark.parametrize(("cap", "finish", "reason", "requests"), [
+    (1.0, "STOP", "", 1),
+    (0.99, "MAX_TOKENS", "output_limit", 1),
+    (1.0, "MAX_TOKENS", "split_output_limit", 3),
+])
+def test_session_reserves_split_only_after_counting_the_first_answer(server, tmp_path, cap, finish, reason, requests):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from heocr_proofreader import intake
+    from heocr_proofreader.settings import Settings
+    from heocr_proofreader.workflow import Session
+    from support import parts, wait_for
+
+    keys = Memory()
+    keys.set("gemini", "invented-secret-for-test")
+    reader = CloudReader("gemini", keys, ("127.0.0.1", server.server_port, False))
+    scan = tmp_path / "page.png"
+    Image.new("RGB", (128, 180), "white").save(scan)
+    store = intake.create_book([scan], tmp_path / "library", "ספר לדוגמה")
+    store.change_book(families=["gemini"], cap_usd=cap)
+    page = store.book().pages[0]
+    server.answers.append(_completion(finish, "טקסט", tokens=16_384))
+    server.answers.extend([_completion("STOP", "אור"), _completion("STOP", "ים")])
+    used = replace(parts(), reading=SimpleNamespace(local_readers=lambda: []),
+                   services=SimpleNamespace(service_readers=lambda: [reader]))
+    session = Session(store, Settings(), parts=used)
+    try:
+        session.read_all()
+        wait_for(lambda: "gemini" in store.readings(page))
+        assert store.readings(page)["gemini"].reason == reason
+        assert store.spent() == pytest.approx(.32808 + (requests - 1) * .0024)
+        assert store.spent() <= cap
+        assert len(server.calls) == requests
+    finally:
+        session.close()

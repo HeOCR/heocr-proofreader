@@ -19,16 +19,15 @@ Windows, Credential Manager. Linux keeps it only in memory until the app closes.
 The selected models and their published prices are listed in the service code.
 Before starting a page the app reserves a conservative maximum against the book's
 cap. The reservation covers one picture, the prompt, and the longest allowed
-answer including thinking. Gemini's reservation includes a margin of two.
+answer including thinking.
 The app calculates costs from the usage reported by the provider, including
 thinking. An interrupted request may have incurred a charge even when no usage
 report arrives. The app retries temporary errors up to twice and waits at least
 as long as Gemini asks for when it reports a temporary rate limit. A refused or
 incomplete answer is left out of the draft.
 
-If Gemini reports its output limit, the partial answer is discarded. The reader
-tries the top and bottom parts once each, splitting near the center at a quiet
-row. A failed part ends that attempt. The estimate reserves enough for the full
-request and both parts. Any reported charges count toward the book's total, even
-when no complete reading is produced. The window identifies output-limit
-failures separately from a generic retry.
+If Gemini reports its output limit, the app discards the partial answer and
+counts the reported charge. It reserves both parts together if the book's cap
+has room, then tries each once, splitting near the center at a quiet row. A
+failed part ends the attempt. Any reported charges count toward the book's
+total. The window identifies output-limit failures separately from a generic retry.

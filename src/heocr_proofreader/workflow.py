@@ -292,32 +292,64 @@ class Session:
         with self._lock:
             cut = self._cut.get(page, 0)
         book = self.store.book()
-        job = PageJob(page=page, scan=self.scan(page), print=self._print(page), instructions=book.instructions)
+        reserved = recorded = 0.0
+        finished = False
+
+        def reserve(amount: float) -> bool:
+            nonlocal reserved
+            with self._wake:
+                while not (finished or self._closing.is_set()):
+                    spent, cap = self.store.spent(), self.store.book().cap_usd
+                    if spent + amount > cap:
+                        return False
+                    if spent + self._held + amount <= cap:
+                        self._held += amount
+                        reserved = amount
+                        return True
+                    self._wake.wait(1)  # another reading may cost less than its reservation
+            return False
+
+        def reserve_retry(cost: float, amount: float) -> bool:
+            nonlocal reserved, recorded
+            with self._wake:
+                if finished or self._closing.is_set():
+                    return False
+                if cost:
+                    self.store.add_cost(reader.id, page, cost)
+                    recorded = cost
+                # Release the original hold before waiting, so concurrent
+                # retries cannot keep one another from reserving the halves.
+                self._held -= reserved
+                reserved = 0.0
+                self._wake.notify_all()
+                return reserve(amount)
+
+        job = PageJob(page=page, scan=self.scan(page), print=self._print(page), instructions=book.instructions,
+                      reserve_retry=reserve_retry if reader.paid else None)
         most = reader.estimate(job) if reader.paid else 0.0
-        with self._wake:
-            while most and self._held and self.store.spent() + most <= book.cap_usd < self.store.spent() + self._held + most:
-                self._wake.wait(1)  # it would fit, but for the readings being made now: they cost less than they may
-                if self._closing.is_set():
-                    return
-            over = bool(most) and self.store.spent() + self._held + most > book.cap_usd
-            self._held += 0.0 if over else most
-            if over:
+        if most and not reserve(most):
+            if self._closing.is_set():
+                return
+            with self._wake:
                 self._tried.add((page, reader.id))  # no file: it is asked again when the cap is raised
-        if over:
             self._notify("over_cap", {"page": page, "reader": reader.id})
             return
+        started = time.monotonic()
+        reading = None
         try:
-            started = time.monotonic()
             reading = reader.read(job, self._closing)
-            if reading.cost_usd:
-                self.store.add_cost(reader.id, page, reading.cost_usd)
-            if self._closing.is_set() and reading.status != "ok":
-                return
-            reading = replace(reading, seconds=round(time.monotonic() - started, 1), created=reading.created or now())
         finally:
             with self._wake:
-                self._held -= most
-                self._wake.notify_all()
+                finished = True
+                self._held -= reserved
+                try:
+                    if reading and reading.cost_usd > recorded:
+                        self.store.add_cost(reader.id, page, reading.cost_usd - recorded)
+                finally:
+                    self._wake.notify_all()
+        if self._closing.is_set() and reading.status != "ok":
+            return
+        reading = replace(reading, seconds=round(time.monotonic() - started, 1), created=reading.created or now())
         self._save(page, reading, cut)
 
     def _save(self, page: str, reading: Reading, cut: int | None = None) -> None:

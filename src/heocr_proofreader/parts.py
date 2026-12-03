@@ -41,6 +41,8 @@ class PageJob:
     scan: Path  # scan.jpg, upright and cropped
     print: Print = "unknown"
     instructions: str = ""  # the proofreader's, for this book
+    # Settle the first answer and reserve the maximum for both retry parts.
+    reserve_retry: Callable[[float, float], bool] | None = field(default=None, repr=False, compare=False)
 
 
 @runtime_checkable
@@ -55,7 +57,7 @@ class Reader(Protocol):
         """"" when it can read now, or a code: "no_key", "no_model", "no_tesseract"."""
 
     def estimate(self, job: PageJob) -> float:
-        """What this page will cost at most, in US dollars. 0.0 when not paid."""
+        """What the initial request will cost at most, in US dollars. 0.0 when not paid."""
 
     def read(self, job: PageJob, cancel: threading.Event) -> Reading:
         """The page as this reader sees it, letter by letter: no reader corrects spelling, punctuation or niqqud.

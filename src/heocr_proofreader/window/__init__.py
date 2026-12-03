@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import math
+import os
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -13,7 +14,7 @@ from threading import Event, Lock
 
 from heocr_proofreader import intake, services
 from heocr_proofreader.parts import Notify, PartError
-from heocr_proofreader.settings import Settings
+from heocr_proofreader.settings import Settings, app_folder
 from heocr_proofreader.store import Store
 from heocr_proofreader.workflow import Session, set_consent
 
@@ -58,7 +59,7 @@ def page_html(bridge: str = "") -> str:
 class Api:
     """Only public methods are callable from the page."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, position_file: Path | None = None) -> None:
         self._settings, self._window, self._session = settings, None, None
         self._lock = Lock()
         self._event_lock = Lock()
@@ -67,6 +68,14 @@ class Api:
         self._dropped: list[Path] = []
         self._generation = 0
         self._pending: dict[tuple, dict] = {}
+        self._position_file = position_file or app_folder() / "window-positions.json"
+        self._book_id: str | None = None
+        self._shown_page: str | None = None
+        try:
+            saved = json.loads(self._position_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            saved = {}
+        self._positions = saved if isinstance(saved, dict) else {}
 
     def _event(self, generation: int, name: str, data: dict) -> None:
         # Session can call this while holding its own lock. Never call back from here.
@@ -75,6 +84,7 @@ class Api:
                 self._pending[name, data.get("page"), data.get("reader")] = {"name": name, **data}
 
     def _stop(self) -> None:
+        self._book_id = self._shown_page = None
         with self._event_lock:
             self._generation += 1
             self._pending.clear()
@@ -86,7 +96,17 @@ class Api:
         self._stop()
         generation = self._generation
         self._session = self._make_session(store, lambda name, data: self._event(generation, name, data))
-        return self._session.book_view()
+        book = self._session.book_view()
+        self._book_id = book["id"]
+        saved = self._positions.get(self._book_id)
+        pages = book["pages"]
+        if (isinstance(saved, dict) and any(page["id"] == saved.get("page") for page in pages)
+                and (saved.get("token") is None or isinstance(saved["token"], str))):
+            book["position"] = saved
+        else:
+            page = next((page for page in pages if page["state"] != "done"), pages[0] if pages else None)
+            book["position"] = {"page": page["id"], "token": None} if page else None
+        return book
 
     def _make_session(self, store: Store, notify: Notify) -> Session:
         return Session(store, self._settings, notify)
@@ -97,6 +117,27 @@ class Api:
             events = list(self._pending.values())
             self._pending.clear()
             return events
+
+    def remember(self, book: str, page: str, token: str | None) -> None | dict:
+        """Keep the last place for each book in the window's app data."""
+        if not isinstance(book, str) or not isinstance(page, str) or token is not None and not isinstance(token, str):
+            return {"error": "bad_change"}
+        with self._lock:
+            if (book, page) != (self._book_id, self._shown_page):
+                return None  # a delayed click from a page that has been left
+            position = {"page": page, "token": token}
+            if self._positions.get(book) == position:
+                return None
+            saved = {**self._positions, book: position}
+            temp = self._position_file.with_suffix(".new")
+            try:
+                temp.parent.mkdir(parents=True, exist_ok=True)
+                temp.write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+                os.replace(temp, self._position_file)
+            except OSError:
+                return {"error": "positionNotSaved"}
+            self._positions = saved
+        return None
 
     def _register_drop(self) -> None:
         from webview.dom import DOMEventHandler
@@ -197,6 +238,11 @@ class Api:
                 if name == "set_book":
                     changes, = args
                     return self._set_book(changes)
+                if name == "show":
+                    page, = args
+                    view = self._session.show(page)
+                    self._shown_page = page
+                    return view
                 if name == "read_again":
                     page, reader = args
                     if reader not in READERS:

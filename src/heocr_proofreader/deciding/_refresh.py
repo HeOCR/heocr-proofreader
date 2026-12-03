@@ -56,6 +56,7 @@ def merge_current(draft: PageText, current: PageText) -> PageText:
                 new_tokens[j] = deepcopy(prior)
             else:
                 new_tokens[j].id = prior.id
+                new_tokens[j].looked = prior.looked and (prior.text, prior.why) == (new_tokens[j].text, new_tokens[j].why)
             additions[j].extend(pending)
             pending = []
         elif prior.by == 'user':
@@ -136,7 +137,8 @@ def _merge_shaped(draft: PageText, current: PageText) -> PageText:
                 token.box, token.exact = (fresh.box, fresh.exact) if fresh.box else (token.box, token.exact)
             else:
                 at = next(n for n, t in enumerate(line.tokens) if t is token)
-                fresh = line.tokens[at] = replace(deepcopy(fresh), id=token.id)
+                looked = token.looked and (token.text, token.why) == (fresh.text, fresh.why)
+                fresh = line.tokens[at] = replace(deepcopy(fresh), id=token.id, looked=looked)
                 old[i] = line, fresh
         elif token.by != 'user':
             if token.id in noted:

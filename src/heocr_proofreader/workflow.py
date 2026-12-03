@@ -10,11 +10,11 @@ from __future__ import annotations
 import threading
 import time
 import traceback
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from heocr_proofreader import editing
-from heocr_proofreader.model import PageText, Reading, dump, reading_from_text
+from heocr_proofreader.model import Page, PageText, Reading, Weights, dump, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Reader
 from heocr_proofreader.settings import CONSENT_VERSION, Settings
 from heocr_proofreader.store import Store, now
@@ -24,6 +24,13 @@ PAID_AT_ONCE = 3
 UNDO = 100
 PASTED = "gemini-pasted"
 READY = 2.0  # seconds for which a reader's "ready" is remembered: the keychain isn't asked for every page
+
+
+@dataclass
+class _FinishUndo:
+    page: Page
+    snapshot: PageText | None
+    learning: Weights | None = None
 
 
 class _ReviewExport:
@@ -64,7 +71,7 @@ class Session:
         self._busy: set[tuple[str, str]] = set()  # (page, reader) being read now
         self._held = 0.0  # dollars of the paid readings being made now
         self._tried: set[tuple[str, str]] = set()  # failed in this session: asked again only by read_again
-        self._undo: dict[str, list[PageText]] = {}
+        self._undo: dict[str, list[tuple[PageText, _FinishUndo | None]]] = {}
         self._repeat_sources: dict[str, dict[str, str]] | None = None
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
         self._scans = threading.RLock()  # scans are made, and pages cut, one at a time
@@ -99,16 +106,32 @@ class Session:
 
     def page_view(self, page: str) -> dict:
         """One page: its text with all choices and marks, and how each reader did."""
-        text = self._reviewed(page)
         with self._lock:
+            text = self._reviewed(page)
             busy = [r for p, r in self._busy if p == page]
             undo = bool(self._undo.get(page))
-        readings = [{"reader": r.reader, "family": r.family, "status": r.status, "reason": r.reason, "cost_usd": r.cost_usd, "seconds": r.seconds}
-                    for r in self.store.readings(page).values()]
-        return {"page": dump(self.store.page(page)), "text": dump(text) if text else None,
-                "reader_family_count": text.reader_family_count if text else 0,
-                "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
-                "readings": readings, "busy": busy, "undo": undo, "line_edits": True}
+            readings = [{"reader": r.reader, "family": r.family, "status": r.status, "reason": r.reason,
+                         "cost_usd": r.cost_usd, "seconds": r.seconds} for r in self.store.readings(page).values()]
+            return {"page": dump(self.store.page(page)), "text": dump(text) if text else None,
+                    "reader_family_count": text.reader_family_count if text else 0,
+                    "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
+                    "review": editing.page_review(text),
+                    "readings": readings, "busy": busy, "undo": undo, "line_edits": True}
+
+    def looked(self, page: str, tokens: list[str], revision: int | None = None) -> dict:
+        """Remember places seen on screen without settling them or adding an undo step."""
+        if not isinstance(tokens, list) or not all(isinstance(token, str) for token in tokens):
+            raise PartError("bad_change")
+        with self._lock:
+            text = self.store.text(page)
+            if text is not None and (revision is None or revision == text.revision):
+                ids = set(tokens)
+                seen = [token for token in text.tokens() if token.id in ids and not token.looked]
+                if seen:
+                    for token in seen:
+                        token.looked = True
+                    self.store.save_text(text)
+            return self.page_view(page)
 
     def scan(self, page: str) -> Path:
         with self._scans:
@@ -161,28 +184,67 @@ class Session:
             self._wake.notify_all()
 
     def edit(self, page: str, change: dict) -> dict:
-        """One change (``editing.apply``), or {"do": "line", "line", "text"}, or {"do": "undo"}."""
+        """One change to the text, {"do": "read_page"}, or {"do": "undo"}."""
         with self._lock:
-            text = self.store.text(page) or PageText(page) if change.get("do") in ("insert_line", "undo") else self._text(page)
-            if change.get("do") == "undo":
+            action = change.get("do")
+            text = self.store.text(page) or PageText(page) if action in ("insert_line", "undo") else self._text(page)
+            finish = None
+            if action == "read_page":
+                self._read_page(page, text, change)
+                return self.page_view(page)
+            if action == "undo":
                 if not self._undo.get(page):
                     return self.page_view(page)
-                new = replace(self._undo[page].pop(), revision=text.revision)
+                previous, finish = self._undo[page][-1]
+                new = replace(previous, revision=text.revision)
+                looked = {(token.id, token.text, token.why) for token in text.tokens() if token.looked}
+                for token in new.tokens():
+                    if (token.id, token.text, token.why) in looked:
+                        token.looked = True
+                if finish:
+                    self.parts.donation.page_reopened(self.store, page)
             else:
                 read = any(line.id == change.get("line") and line.text for line in text.lines)
-                new = (self.parts.deciding.replace_line(text, change["line"], change["text"]) if change.get("do") == "line" and read
+                new = (self.parts.deciding.replace_line(text, change["line"], change["text"]) if action == "line" and read
                        else editing.apply(text, change, self._repeat_answers(page)
-                                          if change.get("do") in ("confirm", "confirm_rest") else None))
-                self._undo[page] = (self._undo.get(page, []) + [text])[-UNDO:]
+                                          if action in ("confirm", "confirm_rest") else None))
             self.store.save_text(new, change)
+            if action != "undo":
+                self._remember(page, text)
             if self._repeat_sources is not None:
                 if new.repeat_answers:
                     self._repeat_sources[page] = new.repeat_answers.copy()
                 else:
                     self._repeat_sources.pop(page, None)
-            if self.store.page(page).state != "open":
+            if finish:
+                self.store.restore_done(page, finish.snapshot)
+                if finish.learning is not None:
+                    self._adjust_learning(finish.learning, -1)
+                    finish.learning = None
+                self.store.change_page(page, state=finish.page.state)
+                self._wake.notify_all()
+                self._notify("page", {"page": page})
+            elif self.store.page(page).state != "open":
                 self.store.change_page(page, state="open")
+            if action == "undo":
+                self._undo[page].pop()
             return self.page_view(page)
+
+    def _remember(self, page: str, text: PageText, finish: _FinishUndo | None = None) -> None:
+        self._undo[page] = (self._undo.get(page, []) + [(text, finish)])[-UNDO:]
+
+    def _read_page(self, page: str, text: PageText, change: dict) -> None:
+        before = self.store.page(page)
+        if before.state == "done":
+            raise PartError("page_open", page)
+        if "revision" in change and change["revision"] != text.revision:
+            raise PartError("stale_page", page)
+        settled = editing.read_page(self._reviewed(page) or text)
+        finish = _FinishUndo(before, self.store.done_text(page))
+        self.store.save_text(settled, change)
+        self._remember(page, text, finish)
+        self._complete(page, settled, before.state, finish)
+        self._notify("page", {"page": page})
 
     def paste(self, text: str, page: str | None = None) -> dict:
         """Text copied from Gemini, for one page or (``page=None``) for the whole book: {"pages", "left", "unsure"}."""
@@ -204,20 +266,43 @@ class Session:
         with self._lock:
             before = self.store.page(page).state
             text = self._reviewed(page) or self._text(page)
-            first = not (self.store.page_folder(page) / "text.done.json").is_file()
             if before != "done" and any(token.review_source for token in text.tokens()):
                 self.store.save_text(text)
-            self.store.keep_done(page)
-            self.store.change_page(page, state="done")
-            if first:  # a page teaches once
-                kind = self._print(page)
-                self.store.save_weights(self.parts.deciding.learn(self.store.weights(), kind, self._good(page), text))
-            if before != "done":
-                self.parts.donation.page_done(self.store, page, self.settings)
-            self._wake.notify_all()
+            self._complete(page, text, before)
         pages = self.store.book().pages
         at = pages.index(page) + 1
         return pages[at] if at < len(pages) else None
+
+    def _complete(self, page: str, text: PageText, before: str, finish: _FinishUndo | None = None) -> None:
+        first = self.store.done_text(page) is None
+        self.store.keep_done(page)
+        self.store.change_page(page, state="done")
+        if first:
+            kind, readings = self._print(page), self._good(page)
+            if finish is None:
+                self.store.save_weights(self.parts.deciding.learn(self.store.weights(), kind, readings, text))
+            else:
+                learning = self.parts.deciding.learn(Weights(), kind, readings, text)
+                self._adjust_learning(learning, 1)
+                finish.learning = learning
+        if before != "done":
+            self.parts.donation.page_done(self.store, page, self.settings)
+        self._wake.notify_all()
+
+    def _adjust_learning(self, learning: Weights, direction: int) -> None:
+        """Undo subtracts this page's contribution while preserving other pages' counts."""
+        weights = self.store.weights()
+        for counts, delta in ((weights.letters, learning.letters), (weights.points, learning.points)):
+            for kind, readers in delta.items():
+                totals = counts.setdefault(kind, {})
+                for reader, (right, asked) in readers.items():
+                    prior_right, prior_asked = totals.get(reader, [0, 0])
+                    totals[reader] = [prior_right + direction * right, prior_asked + direction * asked]
+                    if totals[reader] == [0, 0]:
+                        del totals[reader]
+                if not totals:
+                    del counts[kind]
+        self.store.save_weights(weights)
 
     def set_split(self, source_index: int, at: float | None, rotation: int | None = None) -> list[str]:
         """Cut a source page again. Readings of the old cut that are being made now are thrown away when they come."""

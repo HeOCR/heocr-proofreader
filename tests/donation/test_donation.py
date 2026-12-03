@@ -98,3 +98,36 @@ def test_rechecks_consent_between_pages(book, monkeypatch):
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_jpeg_metadata_removed_without_touching_scan_data():
+    image = b'\xff\xd8\xff\xe1\x00\x10PRIVATE-NOTE!!\xff\xda\x00\x02\x12\xff\x00\x34\xff\xd9'
+    clean = donation._clean_jpeg(image)
+    assert b'PRIVATE-NOTE' not in clean
+    assert clean == b'\xff\xd8\xff\xda\x00\x02\x12\xff\x00\x34\xff\xd9'
+
+
+def test_redirect_does_not_send_a_page_elsewhere(book, monkeypatch):
+    settings = Settings(consent='yes')
+    donation.page_done(book, 'p1', settings)
+    received = []
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            received.append(self.path)
+            self.rfile.read(int(self.headers['Content-Length']))
+            self.send_response(307)
+            self.send_header('Location', '/elsewhere')
+            self.end_headers()
+        def log_message(self, *args):
+            pass
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        monkeypatch.setattr(donation, 'URL', f'http://127.0.0.1:{server.server_port}/v1/page')
+        assert donation.send_waiting(settings, threading.Event()) == 0
+        assert received == ['/v1/page'] and donation.waiting() == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()

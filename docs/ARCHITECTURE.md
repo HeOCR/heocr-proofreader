@@ -115,6 +115,7 @@ Parts never write sentences for the person. They give codes, and the window has 
 | `file_open` | `export_docx` | the Word file can't be replaced: it's open somewhere |
 | `not_read_yet`, `read_first`, `no_such_place`, `bad_change` | `Session` | too early, or the place is gone |
 | `no_key`, `no_model`, `no_tesseract` | `Reader.ready` | the reader can't be used now |
+| `model_fallback` | an `ok` local Reading | the requested model was unavailable and a different model read the page |
 | `safety`, `recitation`, `refused` | a `refused` Reading | the service won't read this page (its filter; "too close to a known text"; any other refusal) |
 | `bad_key`, `no_quota`, `no_network`, `slow`, `busy`, `bad_answer`, `bug` | a `failed` Reading | the service didn't answer usefully |
 | `unreadable`, `no_model` | a `failed` Reading | the scan can't be opened; a model the reader needs is missing |

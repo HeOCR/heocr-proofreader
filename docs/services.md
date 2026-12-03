@@ -18,9 +18,10 @@ Windows, Credential Manager. Linux keeps it only in memory until the app closes.
 
 The selected models and their published prices are listed in the service code.
 Before starting a page the app reserves a conservative maximum against the book's
-cap. Gemini's reservation includes a full context window for the input, so it can
-be much higher than the eventual cost and can limit parallel work. Actual costs
-are calculated from the usage reported by the provider, including thinking; the
-provider's bill is authoritative. An interrupted request may have incurred a
-charge even when no usage report arrives. Rate limits and temporary service errors
-are retried twice. A refused or incomplete answer is not used as a reading.
+cap. The reservation covers one picture, the prompt, and the longest allowed
+answer including thinking. Gemini's reservation includes a margin of two.
+The app calculates costs from the usage reported by the provider, including
+thinking. An interrupted request may have incurred a charge even when no usage
+report arrives. The app retries temporary errors up to twice and waits at least
+as long as Gemini asks for when it reports a temporary rate limit. A refused or
+incomplete answer is left out of the draft.

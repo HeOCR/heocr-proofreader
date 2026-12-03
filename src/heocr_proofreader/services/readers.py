@@ -17,17 +17,19 @@ import truststore
 from heocr_proofreader import net
 from heocr_proofreader.model import Reading, reading_from_text
 
-# USD per million tokens, checked 2026-12-03:
+# Model ID, USD per million input/output/cached tokens, output cap (including thinking),
+# and documented image token allowance, checked 2026-12-03:
 # https://aistudio.google.com/docs/pricing#gemini-4-carbon
+# https://aistudio.google.com/docs/media-resolution?generate-content=true#token-counts
 # https://platform.claude.com/docs/en/models/overview
+# https://platform.claude.com/docs/en/build-with-claude/vision#resolution-and-token-cost
 MODELS = {
-    "gemini": ("gemini-4-carbon", 4.0, 20.0, 0.20),
-    "claude": ("claude-fable-5-2", 8.0, 40.0, 0.20),
+    "gemini": ("gemini-4-carbon", 4.0, 20.0, 0.20, 16_384, 1_120),
+    "claude": ("claude-opus-5-5", 4.0, 20.0, 0.20, 32_000, 4_784),
 }
 PROMPT = ("דיגיטציה מלאה של העמוד. אל תשנה דבר בטקסט: לא כתיב, לא ניקוד ולא פיסוק, גם אם משהו נראה כשגיאה. "
           "שמור על חלוקה לפסקאות, השאר את מספר העמוד ואת הערות השוליים במקומן. החזר טקסט טהור בלבד. "
           "בשירה שמור כל שורה בשורה נפרדת ושורה ריקה בין בתים.")
-MAX_OUTPUT = 16384
 TIMEOUT = 240
 
 
@@ -50,6 +52,46 @@ def clean(text):
     text = re.sub(r"\n```\s*\Z", "", text)
     text = re.sub(r"\A(?:הנה (?:התמלול|הטקסט)[^\n]*|(?:Here is|Here's) (?:the )?transcription[^\n]*)\n+", "", text, flags=re.IGNORECASE)
     return text
+
+
+def gemini_quota(data):
+    """Read QuotaFailure and RetryInfo details without trusting the generic message."""
+    try:
+        details = json.loads(data)["error"]["details"]
+    except (KeyError, TypeError, ValueError):
+        return False, 0.0
+    daily_or_zero = False
+    retry_delay = 0.0
+    for detail in details if isinstance(details, list) else ():
+        if not isinstance(detail, dict):
+            continue
+        kind = detail.get("@type")
+        if kind == "type.googleapis.com/google.rpc.QuotaFailure":
+            violations = detail.get("violations")
+            for violation in violations if isinstance(violations, list) else ():
+                if not isinstance(violation, dict):
+                    continue
+                limit = violation.get("quotaValue", violation.get("quotaLimitValue"))
+                name = " ".join(str(violation.get(field, "")) for field in ("quotaId", "quotaMetric", "quotaLimit"))
+                daily_or_zero |= str(limit) == "0" or "perday" in re.sub(r"[^a-z]", "", name.lower())
+        elif kind == "type.googleapis.com/google.rpc.RetryInfo":
+            delay = detail.get("retryDelay")
+            if isinstance(delay, str) and re.fullmatch(r"[0-9]+(?:\.[0-9]{1,9})?s", delay):
+                retry_delay = max(retry_delay, float(delay[:-1]))
+    return daily_or_zero, retry_delay
+
+
+def error_reason(service, status, data):
+    error = data.decode("utf-8", "replace").lower()
+    if status in (401, 403) or "api key not valid" in error:
+        return "bad_key"
+    if service == "gemini" and status == 429:
+        return "no_quota" if gemini_quota(data)[0] else "busy"
+    if status == 402 or any(word in error for word in ("billing", "daily quota", "spend_limit", "credit balance")):
+        return "no_quota"
+    if status == 429 or 500 <= status < 600:
+        return "busy"
+    return "bad_answer"
 
 
 def request(host, path, method, headers, body, cancel, endpoint=None, deadline=None):
@@ -124,13 +166,10 @@ class CloudReader:
             return "no_key"
 
     def estimate(self, job):
-        # Gemini's entire context bounds its input, including any image tiling.
-        # Claude documents a maximum of 4,784 image tokens; allow framing and
-        # one token per UTF-8 byte for the prompt. Both output caps include thinking.
-        _, inp, out, cached_rate = MODELS[self.id]
-        text_bound = len(prompt(job).encode("utf-8")) + 4096
-        input_bound = 1_048_576 if self.id == "gemini" else 4784 + text_bound
-        return (input_bound * inp + MAX_OUTPUT * out) / 1_000_000
+        _, inp, out, _, max_output, image_tokens = MODELS[self.id]
+        input_tokens = image_tokens + len(prompt(job).encode("utf-8"))
+        margin = 2 if self.id == "gemini" else 1
+        return margin * (input_tokens * inp + max_output * out) / 1_000_000
 
     def _failure(self, reason, status="failed", cost=0.0):
         return Reading(reader=self.id, family=self.family, status=status, reason=reason, version=MODELS[self.id][0], cost_usd=cost)
@@ -164,17 +203,17 @@ class CloudReader:
             if not key:
                 return self._failure("bad_key")
             image = jpeg(job.scan)
-            model = MODELS[self.id][0]
+            model, _, _, _, max_output, _ = MODELS[self.id]
             if self.id == "gemini":
                 payload = {"contents": [{"parts": [{"text": prompt(job)}, {"inline_data": {"mime_type": "image/jpeg", "data": image}}]}],
-                           "generationConfig": {"temperature": 0, "maxOutputTokens": MAX_OUTPUT},
+                           "generationConfig": {"temperature": 0, "maxOutputTokens": max_output},
                            "safetySettings": [{"category": category, "threshold": "OFF"} for category in (
                                "HARM_CATEGORY_HARASSMENT", "HARM_CATEGORY_HATE_SPEECH", "HARM_CATEGORY_SEXUALLY_EXPLICIT", "HARM_CATEGORY_DANGEROUS_CONTENT")]}
                 host = "generativelanguage.googleapis.com"
                 path = "/v1beta/models/" + model + ":generateContent"
                 headers = {"Content-Type": "application/json", "x-goog-api-key": key}
             else:
-                payload = {"model": model, "max_tokens": MAX_OUTPUT, "messages": [{"role": "user", "content": [
+                payload = {"model": model, "max_tokens": max_output, "messages": [{"role": "user", "content": [
                     {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}},
                     {"type": "text", "text": prompt(job)}]}]}
                 host, path = "api.anthropic.com", "/v1/messages"
@@ -185,25 +224,23 @@ class CloudReader:
                 if isinstance(response, str):
                     return self._failure(response)
                 status, data = response
-                error = data.decode("utf-8", "replace").lower()
-                if status in (401, 403) or "api key not valid" in error:
-                    return self._failure("bad_key")
-                if status == 402 or any(s in error for s in ("billing", "per day", "per_day", "daily quota", "spend_limit", "credit balance")):
-                    return self._failure("no_quota")
-                if status == 429 or status >= 500:
-                    delay = 2 ** attempt
-                    if attempt < 2 and time.monotonic() + delay < deadline and not cancel.wait(delay):
-                        continue
-                    return self._failure("slow" if time.monotonic() + delay >= deadline else "busy")
-                if status != 200:
-                    return self._failure("bad_answer")
-                answer = json.loads(data)
-                return self._answer(answer, key)
+                if status == 200:
+                    return self._answer(json.loads(data), key)
+                reason = error_reason(self.id, status, data)
+                if reason != "busy" or attempt == 2:
+                    return self._failure(reason)
+                delay = 2 ** attempt
+                if self.id == "gemini" and status == 429:
+                    delay = max(delay, gemini_quota(data)[1])
+                if time.monotonic() + delay >= deadline:
+                    return self._failure("slow")
+                if cancel.wait(delay):
+                    return self._failure("no_network")
         except Exception:
             return self._failure("bad_answer")
 
     def _answer(self, answer, key):
-        _, inp, out, cached_rate = MODELS[self.id]
+        _, inp, out, cached_rate, _, _ = MODELS[self.id]
         if self.id == "gemini":
             usage = answer.get("usageMetadata", {})
             input_tokens = usage.get("promptTokenCount", 0)
@@ -256,10 +293,9 @@ def check_service_key(service, store, endpoint=None):
         if isinstance(response, str):
             return "no_network"
         status, data = response
-        if status in (401, 403) or b"api key not valid" in data.lower():
-            return "bad_key"
-        if status == 402 or any(word in data.lower() for word in (b"billing", b"daily quota", b"spend_limit", b"credit balance")):
-            return "no_quota"
-        return "" if status == 200 else "no_network"
+        if status == 200:
+            return ""
+        reason = error_reason(service, status, data)
+        return reason if reason in ("bad_key", "no_quota") else "no_network"
     except Exception:
         return "no_network"

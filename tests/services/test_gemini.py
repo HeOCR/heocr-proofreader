@@ -40,11 +40,12 @@ def test_read_page(server, tmp_path, caplog):
     reader = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False))
     scan = tmp_path / "scan.jpg"
     Image.new("RGB", (3200, 100), "white").save(scan)
-    answer = "```text\nמילה מומצאת\n```"
+    printed = "מילה מומצאת: billing per day, API key not valid."
+    answer = f"```text\n{printed}\n```"
     server.answers.append((200, {"candidates": [{"content": {"parts": [{"text": answer}]}, "finishReason": "STOP"}],
                                  "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": 10, "thoughtsTokenCount": 5}}))
     reading = reader.read(PageJob("p1", scan, instructions="הוראה מומצאת"), threading.Event())
-    assert reading.status == "ok" and reading.text == "מילה מומצאת"
+    assert reading.status == "ok" and reading.text == printed
     assert reading.raw == answer
     assert reading.cost_usd == pytest.approx((100 * 4 + 15 * 20) / 1_000_000)
     path, headers, body = server.calls[0]
@@ -80,7 +81,7 @@ def test_stops(server, tmp_path, reply, status, reason):
 
 @pytest.mark.parametrize(("http_status", "body", "reason"), [
     (401, {}, "bad_key"), (403, {}, "bad_key"), (400, {"error": "API key not valid"}, "bad_key"),
-    (429, {"error": "daily quota"}, "no_quota"), (400, {"error": "billing"}, "no_quota"),
+    (400, {"error": "billing"}, "no_quota"),
     (400, {}, "bad_answer"),
 ])
 def test_errors(server, tmp_path, http_status, body, reason):
@@ -93,11 +94,33 @@ def test_errors(server, tmp_path, http_status, body, reason):
     assert (reading.status, reading.reason) == ("failed", reason)
 
 
-def test_retries(server, tmp_path, monkeypatch):
-    from heocr_proofreader.services import readers
+def quota_reply(limit_name="RequestsPerMinute", limit="60", retry="5.25s"):
+    return {"error": {"message": "Check your quota and billing details.",
+                      "details": [
+                          {"@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                           "violations": [{"quotaId": limit_name, "quotaValue": limit}]},
+                          {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": retry},
+                      ]}}
+
+
+@pytest.mark.parametrize(("limit_name", "limit"), [("RequestsPerDay", "60"), ("RequestsPerMinute", 0)])
+def test_gemini_quota_is_not_retried(server, tmp_path, limit_name, limit):
     store = Memory()
     store.set("gemini", "invented-secret-for-test")
-    server.answers.extend([(429, {}), (503, {}), (200, {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "א"}]}}]})])
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (20, 20)).save(scan)
+    server.answers.append((429, quota_reply(limit_name, limit)))
+    reader = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False))
+    reading = reader.read(PageJob("p1", scan), threading.Event())
+    assert (reading.status, reading.reason) == ("failed", "no_quota")
+    assert len(server.calls) == 1
+
+
+def test_retries(server, tmp_path):
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    server.answers.extend([(503, {}), (429, quota_reply()),
+                           (200, {"candidates": [{"finishReason": "STOP", "content": {"parts": [{"text": "א"}]}}]})])
     scan = tmp_path / "scan.jpg"
     Image.new("RGB", (20, 20)).save(scan)
     waits = []
@@ -105,7 +128,29 @@ def test_retries(server, tmp_path, monkeypatch):
         def is_set(self): return False
         def wait(self, delay): waits.append(delay); return False
     reading = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False)).read(PageJob("p1", scan), Cancel())
-    assert reading.status == "ok" and waits == [1, 2] and len(server.calls) == 3
+    assert reading.status == "ok" and waits == [1, 5.25] and len(server.calls) == 3
+
+
+def test_retry_delay_past_deadline_is_not_attempted(server, tmp_path):
+    store = Memory()
+    store.set("gemini", "invented-secret-for-test")
+    scan = tmp_path / "scan.jpg"
+    Image.new("RGB", (20, 20)).save(scan)
+    server.answers.append((429, quota_reply(retry="241s")))
+    reader = CloudReader("gemini", store, ("127.0.0.1", server.server_port, False))
+    reading = reader.read(PageJob("p1", scan), threading.Event())
+    assert (reading.status, reading.reason) == ("failed", "slow")
+    assert len(server.calls) == 1
+
+
+def test_gemini_estimate_includes_picture_prompt_output_and_margin(tmp_path):
+    from heocr_proofreader.services.readers import prompt
+
+    job = PageJob("p1", tmp_path / "scan.jpg", instructions="הוראה מומצאת")
+    estimate = CloudReader("gemini", Memory()).estimate(job)
+    prompt_bytes = len(prompt(job).encode("utf-8"))
+    assert estimate == pytest.approx(2 * ((1120 + prompt_bytes) * 4 + 16_384 * 20) / 1_000_000)
+    assert estimate * 3 < 5
 
 
 def test_cancel_and_timeout_during_response(monkeypatch):
@@ -170,7 +215,7 @@ def test_check_key_lists_models(server, service):
     store = Memory()
     store.set(service, "invented-secret-for-test")
     endpoint = ("127.0.0.1", server.server_port, False)
-    server.answers.append((200, {}))
+    server.answers.append((200, {"models": [{"displayName": "billing"}]}))
     # Provide a GET handler on the fixture's server for this request.
     def get(handler):
         handler.server.calls.append((handler.path, dict(handler.headers), None))
@@ -186,7 +231,7 @@ def test_check_key_lists_models(server, service):
         raise AssertionError("credential appeared in the path")
     server.answers.append((401, {}))
     assert check_service_key(service, store, endpoint) == "bad_key"
-    server.answers.append((429, {"error": "billing limit"}))
+    server.answers.append((429, quota_reply("RequestsPerDay") if service == "gemini" else {"error": "billing limit"}))
     assert check_service_key(service, store, endpoint) == "no_quota"
 
 

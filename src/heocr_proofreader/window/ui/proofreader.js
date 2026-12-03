@@ -143,6 +143,7 @@ function drawPage(view) {
     (wordNode(focusedWord) ?? lineNode(focusedLine) ?? $("text")).focus({preventScroll: true});
   }
   positionEditor();
+  drawReaderStatus();
   if ($("readers-dialog").open) drawReaders();
 }
 
@@ -194,6 +195,7 @@ async function showPage(page, selected = null, showChoices = true) {
   closeEditor(false);
   state.page = page;
   state.selected = selected;
+  $("reader-status").hidden = true;
   $("text").scrollTop = 0;
   $("scan").scrollTo(0, 0);
   $("image-frame").hidden = true;
@@ -381,6 +383,17 @@ function costLabel(amount) {
   return new Intl.NumberFormat(state.language, {style: "currency", currency: "USD", maximumFractionDigits: 4}).format(amount);
 }
 
+function drawReaderStatus() {
+  const result = readerNotice(state.book, state.view, state.overCap.get(state.page));
+  const line = $("reader-status");
+  if (result) {
+    const reader = result.reader ? `\u2068${t(result.reader)}\u2069` : "";
+    const message = t(result.key, {reader});
+    if (line.textContent !== message) line.textContent = message;
+  }
+  line.hidden = !result;
+}
+
 function readerMessage(reader, reading, busy) {
   if (busy) return t("readerBusy");
   if (state.overCap.get(state.page)?.has(reader.id)) return t("over_cap");
@@ -461,6 +474,7 @@ function drawReaders() {
 async function setReaderBook(changes) {
   state.book = await call("set_book", changes);
   state.overCap.clear();
+  drawReaderStatus();
   drawReaders();
 }
 
@@ -1101,6 +1115,7 @@ async function poll() {
           state.bookRefresh = false;
           state.updatedAt = Date.now();
           drawStrip();
+          drawReaderStatus();
           if ($("readers-dialog").open) drawReaders();
         }
       }

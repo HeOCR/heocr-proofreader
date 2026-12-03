@@ -41,7 +41,7 @@ def page_html(bridge: str = "") -> str:
         return (UI / name).read_text(encoding="utf-8")
 
     strings = json.dumps(_strings(), ensure_ascii=True).replace("<", "\\u003c")
-    script = f"{bridge}\nconst STRINGS = {strings};\n{read('proofreader.js')}"
+    script = f"{bridge}\nconst STRINGS = {strings};\n{read('reader-notice.js')}\n{read('proofreader.js')}"
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
     style = read("style.css")
     for family in ("noto-sans-hebrew", "noto-serif-hebrew"):

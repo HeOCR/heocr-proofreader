@@ -182,7 +182,15 @@
     "firstCheck": "המקום הראשון לבדיקה",
     "startCheckingHint": "לחצו על ״המקום הראשון לבדיקה״ כדי להתחיל, או על מילה כדי לתקן אותה.",
     "editWordHint": "אפשר ללחוץ על מילה כדי לתקן אותה לפי הסריקה.",
-    "markedWordHint": "Enter מאשר וממשיך. כשהחלון פתוח, Tab ממשיך בלי להחליט."
+    "markedWordHint": "Enter מאשר וממשיך. כשהחלון פתוח, Tab ממשיך בלי להחליט.",
+    "noticeReading": "{reader} עדיין קורא את העמוד. בינתיים אפשר לעיין בסריקה.",
+    "noticeCap": "הקריאה של {reader} נעצרה בתקרת העלות. אפשר לשנות אותה בחלון ״קוראים״.",
+    "noticeSlow": "{reader} לא סיים בזמן. אפשר לנסות שוב בחלון ״קוראים״.",
+    "noticeQuota": "מכסת הקריאה של {reader} הסתיימה. אפשר להמשיך עם קורא אחר.",
+    "noticeKey": "כדי להשתמש ב־{reader}, אפשר להוסיף מפתח בחלון ״קוראים״.",
+    "noticeRetry": "{reader} לא הצליח לקרוא את העמוד. אפשר לנסות שוב בחלון ״קוראים״.",
+    "noticeUnavailable": "כרגע אין קורא זמין לעמוד הזה. אפשר לבדוק מה זמין בחלון ״קוראים״.",
+    "noticeOff": "יש קוראים כבויים. אפשר להפעיל אותם בחלון ״קוראים״."
   },
   "en": {
     "app": "HeOCR Proofreader",
@@ -367,6 +375,14 @@
     "firstCheck": "First place to check",
     "startCheckingHint": "Choose First place to check to begin, or select a word to correct it.",
     "editWordHint": "Select a word to correct it using the scan.",
-    "markedWordHint": "Enter confirms and moves on. With choices open, Tab moves on without deciding."
+    "markedWordHint": "Enter confirms and moves on. With choices open, Tab moves on without deciding.",
+    "noticeReading": "{reader} is still reading the page. You can look at the scan in the meantime.",
+    "noticeCap": "{reader} reached the spending cap. You can change the cap in Readers.",
+    "noticeSlow": "{reader} didn’t finish in time. You can try again in Readers.",
+    "noticeQuota": "{reader} has reached its reading limit. You can continue with another reader.",
+    "noticeKey": "To use {reader}, add a key in Readers.",
+    "noticeRetry": "{reader} couldn’t read this page. You can try again in Readers.",
+    "noticeUnavailable": "No reader is available for this page right now. You can check what’s available in Readers.",
+    "noticeOff": "Some readers are turned off. You can turn them on in Readers."
   }
 }

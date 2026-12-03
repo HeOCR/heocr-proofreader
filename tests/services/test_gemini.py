@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -18,7 +19,7 @@ def server():
             status, body = self.server.answers.pop(0)
             self.send_response(status)
             self.end_headers()
-            self.wfile.write(json.dumps(body).encode())
+            self.wfile.write(body if isinstance(body, bytes) else json.dumps(body).encode())
 
         def log_message(self, *args):
             pass
@@ -58,6 +59,8 @@ def test_read_page(server, tmp_path, caplog):
     image = Image.open(io.BytesIO(base64.b64decode(body["contents"][0]["parts"][1]["inline_data"]["data"])))
     assert image.format == "JPEG" and max(image.size) == 3072
     assert body["generationConfig"]["temperature"] == 0
+    assert body["generationConfig"]["thinkingConfig"] == {"thinkingLevel": "LOW"}
+    assert "responseSchema" not in body["generationConfig"]
     assert "הוראה מומצאת" in body["contents"][0]["parts"][0]["text"]
 
 
@@ -284,6 +287,78 @@ def test_cached_input_is_billed_at_cached_price():
 def _completion(reason, text="", tokens=100):
     return 200, {"candidates": [{"finishReason": reason, "content": {"parts": [{"text": text}]}}],
                  "usageMetadata": {"promptTokenCount": 100, "candidatesTokenCount": tokens}}
+
+
+@pytest.mark.parametrize("joinable", [True, False])
+def test_recitation_sends_four_overlapping_strips_once(server, tmp_path, joinable):
+    import base64
+    import io
+
+    keys = Memory()
+    keys.set("gemini", "invented-secret-for-test")
+    reader = CloudReader("gemini", keys, ("127.0.0.1", server.server_port, False))
+    scan = tmp_path / "page.jpg"
+    Image.new("RGB", (100, 400), "white").save(scan)
+    middle = "רַק נִצּוֹץ³ אֶחָד" if joinable else "שורה ללא התאמה"
+    server.answers.extend([
+        _completion("RECITATION", "תשובה חלקית"),
+        _completion("STOP", "אור\nרק נצוץ אחד\n— ◡ —"),
+        _completion("STOP", f"— ᴗ —\n{middle}\n— ᴗ —\nובא בוקר חדש"),
+        _completion("STOP", "ובא בוקר חדש\nחלון פתוח לרוח"),
+        _completion("STOP", "חלון פתוח לרוח\n\nסוף"),
+    ])
+    reservations = []
+    def reserve(cost, amount):
+        reservations.append((cost, amount))
+        return True
+    got = reader.read(PageJob("p1", scan, reserve_retry=reserve), threading.Event())
+    assert len(reservations) == 1
+    assert reservations[0][0] == pytest.approx(.0024)
+    assert reservations[0][1] > 4 * reader.estimate(PageJob("p1", scan))
+    assert got.cost_usd == pytest.approx((5 if joinable else 3) * .0024)
+    sizes = []
+    for _, _, body in server.calls:
+        data = body["contents"][0]["parts"][1]["inline_data"]["data"]
+        with Image.open(io.BytesIO(base64.b64decode(data))) as image:
+            sizes.append(image.height)
+    assert sizes == ([400, 116, 132, 132, 116] if joinable else [400, 116, 132])
+    if joinable:
+        assert got.status == "ok"
+        assert got.text == "אור\nרק נצוץ אחד\n— ᴗ —\nובא בוקר חדש\nחלון פתוח לרוח\nסוף"
+        assert [line.paragraph for line in got.lines] == [0, 0, 0, 0, 0, 1]
+    else:
+        assert (got.status, got.reason, got.text) == ("refused", "recitation", "")
+
+
+def test_submitted_page_waits_past_short_request_timeout(tmp_path, monkeypatch):
+    from heocr_proofreader.services import readers
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            time.sleep(.35)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(json.dumps(_completion("STOP", "מילה")[1]).encode())
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setattr(readers, "TIMEOUT", .2)
+    scan = tmp_path / "page.jpg"
+    Image.new("RGB", (30, 30)).save(scan)
+    keys = Memory()
+    keys.set("gemini", "invented-secret-for-test")
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as http:
+        thread = threading.Thread(target=http.serve_forever, daemon=True)
+        thread.start()
+        try:
+            reader = CloudReader("gemini", keys, ("127.0.0.1", http.server_port, False))
+            result = reader.read(PageJob("p1", scan), threading.Event())
+            assert result.status == "ok" and result.text == "מילה"
+        finally:
+            http.shutdown()
+            thread.join()
 
 
 def test_output_limit_reads_two_halves_once_and_keeps_total_cost(server, tmp_path):

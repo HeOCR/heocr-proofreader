@@ -264,8 +264,14 @@ async function openBook(book, fresh = false) {
 
 function chooseFile(source = "files", fresh = true) {
   return act(async () => {
-    const book = await request("new_book", source);
-    if (book) await openBook(book, fresh);
+    const progress = $("opening-book");
+    progress.textContent = t("openingBook");
+    try {
+      const book = await request("new_book", source);
+      if (book) await openBook(book, fresh);
+    } finally {
+      progress.textContent = "";
+    }
   });
 }
 
@@ -976,7 +982,10 @@ function pageDone() {
 }
 
 async function finishPage() {
-  const next = await call("done", state.page);
+  const finished = state.page;
+  const next = await call("done", finished);
+  const card = state.book.pages.find(page => page.id === finished);
+  if (card) card.state = "done";
   if (next) {
     await showPage(next);
     $("text").focus();

@@ -46,21 +46,6 @@ original texts.
 A tie keeps the letter winner's form. Proofread pages can teach different
 weights.
 
-When Gemini or pasted Gemini supplies a whole unmatched line, its matched
-neighbours in that reading determine where it goes. A folio or running head is
-reserved for its own text. A recovered line can use an unread scan box or join
-fragments backed by the same local line. If the proofreader already typed the
-line, a later reading keeps that line and its text. Ambiguous boxes still need
-review.
-If exactly one unread box sits between two matched lines, it receives the
-intervening words even when all three are in one cloud paragraph.
-
-Local folio and running-head boxes reserve their own places in the draft.
-An unlocated transcription can support a folio when a standalone margin
-line agrees with a local value or visibly frames the number with dashes.
-The two reader families can corroborate the same number while retaining
-their original transcriptions as choices. The body aligns separately.
-
 ## Experimental crop review
 
 `deciding.crop_review` defaults to `off`. Select `local` or `gemini`
@@ -89,3 +74,20 @@ the maximum charge before sending. Paid runs require `--public-domain`
 and an explicit key file. The script reuses completed batches. The report
 uses the action and error scorer from the review-group change.
 Session and settings integration requires the architect's handoff.
+
+## Placing recovered text
+
+When Gemini or pasted Gemini supplies a whole unmatched line, its matched
+neighbours in that reading determine where it goes. A folio or running head is
+reserved for its own text. A recovered line can use an unread scan box or join
+fragments backed by the same local line. If the proofreader already typed the
+line, a later reading keeps that line and its text. Ambiguous boxes still need
+review.
+If exactly one unread box sits between two matched lines, it receives the
+intervening words even when all three are in one cloud paragraph.
+
+Local folio and running-head boxes reserve their own places in the draft.
+An unlocated transcription can support a folio when a standalone margin
+line agrees with a local value or visibly frames the number with dashes.
+The two reader families can corroborate the same number while retaining
+their original transcriptions as choices. The body aligns separately.

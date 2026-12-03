@@ -64,9 +64,13 @@ def test_continuation_comments_and_unmatched_footnote(tmp_path):
     store.change_book(pages=['p1', 'p2', 'p3'])
     for p in ['p1', 'p2', 'p3']:
         store.save_page(Page(p, state='done' if p != 'p3' else 'new'))
-    store.save_text(PageText('p1', [TextLine('a', [Token('a', 'מִלָּה-')], paragraph=2), TextLine('num', [Token('n', '5')], kind='page_number')], notes=[Note('note', 'הערה מומצאת', 'a')]))
+    store.save_text(PageText('p1', [
+        TextLine('intro', [Token('intro', 'לפני כן')], box=(.1, .1, .9, .2), paragraph=2),
+        TextLine('a', [Token('a', 'מִלָּה-')], box=(.1, .2, .9, .3), paragraph=2),
+        TextLine('num', [Token('n', '5')], kind='page_number'),
+    ], notes=[Note('note', 'הערה מומצאת', 'a')]))
     store.save_text(PageText('p2', [
-        TextLine('b', [Token('b', 'שלמה'), Token('c', '(Latin 123)')], box=(.1, .1, .9, .2)),
+        TextLine('b', [Token('b', 'שלמה'), Token('c', '(Latin 123)')], box=(.1, .1, .9, .2), starts=False),
         TextLine('c', [Token('word', 'מִלָּהשלמה', by='user')], box=(.1, .2, .9, .3)),
         TextLine('f', [Token('f', 'הערת שוליים')], kind='footnote', note='*'),
         TextLine('n', [Token('n', '6')], kind='page_number'),
@@ -99,23 +103,28 @@ def test_open_file_keeps_old_document(tmp_path, monkeypatch):
     assert list(tmp_path.glob('.out.docx.*')) == []
 
 
-@pytest.mark.parametrize(('ending', 'right_edge', 'kind', 'starts', 'joins'), [
-    ('והנה', .90, 'text', None, True),
-    ('והנה', .88, 'text', None, False),  # #20: opening paragraph still numbered zero
-    ('והנה', None, 'text', None, False),  # no reliable indentation evidence
-    ('והנה.״', .90, 'text', None, False),
-    ('והנה.״', .90, 'text', False, True),
-    ('והנה', .80, 'text', False, True),
-    ('והנה', None, 'text', False, True),
-    ('והנה', .90, 'text', True, False),
-    ('והנה', .90, 'verse', False, False),
+@pytest.mark.parametrize(('ending', 'left_edge', 'right_edge', 'kind', 'starts', 'joins'), [
+    ('והנה', .10, .90, 'text', None, True),  # a full line in the middle of a sentence, and no indentation after it
+    ('והנה', .65, .90, 'text', None, False),  # #20: short closing line, flush next opening
+    ('והנה', None, .90, 'text', None, False),
+    ('והנה', .10, .88, 'text', None, False),
+    ('והנה', .10, None, 'text', None, False),
+    ('והנה.״', .10, .90, 'text', None, False),
+    ('והנה.״', .65, .90, 'text', False, True),
+    ('והנה', .10, .80, 'text', False, True),
+    ('והנה', None, None, 'text', False, True),
+    ('והנה', .10, .90, 'text', True, False),
+    ('והנה', .10, .90, 'verse', False, False),
 ])
-def test_page_boundaries(tmp_path, ending, right_edge, kind, starts, joins):
+def test_page_boundaries(tmp_path, ending, left_edge, right_edge, kind, starts, joins):
     store = Store.create(tmp_path, 'ספר')
     store.change_book(pages=['p1', 'p2'])
     store.save_page(Page('p1', state='done'))
     store.save_page(Page('p2', state='done'))
-    store.save_text(PageText('p1', [TextLine('a', [Token('a', ending, by='user')])]))
+    store.save_text(PageText('p1', [
+        TextLine('intro', [Token('intro', 'טקסט')], box=(.1, .1, .9, .2)),
+        TextLine('a', [Token('a', ending, by='user')], box=(left_edge, .2, .9, .3) if left_edge is not None else None),
+    ]))
     box = (.1, .1, right_edge, .2) if right_edge is not None else None
     store.save_text(PageText('p2', [
         TextLine('b', [Token('b', 'הקורא', by='user')], kind=kind, box=box, starts=starts),
@@ -127,8 +136,89 @@ def test_page_boundaries(tmp_path, ending, right_edge, kind, starts, joins):
     paragraphs = list(doc.iter(W + 'p'))
     assert len(paragraphs) == (1 if joins else 2)
     assert ''.join(node.text for node in paragraphs[0].iter(W + 't')) == (
-        ending + ' הקורא הגיע' if joins else ending
+        'טקסט ' + ending + (' הקורא הגיע' if joins else '')
     )
+
+
+@pytest.mark.parametrize(('subtitle', 'subtitle_kind', 'subtitle_box'), [
+    ('[פתיחה]', 'heading', None),
+    ('פתיחה', 'text', (.46, .18, .54, .196)),
+])
+def test_verse_rows_stanzas_title_and_footnote(tmp_path, subtitle, subtitle_kind, subtitle_box):
+    store = Store.create(tmp_path, 'ספר')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1'))
+    store.save_text(PageText('p1', [
+        TextLine('section', [Token('section', 'פרק')], kind='heading'),
+        TextLine('title', [Token('title', 'שירי הגן')], kind='heading', box=(.28, .14, .72, .17)),
+        TextLine('subtitle', [Token('subtitle', subtitle)], kind=subtitle_kind, box=subtitle_box),
+        TextLine('a', [Token('a', 'א׳')], kind='heading', box=(.49, .20, .51, .22)),
+        TextLine('left', [Token('left', 'עַל הַגָּדֵר')], kind='verse', box=(.12, .24, .40, .26), paragraph=1),
+        TextLine('right', [Token('right', 'יָשַׁב צִפּוֹר*')], kind='verse', box=(.62, .241, .90, .261), paragraph=1),
+        TextLine('whole', [
+            Token('b', 'וּבַגַּן', box=(.80, .28, .90, .30)),
+            Token('c', 'פֶּרַח-', box=(.68, .28, .78, .30)),
+            Token('d', 'צָהֹב', box=(.28, .28, .40, .30)),
+        ], kind='verse', box=(.28, .28, .90, .30), paragraph=1),
+        TextLine('short', [
+            Token('short', 'טוֹב', box=(.76, .32, .90, .34)),
+            Token('dot', '.', box=(.52, .32, .53, .34)),
+        ], kind='verse', box=(.52, .32, .90, .34), paragraph=1),
+        TextLine('wide_type', [
+            Token('wide_a', 'גָּדוֹל', box=(.66, .36, .90, .41)),
+            Token('wide_b', 'וְקָרוֹב', box=(.42, .36, .61, .41)),
+        ], kind='verse', box=(.42, .36, .90, .41), paragraph=1),
+        TextLine('two', [Token('two', '2')], kind='verse', paragraph=2),
+        TextLine('last', [Token('last', 'וְגַם פְּרִי2')], kind='verse', paragraph=2, starts=True),
+        TextLine('three', [Token('three', 'יג.')], kind='verse', box=(.91, .44, .95, .46), paragraph=3),
+        TextLine('right3', [Token('right3', 'רֵיחַ')], kind='verse', box=(.64, .44, .90, .46), paragraph=3),
+        TextLine('left3', [Token('left3', 'פְּרָחִים')], kind='verse', box=(.22, .44, .42, .46), paragraph=3),
+        TextLine('foot', [Token('foot', '* נוֹצָה')], kind='footnote', note='*', paragraph=3),
+        TextLine('foot2', [Token('foot2', '2 פֵּרוּשׁ')], kind='footnote', note='2', paragraph=4),
+    ], notes=[Note('note', 'הערת הגהה', 'left')]))
+    target = tmp_path / 'verse.docx'
+    export.export_docx(store, target)
+    section, title, subtitle, stanza, second, third = read(target, 'document').iter(W + 'p')
+    assert section.find('.//' + W + 'pStyle').get(W + 'val') == 'Heading1'
+    assert title.find('.//' + W + 'pStyle').get(W + 'val') == 'Heading2'
+    assert subtitle.find('.//' + W + 'pStyle') is None
+    styles = read(target, 'styles')
+    assert styles.find(f'.//{W}style[@{W}styleId="Heading2"]//{W}outlineLvl').get(W + 'val') == '1'
+
+    def verse_text(para):
+        return ''.join(node.text or '' if node.tag == W + 't' else '\n' if node.tag == W + 'br'
+                       else '\t' if node.tag == W + 'tab' and W + 'pos' not in node.attrib else '' for node in para.iter())
+
+    assert verse_text(stanza) == '\tא׳\nיָשַׁב צִפּוֹר*\tעַל הַגָּדֵר\nוּבַגַּן פֶּרַח-\tצָהֹב\nטוֹב .\nגָּדוֹל וְקָרוֹב'
+    assert verse_text(second) == '2\nוְגַם פְּרִי2'
+    assert verse_text(third) == 'יג. רֵיחַ\tפְּרָחִים'
+    for p in (stanza, second):
+        assert p.find(f'./{W}pPr/{W}tabs/{W}tab').get(W + 'pos') == '4500'
+        assert int(p.find(f'./{W}pPr/{W}spacing').get(W + 'after')) > 0
+        assert p.find(f'./{W}pPr/{W}pStyle') is None
+        assert len(list(p.iter(W + 'footnoteReference'))) == 1
+    assert len(list(stanza.iter(W + 'commentReference'))) == 1
+    assert len(list(read(target, 'footnotes').iter(W + 'footnote'))) == 2
+
+
+@pytest.mark.parametrize('starts', [None, False, True])
+def test_verse_stanza_across_pages(tmp_path, starts):
+    store = Store.create(tmp_path, 'ספר')
+    store.change_book(pages=['p1', 'p2'])
+    for p in ('p1', 'p2'):
+        store.save_page(Page(p))
+    store.save_text(PageText('p1', [TextLine('a', [Token('a', 'עץ-')], kind='verse', box=(.1, .7, .9, .72))]))
+    store.save_text(PageText('p2', [
+        TextLine('folio', [Token('n', '6')], kind='page_number'),
+        TextLine('b', [Token('b', 'הרוח')], kind='verse', box=(.1, .1, .9, .12), starts=starts),
+        TextLine('c', [Token('c', 'והגשם')], kind='verse', box=(.1, .13, .9, .15)),
+    ]))
+    target = tmp_path / 'verse.docx'
+    export.export_docx(store, target)
+    doc = read(target, 'document')
+    assert len(list(doc.iter(W + 'p'))) == (1 if starts is False else 2)
+    assert len(list(doc.iter(W + 'br'))) == (2 if starts is False else 1)
+    assert ''.join(n.text for n in doc.iter(W + 't')) == 'עץ-[6] הרוחוהגשם'
 
 
 def test_hyphen_needs_an_intact_word_and_verse_keeps_its_lines(tmp_path):
@@ -189,3 +279,25 @@ def test_omit_running_heads_and_keep_page_end_comments(tmp_path):
     assert [''.join(n.text for n in c.iter(W + 't')) for c in comments] == [
         'הערה בכותרת', 'הערה בשוליים', 'הערה במספר',
     ]
+
+
+@pytest.mark.parametrize(('word', 'note', 'anchored', 'left'), [
+    ('שם*,', '* במפות הישנות', True, 'במפות הישנות'),
+    ('אמר.1', '1) ראו להלן', True, 'ראו להלן'),
+    ('1492', '1 ראו להלן', False, '1 ראו להלן'),
+    ('שם**', '* במפות', False, '* במפות'),
+])
+def test_a_line_marked_as_a_footnote_by_hand_finds_its_word(tmp_path, word, note, anchored, left):
+    store = Store.create(tmp_path, 'ספר')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1'))
+    page = PageText('p1', [TextLine('a', [Token('w', word), Token('x', 'והלך')]), TextLine('f', [Token('f', note)])])
+    store.save_text(editing.apply(page, {'do': 'kind', 'line': 'f', 'kind': 'footnote'}))
+    target = tmp_path / 'book.docx'
+    export.export_docx(store, target)
+    runs = list(read(target, 'document').iter(W + 'r'))
+    place = next(i for i, run in enumerate(runs) if run.find(W + 'footnoteReference') is not None)
+    after = ''.join(node.text or '' for run in runs[place + 1:] for node in run.iter(W + 't'))
+    assert ('והלך' in after) is anchored
+    assert ''.join(node.text or '' for node in read(target, 'footnotes').iter(W + 't')).strip() == left
+

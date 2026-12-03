@@ -142,7 +142,7 @@ A part that needs another code asks for it in its PR.
 
 ## Paragraphs over two pages
 
-When Word is written, a paragraph goes on over the page's end if the next page's first line has `starts=False`, and doesn't if it has `True`. With `None`, it goes on only when the last printed line doesn't end a sentence.
+When Word is written, a paragraph goes on over the page's end if the next page's first line has `starts=False`, and doesn't if it has `True`. With `None`, prose goes on only when the last printed line is a full one that doesn't end a sentence and the next page's first line isn't indented. A stanza doesn't.
 
 ## Testing
 

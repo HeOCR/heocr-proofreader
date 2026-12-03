@@ -1,7 +1,6 @@
 """Queue and send volunteered public-domain pages, never notes or service prompts."""
 from __future__ import annotations
 
-import base64
 import hashlib
 import http.client
 import json
@@ -9,12 +8,14 @@ import os
 import secrets
 import threading
 
-from heocr_proofreader import __version__, net
-from heocr_proofreader.settings import CONSENT_VERSION, Settings, app_folder
+from heocr_proofreader import __version__, net, settings as app_settings
+from heocr_proofreader.settings import Settings, app_folder
 from heocr_proofreader.store import Store
 
 HOST = 'donate.heocr.org'
-MAX_BYTES = 12 * 1024 * 1024
+CONSENT_VERSION = 2
+MAX_SCAN_BYTES = 12 * 1024 * 1024
+MAX_TEXT_BYTES = 256 * 1024
 _lock = threading.RLock()
 _sender = threading.Lock()
 _generation = 0
@@ -85,8 +86,9 @@ def _prefix() -> str:
 def _discard_queue(*, obsolete_only: bool = False) -> None:
     folder = _folder()
     for item in folder.iterdir() if folder.is_dir() else ():
-        if item.is_file() and item.suffix in ('.json', '.new'):
-            if not obsolete_only or item.suffix == '.new' or not item.name.startswith(_prefix()):
+        if item.is_file() and item.suffix in ('.json', '.new', '.page'):
+            current = item.suffix == '.page' and item.name.startswith(_prefix())
+            if not obsolete_only or not current:
                 item.unlink()
         elif item.is_dir() and not item.is_symlink():
             # Legacy queue layout: two files, one directory per page.
@@ -99,7 +101,7 @@ def _discard_queue(*, obsolete_only: bool = False) -> None:
 
 
 def _consented(settings: Settings) -> bool:
-    return settings.consent == 'yes' and settings.consent_version == CONSENT_VERSION
+    return settings.consent == 'yes' and settings.consent_version == app_settings.CONSENT_VERSION == CONSENT_VERSION
 
 
 def _page_id(book: str, page: str) -> str:
@@ -129,14 +131,17 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
         if text is None or meta.state != 'done':
             return False
 
-        # Bound the scan read before allocating the base64 representation.
+        ident = _page_id(book.id, page)
+        path = _folder() / (_prefix() + ident + '.page')
         try:
             with store.scan(page).open('rb') as stream:
-                scan = stream.read(MAX_BYTES * 3 // 4 + 1)
-            if len(scan) > MAX_BYTES * 3 // 4:
+                scan = stream.read(MAX_SCAN_BYTES + 1)
+            if len(scan) > MAX_SCAN_BYTES:
+                path.unlink(missing_ok=True)
                 return False
             scan = _clean_jpeg(scan)
         except (OSError, ValueError):
+            path.unlink(missing_ok=True)
             return False
 
         lines = []
@@ -145,21 +150,24 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
             if line.kind == 'footnote':
                 entry['note'] = line.note
             lines.append(entry)
-        ident = _page_id(book.id, page)
+        # Book.title can be inferred from a filename. Only the explicit field is eligible.
+        title = getattr(book, 'donation_title', '') or ''
         payload = {
-            'page_id': ident, 'scan_jpeg': base64.b64encode(scan).decode('ascii'), 'lines': lines,
+            'page_id': ident, 'title': title, 'lines': lines,
             'print': meta.print or book.print, 'app_version': __version__, 'consent_version': CONSENT_VERSION,
         }
         data = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-        path = _folder() / (_prefix() + ident + '.json')
-        if len(data) > MAX_BYTES:
+        if len(data) > MAX_TEXT_BYTES or len(title.encode('utf-16-le')) > 2000:
             path.unlink(missing_ok=True)
             return False
         if not _consented(settings):
             return False
         path.parent.mkdir(parents=True, exist_ok=True)
         new = path.with_suffix('.new')
-        new.write_bytes(data)
+        # Keep both parts in one atomic queue entry. JSON escapes embedded newlines.
+        with new.open('wb') as entry:
+            entry.write(data + b'\n')
+            entry.write(scan)
         os.replace(new, path)
         return True
 
@@ -177,6 +185,31 @@ def send_waiting(settings: Settings, cancel: threading.Event) -> int:
         _sender.release()
 
 
+def _post(route, body, content_type, can_start, etag=None):
+    connection = _connection()
+    try:
+        with net.allowed(HOST):
+            connection.connect()
+            # Serialize request start with forget(); network body and response stay outside the lock.
+            with _lock:
+                if not can_start():
+                    return None, None
+                connection.putrequest('POST', route)
+                connection.putheader('Content-Type', content_type)
+                connection.putheader('Content-Length', str(len(body)))
+                connection.putheader('X-HeOCR-Consent-Version', str(CONSENT_VERSION))
+                if etag is not None:
+                    connection.putheader('If-Match', etag)
+                connection.endheaders()
+            connection.send(body)
+            with connection.getresponse() as response:
+                return response.status, response.getheader('ETag')
+    except (OSError, http.client.HTTPException):
+        return None, None
+    finally:
+        connection.close()
+
+
 def _send(settings: Settings, cancel: threading.Event) -> int:
     sent = 0
     with _lock:
@@ -185,41 +218,49 @@ def _send(settings: Settings, cancel: threading.Event) -> int:
             return 0
         _discard_queue(obsolete_only=True)
         generation = _generation
-        paths = sorted(_folder().glob(_prefix() + '*.json'))
+        paths = sorted(_folder().glob(_prefix() + '*.page'))
+
+    def active():
+        return _consented(settings) and not cancel.is_set() and generation == _generation
+
     for path in paths:
         with _lock:
-            if not _consented(settings) or cancel.is_set() or generation != _generation:
+            if not active():
                 break
-        connection = _connection()
-        try:
-            with net.allowed(HOST):
-                connection.connect()
-                # Serialize request start with forget(), but release the lock before waiting for a reply.
-                with _lock:
-                    if not _consented(settings) or cancel.is_set() or generation != _generation:
-                        break
-                    if not path.is_file():
-                        continue
-                    data = path.read_bytes()
-                    connection.putrequest('POST', '/v1/page')
-                    connection.putheader('Content-Type', 'application/json')
-                    connection.putheader('Content-Length', str(len(data)))
-                    connection.endheaders()
-                connection.send(data)
-                with connection.getresponse() as response:
-                    status = response.status
-        except (OSError, http.client.HTTPException):
-            break
-        finally:
-            connection.close()
-        success = 200 <= status < 300
-        if not success and status not in (400, 413):
+            try:
+                with path.open('rb') as entry:
+                    snapshot = os.fstat(entry.fileno())
+                    data = entry.readline(MAX_TEXT_BYTES + 1).removesuffix(b'\n')
+                    scan = entry.read(MAX_SCAN_BYTES)
+            except FileNotFoundError:
+                continue
+
+        def unchanged():
+            try:
+                current = path.stat()
+            except FileNotFoundError:
+                return False
+            return (os.path.samestat(current, snapshot) and current.st_mtime_ns == snapshot.st_mtime_ns
+                    and current.st_size == snapshot.st_size)
+
+        def can_start():
+            return active() and unchanged()
+
+        ident = path.stem.removeprefix(_prefix())
+        route = f'/v2/page/{ident}'
+        status, etag = _post(route + '/scan', scan, 'image/jpeg', can_start)
+        if status == 201 and etag:
+            status, _ = _post(route + '/text', data, 'application/json', can_start, etag)
+        else:
+            # A scan alone is never a successful donation.
+            if status not in (400, 413):
+                break
+        if status not in (201, 400, 413):
             break
         with _lock:
-            # A newer finish must not be removed after an older request completes.
-            if generation == _generation and path.is_file() and path.read_bytes() == data:
+            if generation == _generation and unchanged():
                 path.unlink()
-            sent += int(success)
+            sent += int(status == 201)
     if settings.consent == 'no':
         forget()
     return sent
@@ -234,4 +275,4 @@ def forget() -> None:
 
 def waiting() -> int:
     with _lock:
-        return len(list(_folder().glob(_prefix() + '*.json')))
+        return len(list(_folder().glob(_prefix() + '*.page')))

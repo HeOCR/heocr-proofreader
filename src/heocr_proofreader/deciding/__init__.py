@@ -8,7 +8,7 @@ from collections import defaultdict
 from dataclasses import replace
 from functools import cache
 
-from heocr_proofreader.deciding._doubt import doubt, prefer_known, weakest
+from heocr_proofreader.deciding._doubt import doubt, n2_margin, prefer_known, weakest
 from heocr_proofreader.deciding._refresh import merge_current
 from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, TextLine, Token, Weights, Word, renumber
 from heocr_proofreader.parts import Pasted
@@ -170,8 +170,12 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     text.reader_families = list(families)
     two_family = families == {'gemini', 'heocr'}
     has_paste_and_api = 'gemini-pasted' in accuracy and 'gemini' in accuracy
+    n2_only = len(ordered) == 1 and ordered[0].reader == 'heocr-n2'
+    review = []
     for index, slot in enumerate(slots):
         vals = slot['values']
+        rank = None
+        warning = ''
         choices = []
         for r in ordered:
             val = vals.get(r.reader, ([], ''))[1]
@@ -219,17 +223,31 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 why = 'extra'
             mark = 'soft' if why else ''
             if len(families) == 1 and winner:
-                confidence = weakest([w for words, value in vals.values() if value == winner for w in words])
+                displayed = [w for words, value in vals.values() if value == winner for w in words]
+                confidence = weakest(displayed)
+                if n2_only and len(displayed) == 1:
+                    rank = n2_margin(displayed[0])
                 line = text.lines[slot['line']]
                 label = line.kind == 'page_number' or (line.kind == 'footnote' and winner == line.note)
                 warning = doubt(winner, confidence, label=label)
-                if warning and (not mark or warning == 'strong'):
+                if rank is None and warning and (not mark or warning == 'strong'):
                     mark, why = warning, why or 'one_family'
         anchor_words = vals.get(anchor.reader, ([], ''))[0]
         box = anchor_words[0].box if anchor_words else None
         exact = bool(anchor_words and anchor_words[0].exact)
+        n2_words = vals.get('heocr-n2', ([], ''))[0]
+        if len(n2_words) == 1:
+            alternative = n2_words[0].alternative
+            if alternative and all(_form(c.text) != _form(alternative) for c in choices):
+                choices.append(Choice(alternative))
         token = Token(f't{index}', winner, choices, mark, why, box, exact)
+        if rank is not None:
+            review.append((rank, index, token, warning))
         text.lines[slot['line']].tokens.append(token)
+    # Use reading order for ties. Unscored fallback words retain their normal marks.
+    for _, _, token, warning in sorted(review)[:len(review) * 6 // 100]:
+        token.mark = 'strong' if warning == 'strong' else 'soft'
+        token.why = 'one_family'
     # Estimate unlocated insertions from adjacent scan positions.
     flat = list(text.tokens())
     for i, token in enumerate(flat):

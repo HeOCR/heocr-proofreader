@@ -14,3 +14,10 @@ With a single reader family, unexpected letters or mixed digits, a bare Hebrew l
 When a reader supplies letter scores, the weakest is used. A reader can supply the weakest letter at word level through `Word.sure` or at line level through `Line.sure`. The line value is a fallback for missing word scores. Below 0.80 is strong and below 0.85 is soft. The current heocr document API does not expose these scores to the app. Missing scores leave the sign and vocabulary checks available.
 
 The window receives `reader_family_count` on `page_view` and on each `book_view.pages` item. A count of one means the draft has no independent comparison, even if it has zero marks. A count of zero means there is no usable draft. The existing strong and soft counts still count places to review.
+
+For a page with n2 as its only reader, words with a letter margin use the
+n2 review queue. The score is the lowest letter margin, minus 10 for an unknown
+word. Within each page the lowest 6% of scored words are marked, rounded down,
+with reading order breaking ties. Unscored words keep the ordinary checks.
+An alternative from n2 can be offered as a suggestion with no vote and does not
+influence the draft or the learned weights.

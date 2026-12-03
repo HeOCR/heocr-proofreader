@@ -27,3 +27,10 @@ python -m pip install --force-reinstall --no-deps "heocr @ git+https://github.co
 
 This branch provides heocr's own bidirectional code for n2. The proofreader
 reports `no_model` while the weights or this runtime are unavailable.
+
+When installed heocr supports `crnn_word_confidence` ([heocr #349](https://github.com/HeOCR/heocr/pull/349)),
+the n2 adapter requests it and attaches scores to matching word offsets after
+layout has set their boxes. The word and letter probabilities are saved on a
+0–1 scale. Letter margins retain the upstream 0–100 scale. A recognized word
+with no confidence leaves those fields empty. The heocr 0.4.x extraction path
+works with or without the optional argument.

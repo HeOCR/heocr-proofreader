@@ -93,3 +93,11 @@ def doubt(text: str, confidence: float | None, *, label: bool = False) -> str:
     if evidence or (confidence is not None and confidence < SOFT_CONFIDENCE):
         return 'soft'
     return ''
+
+
+def n2_margin(word: Word) -> float | None:
+    """Lower scores get reviewed first. Scores without a CRNN margin use the older rule."""
+    if not word.letter_margins:
+        return None
+    penalty = 10 if word_evidence(word.text) == 'unknown' else 0
+    return min(word.letter_margins) - penalty

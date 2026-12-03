@@ -224,49 +224,73 @@ def _ink_height(gray, box):
     return rows / gray.height
 
 
-def _verse_runs(lines, spacing):
-    # Keep the normal short-line signal and recognize repeated pairs of verse halves.
-    candidates = [line.kind == 'text' and line.box and line.words for line in lines]
-    for nearby, group in groupby(enumerate(lines), key=lambda pair: bool(
-        candidates[pair[0]] and pair[1].box[2] - pair[1].box[0] < .48 and pair[1].box[2] < .82
-    )):
-        run = [line for _, line in group]
-        if nearby and len(run) >= 3:
-            for line in run:
-                line.kind = 'verse'
+_ITEM_MARK = re.compile(r"^(?:[-–•*]|[0-9]+[.)]|[א-תA-Za-z][.)]|\w{1,12}:)\s")
 
+
+def _ragged(ends, width):
+    """Require several different line ends, above ordinary scan and type jitter."""
+    ends = sorted(ends)
+    if ends[-1] - ends[0] < max(.03, .12 * width):
+        return False
+    # If most lines reach the same edge, the short ones may end paragraphs.
+    majority = (3 * len(ends) + 4) // 5
+    tolerance = max(.012, .055 * width)
+    return all(last - first > tolerance for first, last in zip(ends, ends[majority - 1:]))
+
+
+def _verse_stanza(rows):
+    # A wrapped list or a succession of speaker cues can be short and ragged, too.
+    lines = [line for row in rows for line in row]
+    if sum(bool(_ITEM_MARK.match(line.text)) for line in lines) * 2 >= len(lines):
+        return False
+
+    if len(rows[0]) == 2:
+        lefts, rights = zip(*rows)
+        left_inner = [line.box[2] for line in lefts]
+        right_inner = [line.box[0] for line in rights]
+        if max(left_inner) - min(left_inner) > .025 or max(right_inner) - min(right_inner) > .025:
+            return False
+        # In paired verse the inner edges stay put and both outer ends vary.
+        # A regular gutter alone is also common in side-by-side prose.
+        return all(_ragged([line.box[edge] for line in halves],
+                           statistics.median(line.box[2] - line.box[0] for line in halves))
+                   for halves, edge in ((lefts, 0), (rights, 2)))
+
+    lefts = [line.box[0] for line in lines]
+    rights = [line.box[2] for line in lines]
+    widths = [right - left for left, right in zip(lefts, rights)]
+    width = statistics.median(widths)
+    if width >= .68:
+        return False
+    centres = [(left + right) / 2 for left, right in zip(lefts, rights)]
+    return ((max(rights) - min(rights) <= .025 and _ragged(lefts, width))
+            or (max(lefts) - min(lefts) <= .025 and _ragged(rights, width))
+            or (max(centres) - min(centres) <= .025 and _ragged(widths, width)))
+
+
+def _verse_runs(lines, spacing):
+    candidates = sorted((line for line in lines if line.kind == 'text' and line.box and line.words),
+                        key=lambda line: line.box[1])
     rows = []
-    for i, line in sorted(enumerate(lines), key=lambda item: item[1].box[1] if item[1].box else 2):
-        if not candidates[i]:
-            continue
+    for line in candidates:
         if not rows or line.box[1] - rows[-1][0].box[1] > .4 * spacing:
             rows.append([])
         rows[-1].append(line)
-    def shape(row):
-        if len(row) == 2:
-            left, right = sorted(row, key=lambda line: line.box[0])
-            if right.box[0] - left.box[2] > .045:
-                return 'paired'
-        if len(row) == 1:
-            left, _, right, _ = row[0].box
-            if abs((right + left)/2 - .5) < .08 and right-left < .70:
-                return 'centred'
-        return ''
 
-    run, previous = [], ''
+    run = []
     for row in [*rows, []]:
-        mode = shape(row)
-        if mode != previous or (run and row[0].box[1] - run[-1][0].box[1] > 1.65 * spacing):
-            if len(run) >= 3:
-                widths = [r[0].box[2] - r[0].box[0] for r in run]
-                if previous == 'paired' or max(widths)-min(widths) >= .045:
-                    for parts in run:
-                        for line in parts:
-                            line.kind = 'verse'
+        row.sort(key=lambda line: line.box[0])
+        single = len(row) == 1
+        paired = len(row) == 2 and row[1].box[0] - row[0].box[2] > .045
+        if run and (not (single or paired) or len(row) != len(run[-1])
+                    or min(line.box[1] for line in row) - min(line.box[1] for line in run[-1]) > 1.65 * spacing):
+            if len(run) >= 3 and _verse_stanza(run):
+                for parts in run:
+                    for line in parts:
+                        line.kind = 'verse'
             run = []
-        if mode:
+        if single or paired:
             run.append(row)
-        previous = mode
 
 
 def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginText, ...] = (),

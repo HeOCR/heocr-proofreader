@@ -70,3 +70,30 @@ def test_model_selection_and_faithful_text(tmp_path, monkeypatch):
         reading.Heocr()._extract(PageJob('p', tmp_path / 'scan.jpg', kind))
     assert [call['ocr_model'] for call in calls] == ['modern-documents', 'old-print', 'pointed', 'modern-literature']
     assert all(call['repairs'] is False for call in calls)
+
+
+def test_real_heocr_word_places(tmp_path, monkeypatch):
+    import shutil
+    import pytest
+    pytest.importorskip('heocr')
+    tesseract = shutil.which('tesseract')
+    if not tesseract:
+        pytest.skip('Tesseract is not installed')
+    monkeypatch.setenv('HEOCR_PROOFREADER_DEV_TESSERACT', tesseract)
+    truth = json.loads((MADEUP / 'truth.json').read_text('utf-8'))
+    store = intake.create_book([MADEUP / 'scans'], tmp_path)
+    correct = measured = 0
+    for page in store.book().pages:
+        result = reading.Heocr().read(PageJob(page, intake.prepare_scan(store, page), 'modern'), threading.Event())
+        assert result.status == 'ok'
+        assert result.text
+        for line, expected in zip(result.lines, truth[page]):
+            for word, true_word in zip(line.words, expected['words']):
+                if word.text != true_word['text'] or word.box is None:
+                    continue
+                a, b = word.box, true_word['box']
+                overlap = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+                correct += overlap >= .5 * (b[2] - b[0]) * (b[3] - b[1])
+                measured += 1
+    assert measured >= 30
+    assert correct / measured >= .95

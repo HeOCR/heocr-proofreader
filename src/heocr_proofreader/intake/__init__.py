@@ -52,6 +52,20 @@ def _open_source(store: Store, index: int, scale: float = 300 / 72) -> Image.Ima
         import pypdfium2 as pdfium
         with pdfium.PdfDocument(path) as pdf:
             with closing(pdf[index]) as page:
+                # Use the source pixels only when the image is the entire page;
+                # additional page objects might otherwise be lost.
+                if scale > 1:
+                    objects = list(page.get_objects(max_depth=1))
+                    if len(objects) == 1 and isinstance(objects[0], pdfium.PdfImage):
+                        x0, y0, x1, y1 = objects[0].get_bounds()
+                        w, h = page.get_width(), page.get_height()
+                        if abs(x0) < .01 * w and abs(y0) < .01 * h and abs(x1 - w) < .01 * w and abs(y1 - h) < .01 * h:
+                            bitmap = objects[0].get_bitmap(render=True)
+                            try:
+                                return bitmap.to_pil().copy()
+                            finally:
+                                bitmap.close()
+                scale = min(scale, 4500 / max(page.get_width(), page.get_height()))
                 bitmap = page.render(scale=scale)
                 try:
                     return bitmap.to_pil().copy()

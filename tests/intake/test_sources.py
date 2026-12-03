@@ -69,3 +69,26 @@ def test_gutter_and_wide_table(tmp_path):
     table.save(tmp_path / 'table.png')
     table_store = intake.create_book([tmp_path / 'table.png'], tmp_path / 'books')
     assert table_store.book().pages == ['p0001']
+
+
+def test_word_picture_order_and_pdf_native_resolution(tmp_path):
+    import io
+    def png(color):
+        data = io.BytesIO()
+        Image.new('RGB', (20, 30), color).save(data, format='PNG')
+        return data.getvalue()
+    path = tmp_path / 'pictures.docx'
+    with zipfile.ZipFile(path, 'w') as z:
+        z.writestr('word/document.xml', '''<w:document xmlns:w="urn:word" xmlns:a="urn:drawing" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><a:blip r:embed="second"/><a:blip r:embed="first"/></w:document>''')
+        z.writestr('word/_rels/document.xml.rels', '''<Relationships><Relationship Id="first" Target="media/a.png"/><Relationship Id="second" Target="media/b.png"/></Relationships>''')
+        z.writestr('word/media/a.png', png('red'))
+        z.writestr('word/media/b.png', png('blue'))
+    store = intake.create_book([path], tmp_path / 'books')
+    with Image.open(intake.prepare_scan(store, 'p0001')) as image:
+        assert image.getpixel((10, 10))[2] > 240
+    with Image.open(intake.prepare_scan(store, 'p0002')) as image:
+        assert image.getpixel((10, 10))[0] > 240
+    Image.new('RGB', (1000, 1200), 'white').save(tmp_path / 'scan.pdf', resolution=72)
+    pdf = intake.create_book([tmp_path / 'scan.pdf'], tmp_path / 'books')
+    with Image.open(intake.prepare_scan(pdf, 'p0001')) as image:
+        assert image.size == (1000, 1200)

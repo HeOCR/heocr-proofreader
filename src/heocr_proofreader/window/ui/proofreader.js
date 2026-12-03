@@ -10,6 +10,7 @@ const state = {
   overCap: new Map(),
   stripPages: [], dirtyCards: new Set(),
   reviewAll: false,
+  savedPage: null,
   selectingLines: false, kindLines: new Set(),
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
@@ -137,6 +138,7 @@ function drawPage(view) {
   reviewStatus.textContent = unread ? t("unreadLinesLeft", {count: unread}) : unseen ? t("unseenWords", {count: unseen}) : "";
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, reader_family_count: families};
+  drawSavedPage();
   state.dirtyCards.delete(state.page);
   drawStrip();
 
@@ -261,6 +263,7 @@ function showBookTitle(title) {
 
 async function openBook(book, fresh = false) {
   state.book = book;
+  state.savedPage = null;
   state.overCap.clear();
   state.dirtyCards.clear();
   state.stripIndex = 0;
@@ -994,6 +997,16 @@ async function dismissUnread() {
   closeEditor();
 }
 
+function drawSavedPage() {
+  const pages = state.book.pages;
+  const index = pages.findIndex(page => page.id === state.savedPage && page.state === "done");
+  $("page-saved").hidden = index < 0;
+  if (index < 0) return;
+  const allRead = pages.every(page => page.state === "done");
+  $("page-saved-text").textContent = t(allRead ? "allPagesRead" : "pageSaved", {number: index + 1});
+  $("back-to-saved").hidden = state.page === state.savedPage;
+}
+
 async function finishPage() {
   await lookedSave;
   const review = state.view.review.places;
@@ -1004,8 +1017,17 @@ async function finishPage() {
   }
   await changeText({do: "read_page", revision: state.view.text.revision});
   closeEditor(false);
-  $("undo").focus();
-  status("finished");
+  state.savedPage = state.page;
+  const pages = state.book.pages;
+  const index = pages.findIndex(page => page.id === state.page);
+  const next = pages.slice(index + 1).find(page => page.state !== "done") ?? pages.find(page => page.state !== "done");
+  if (next) {
+    await showPage(next.id);
+    $("text").focus();
+  } else {
+    drawSavedPage();
+    $("undo").focus();
+  }
 }
 
 function setShare(value) {
@@ -1345,6 +1367,10 @@ $("review-page").onclick = () => {
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
 $("confirm").onclick = $("editor-confirm").onclick = () => act(() => moveNext(true));
 $("done").onclick = () => act(finishPage);
+$("back-to-saved").onclick = () => act(async () => {
+  await showPage(state.savedPage);
+  $("undo").focus();
+});
 $("lines").addEventListener("focusin", event => {
   const word = event.target.closest(".word");
   if (word) reportLooked(word.dataset.token);

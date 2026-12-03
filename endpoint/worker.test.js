@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import worker from './worker.js';
+import worker, {removeIncomplete} from './worker.js';
 
 // Node runs the stream checks with a stand-in for workerd's identity stream.
 globalThis.FixedLengthStream ??= class extends TransformStream { constructor() { super(); } };
@@ -141,4 +141,35 @@ test('stops the upload when storage fails before reading the body', async () => 
   const env = environment();
   env.PAGES.put = async () => { throw new Error('storage unavailable'); };
   assert.equal((await worker.fetch(request('scan', jpeg), env)).status, 503);
+});
+
+test('deletes donations that stay incomplete for a day, and nothing else', async () => {
+  const day = 86_400_000, now = Date.now();
+  const object = (key, age, extra = {}) => ({key, etag: key, uploaded: new Date(now - age), ...extra});
+  const pair = (page, age, scanEtag) => [
+    object(`v2/${page}/scan.jpg`, age),
+    object(`v2/${page}/page.json`, age, {customMetadata: {scanEtag: scanEtag ?? `v2/${page}/scan.jpg`}}),
+  ];
+  const [whole, lonelyScan, lonelyText, mismatched, fresh, correcting] = ['0', '1', '2', '3', '4', '5'].map(c => c.repeat(32));
+  const objects = [
+    ...pair(whole, 3 * day),
+    object(`v2/${lonelyScan}/scan.jpg`, 2 * day),
+    object(`v2/${lonelyText}/page.json`, 2 * day, {customMetadata: {scanEtag: 'gone'}}),
+    ...pair(mismatched, 2 * day, 'older'),
+    object(`v2/${fresh}/scan.jpg`, day - 60_000),
+    object(`v2/${correcting}/scan.jpg`, 60_000),
+    object(`v2/${correcting}/page.json`, 3 * day, {customMetadata: {scanEtag: 'older'}}),
+    object('v2/something-else', 3 * day),
+  ];
+  const deleted = [];
+  const bucket = {
+    // two pages of listing, to cover the cursor
+    async list({cursor}) {
+      return cursor ? {objects: objects.slice(4), truncated: false} : {objects: objects.slice(0, 4), truncated: true, cursor: 'next'};
+    },
+    async delete(keys) { deleted.push(...keys); },
+  };
+  assert.equal(await removeIncomplete(bucket, now), 4);
+  assert.deepEqual(deleted.sort(), [`v2/${lonelyScan}/scan.jpg`, `v2/${lonelyText}/page.json`,
+    `v2/${mismatched}/page.json`, `v2/${mismatched}/scan.jpg`].sort());
 });

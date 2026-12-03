@@ -1,6 +1,8 @@
 """Local heocr readers and scan-based line layout."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import queue
 import re
@@ -180,5 +182,54 @@ class Heocr:
             return Reading(self.id, self.family, 'failed', reason='bug')
 
 
+def _n2_model() -> tuple[Path, str] | None:
+    """Return a model and its verified digest, without copying the weights."""
+    development = os.environ.get('HEOCR_PROOFREADER_DEV_N2')
+    path = Path(development).expanduser().resolve() if development else RESOURCES / 'models' / 'n2.onnx'
+    if not path.is_file():
+        return None
+    expected = None
+    if not development:
+        try:
+            manifest = json.loads((path.parent / 'models.json').read_text(encoding='utf-8'))
+            entries = manifest.get('files', manifest)
+            entry = entries.get('n2.onnx', entries.get('n2', {}))
+            expected = entry.get('sha256') if isinstance(entry, dict) else entry
+            if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', expected):
+                return None
+        except (OSError, ValueError, AttributeError):
+            return None
+    digest = hashlib.sha256()
+    try:
+        with path.open('rb') as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b''):
+                digest.update(chunk)
+    except OSError:
+        return None
+    actual = digest.hexdigest()
+    if expected and actual != expected.lower():
+        return None
+    return path, actual
+
+
+class HeocrN2(Heocr):
+    id = 'heocr-n2'
+
+    def ready(self) -> str:
+        if _n2_model() is None:
+            return 'no_model'
+        return super().ready()
+
+    def _extract(self, job: PageJob):
+        import heocr
+        model = _n2_model()
+        if model is None:
+            raise FileNotFoundError('n2 model unavailable')
+        path, digest = model
+        return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
+                             repairs=False, ocr_model='modern-literature',
+                             crnn_model=str(path), crnn_sha256=digest)
+
+
 def local_readers() -> list[Reader]:
-    return [Heocr()]
+    return [HeocrN2(), Heocr()]

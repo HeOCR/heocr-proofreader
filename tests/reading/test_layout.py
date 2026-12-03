@@ -40,3 +40,33 @@ def test_cancel_during_read(tmp_path, monkeypatch):
     result = reading.Heocr().read(PageJob('p', tmp_path / 'scan.jpg'), cancel)
     assert result.status == 'failed'
     assert time.monotonic() - start < 1
+
+
+def test_n2_requires_verified_model(tmp_path, monkeypatch):
+    import hashlib
+    monkeypatch.delenv('HEOCR_PROOFREADER_DEV_N2', raising=False)
+    monkeypatch.setattr(reading, 'RESOURCES', tmp_path)
+    model_dir = tmp_path / 'models'
+    model_dir.mkdir()
+    model = model_dir / 'n2.onnx'
+    model.write_bytes(b'invented model')
+    reader = reading.HeocrN2()
+    assert reader.ready() == 'no_model'
+    digest = hashlib.sha256(model.read_bytes()).hexdigest()
+    (model_dir / 'models.json').write_text(json.dumps({'files': {'n2': {'sha256': digest}}}), encoding='utf-8')
+    monkeypatch.setattr(reading, 'tesseract', lambda: 'tesseract')
+    assert reader.ready() == ''
+    model.write_bytes(b'changed model')
+    assert reader.ready() == 'no_model'
+    monkeypatch.setenv('HEOCR_PROOFREADER_DEV_N2', str(model))
+    assert reader.ready() == ''
+
+
+def test_model_selection_and_faithful_text(tmp_path, monkeypatch):
+    import heocr
+    calls = []
+    monkeypatch.setattr(heocr, 'extract', lambda *args, **kw: calls.append(kw))
+    for kind in ('modern', 'old', 'pointed', 'unknown'):
+        reading.Heocr()._extract(PageJob('p', tmp_path / 'scan.jpg', kind))
+    assert [call['ocr_model'] for call in calls] == ['modern-documents', 'old-print', 'pointed', 'modern-literature']
+    assert all(call['repairs'] is False for call in calls)

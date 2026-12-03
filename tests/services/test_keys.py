@@ -36,3 +36,11 @@ def test_system_keychain():
         exercise(store)
     finally:
         store.forget("gemini")
+
+
+def test_invalid_key_has_safe_error():
+    value = "invented-secret-" + chr(0xD800)
+    with pytest.raises(ValueError) as failure:
+        Memory().set("gemini", value)
+    if "invented-secret" in str(failure.value):
+        raise AssertionError("credential appeared in exception")

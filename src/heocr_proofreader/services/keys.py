@@ -14,6 +14,13 @@ def _name(service: str) -> str:
     return service
 
 
+def _encode_key(key: str) -> bytes:
+    # Reject invalid Unicode without constructing an exception containing its value.
+    if not isinstance(key, str) or any(0xD800 <= ord(char) <= 0xDFFF for char in key):
+        raise ValueError("invalid credential")
+    return key.encode("utf-8")
+
+
 class Memory:
     def __init__(self) -> None:
         self._values: dict[str, str] = {}
@@ -27,6 +34,7 @@ class Memory:
         return bool(self.get(service))
 
     def set(self, service: str, key: str) -> None:
+        _encode_key(key)
         with self._lock:
             self._values[_name(service)] = key
 
@@ -62,11 +70,12 @@ class MacKeychain:
 
     def set(self, service: str, key: str) -> None:
         import Security as S
+        data = _encode_key(key)
         with self._lock:
             query = self._query(service)
-            status = S.SecItemUpdate(query, {S.kSecValueData: key.encode("utf-8")})
+            status = S.SecItemUpdate(query, {S.kSecValueData: data})
             if status == S.errSecItemNotFound:
-                status, _ = S.SecItemAdd({**query, S.kSecValueData: key.encode("utf-8")}, None)
+                status, _ = S.SecItemAdd({**query, S.kSecValueData: data}, None)
             if status != S.errSecSuccess:
                 raise RuntimeError("keychain write failed")
 
@@ -124,7 +133,7 @@ class WindowsKeychain:
     def set(self, service: str, key: str) -> None:
         c = self._ctypes
         with self._lock:
-            data = key.encode("utf-8")
+            data = _encode_key(key)
             blob = (c.c_ubyte * len(data)).from_buffer_copy(data)
             item = self._credential(Type=1, TargetName=self._target(service), CredentialBlobSize=len(data),
                                     CredentialBlob=blob, Persist=2, UserName=_name(service))

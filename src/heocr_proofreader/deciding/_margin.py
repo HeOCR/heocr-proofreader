@@ -117,3 +117,75 @@ def margin_partners(reading, margins, local):
             if len(titles) == 1:
                 assigned[i] = titles[0]
     return assigned
+
+
+def _margin_groups(margins):
+    """Consecutive margin roles that can share a transcribed row."""
+    run = []
+    for i, line in margins.items():
+        if line.kind not in MARGIN_KINDS or not line.box:
+            run = []
+            continue
+        if run and (run[-1][0] + 1 != i
+                    or any(_overlap(line.box, other.box, 0) > 0
+                           or _overlap(line.box, other.box, 1) < .65 * min(
+                               line.box[3]-line.box[1], other.box[3]-other.box[1])
+                           for _, other in run)):
+            run = []
+        run.append((i, line))
+        for start in range(len(run) - 1):
+            yield run[start:]
+
+
+def _combined_parts(words, group, folios, normalize):
+    if not group:
+        return [] if not words else None
+    i, margin = group[0]
+    for end in range(1, len(words) - len(group) + 2):
+        text = ' '.join(word.text for word in words[:end])
+        matches = (folio_value(text) in folios[i] if margin.kind == 'page_number'
+                   else normalize(text) == normalize(margin.text))
+        if matches:
+            rest = _combined_parts(words[end:], group[1:], folios, normalize)
+            if rest is not None:
+                return [(i, words[:end]), *rest]
+    return None
+
+
+def split_cloud_margins(reading, margins, local, normalize):
+    """Project a combined cloud row onto the corresponding boxed margin roles."""
+    groups = list(_margin_groups(margins))
+    if not groups or all(line.box for line in reading.lines):
+        return reading
+    folios = {i: {value for source in local for line in source.lines
+                  if line.kind == 'page_number' and same_margin(line.box, margin.box)
+                  and (value := folio_value(line.text))}
+              for i, margin in margins.items() if margin.kind == 'page_number'}
+    edge = [i for i, line in enumerate(reading.lines) if line.words]
+    matches = []
+    for group in groups:
+        top = group[0][1].box[1] < .5
+        for i in (edge[:3] if top else edge[-3:]):
+            source = reading.lines[i]
+            if source.box:
+                continue
+            for order in (group, group[::-1]):
+                parts = _combined_parts(source.words, order, folios, normalize)
+                if parts is not None:
+                    match = (i, sorted(parts))
+                    if match not in matches:
+                        matches.append(match)
+    used = set()
+    replacements = {}
+    for i, parts in sorted(matches, key=lambda match: -len(match[1])):
+        indices = {index for index, _ in parts}
+        if i in replacements or indices & used:
+            continue
+        if any(j == i and len(other) == len(parts) and other != parts for j, other in matches):
+            continue
+        # These are internal alignment lines. The stored cloud reading stays unlocated.
+        replacements[i] = [replace(reading.lines[i], words=words, kind=margins[index].kind,
+                                   box=margins[index].box) for index, words in parts]
+        used.update(indices)
+    return replace(reading, lines=[part for i, line in enumerate(reading.lines)
+                                   for part in replacements.get(i, [line])]) if replacements else reading

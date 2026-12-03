@@ -10,7 +10,7 @@ from dataclasses import replace
 from functools import cache
 
 from heocr_proofreader.deciding._doubt import doubt, n2_margin, prefer_known, weakest, word_evidence
-from heocr_proofreader.deciding._margin import folio_value, margin_partners, protected_margin_rows, restore_local_margins
+from heocr_proofreader.deciding._margin import folio_value, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins
 from heocr_proofreader.deciding._refresh import _covered, merge_current
 from heocr_proofreader.deciding._unread import RESERVED_KINDS, box_cloud_words, covers_word_line, place_cloud_lines
 from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, TextLine, Token, Weights, Word, renumber
@@ -383,7 +383,21 @@ def _corroborated(readings, read, key):
     return shared[0] if len(shared) == 1 else None
 
 
+def _without_metre(reading):
+    if reading.family == 'heocr':
+        return reading
+    symbols = frozenset('˘◡⏑-‐‑–—−')
+    lines = []
+    for line in reading.lines:
+        compact = ''.join(_form(line.text).split())
+        if not line.box and compact and set(compact) <= symbols:
+            continue
+        lines.append(line)
+    return replace(reading, lines=lines)
+
+
 def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:
+    readings = {key: _without_metre(reading) for key, reading in readings.items()}
     ordered = _lead({k: r for k, r in readings.items() if r.status == 'ok' and any(l.words or (r.family == 'heocr' and l.box) for l in r.lines)})
     if not ordered:
         return merge_current(PageText(page), current) if current is not None else PageText(page)
@@ -421,6 +435,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     for reading in ordered:
         if reading is anchor:
             continue
+        if reading.family != 'heocr':
+            reading = split_cloud_margins(reading, margins, local, _letters)
         guards = _line_guards(rows, reading, margins, local)
         indexed_words = []
         for li, line in enumerate(reading.lines):

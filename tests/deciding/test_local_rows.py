@@ -117,3 +117,62 @@ def test_split_local_running_head_supplies_the_roles_of_the_combined_row():
         ('running_head', 'מכתבים מהחוף'), ('page_number', '9'),
     ]
     assert out.lines[2].text == body.text
+
+
+def test_combined_cloud_margin_backs_both_local_lines_without_entering_verse():
+    from heocr_proofreader.model import reading_from_text
+
+    head = printed('פתקים מן הכפר', .40, .59, .065)
+    head.kind = 'running_head'
+    folio = printed('11', .09, .12, .066)
+    folio.kind = 'page_number'
+    verse = printed('יָרֵחַ קָטָן נָח מֵעַל הַמַּיִם', .25, .90, .13)
+    verse.kind = 'verse'
+    local = Reading('heocr-n2', 'heocr', lines=[head, folio, verse])
+    for margin, number in (
+            ('פתקים מן הכפר 11', '11'),
+            ('11 פתקים מן הכפר', '11'),
+            ('פתקים מן הכפר – 11 –', '– 11 –'),
+            ('—11— פתקים מן הכפר', '—11—')):
+        cloud = reading_from_text(margin + '\n' + verse.text, 'gemini', 'gemini')
+        out = decide('p', {local.reader: local, cloud.reader: cloud}, 'old', Weights())
+        title, label, body = out.lines
+        assert (title.kind, label.kind, body.kind) == ('running_head', 'page_number', 'verse')
+        assert body.text == verse.text
+        assert all(token.mark == '' for token in body.tokens)
+        assert any(c.text == head.text and 'gemini' in c.readers for c in title.tokens[0].choices)
+        assert any(c.text == number and 'gemini' in c.readers for c in label.tokens[0].choices)
+        assert cloud.lines[0].text == margin
+
+
+def test_cloud_metre_lines_do_not_change_word_choices_or_marks():
+    from heocr_proofreader.model import reading_from_text
+
+    first = printed('יָרֵחַ קָטָן – מֵעַל הַמַּיִם', .24, .89, .15)
+    second = printed('אוֹר קָטָן בְּעֵמֶק שָׁקֵט', .28, .88, .20)
+    unread = Line(box=(.25, .13, .85, .138))
+    local = Reading('heocr-n2', 'heocr', lines=[unread, first, second])
+    plain = reading_from_text(first.text + '\n' + second.text, 'gemini', 'gemini')
+    with_metre = reading_from_text('˘ – –\n' + first.text + '\n– ˘ —\n' + second.text,
+                                   'gemini', 'gemini')
+    expected = decide('p', {local.reader: local, plain.reader: plain}, 'old', Weights())
+    out = decide('p', {local.reader: local, with_metre.reader: with_metre}, 'old', Weights())
+    assert out == expected
+    assert [line.text for line in out.lines if line.text] == [first.text, second.text]
+
+
+def test_combined_margin_can_match_three_neighbouring_scan_lines():
+    from heocr_proofreader.model import reading_from_text
+
+    title = printed('מכתבים מן הכפר', .70, .87, .063)
+    title.kind = 'running_head'
+    subtitle = printed('חלק ראשון', .38, .56, .064)
+    subtitle.kind = 'running_head'
+    folio = printed('12', .10, .14, .065)
+    folio.kind = 'page_number'
+    verse = printed('רוח טובה עברה בשדות', .24, .91, .13)
+    local = Reading('heocr-n2', 'heocr', lines=[title, subtitle, folio, verse])
+    cloud = reading_from_text('12 חלק ראשון מכתבים מן הכפר\n' + verse.text, 'gemini', 'gemini')
+    out = decide('p', {local.reader: local, cloud.reader: cloud}, 'old', Weights())
+    assert [line.text for line in out.lines] == [title.text, subtitle.text, folio.text, verse.text]
+    assert all('gemini' in line.tokens[0].choices[0].readers for line in out.lines[:3])

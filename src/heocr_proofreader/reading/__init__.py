@@ -579,8 +579,8 @@ def _n2_runtime_available() -> bool:
         from heocr.ocr import crnn
     except ImportError:
         return False
-    # heocr#339 exposes its own display function in the CRNN module.
-    return callable(getattr(crnn, 'display', None)) and all(
+    # Since heocr#339 (after 0.4.1) the reader turns lines round with heocr's own code; before, it needed python-bidi.
+    return callable(getattr(crnn, 'logical_with_order', None)) and all(
         importlib.util.find_spec(name) is not None for name in ('numpy', 'onnxruntime')
     )
 

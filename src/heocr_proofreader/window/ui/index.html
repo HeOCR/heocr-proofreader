@@ -27,7 +27,8 @@
     <p id="no-books" data-t="noBooks" hidden></p>
   </section>
   <section id="open-panel" data-label="open">
-    <button id="welcome-open" class="primary" data-t="open"></button>
+    <button id="welcome-open" class="primary" data-t="open" aria-describedby="book-file-types"></button>
+    <p id="book-file-types" data-t="bookFileTypes"></p>
     <button id="open-folder" data-t="openFolder"></button>
     <p class="quiet" data-t="dropFiles"></p>
   </section>
@@ -73,7 +74,8 @@
         <div class="spacer"></div>
         <span id="marks"></span>
       </div>
-      <div id="text" tabindex="0" data-label="transcription">
+      <p id="reading-hint" hidden></p>
+      <div id="text" tabindex="0" data-label="transcription" aria-describedby="reading-hint">
         <div id="lines" dir="rtl"></div>
         <p id="text-status"></p>
       </div>
@@ -120,11 +122,12 @@
   <form id="book-form" class="fields">
     <h2 id="book-dialog-title" data-t="bookDetails"></h2>
     <label for="public-domain" data-t="publicDomain"></label>
-    <select id="public-domain">
+    <select id="public-domain" aria-describedby="domain-hint">
       <option value="unknown" data-t="unknown"></option>
       <option value="yes" data-t="yes"></option>
       <option value="no" data-t="no"></option>
     </select>
+    <p id="domain-hint" class="quiet" data-t="domainHint"></p>
     <label for="scan-from" data-t="scanFrom"></label>
     <input id="scan-from" dir="auto">
     <label for="book-print" data-t="printKind"></label>
@@ -139,7 +142,7 @@
     <p class="dialog-status quiet" role="status"></p>
     <div class="dialog-actions">
       <button id="cancel-book" type="button" data-t="close"></button>
-      <button type="submit" class="primary" data-t="save"></button>
+      <button id="save-book" type="submit" class="primary" data-t="save"></button>
     </div>
   </form>
 </dialog>

@@ -35,7 +35,11 @@ def test_refresh_preserves_edits_and_ids_in_every_arrival_order():
             assert len(by_id) == len(list(current.tokens()))
             assert [by_id[i].text for i in old_ids] == ['עריכה שלי', '', 'שלישי']
             retained = next(line for line in current.lines if line.id == line_id)
-            assert retained.text == 'עריכה שלי תוספת שלישי'
+            edited_ids = {*old_ids, 'inserted'}
+            assert [t.id for t in retained.tokens if t.id in edited_ids] == [
+                first.id, second.id, 'inserted', third.id,
+            ]
+            assert by_id['inserted'].text == 'תוספת'
             assert (retained.kind, retained.paragraph) == ('heading', 7)
             assert current.notes == [Note('note', 'לבדוק', second.id)]
 

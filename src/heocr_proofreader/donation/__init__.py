@@ -101,7 +101,8 @@ def _discard_queue(*, obsolete_only: bool = False) -> None:
 
 
 def _consented(settings: Settings) -> bool:
-    return settings.consent == 'yes' and settings.consent_version == app_settings.CONSENT_VERSION == CONSENT_VERSION
+    return (settings.consent == 'yes' and getattr(settings, 'consent_version', None) == CONSENT_VERSION
+            and getattr(app_settings, 'CONSENT_VERSION', None) == CONSENT_VERSION)
 
 
 def _page_id(book: str, page: str) -> str:

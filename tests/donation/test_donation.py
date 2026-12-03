@@ -18,7 +18,7 @@ VERSION = donation.CONSENT_VERSION
 
 @pytest.fixture(autouse=True)
 def new_consent_copy(monkeypatch):
-    monkeypatch.setattr(donation.app_settings, 'CONSENT_VERSION', VERSION)
+    monkeypatch.setattr(donation.app_settings, 'CONSENT_VERSION', VERSION, raising=False)
 
 
 @pytest.fixture
@@ -36,9 +36,15 @@ def book(tmp_path):
     return store
 
 
+def answer(consent='yes', version=VERSION):
+    settings = Settings(consent=consent)
+    settings.consent_version = version
+    return settings
+
+
 @pytest.fixture
 def consent():
-    return Settings(consent='yes', consent_version=VERSION)
+    return answer()
 
 
 @pytest.fixture
@@ -76,7 +82,7 @@ def test_permissions(book):
     for consent in ('yes', 'no', 'unasked'):
         for domain in ('yes', 'no', 'unknown'):
             book.change_book(public_domain=domain)
-            assert donation.page_done(book, 'p1', Settings(consent=consent, consent_version=VERSION)) == (consent == domain == 'yes')
+            assert donation.page_done(book, 'p1', answer(consent)) == (consent == domain == 'yes')
             donation.forget()
             assert donation.waiting() == 0
 
@@ -128,7 +134,7 @@ def test_obsolete_consent_and_queue(book, consent, monkeypatch):
     (folder / 'legacy').mkdir(parents=True)
     (folder / 'legacy' / 'scan.jpg').write_bytes(b'legacy')
     (folder / 'v1-old.json').write_text('{}', encoding='utf-8')
-    assert not donation.page_done(book, 'p1', Settings(consent='yes', consent_version=1))
+    assert not donation.page_done(book, 'p1', answer(version=1))
     assert not list(folder.iterdir())
     monkeypatch.setattr(donation.app_settings, 'CONSENT_VERSION', 1)
     assert not donation.page_done(book, 'p1', consent)

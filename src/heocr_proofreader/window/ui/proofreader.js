@@ -111,7 +111,7 @@ function drawPage(view) {
   $("text-status").hidden = Boolean(view.text);
   $("text-status").textContent = t("pendingText");
   $("undo").disabled = !view.undo;
-  $("note").disabled = $("next").disabled = $("confirm").disabled = $("done").disabled = !view.text;
+  $("note").disabled = $("next").disabled = $("done").disabled = !view.text;
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft};
   drawStrip();
@@ -153,6 +153,13 @@ function paintSelection() {
     word.classList.toggle("selected", word === chosen);
     word.tabIndex = word === first ? 0 : -1;
   }
+  const token = currentToken();
+  const hint = $("reading-hint");
+  hint.hidden = !state.view?.text;
+  hint.textContent = hint.hidden ? "" : t(token?.mark ? "markedWordHint"
+    : $("lines").querySelector(".word.soft, .word.strong") ? "startCheckingHint" : "editWordHint");
+  $("next").textContent = t(token ? "skip" : "firstCheck");
+  $("confirm").disabled = !token?.mark;
   markScan();
 }
 
@@ -217,7 +224,7 @@ async function openBook(book, fresh = false) {
   const position = book.position ?? {page: book.pages[0].id, token: null};
   await showPage(position.page, position.token, false);
   if (!state.selected) $("text").focus();
-  if (fresh) showBookDetails();
+  if (fresh) showBookDetails(true);
 }
 
 function chooseFile(source = "files", fresh = true) {
@@ -246,13 +253,14 @@ async function showLibrary() {
   ($("books").querySelector("button") ?? $("welcome-open")).focus();
 }
 
-function showBookDetails() {
+function showBookDetails(first = false) {
   closeEditor(false);
   const book = state.book;
   $("public-domain").value = book.public_domain;
   $("scan-from").value = book.scan_from;
   $("book-print").value = book.print;
   $("instructions").value = book.instructions;
+  $("save-book").textContent = t(first ? "continueToPage" : "save");
   $("book-dialog").showModal();
 }
 
@@ -880,7 +888,7 @@ function keyboard(event) {
 $("welcome-open").onclick = () => chooseFile();
 $("open-folder").onclick = () => chooseFile("folder");
 $("library").onclick = () => act(showLibrary);
-$("book-details").onclick = showBookDetails;
+$("book-details").onclick = () => showBookDetails();
 $("readers").onclick = showReaders;
 $("export").onclick = () => act(showExport);
 $("close-export").onclick = () => $("export-dialog").close();

@@ -236,6 +236,8 @@ class Session:
         before = self.store.page(page)
         if before.state == "done":
             raise PartError("page_open", page)
+        if "revision" in change and change["revision"] != text.revision:
+            raise PartError("stale_page", page)
         settled = editing.read_page(self._reviewed(page) or text)
         prior = self.store.done_text(page)
         learning = None

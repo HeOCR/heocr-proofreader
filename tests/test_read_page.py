@@ -1,3 +1,4 @@
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -111,6 +112,8 @@ def test_direct_typing_and_next_place_through_the_bridge(session, tmp_path):
     api.call('looked', 'p1', ['second'], page['text']['revision'])
     assert not list(session.store.text('p1').tokens())[1].looked  # stale view
     api.call('looked', 'p1', ['second'])
+    log = session.store.page_folder('p1') / 'log.jsonl'
+    assert [json.loads(line)['do'] for line in log.read_text(encoding='utf-8').splitlines()] == ['type']
     undo = api.call('edit', 'p1', {'do': 'undo'})
     assert not undo['undo']
     assert undo['review']['unseen'] == 0
@@ -118,10 +121,19 @@ def test_direct_typing_and_next_place_through_the_bridge(session, tmp_path):
 
 
 def test_read_page_donation_respects_consent_and_public_domain(session):
-    session.settings.consent = 'none'
+    session.settings.consent = 'no'
     assert session.edit('p1', {'do': 'read_page'})['page']['state'] == 'done'
     assert donation.waiting() == 0
     session.settings.consent = 'yes'
     session.store.change_book(public_domain='no')
     assert session.edit('p2', {'do': 'read_page'})['page']['state'] == 'done'
+    assert donation.waiting() == 0
+
+
+def test_read_page_can_require_the_revision_the_person_saw(session):
+    revision = session.page_view('p1')['text']['revision']
+    session.edit('p1', {'do': 'type', 'token': 'first', 'text': 'אור'})
+    with pytest.raises(PartError, match='stale_page'):
+        session.edit('p1', {'do': 'read_page', 'revision': revision})
+    assert session.store.page('p1').state == 'open'
     assert donation.waiting() == 0

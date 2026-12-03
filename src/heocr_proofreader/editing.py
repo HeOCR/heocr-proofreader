@@ -6,7 +6,9 @@ It works on a copy and returns it, so the workflow can keep the old text for und
 from __future__ import annotations
 
 import copy
+import json
 import secrets
+import unicodedata
 
 from heocr_proofreader.model import Box, LineKind, Note, PageText, TextLine, Token, renumber
 from heocr_proofreader.parts import PartError
@@ -37,6 +39,66 @@ def _line(text: PageText, line: str) -> int:
 
 def _settle(token: Token, text: str) -> None:
     token.text, token.by, token.mark = " ".join(text.split()), "user", ""
+    token.review_source = None
+
+
+def _repeat_form(text: str) -> str:
+    return unicodedata.normalize("NFD", text.translate(str.maketrans({'״': '"', '׳': "'", '־': '-'})))
+
+
+def repeat_key(token: Token) -> str | None:
+    """An exact set of alternatives. Empty readings can depend on the layout."""
+    values = {_repeat_form(choice.text) for choice in token.choices if choice.readers}
+    if len(values) >= 2 and all(any(c.isalnum() for c in value) for value in values):
+        return json.dumps(sorted(values), ensure_ascii=False)
+    return None
+
+
+def _repeated_choice(token: Token, answers: dict[str, tuple[str, str]]) -> tuple[str, str] | None:
+    if token.by == "user" or not token.mark:
+        return None
+    match = answers.get(repeat_key(token))
+    if match:
+        form, page = match
+        for choice in token.choices:
+            if _repeat_form(choice.text) == form:
+                return choice.text, page
+    return None
+
+
+def apply_repeats(text: PageText, answers: dict[str, tuple[str, str]]) -> PageText:
+    """Apply saved choices to a freshly loaded draft. The store retains the original marks."""
+    if answers:
+        for token in text.tokens():
+            match = _repeated_choice(token, answers)
+            if match:
+                token.text, token.review_source = match
+                token.mark = ""
+    return text
+
+
+def review_groups(text: PageText) -> dict[str, list[list[str]]]:
+    """Review actions, with all member token IDs available for inspection."""
+    groups: dict[str, dict[tuple, list[str]]] = {"strong": {}, "soft": {}}
+    for token in text.tokens():
+        if not token.mark:
+            continue
+        key = repeat_key(token)
+        if token.mark == "soft" and (token.review_cause or token.why) == "points":
+            group = ("points",)
+        elif key:
+            group = ("repeat", key, _repeat_form(token.text))
+        else:
+            group = ("token", token.id)
+        groups[token.mark].setdefault(group, []).append(token.id)
+    strong, soft = (list(groups[mark].values()) for mark in ("strong", "soft"))
+    if len(soft) > 25:
+        soft = soft[:24] + [[token for group in soft[24:] for token in group]]
+    return {"strong": strong, "soft": soft}
+
+
+def review_counts(text: PageText) -> dict[str, int]:
+    return {mark: len(groups) for mark, groups in review_groups(text).items()}
 
 
 def _words(text: str, box: Box | None) -> list[Token]:
@@ -113,9 +175,10 @@ def _join_line(text: PageText, at: int) -> None:
     line.box = _around([line.box, second.box])
 
 
-def apply(text: PageText, change: dict) -> PageText:
+def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | None = None) -> PageText:
     """The text after one change. Raises PartError("no_such_place") when the place is gone, PartError("bad_change") otherwise."""
     text = copy.deepcopy(text)
+    answers = answers or {}
     do = change.get("do")
     if do in ("choose", "type", "confirm", "remove"):
         line, i = _token(text, change["token"])
@@ -127,9 +190,24 @@ def apply(text: PageText, change: dict) -> PageText:
         elif do == "type":
             _settle(token, change["text"])
         elif do == "confirm":
-            _settle(token, token.text)
+            match = _repeated_choice(token, answers)
+            _settle(token, match[0] if match else token.text)
         else:
             _settle(token, "")  # it stays as an empty place, so that it can be put back
+        key = repeat_key(token)
+        if key and do in ("choose", "confirm") and change.get("scope") != "word":
+            text.repeat_answers[key] = _repeat_form(token.text)
+    elif do == "confirm_rest":
+        kind = change.get("kind")
+        if kind not in (None, "points"):
+            raise PartError("bad_change", "unknown review kind")
+        for token in text.tokens():
+            if token.mark == "soft" and (kind is None or (token.review_cause or token.why) == kind):
+                match = _repeated_choice(token, answers)
+                _settle(token, match[0] if match else token.text)
+    elif do == "forget_repeat":
+        line, i = _token(text, change["token"])
+        text.repeat_answers.pop(repeat_key(line.tokens[i]), None)
     elif do == "insert":  # a word no reader saw: after a token, or at the start of a line
         new = Token(id=new_id("t"), text=" ".join(change["text"].split()), by="user")
         if change.get("after"):
@@ -172,9 +250,11 @@ def apply(text: PageText, change: dict) -> PageText:
 
 def next_place(text: PageText, after: str | None = None, marks: tuple[str, ...] = ("strong", "soft")) -> str | None:
     """The next marked token after ``after`` (or from the start), or None when there is none left on this page."""
+    groups = review_groups(text)
+    leaders = {group[0] for mark in marks for group in groups[mark]}
     seen = after is None
     for token in text.tokens():
-        if seen and token.mark in marks:
+        if seen and token.id in leaders:
             return token.id
         seen = seen or token.id == after
     return None

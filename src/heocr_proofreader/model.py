@@ -145,6 +145,8 @@ class Token:
     box: Box | None = None
     exact: bool = False
     by: Literal["draft", "user"] = "draft"  # "user": the proofreader chose, typed or confirmed it; the draft never touches it again
+    review_cause: str = ""
+    review_source: str | None = None  # page that supplied a repeated choice in the current view
 
 
 @dataclass
@@ -188,6 +190,7 @@ class PageText:
     schema: int = SCHEMA
     shaped: bool = False  # the proofreader inserted, split, joined or filled lines: from then on later readings keep to these lines
     reader_families: list[Family] | None = None  # None: saved by a version that only recorded reader IDs
+    repeat_answers: dict[str, str] = field(default_factory=dict)
 
     @property
     def reader_family_count(self) -> int:

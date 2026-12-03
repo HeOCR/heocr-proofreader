@@ -60,3 +60,45 @@ An unlocated transcription can support a folio when a standalone margin
 line agrees with a local value or visibly frames the number with dashes.
 The two reader families can corroborate the same number while retaining
 their original transcriptions as choices. The body aligns separately.
+
+## Reviewing marks
+
+The draft keeps punctuation, spacing and niqqud differences as soft marks.
+Metre signs and ornaments retain their printed forms and carry no word mark.
+Whole unread lines stay strong. Other strong marks beyond the first twelve
+become soft, with empty word places and unusual signs reviewed first.
+
+`page_view.review_groups` lists the token IDs for each strong or soft review
+action. It groups repeated alternatives and puts the page's niqqud differences
+in one soft group. Past 24 individual soft groups, the final group holds the
+remaining places. The individual token marks stay available while the
+proofreader inspects the groups. The book counter and next-place navigation
+use the groups.
+
+`edit(page, {"do": "confirm_rest"})` accepts the soft places in one undo step.
+With `"kind": "points"` it accepts only the niqqud differences. Confirmation
+leaves strong marks available for individual review.
+
+Choosing or confirming an exact set of nonempty alternatives answers the same
+disagreement elsewhere in the book. Unfinished pages show the chosen form and
+its source page in `review_source`, with the original choices still available.
+A local exception can use `"scope": "word"`. `forget_repeat` on a source
+page's token drops its remembered answer. Undo restores the source page and
+its previous repeat choices.
+
+## Measuring review costs
+
+`scripts/count_review_marks.py` reads saved drafts' inputs and writes aggregate
+and per-page counts as JSON. It requires no reader or service call. Run it
+against the same saved readings for each revision.
+
+```sh
+PYTHONPATH=src python scripts/count_review_marks.py --trial PATH_TO_BOOKS --references PATH_TO_REFERENCES --probes PATH_TO_PROBES
+```
+
+Full reference JSON maps a book folder stem and page ID to a list of checked
+lines. Optional line probes map the same IDs to `band` (top and bottom scan
+fractions) and `words`, with `skip_ordinal` for a verse line number. The
+script compares the probes by letters and the complete pages by letters and
+printed form. Omitted text with no token is included in the unmarked error
+count. The made-up fixture runs alongside the trial by default.

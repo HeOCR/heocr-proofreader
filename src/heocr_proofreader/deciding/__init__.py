@@ -9,8 +9,9 @@ from collections import defaultdict
 from dataclasses import replace
 from functools import cache
 
-from heocr_proofreader.deciding._doubt import doubt, n2_margin, prefer_known, weakest, word_evidence
+from heocr_proofreader.deciding._doubt import SOFT_CONFIDENCE, doubt, n2_margin, prefer_known, weakest, word_evidence
 from heocr_proofreader.deciding._margin import folio_value, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins
+from heocr_proofreader.deciding._review import format_cause, set_review_priorities
 from heocr_proofreader.deciding._refresh import _covered, merge_current
 from heocr_proofreader.deciding._unread import RESERVED_KINDS, box_cloud_words, covers_word_line, place_cloud_lines
 from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, TextLine, Token, Weights, Word, renumber
@@ -499,6 +500,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         vals = slot['values']
         rank = None
         warning = ''
+        cause = ''
         line, cloud_readers = recovered.get(index, (anchor_lines[slot['line']], None))
         _, row_reader, review_row = rows[slot['line']]
         review_row = review_row and cloud_readers is None
@@ -598,9 +600,12 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                     rank = n2_margin(displayed[0])
                 label = line.kind == 'page_number' or (line.kind == 'footnote' and winner == line.note)
                 warning = doubt(winner, confidence, label=label)
-                obvious = rank is not None and word_evidence(winner, label=label) == 'signs'
+                evidence = word_evidence(winner, label=label) if warning else ''
+                obvious = rank is not None and evidence == 'signs'
                 if (rank is None or obvious) and warning and (not mark or warning == 'strong'):
                     mark, why = warning, why or 'one_family'
+                    cause = ('signs' if evidence == 'signs' else
+                             'confidence' if confidence is not None and confidence < SOFT_CONFIDENCE else 'vocabulary')
         if review_row and winner:
             mark, why = 'strong', why or 'missing'
         source_words = vals.get(row_reader, ([], ''))[0]
@@ -618,7 +623,10 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             alternative = n2_words[0].alternative
             if alternative and all(_form(c.text) != _form(alternative) for c in choices):
                 choices.append(Choice(alternative))
-        token = Token(f't{index}', winner, choices, mark, why, box, exact)
+        if mark and not cause:
+            values = [_letters(choice.text) for choice in choices if choice.readers]
+            cause = 'omission' if not values or '' in values or why in ('missing', 'extra') else format_cause(values)
+        token = Token(f't{index}', winner, choices, mark, why, box, exact, review_cause=cause)
         if rank is not None:
             review.append((rank, index, token, warning))
         line.tokens.append(token)
@@ -628,6 +636,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     for _, _, token, warning in sorted(unresolved)[:len(review) * 6 // 100]:
         token.mark = 'strong' if warning == 'strong' else 'soft'
         token.why = 'one_family'
+        token.review_cause = 'confidence'
     typed = []
     if current is not None and current.shaped and current.page == page:
         for line in current.lines:
@@ -655,6 +664,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 token.box = left or right
     if current is not None:
         text = merge_current(text, current)
+    set_review_priorities(text)
     renumber(text.lines)
     return text
 

@@ -1,0 +1,436 @@
+{
+ "reader": "gemini",
+ "family": "gemini",
+ "status": "ok",
+ "reason": "",
+ "lines": [
+  {
+   "words": [
+    {
+     "text": "הספינה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "בערב",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "התאספו",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "כולם",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "במחסן",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "החבלים.",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הדליקו",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "שלוש",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "עששיות,",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "והקפיטן",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "סיפר",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "על",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "אי",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "שאין",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "לו",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "שם*,",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "ועל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "עצים",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "שפריים",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "טעמו",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "כטעם",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "המלח.",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "״אנו",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "מבקשים",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "מים",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "וקמח״,",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "אמר,",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "״ובהגיע",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "השחר",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "נפליג.״",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "הדייגים",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הביטו",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "זה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "בזה,",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "והגדול",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "שבהם",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "קם",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "ראשון.",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "כך",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "התחיל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "המסחר,",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "ובסופו",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "נשארו",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "על",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "השולחן",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "חמש",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "קונכיות",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "ומפה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "אחת.",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "*",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "במפות",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הישנות",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הוא",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "נקרא",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "בפשטות",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "״האי״.",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "6",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  }
+ ],
+ "version": "made-up",
+ "seconds": 0.0,
+ "cost_usd": 0.01,
+ "created": "",
+ "raw": "הספינה\nבערב התאספו כולם במחסן החבלים. הדליקו שלוש\nעששיות, והקפיטן סיפר על אי שאין לו שם*, ועל עצים\nשפריים טעמו כטעם המלח.\n״אנו מבקשים מים וקמח״, אמר, ״ובהגיע השחר נפליג.״\nהדייגים הביטו זה בזה, והגדול שבהם קם ראשון.\nכך התחיל המסחר, ובסופו נשארו על השולחן חמש\nקונכיות ומפה אחת.\n* במפות הישנות הוא נקרא בפשטות ״האי״.\n6",
+ "schema": 1
+}

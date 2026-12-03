@@ -1,0 +1,13 @@
+{
+ "reader": "claude",
+ "family": "claude",
+ "status": "refused",
+ "reason": "safety",
+ "lines": [],
+ "version": "made-up",
+ "seconds": 0.0,
+ "cost_usd": 0.0,
+ "created": "",
+ "raw": "",
+ "schema": 1
+}

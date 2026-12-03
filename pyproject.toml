@@ -1,0 +1,110 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "heocr-proofreader"
+version = "0.1.0"
+description = "HeOCR Proofreader: a first draft of a scanned Hebrew book, and exactly where to look."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md"]
+authors = [{ name = "HeOCR maintainers" }]
+# The pins are in the Briefcase section and, for a checkout, in the "app" extra.
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+# The app from a checkout (python -m heocr_proofreader) and its tests.
+app = ["heocr==0.4.0", "numpy==2.5.5", "onnxruntime==1.23.2", "pywebview==6.2.1", "truststore==0.10.5"]
+
+[project.urls]
+Homepage = "https://heocr.github.io"
+Source = "https://github.com/HeOCR/heocr-proofreader"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+heocr_proofreader = ["window/ui/*", "resources/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
+addopts = "--import-mode=importlib"  # so two parts may have tests of the same name
+
+# ---------------------------------------------------------------------------------------------
+# Briefcase: the macOS .app/.dmg and the Windows .msi.
+# ---------------------------------------------------------------------------------------------
+[tool.briefcase]
+project_name = "HeOCR Proofreader"
+bundle = "io.github.heocr"
+version = "0.1.0"
+url = "https://heocr.github.io"
+license = "Apache-2.0"
+author = "HeOCR maintainers"
+
+[tool.briefcase.app.heocr_proofreader]
+formal_name = "HeOCR Proofreader"
+description = "Proofread scanned Hebrew books"
+long_description = """HeOCR Proofreader gives volunteers who proofread scanned Hebrew books a good first draft, and shows them \
+exactly where to look. It reads on your computer. Gemini and Claude are optional, with your own key."""
+sources = ["src/heocr_proofreader"]
+icon = "icons/heocr"
+requires = [
+  "heocr==0.4.0",
+  # heocr reads photos with these. 1.23.2 is the last onnxruntime with wheels for Intel Macs and for macOS 13.
+  "numpy==2.5.5",
+  "onnxruntime==1.23.2",
+  "pypdfium2==5.15.2",
+  "Pillow==13.0.0",
+  "defusedxml==0.7.1",
+  "pywebview==6.2.1",
+  "bottle==0.13.5",
+  "proxy_tools==0.1.0",
+  "typing_extensions==4.16.0",
+  "truststore==0.10.5",  # the system's certificates, for the services and the donation
+]
+# Only what is listed here is installed (--no-deps): onnxruntime asks for sympy, protobuf and others, about
+# 80 MB that only its conversion tools use. scripts/prune_desktop_bundle.py fails the build when anything
+# else a package requires is missing. proxy_tools ships no wheel; scripts/prebuild_wheels.py builds it.
+requirement_installer_args = ["--no-deps", "--find-links", "build/wheels"]
+test_sources = ["tests"]
+test_requires = ["pytest"]
+
+[tool.briefcase.app.heocr_proofreader.macOS]
+universal_build = true
+# Parts of Python the app never uses: Tk, curses, the test suite and IDLE. Smaller, and fewer
+# components to audit.
+cleanup_paths = [
+  "**/lib/libtcl8*", "**/lib/libtk8*", "**/lib/libtclstub*", "**/lib/libtkstub*",
+  "**/lib/tcl8*", "**/lib/tk8*", "**/lib/itcl*", "**/lib/thread2*", "**/lib/tclConfig.sh", "**/lib/tclooConfig.sh", "**/lib/tkConfig.sh",
+  "**/lib/libncurses*", "**/lib/libpanel*", "**/lib/libform*", "**/lib/libmenu*", "**/lib/libcurses*",
+  "**/lib-dynload/_curses*", "**/lib-dynload/_tkinter*", "**/lib-dynload/_test*", "**/lib-dynload/_ctypes_test*", "**/lib-dynload/xx*",
+  "**/lib/python3.12/test", "**/lib/python3.12/idlelib", "**/lib/python3.12/tkinter", "**/lib/python3.12/turtledemo", "**/lib/python3.12/ensurepip", "**/lib/python3.12/lib2to3", "**/lib/python3.12/curses",
+]
+min_os_version = "13.0"  # pypdfium2 5.15.2 wheels need macOS 13
+requires = [  # pywebview's, for WebKit
+  "pyobjc-core==13.1",
+  "pyobjc-framework-Cocoa==13.1",
+  "pyobjc-framework-Quartz==13.1",
+  "pyobjc-framework-Security==13.1",  # also the keychain (services/keys.py)
+  "pyobjc-framework-UniformTypeIdentifiers==13.1",
+  "pyobjc-framework-WebKit==13.1",
+]
+info."NSHumanReadableCopyright" = "Apache-2.0. heocr.github.io"
+info."LSApplicationCategoryType" = "public.app-category.productivity"
+
+[tool.briefcase.app.heocr_proofreader.windows]
+requires = [  # pywebview's, for WebView2
+  "pythonnet==3.2.1",
+  "clr_loader==0.3.1",
+  "cffi==2.1.1",
+  "pycparser==3.12",
+]
+use_full_install_path = false
+
+[tool.briefcase.app.heocr_proofreader.linux]
+requires = []
+

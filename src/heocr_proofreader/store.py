@@ -1,0 +1,204 @@
+"""One folder per book, saved as it changes. The only code that reads and writes a book's files.
+
+    <title>.heocrbook/
+        book.json                       the book (model.Book)
+        source/                         the opened files, copied, never changed
+        pages/<page id>/page.json       model.Page
+        pages/<page id>/scan.jpg        the page's picture, cropped and upright
+        pages/<page id>/readings/*.json model.Reading, one file a reader
+        pages/<page id>/text.json       model.PageText
+        pages/<page id>/log.jsonl       every change the proofreader made, in order
+        weights.json                    model.Weights
+        costs.jsonl                     one line a paid call
+        pasted/                         pasted text as it came
+
+A file is written beside its place and then moved over it, so a crash leaves the old file or the new one, never half of one. The
+last text of a page before each "page done" is kept as ``text.done.json``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from heocr_proofreader.model import Book, Page, PageText, Reading, Source, Weights, dump, load
+
+SUFFIX = ".heocrbook"
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def folder_name(title: str) -> str:
+    """A title as a folder's name, on every system."""
+    return (re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title).strip(" .")[:80] or "book") + SUFFIX
+
+
+class Store:
+    """A book's folder. Safe to use from several threads."""
+
+    def __init__(self, folder: str | os.PathLike[str]) -> None:
+        self.folder = Path(folder)
+        self._lock = threading.RLock()
+
+    # -- making and finding books ------------------------------------------------------------------
+
+    @classmethod
+    def create(cls, library: str | os.PathLike[str], title: str, source: Source | None = None) -> "Store":
+        """A new, empty book in ``library``. A second book of the same title gets a number."""
+        base = Path(library) / folder_name(title)
+        folder, n = base, 1
+        while True:
+            try:
+                folder.mkdir(parents=True)
+                break
+            except FileExistsError:
+                n += 1
+                folder = base.with_name(f"{base.name.removesuffix(SUFFIX)} ({n}){SUFFIX}")
+        store = cls(folder)
+        store.source.mkdir()
+        store.save_book(Book(id=secrets.token_hex(8), title=title, source=source or Source(), created=now()))
+        return store
+
+    @staticmethod
+    def books(library: str | os.PathLike[str]) -> list[Path]:
+        """The books in a library, the last changed first."""
+        found = [p for p in Path(library).glob("*" + SUFFIX) if (p / "book.json").is_file()]
+        return sorted(found, key=lambda p: (p / "book.json").stat().st_mtime, reverse=True)
+
+    # -- paths -------------------------------------------------------------------------------------
+
+    @property
+    def source(self) -> Path:
+        return self.folder / "source"
+
+    def page_folder(self, page: str) -> Path:
+        if not re.fullmatch(r"[a-z0-9-]+", page):
+            raise ValueError(f"not a page id: {page!r}")
+        return self.folder / "pages" / page
+
+    def scan(self, page: str) -> Path:
+        return self.page_folder(page) / "scan.jpg"
+
+    # -- JSON files --------------------------------------------------------------------------------
+
+    def _read(self, path: Path) -> Any:
+        with self._lock:
+            return json.loads(path.read_text("utf-8"))
+
+    def _write(self, path: Path, value: Any) -> None:
+        with self._lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            new = path.with_name(path.name + ".new")
+            with open(new, "w", encoding="utf-8") as f:
+                json.dump(dump(value), f, ensure_ascii=False, indent=1)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(new, path)
+
+    def _append(self, path: Path, value: dict) -> None:
+        with self._lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps({"at": now(), **value}, ensure_ascii=False) + "\n")
+
+    # -- the book ----------------------------------------------------------------------------------
+
+    def book(self) -> Book:
+        return load(Book, self._read(self.folder / "book.json"))
+
+    def save_book(self, book: Book) -> None:
+        self._write(self.folder / "book.json", book)
+
+    def change_book(self, **changes: Any) -> Book:
+        with self._lock:
+            book = self.book()
+            for name, value in changes.items():
+                if not hasattr(book, name):
+                    raise AttributeError(name)
+                setattr(book, name, value)
+            self.save_book(book)
+            return book
+
+    # -- pages -------------------------------------------------------------------------------------
+
+    def page(self, page: str) -> Page:
+        return load(Page, self._read(self.page_folder(page) / "page.json"))
+
+    def save_page(self, page: Page) -> None:
+        self._write(self.page_folder(page.id) / "page.json", page)
+
+    def change_page(self, page: str, **changes: Any) -> Page:
+        with self._lock:
+            found = self.page(page)
+            for name, value in changes.items():
+                if not hasattr(found, name):
+                    raise AttributeError(name)
+                setattr(found, name, value)
+            self.save_page(found)
+            return found
+
+    # -- readings ----------------------------------------------------------------------------------
+
+    def readings(self, page: str) -> dict[str, Reading]:
+        folder = self.page_folder(page) / "readings"
+        return {p.stem: load(Reading, self._read(p)) for p in sorted(folder.glob("*.json"))} if folder.is_dir() else {}
+
+    def save_reading(self, page: str, reading: Reading) -> None:
+        if not re.fullmatch(r"[a-z0-9-]+", reading.reader):
+            raise ValueError(f"not a reader id: {reading.reader!r}")
+        self._write(self.page_folder(page) / "readings" / f"{reading.reader}.json", reading)
+
+    # -- the text ----------------------------------------------------------------------------------
+
+    def text(self, page: str) -> PageText | None:
+        path = self.page_folder(page) / "text.json"
+        return load(PageText, self._read(path)) if path.is_file() else None
+
+    def save_text(self, text: PageText, change: dict | None = None) -> PageText:
+        """Save a page's text. ``change`` says what the proofreader did (``{"do": "type", "token": "t12", …}``) and goes to the log."""
+        with self._lock:
+            text.revision += 1
+            self._write(self.page_folder(text.page) / "text.json", text)
+            if change is not None:
+                self._append(self.page_folder(text.page) / "log.jsonl", change)
+            return text
+
+    def keep_done(self, page: str) -> None:
+        text = self.text(page)
+        if text is not None:
+            self._write(self.page_folder(page) / "text.done.json", text)
+
+    # -- weights and costs -------------------------------------------------------------------------
+
+    def weights(self) -> Weights:
+        path = self.folder / "weights.json"
+        return load(Weights, self._read(path)) if path.is_file() else Weights()
+
+    def save_weights(self, weights: Weights) -> None:
+        self._write(self.folder / "weights.json", weights)
+
+    def add_cost(self, reader: str, page: str, usd: float) -> None:
+        self._append(self.folder / "costs.jsonl", {"reader": reader, "page": page, "usd": usd})
+
+    def spent(self) -> float:
+        """What the services have cost for this book so far, in US dollars."""
+        path = self.folder / "costs.jsonl"
+        with self._lock:
+            return sum(json.loads(line)["usd"] for line in path.read_text("utf-8").splitlines() if line.strip()) if path.is_file() else 0.0
+
+    def save_pasted(self, text: str) -> Path:
+        """Keep pasted text as it came."""
+        with self._lock:
+            folder = self.folder / "pasted"
+            folder.mkdir(exist_ok=True)
+            path = folder / f"{len(list(folder.glob('*.txt'))) + 1:03}.txt"
+            path.write_text(text, "utf-8")
+            return path

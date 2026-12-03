@@ -1,0 +1,504 @@
+{
+ "reader": "gemini",
+ "family": "gemini",
+ "status": "ok",
+ "reason": "",
+ "lines": [
+  {
+   "words": [
+    {
+     "text": "סיפורי",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הנמל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "פרק",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "ראשון:",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הספינה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "בבוקר",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "יום",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "החמישי",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "נכנסה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "אל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הנמל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "ספינה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "קטנה,",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "ודגל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "ירוק",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "בראש",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "תרנה.",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "איש",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "לא",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הכיר",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "את",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הדגל,",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "וגם",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הזקנים",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "שבין",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "הדייגים",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "משכו",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "בכתפיהם.",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "שומר",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "המגדלור",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "ירד",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "במדרגות,",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "והפנס",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "עוד",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "דולק",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "בידו.",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "״מאין",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "באתם?״",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "קרא,",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "אבל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הרוח",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "לקחה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "את",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "קולו",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "והשיבה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "אותו",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "אל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "הסלעים.",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "הנערה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "שישבה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "על",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "החבית",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "ידעה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "לקרוא",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "את",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "האותיות",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "שעל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הדופן.",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "היא",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "קראה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "אותן",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "פעמיים,",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "ולא",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "אמרה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "לאיש",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "דבר.",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "5",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  }
+ ],
+ "version": "made-up",
+ "seconds": 0.0,
+ "cost_usd": 0.01,
+ "created": "",
+ "raw": "סיפורי הנמל\nפרק ראשון: הספינה\nבבוקר יום החמישי נכנסה אל הנמל ספינה קטנה, ודגל\nירוק בראש תרנה. איש לא הכיר את הדגל, וגם הזקנים שבין\nהדייגים משכו בכתפיהם.\nשומר המגדלור ירד במדרגות, והפנס עוד דולק בידו. ״מאין\nבאתם?״ קרא, אבל הרוח לקחה את קולו והשיבה אותו אל\nהסלעים.\nהנערה שישבה על החבית ידעה לקרוא את האותיות\nשעל הדופן. היא קראה אותן פעמיים, ולא אמרה לאיש דבר.\n5",
+ "schema": 1
+}

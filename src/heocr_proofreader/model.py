@@ -1,0 +1,243 @@
+"""The data model: what a book is on disk and what the parts pass to each other. docs/ARCHITECTURE.md explains it.
+
+Plain dataclasses, saved as JSON. Everything that may be missing in an older or newer file has a default, and ``load`` ignores
+names it does not know, so a book opens in both versions. Nothing here imports anything outside the standard library.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import types
+import typing
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+SCHEMA = 1
+Box = tuple[float, float, float, float]
+"""x0, y0, x1, y1 as fractions (0 to 1) of the page's own scan, origin at the top left. Never pixels: the scan is shown in many sizes."""
+
+Family = Literal["heocr", "gemini", "claude"]
+FAMILIES: tuple[str, ...] = ("heocr", "gemini", "claude")
+Print = Literal["unknown", "modern", "old", "pointed"]
+"""The kind of print, for the readers' weights: unpointed modern print, old print (about before 1948), pointed (with niqqud)."""
+LineKind = Literal["text", "heading", "verse", "footnote", "running_head", "page_number", "caption"]
+
+
+# -- the book -----------------------------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Source:
+    """Where the pages come from. The files themselves are copied into the book's ``source`` folder under these names."""
+
+    kind: Literal["pdf", "images", "image", "docx"] = "pdf"
+    files: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Book:
+    """``book.json``."""
+
+    id: str
+    title: str
+    source: Source = field(default_factory=Source)
+    pages: list[str] = field(default_factory=list)  # the ids of the pages, in reading order
+    public_domain: Literal["yes", "no", "unknown"] = "unknown"  # only "yes" may ever be donated
+    scan_from: str = ""  # where the scan comes from, in the proofreader's words
+    instructions: str = ""  # for this book; sent along to the services
+    print: Print = "unknown"
+    families: list[str] = field(default_factory=lambda: ["heocr"])  # switched on for this book; "heocr" always is
+    api_despite_paste: bool = False  # also ask the Gemini API on pages that have pasted text
+    cap_usd: float = 5.0  # the services stop before the book's running cost passes this
+    created: str = ""  # ISO 8601, UTC
+    schema: int = SCHEMA
+
+
+@dataclass
+class Page:
+    """``pages/<id>/page.json``. ``crop`` and ``rotation`` say how ``scan.jpg`` is made from the source."""
+
+    id: str
+    source_index: int = 0  # the PDF page, the file or the picture, from 0
+    side: Literal["whole", "right", "left"] = "whole"  # of a spread; the right page comes first
+    crop: Box = (0.0, 0.0, 1.0, 1.0)  # of the source page, after the rotation
+    rotation: Literal[0, 90, 180, 270] = 0  # clockwise
+    width: int = 0  # of scan.jpg in pixels; 0 until it is made
+    height: int = 0
+    state: Literal["new", "reading", "ready", "open", "done"] = "new"
+    """new: nothing read yet. reading: readers at work. ready: a draft is there. open: the proofreader changed something.
+    done: "page done" was pressed (it can be opened again)."""
+    print: Print | None = None  # when this page differs from the book
+    schema: int = SCHEMA
+
+
+# -- readings: what a reader saw ----------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Word:
+    text: str  # exactly as read, with its punctuation and niqqud
+    box: Box | None = None  # None: the reader gives no places (services, pasted text)
+    exact: bool = False  # the place was measured on the scan, not estimated from the line's
+    sure: float | None = None  # 0 to 1, when the reader says so
+
+
+@dataclass
+class Line:
+    words: list[Word] = field(default_factory=list)
+    kind: LineKind = "text"
+    box: Box | None = None
+    paragraph: int = 0  # lines with the same number belong together; verse: a stanza
+    note: str | None = None  # a footnote's mark ("1", "*"), on its first line
+
+    @property
+    def text(self) -> str:
+        return " ".join(w.text for w in self.words)
+
+
+@dataclass
+class Reading:
+    """``pages/<id>/readings/<reader>.json``: one reader, one page. Written once, replaced only by reading again."""
+
+    reader: str  # "heocr", "heocr-n2", "gemini", "gemini-pasted", "claude": also the file's name
+    family: Family
+    status: Literal["ok", "empty", "refused", "failed", "over_cap"] = "ok"
+    reason: str = ""  # a code for the window (docs/ARCHITECTURE.md), never a sentence; "" when ok
+    lines: list[Line] = field(default_factory=list)
+    version: str = ""  # of the model or package
+    seconds: float = 0.0
+    cost_usd: float = 0.0
+    created: str = ""
+    raw: str = ""  # the service's answer or the pasted text, unchanged
+    schema: int = SCHEMA
+
+    @property
+    def text(self) -> str:
+        return "\n".join(line.text for line in self.lines)
+
+
+# -- the page's text: the draft, and then the proofreader's -------------------------------------------------------------------
+
+
+@dataclass
+class Choice:
+    """One way to read a place, and who read it so."""
+
+    text: str  # "" is a choice too: these readers have nothing here
+    readers: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Token:
+    """One place in the text: usually one word."""
+
+    id: str  # stable for the life of the page, also when the draft is made again
+    text: str  # what stands there now; "" when the word was left out
+    choices: list[Choice] = field(default_factory=list)  # the first is what the draft chose
+    mark: Literal["", "soft", "strong"] = ""  # "soft": look if you like. "strong": please decide.
+    why: str = ""  # a code: "letters", "points", "missing", "extra", "split", "paste_disagrees", "one_family"
+    box: Box | None = None
+    exact: bool = False
+    by: Literal["draft", "user"] = "draft"  # "user": the proofreader chose, typed or confirmed it; the draft never touches it again
+
+
+@dataclass
+class TextLine:
+    id: str
+    tokens: list[Token] = field(default_factory=list)
+    kind: LineKind = "text"
+    box: Box | None = None
+    paragraph: int = 0
+    note: str | None = None
+
+    @property
+    def text(self) -> str:
+        return " ".join(t.text for t in self.tokens if t.text)
+
+
+@dataclass
+class Note:
+    """A proofreader's remark. It is never part of the text."""
+
+    id: str
+    text: str
+    token: str | None = None  # None: about the whole page
+    created: str = ""
+
+
+@dataclass
+class PageText:
+    """``pages/<id>/text.json``."""
+
+    page: str
+    lines: list[TextLine] = field(default_factory=list)
+    notes: list[Note] = field(default_factory=list)
+    readings: list[str] = field(default_factory=list)  # the readers the draft was made from
+    revision: int = 0  # up by one with every save
+    schema: int = SCHEMA
+
+    def tokens(self) -> typing.Iterator[Token]:
+        for line in self.lines:
+            yield from line.tokens
+
+    @property
+    def text(self) -> str:
+        return "\n".join(line.text for line in self.lines)
+
+
+@dataclass
+class Weights:
+    """``weights.json``: how often each reader was right where readers differed, by kind of print. Starts empty; ``deciding`` has
+    its own starting values. Counts only, so books can be added together."""
+
+    letters: dict[str, dict[str, list[int]]] = field(default_factory=dict)  # print -> reader -> [right, asked]
+    points: dict[str, dict[str, list[int]]] = field(default_factory=dict)
+    schema: int = SCHEMA
+
+
+# -- JSON ---------------------------------------------------------------------------------------------------------------------
+
+
+def dump(value: Any) -> Any:
+    """A model object as JSON data. Boxes are rounded to 1/100,000 of the page."""
+    if dataclasses.is_dataclass(value):
+        return {f.name: dump(getattr(value, f.name)) for f in dataclasses.fields(value)}
+    if isinstance(value, (list, tuple)):
+        return [dump(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): dump(v) for k, v in value.items()}
+    return round(value, 5) if isinstance(value, float) else value
+
+
+def load(cls: Any, data: Any) -> Any:
+    """``dump`` the other way round. Unknown names are ignored, missing ones get their default."""
+    if dataclasses.is_dataclass(cls):
+        hints = typing.get_type_hints(cls)
+        return cls(**{f.name: load(hints[f.name], data[f.name]) for f in dataclasses.fields(cls) if f.name in data})
+    origin, args = typing.get_origin(cls), typing.get_args(cls)
+    if data is None:
+        return None
+    if origin in (typing.Union, types.UnionType):
+        return load(next(a for a in args if a is not type(None)), data)
+    if origin is list:
+        return [load(args[0], v) for v in data]
+    if origin is tuple:
+        return tuple(data)
+    if origin is dict:
+        return {k: load(args[1], v) for k, v in data.items()}
+    return data
+
+
+def reading_from_text(text: str, reader: str, family: Family, **more: Any) -> Reading:
+    """A reading from plain text: services and pasted text. One line a line; an empty line ends a paragraph (or a stanza).
+
+    It does not guess what is a heading or a verse. A reader that knows better sets ``kind`` itself.
+    """
+    lines, paragraph = [], 0
+    for raw in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        words = raw.split()
+        if words:
+            lines.append(Line(words=[Word(w) for w in words], paragraph=paragraph))
+        elif lines and lines[-1].paragraph == paragraph:
+            paragraph += 1
+    return Reading(reader=reader, family=family, status="ok" if lines else "empty", lines=lines, raw=text, **more)

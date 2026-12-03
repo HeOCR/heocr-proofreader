@@ -1,0 +1,124 @@
+# Architecture
+
+HeOCR Proofreader gives a volunteer who proofreads a scanned Hebrew book a first draft, and shows exactly where to look. Several readers read each page, the app compares them, and the proofreader decides.
+
+Three rules stand above everything here:
+
+1. **Faithful to the print.** Old spelling and printing errors stay. No reader, rule or export "corrects" the text.
+2. **Nothing leaves the computer unless the person asked for it.** The app works fully without a key and without consent to donate.
+3. **The proofreader's work is never lost or overwritten.** Every change is on disk before the window shows it, and a draft that is made again leaves everything the proofreader touched.
+
+## The parts
+
+| Package | Part | What it does | Owner |
+|---|---|---|---|
+| `model.py` | – | the data: book, page, reading, text, weights | architect |
+| `store.py` | – | a book's folder; the only code that reads or writes it | architect |
+| `parts.py` | – | what the parts promise each other | architect |
+| `workflow.py` | – | who reads what, when; everything the window may ask for | architect |
+| `editing.py` | – | the proofreader's changes to a page's text | architect |
+| `settings.py`, `net.py`, `app.py`, `smoke.py` | – | the person's settings; the network guard; start; the packaged app's test | architect |
+| `intake/`, `reading/` | A | pages from PDF, images and Word, spreads cut in two; heocr on this computer, with the words' places | worker A |
+| `deciding/` | B | one text from several readings; pasted books matched to pages; learning the weights | worker B |
+| `services/` | C | Gemini and Claude with the person's key; the keychain | worker C |
+| `window/` | D | what the proofreader sees and does | worker D |
+| `export/`, `donation/`, and `endpoint/` at the root | E | Word; proofread pages sent with consent; the Cloudflare endpoint | worker E |
+
+A part owns its packages, `tests/<package>/` and `docs/<package>.md`, and **changes no other file**. So two parts never touch the same file. When a part needs something else changed (the model, a dependency, the CI, the strings of another part), it says so in its PR and the architect does it.
+
+The parts' first versions in this repository are small but real: the whole app runs. Each part replaces its package without changing what `parts.py` promises.
+
+```
+            scans                 heocr            Gemini, Claude, pasted text
+              │                     │                        │
+           intake ── scan.jpg ── reading ── Reading ── services
+              │                     └───────────┬────────────┘
+              │                              deciding ◄── weights ── learn ◄─┐
+              │                                 │ PageText                   │
+              └───────────────► window ◄────────┤                            │
+                                   │ changes    ▼                            │
+                                   └────────► store ── "page done" ──────────┤
+                                                │                            ▼
+                                             export                      donation
+```
+
+Arrows between parts always go through `workflow.Session`. No part imports another part.
+
+## The data
+
+`model.py` has the classes and their comments; this is the idea.
+
+- **Book**: title, source files, the pages' ids in reading order, the two questions (public domain, where the scan is from), the instructions, the families of readers switched on, the cap.
+- **Page**: which source page, its cut and its turn, and its state: `new → reading → ready → open → done`.
+- **Reading**: what one reader saw on one page: lines of words, a kind for each line, a place for each word when the reader knows it. Never changed afterwards.
+- **PageText**: the text being proofread: lines of **tokens**. A token is one place in the text with what stands there now, all the ways it was read and by whom, a mark (`""`, `soft`, `strong`), and whether the proofreader settled it (`by="user"`).
+- **Weights**: how often each reader was right, by kind of print, letters and niqqud apart. Only counts.
+
+**Places** are fractions of the page's own `scan.jpg` (0 to 1, from the top left), never pixels.
+
+**Families.** `heocr`, `gemini` and `claude` have one vote each, however many readings a family has. Reader ids: `heocr`, `heocr-n2` (the neural reader, with niqqud), `gemini`, `gemini-pasted` (text the person copied out of Gemini), `claude`. Pasted text is Gemini's vote. On a page that has it the API isn't asked, unless `book.api_despite_paste`.
+
+**The folder** of a book is described at the top of `store.py`.
+
+## Who does what when
+
+`workflow.Session` is one open book, with its own threads: one for heocr, three for the services, one for the donation.
+
+1. `intake.create_book` copies the files and makes the pages. Nothing is read until a Session is open.
+2. `show(page)`: this page and the next 4 are read. `read_all()`: the rest too.
+3. Each answer is saved as a `Reading`, and `deciding.decide` makes the page's draft again from all good readings. A refusal or a failure is saved too: the window shows it, and the others go on.
+4. `edit(page, change)` is one change by the proofreader. The old text is kept for undo.
+5. `done(page)` marks the page, teaches the weights (once a page), puts it in line for the donation when both the consent and the book allow it, and returns the next page.
+
+A paid reader says what a page will cost at most (`estimate`). The Session doesn't ask it when that would pass the book's cap, and tells the window (`over_cap`).
+
+### Changes (`Session.edit`)
+
+| Change | What it does |
+|---|---|
+| `{"do": "choose", "token", "choice"}` | take the choice with this number |
+| `{"do": "type", "token", "text"}` | type it (several words are fine) |
+| `{"do": "confirm", "token"}` | it's right as it stands |
+| `{"do": "remove", "token"}` | it isn't printed; the empty place stays and can be filled again |
+| `{"do": "insert", "after" or "line", "text"}` | a word after a token, or at the start of a line |
+| `{"do": "line", "line", "text"}` | the whole line, from a choice of `line_choices` or typed |
+| `{"do": "kind", "line", "kind"}` | heading, verse, footnote, … |
+| `{"do": "paragraph", "line", "start"}` | a new paragraph (stanza) starts here, or not |
+| `{"do": "note", "token" or null, "text"}`, `{"do": "unnote", "note"}` | a remark, never part of the text |
+| `{"do": "undo"}` | back one change |
+
+### Events (the workflow tells the window)
+
+| Event | Data | When |
+|---|---|---|
+| `page` | `page` | something about this page changed: a reader started or answered, the draft was made again. Ask for `page_view` again. |
+| `over_cap` | `page`, `reader` | a service was not asked, because the cap would be passed |
+
+### Codes
+
+Parts never write sentences for the person. They give codes, and the window has the words, in Hebrew and English.
+
+| Code | Where | Meaning |
+|---|---|---|
+| `not_supported`, `no_pages`, `unreadable`, `encrypted` | `create_book` | the file can't be opened as a book |
+| `page_open` | `set_split` | a page was already worked on |
+| `not_read_yet`, `read_first`, `no_such_place`, `bad_change` | `Session` | too early, or the place is gone |
+| `no_key`, `no_model`, `no_tesseract` | `Reader.ready` | the reader can't be used now |
+| `safety`, `recitation`, `refused` | a `refused` Reading | the service won't read this page (its filter; "too close to a known text"; any other refusal) |
+| `bad_key`, `no_quota`, `no_network`, `slow`, `busy`, `bad_answer`, `bug` | a `failed` Reading | the service didn't answer usefully |
+| `letters`, `points`, `missing`, `extra`, `split`, `paste_disagrees`, `one_family` | `Token.why` | why a place is marked: the letters differ; only the niqqud; a reader lacks the word; only one reader has it; one word or two; pasted text and the API disagree; only one family read the page |
+
+A part that needs another code asks for it in its PR.
+
+## The network
+
+`net.install()` refuses every connection of the process. A part connects only inside `net.allowed("the.host")`, which holds for that thread, that host and port 443. There are three such places in the whole app: Gemini, Claude and the donation. `grep -rn "net.allowed" src` shows them.
+
+## Testing
+
+- `tests/madeup/` is an invented book of three pages: a spread (with a heading, prose, a footnote and a printing error) and a poem with niqqud. It has the printed text with every word's place (`truth.json`), each reader's answer with planted mistakes, and the whole text as pasted from Gemini. `scripts/make_madeup.py` makes it.
+- `tests/support.py` opens it in a Session with readers that answer from those files, so every part can be tested without heocr, a key or a network.
+- `tests/test_workflow.py` takes the book from the scans to Word through all the parts. **It stays green and unchanged in every part's PR.**
+- The packaged app does the same with its own heocr (`smoke.py`), on macOS and Windows, in every PR.
+
+Test text is invented. No text, scan or name of a real book, proofreader or project goes into this repository.

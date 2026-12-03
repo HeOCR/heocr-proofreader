@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>HeOCR Proofreader</title>
+<style>
+body { margin: 0; font: 18px/1.6 sans-serif; display: grid; grid-template: auto 1fr / 1fr 1fr; height: 100vh }
+header { grid-column: 1 / 3; padding: 8px; border-bottom: 1px solid #ccc }
+#text { overflow: auto; padding: 16px; font-size: 22px }
+#scan { overflow: auto; direction: ltr } #scan img { width: 100% }
+.soft { border-bottom: 2px dotted #999 } .strong { background: #ffe9a8 }
+button { font: inherit }
+</style>
+<header><button id="open">פתיחת ספר</button> <button id="done" hidden>סיימתי עמוד</button> <span id="where"></span></header>
+<div id="text"></div>
+<div id="scan"></div>
+<script>
+let page = null
+const $ = id => document.getElementById(id), api = () => window.pywebview.api
+async function show(id) {
+  page = id; $('done').hidden = false
+  const view = await api().call('show', id)
+  $('where').textContent = id
+  draw(view)
+  const img = new Image(); img.src = await api().scan(id); $('scan').replaceChildren(img)
+}
+function draw(view) {
+  $('text').replaceChildren(...(view.text ? view.text.lines : []).map(line => {
+    const row = document.createElement('div')
+    for (const t of line.tokens) { const w = document.createElement('span'); w.textContent = t.text; w.className = t.mark; row.append(w, ' ') }
+    return row
+  }))
+}
+$('open').onclick = async () => { const book = await api().new_book(); if (book && book.pages) show(book.pages[0].id) }
+$('done').onclick = async () => { const next = await api().call('done', page); if (typeof next === 'string') show(next) }
+window.proofreader = { async event(name, data) { if (name === 'page' && data.page === page) draw(await api().call('page_view', page)) } }
+</script>
+</html>

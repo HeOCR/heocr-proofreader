@@ -1,0 +1,168 @@
+"""The made-up book through all the parts, as a proofreader would go. Every part's PR keeps this file green and unchanged."""
+
+import json
+import zipfile
+
+from heocr_proofreader import donation
+from heocr_proofreader.parts import PartError
+from heocr_proofreader.settings import Settings
+from support import MADEUP, PAGES, Canned, all_read, open_madeup, parts, truth, wait_for
+
+
+def words(session, page):
+    return [t.text for t in session.store.text(page).tokens() if t.text]
+
+
+def test_from_scans_to_word(tmp_path):
+    session = open_madeup(tmp_path / "books", Settings(consent="yes"), ("heocr", "gemini", "claude"), public_domain="yes", scan_from="ארכיון לדוגמה")
+    try:
+        assert session.store.book().pages == PAGES  # the spread's right page first
+        session.show(PAGES[0])
+        wait_for(lambda: all_read(session, 4))
+        wait_for(lambda: not session.page_view(PAGES[2])["busy"])
+
+        view = session.page_view(PAGES[1])
+        assert {r["reader"]: r["status"] for r in view["readings"]} == {"heocr": "ok", "heocr-n2": "ok", "gemini": "ok", "claude": "refused"}
+        assert view["page"]["state"] == "ready" and view["page"]["width"] > 500
+        assert session.book_view()["spent_usd"] > 0
+
+        # Gemini "corrected" a printing error: the place is marked, what is printed can be chosen, and the scan shows where
+        place = next(t for t in session.store.text(PAGES[1]).tokens() if any(c.text == "והגדןל" for c in t.choices))
+        assert place.mark and place.box is not None
+        choice = [c.text for c in place.choices].index("והגדןל")
+        view = session.edit(PAGES[1], {"do": "choose", "token": place.id, "choice": choice})
+        assert "והגדןל" in words(session, PAGES[1]) and view["page"]["state"] == "open" and view["undo"]
+
+        # the proofreader goes from place to place with one key, until nothing is left
+        at, seen = {"page": PAGES[0], "token": None}, 0
+        while at := session.next_place(at["page"], at["token"]):
+            session.edit(at["page"], {"do": "confirm", "token": at["token"]})
+            seen += 1
+        assert seen and session.next_place(PAGES[0]) is None
+
+        assert session.done(PAGES[0]) == PAGES[1] and session.done(PAGES[1]) == PAGES[2] and session.done(PAGES[2]) is None
+        assert donation.waiting() == 3 and session.store.weights().letters
+
+        target = tmp_path / "book.docx"
+        report = session.export(target)
+        assert report == {"pages": 3, "undone": [], "strong": 0}
+        with zipfile.ZipFile(target) as z:
+            body = z.read("word/document.xml").decode("utf-8")
+        assert "והגדןל" in body and body.index("הספינה") < body.index("המסחר")
+    finally:
+        session.close()
+
+
+def test_without_keys_and_without_consent(tmp_path):
+    session = open_madeup(tmp_path, families=("heocr",), services=False, public_domain="yes")
+    try:
+        session.read_all()
+        wait_for(lambda: all_read(session, 2))
+        wait_for(lambda: all(session.store.page(p).state == "ready" for p in PAGES))
+        session.done(PAGES[0])
+        assert donation.waiting() == 0 and session.store.spent() == 0
+        session.export(tmp_path / "a.docx")
+    finally:
+        session.close()
+
+
+def test_a_book_that_is_not_free_is_never_donated(tmp_path):
+    for state in ("no", "unknown"):
+        session = open_madeup(tmp_path / state, Settings(consent="yes"), public_domain=state)
+        try:
+            session.show(PAGES[0])
+            wait_for(lambda: session.store.page(PAGES[0]).state == "ready")
+            session.done(PAGES[0])
+            assert donation.waiting() == 0
+        finally:
+            session.close()
+
+
+def test_the_cap_stops_the_services(tmp_path):
+    session = open_madeup(tmp_path, families=("heocr", "gemini", "claude"), cap_usd=0.02)
+    try:
+        session.read_all()
+        wait_for(lambda: all_read(session, 2))
+        assert session.store.spent() == 0 and "gemini" not in session.store.readings(PAGES[0])
+        session.set_book(cap_usd=5.0)
+        wait_for(lambda: all_read(session, 4))
+        assert 0 < session.store.spent() < 5.0
+    finally:
+        session.close()
+
+
+def test_an_answer_that_comes_late_leaves_the_proofreaders_words(tmp_path):
+    from heocr_proofreader import intake
+    from heocr_proofreader.workflow import Session
+
+    late = Canned("gemini", "gemini", True, seconds=1.5)
+    store = intake.create_book([MADEUP / "scans" / "2.png"], tmp_path)
+    store.change_book(families=["heocr", "gemini"])
+    page = store.book().pages[0]
+    # the poem is p0002 in the made-up book; here it is the only page
+    import support
+    late.read = lambda job, cancel: (cancel.wait(1.5), support.canned("gemini", "p0002"))[1]
+    local = Canned("heocr-n2", "heocr")
+    local.read = lambda job, cancel: support.canned("heocr-n2", "p0002")
+    from types import SimpleNamespace
+    session = Session(store, Settings(), parts=parts(reading=SimpleNamespace(local_readers=lambda: [local]), services=SimpleNamespace(service_readers=lambda: [late])))
+    try:
+        session.show(page)
+        wait_for(lambda: store.page(page).state == "ready")
+        token = next(store.text(page).tokens())
+        session.edit(page, {"do": "type", "token": token.id, "text": "מילה-שלי"})
+        session.edit(page, {"do": "note", "token": None, "text": "לבדוק בסוף"})
+        wait_for(lambda: len(store.readings(page)) == 2)
+        wait_for(lambda: not session.page_view(page)["busy"])
+        assert "מילה-שלי" in words(session, page) and len(store.text(page).notes) == 1
+    finally:
+        session.close()
+
+
+def test_pasted_text_stands_in_for_the_api(tmp_path):
+    session = open_madeup(tmp_path)
+    try:
+        text = "\n".join(line.text for line in truth()[PAGES[0]])
+        session.paste(text, PAGES[0])
+        session.set_book(families=["heocr", "gemini"])
+        session.read_all()
+        wait_for(lambda: all("gemini" in session.store.readings(p) for p in PAGES[1:]) and len(session.store.readings(PAGES[0])) == 3)
+        assert sorted(session.store.readings(PAGES[0])) == ["gemini-pasted", "heocr", "heocr-n2"]
+        session.set_book(api_despite_paste=True)
+        wait_for(lambda: "gemini" in session.store.readings(PAGES[0]))
+    finally:
+        session.close()
+
+
+def test_a_whole_book_is_pasted_only_after_reading(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        session._closing.set()  # nothing is read
+        for p in PAGES:
+            for f in (session.store.page_folder(p) / "readings").glob("*.json"):
+                f.unlink()
+        try:
+            session.paste((MADEUP / "pasted-book.txt").read_text("utf-8"))
+            raise AssertionError("it needs heocr's readings")
+        except PartError as e:
+            assert e.code == "read_first"
+        assert len(list((session.store.folder / "pasted").iterdir())) == 1  # the text is kept all the same
+    finally:
+        session.close()
+
+
+def test_undo_goes_back_one_change(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        session.show(PAGES[0])
+        wait_for(lambda: len(session.store.readings(PAGES[0])) == 2 and not session.page_view(PAGES[0])["busy"])
+        before = words(session, PAGES[0])
+        token = next(session.store.text(PAGES[0]).tokens())
+        session.edit(PAGES[0], {"do": "type", "token": token.id, "text": "אחרת"})
+        assert words(session, PAGES[0]) != before
+        session.edit(PAGES[0], {"do": "undo"})
+        assert words(session, PAGES[0]) == before
+        log = (session.store.page_folder(PAGES[0]) / "log.jsonl").read_text("utf-8").splitlines()
+        assert [json.loads(x)["do"] for x in log] == ["type", "undo"]
+    finally:
+        session.close()

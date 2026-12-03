@@ -1,0 +1,116 @@
+{
+  "tesseract": {
+    "version": "5.5.3",
+    "url": "https://github.com/tesseract-ocr/tesseract/archive/refs/tags/5.5.3.tar.gz",
+    "sha256": "9218e62793116d42a9f6d14cd9348518b27f382096eea3d0f2d1a24616bb5884"
+  },
+  "vcpkg": {
+    "tag": "2026.10.16",
+    "commit": "9eec002df1cd109f8f104cd966a763daf9751489"
+  },
+  "tessdata": {
+    "source": "The models heocr's registered release gate ran with, confirmed by sha256 from a gate record's producer.components",
+    "files": {
+      "heb.traineddata": {
+        "origin": "tesseract-ocr/tessdata_best 4.1.0 (commit e12c65a)",
+        "url": "https://github.com/tesseract-ocr/tessdata_best/raw/4.1.0/heb.traineddata",
+        "sha256": "dbaa827aea6bc21215638447f17783a1004987c2d0bf5573d111fee397abdae5"
+      },
+      "eng.traineddata": {
+        "origin": "tesseract-ocr/tessdata_fast 4.1.0, used only for heocr's second reading of numbers",
+        "url": "https://github.com/tesseract-ocr/tessdata_fast/raw/4.1.0/eng.traineddata",
+        "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"
+      }
+    }
+  },
+  "heocr_models": {
+    "source": "HeOCR's released models (owner decision 2026-11-28: one app, automatic by default). Bundled with --models under heocr's model names (heocr_name), into the folder the app gives heocr as HEOCR_MODELS; the pins must equal heocr's own (heocr.models.MODELS).",
+    "files": {
+      "modern": {
+        "name": "HeOCR modern MEASURED v1.0",
+        "repo": "HeOCR/heocr-modern-measured",
+        "revision": "4641f621ca4a212c5acf1d007f72b716bc2ca10f",
+        "file": "modern_measured.traineddata",
+        "heocr_name": "heocr_modern_measured",
+        "url": "https://huggingface.co/HeOCR/heocr-modern-measured/resolve/4641f621ca4a212c5acf1d007f72b716bc2ca10f/modern_measured.traineddata",
+        "sha256": "17b957f3998d334efda3208bdd49e334e7c4d4da760291e73fec7b013d5ca680",
+        "notice": {
+          "url": "https://huggingface.co/HeOCR/heocr-modern-measured/resolve/4641f621ca4a212c5acf1d007f72b716bc2ca10f/NOTICE",
+          "sha256": "6af0a769196d75df0a66465a244346d793c5e143974423b3cf21a24ea35ee654"
+        },
+        "license": {
+          "url": "https://huggingface.co/HeOCR/heocr-modern-measured/resolve/4641f621ca4a212c5acf1d007f72b716bc2ca10f/LICENSE",
+          "sha256": "da0d7089f8a95029e024c7f09e7172220b7525244d9076dfea0b309be661fb62"
+        },
+        "licence": "Apache-2.0",
+        "doi": "10.5281/zenodo.24615080",
+        "derived_from": "Rivok Full (heb_rivok, Rivok Labs), from tessdata_best"
+      },
+      "literature": {
+        "name": "HeOCR Literature MEASURED v1.0",
+        "repo": "HeOCR/heocr-literature-measured",
+        "revision": "93cf3723b25ba9ca91a67d90d25add7dcc3b3954",
+        "file": "heocr_literature.traineddata",
+        "heocr_name": "heocr_literature",
+        "url": "https://huggingface.co/HeOCR/heocr-literature-measured/resolve/93cf3723b25ba9ca91a67d90d25add7dcc3b3954/heocr_literature.traineddata",
+        "sha256": "98e460d2b7de924371d94dccd16e6b6803537b31892e3830979c97ddb7d58c50",
+        "notice": {
+          "url": "https://huggingface.co/HeOCR/heocr-literature-measured/resolve/93cf3723b25ba9ca91a67d90d25add7dcc3b3954/NOTICE",
+          "sha256": "29720ee23e60cf7b5a6dedd79164bc3e481ef61b234f18ffb416d645a3cab174"
+        },
+        "license": {
+          "url": "https://huggingface.co/HeOCR/heocr-literature-measured/resolve/93cf3723b25ba9ca91a67d90d25add7dcc3b3954/LICENSE",
+          "sha256": "da0d7089f8a95029e024c7f09e7172220b7525244d9076dfea0b309be661fb62"
+        },
+        "licence": "Apache-2.0",
+        "doi": "10.5281/zenodo.24620176",
+        "derived_from": "Rivok Full (heb_rivok, Rivok Labs), from tessdata_best"
+      },
+      "oldprint": {
+        "name": "HeOCR P-hist MEASURED v1.1",
+        "repo": "HeOCR/heocr-p-hist-measured",
+        "revision": "43999beffe4e4cd88ee80317f237194ce782123b",
+        "file": "phist_v2.traineddata",
+        "heocr_name": "heocr_phist_measured",
+        "url": "https://huggingface.co/HeOCR/heocr-p-hist-measured/resolve/43999beffe4e4cd88ee80317f237194ce782123b/phist_v2.traineddata",
+        "sha256": "d30f49a830390e90177240b55515c3ba4cd2646250dc34799bc2b4963f3fddd8",
+        "notice": {
+          "url": "https://huggingface.co/HeOCR/heocr-p-hist-measured/resolve/43999beffe4e4cd88ee80317f237194ce782123b/NOTICE",
+          "sha256": "b3d3835f050f47a4d4f5458859a4344be954b2581c0c43c9c7326eb7a54b6709"
+        },
+        "license": {
+          "url": "https://huggingface.co/HeOCR/heocr-p-hist-measured/resolve/43999beffe4e4cd88ee80317f237194ce782123b/LICENSE",
+          "sha256": "da0d7089f8a95029e024c7f09e7172220b7525244d9076dfea0b309be661fb62"
+        },
+        "licence": "Apache-2.0",
+        "doi": "10.5281/zenodo.24581274",
+        "derived_from": "Rivok Full (heb_rivok, Rivok Labs), from tessdata_best"
+      },
+      "pointed": {
+        "name": "HeOCR Pointed MEASURED v1.0",
+        "repo": "HeOCR/heocr-pointed-measured",
+        "revision": "b95796498e6049fdda45af1faf6afba455524019",
+        "file": "heocr_pointed.traineddata",
+        "heocr_name": "heocr_pointed",
+        "url": "https://huggingface.co/HeOCR/heocr-pointed-measured/resolve/b95796498e6049fdda45af1faf6afba455524019/heocr_pointed.traineddata",
+        "sha256": "55440680250a183c875211ae18d5b502cccfe761ef3fbd9121a1fda236418bdb",
+        "notice": {
+          "url": "https://huggingface.co/HeOCR/heocr-pointed-measured/resolve/b95796498e6049fdda45af1faf6afba455524019/NOTICE",
+          "sha256": "7388020782e73eedbbca30af39682d10675d5c7e08039f8a0de9d51bda6b12bb"
+        },
+        "license": {
+          "url": "https://huggingface.co/HeOCR/heocr-pointed-measured/resolve/b95796498e6049fdda45af1faf6afba455524019/LICENSE",
+          "sha256": "da0d7089f8a95029e024c7f09e7172220b7525244d9076dfea0b309be661fb62"
+        },
+        "licence": "Apache-2.0",
+        "doi": "10.5281/zenodo.24620184",
+        "derived_from": "Rivok Full (heb_rivok, Rivok Labs), from tessdata_best"
+      }
+    }
+  },
+  "heocr_wheel": {
+    "version": "0.4.0",
+    "url": "https://files.pythonhosted.org/packages/51/8e/8e366bf1304979f3123149f7a3e6a2fda107e762b5d9d94a6a3d9e03ef24/heocr-0.4.0-py3-none-any.whl",
+    "sha256": "69e09ef738e9f7c28fd8ebe40c62101718fb823f1f9476f496eaa87b50bbe58e"
+  }
+}

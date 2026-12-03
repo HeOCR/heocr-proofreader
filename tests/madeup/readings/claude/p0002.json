@@ -1,0 +1,324 @@
+{
+ "reader": "claude",
+ "family": "claude",
+ "status": "ok",
+ "reason": "",
+ "lines": [
+  {
+   "words": [
+    {
+     "text": "סיפורי",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הנמל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "שִׁיר",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הַמַּלָּח",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "הַיָּם",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הוּא",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "דֶּלֶת",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "בְּלִי",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "מַנְעוּל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "וְהָרוּחַ",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "יָד",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "קְטַנָּה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "אֲנִי",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "הוֹלֵךְ",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "וְלֹא",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "אֶשְׁאַל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "אִם",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "יֵשׁ",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "בַּדֶּרֶךְ",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "לְבָנָה",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "הַחוֹף",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "נִשְׁאַר",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "כְּמוֹ",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "מִכְתָּב",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "שֶׁלֹּא",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "נִקְרָא",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "עַד",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "סוֹפוֹ",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "וּבַמַּגְדָּל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "עוֹד",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "אוֹר",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "זָהָב",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "שׁוֹמֵר",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "לִי",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "עַל",
+     "box": null,
+     "exact": false,
+     "sure": null
+    },
+    {
+     "text": "מְקוֹמוֹ",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  },
+  {
+   "words": [
+    {
+     "text": "7",
+     "box": null,
+     "exact": false,
+     "sure": null
+    }
+   ],
+   "kind": "text",
+   "box": null,
+   "paragraph": 0,
+   "note": null
+  }
+ ],
+ "version": "made-up",
+ "seconds": 0.0,
+ "cost_usd": 0.02,
+ "created": "",
+ "raw": "סיפורי הנמל\nשִׁיר הַמַּלָּח\nהַיָּם הוּא דֶּלֶת בְּלִי מַנְעוּל\nוְהָרוּחַ יָד קְטַנָּה\nאֲנִי הוֹלֵךְ וְלֹא אֶשְׁאַל\nאִם יֵשׁ בַּדֶּרֶךְ לְבָנָה\nהַחוֹף נִשְׁאַר כְּמוֹ מִכְתָּב\nשֶׁלֹּא נִקְרָא עַד סוֹפוֹ\nוּבַמַּגְדָּל עוֹד אוֹר זָהָב\nשׁוֹמֵר לִי עַל מְקוֹמוֹ\n7",
+ "schema": 1
+}

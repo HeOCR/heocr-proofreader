@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Wheels the app's build needs that PyPI does not have, into build/wheels (pyproject.toml's --find-links).
+
+- proxy_tools (MIT), a pywebview dependency, publishes only an sdist, and Briefcase installs wheels only.
+- heocr, only while tesseract/pins.json names it by ``commit`` (a version not on PyPI yet): the wheel is
+  built here from that commit, with the model files heocr's own release build puts in it. With a PyPI
+  pin (``url`` and ``sha256``) nothing is built, and the release builds pass ``--release``, which refuses
+  a commit pin: a release contains the published heocr and nothing else.
+"""
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SDIST_ONLY = ["proxy_tools==0.1.0"]
+PIN = json.loads((ROOT / "tesseract" / "pins.json").read_text("utf-8"))["heocr_wheel"]
+
+
+def build_heocr(out: Path) -> None:
+    source = ROOT / "build" / "heocr-src"
+    if source.exists():
+        shutil.rmtree(source, onexc=lambda f, p, _: (Path(p).chmod(0o700), f(p)))
+    source.mkdir(parents=True)
+    for command in (
+        ["git", "init", "-q"],
+        ["git", "fetch", "-q", "--depth", "1", "https://github.com/HeOCR/heocr", PIN["commit"]],
+        ["git", "checkout", "-q", "FETCH_HEAD"],
+        [sys.executable, "scripts/fetch_models.py"],
+        [sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", str(out), "."],
+    ):
+        subprocess.run(command, cwd=source, check=True)
+
+
+if __name__ == "__main__":
+    out = ROOT / "build" / "wheels"
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("heocr-*.whl"):  # never an earlier build in place of PyPI's wheel
+        old.unlink()
+    if "commit" in PIN:
+        if "--release" in sys.argv:
+            sys.exit(f"heocr {PIN['version']} is pinned by commit: pin the published wheel (url, sha256) in tesseract/pins.json first")
+        build_heocr(out)
+    subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", str(out), *SDIST_ONLY], check=True)

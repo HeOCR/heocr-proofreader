@@ -8,6 +8,7 @@ from unicodedata import normalize
 from PIL import ImageFilter, ImageOps
 
 from heocr_proofreader.model import Line, Word
+from heocr_proofreader.reading._metre import metre_strips, trim_ocr_strips
 
 
 def _components(image):
@@ -89,12 +90,11 @@ def _line_height(lines, page_height):
     return max(6, min(median(heights) if heights else .019 * page_height, .045 * page_height))
 
 
-def _regions(image, lines):
+def _regions(image, lines, components, strips):
     width, height = image.size
     known = [(line, _scaled(line.box, width, height)) for line in lines if line.box and line.words]
     typical = _line_height(lines, height)
-    components = _components(image)
-    zones = _nontext(components, width, height, typical)
+    zones = _nontext(components, width, height, typical) + strips
     parts = []
     for b, _ in components:
         w, h = b[2] - b[0], b[3] - b[1]
@@ -233,7 +233,24 @@ def recover(image, lines, recognize, cancel, *, pointed=False):
     """Retry uncovered print with line OCR; leave a boxed empty line on failure."""
     with image.convert('L') as preview:
         preview.thumbnail((1500, 1500))
-        regions = list(_regions(preview, lines))
+        w, h = preview.size
+        components = _components(preview)
+        strips = metre_strips(components, _line_height(lines, h))
+        measured = [(a/w, b/h, c/w, d/h) for a, b, c, d in strips]
+        trim_ocr_strips(lines, measured)
+        regions = list(_regions(preview, lines, components, strips))
+    if measured and regions and not cancel.is_set():
+        # Clear strip pixels from every retry, including padded crops below them.
+        with image.copy() as cleaned:
+            for strip in measured:
+                box = tuple(round(value * size) for value, size in zip(strip, image.size * 2))
+                cleaned.paste('white', box)
+            _recover_regions(cleaned, lines, regions, recognize, cancel, pointed)
+    else:
+        _recover_regions(image, lines, regions, recognize, cancel, pointed)
+
+
+def _recover_regions(image, lines, regions, recognize, cancel, pointed):
     if not regions or cancel.is_set():
         return
     jobs, extensions = [], {}

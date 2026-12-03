@@ -106,3 +106,41 @@ def test_pointed_crop_retries_with_room_for_detached_vowel_ink():
         recover(scan, lines, recognize, Event(), pointed=True)
     assert calls == [False, False, True]
     assert [line.text for line in lines] == ['סִירָה']
+
+
+def _meter_and_verse(scan):
+    draw = ImageDraw.Draw(scan)
+    for x in range(247, 335, 12):
+        draw.rectangle((x, 195, x + 6, 197), fill=0)
+    for x in range(245, 329, 12):
+        draw.rectangle((x, 200, x + 7, 211), fill=120)
+
+
+def test_metre_is_neither_a_crop_nor_a_second_local_ocr_line():
+    with Image.new('L', (500, 640), 243) as scan:
+        _meter_and_verse(scan)
+        strip = Line([Word('33')], box=(.49, 194/640, .68, 198/640))
+        verse = Line([Word('˘–'), Word('שִׁיר'), Word('קָטָן')],
+                     box=(.49, 194/640, .68, 213/640))
+        lines = [strip, verse]
+        crops = []
+        recover(scan, lines, lambda batch: crops.extend(batch) or [], Event())
+    assert not crops
+    assert lines == [verse] and verse.text == 'שִׁיר קָטָן'
+    assert 197/640 <= verse.box[1] < 200/640 and verse.box[3] == 213/640
+
+
+def test_metre_above_a_missing_verse_leaves_only_one_clean_crop():
+    with Image.new('L', (500, 640), 243) as scan:
+        _meter_and_verse(scan)
+        calls = []
+
+        def recognize(crops):
+            calls.extend(crop.getextrema()[0] for crop in crops)
+            return ['אוֹר קָטָן'] * len(crops)
+
+        lines = []
+        recover(scan, lines, recognize, Event())
+    assert len(calls) == 1 and calls[0] > 75
+    assert [line.text for line in lines] == ['אוֹר קָטָן']
+    assert lines[0].box[1] >= 199/640

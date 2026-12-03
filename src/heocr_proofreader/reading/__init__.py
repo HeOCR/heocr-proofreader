@@ -249,9 +249,13 @@ def _split_folio(line, gray, recognize=None):
     return None
 
 
+def _same_column(a, b):
+    return min(a[2], b[2]) - max(a[0], b[0]) >= .50 * min(a[2]-a[0], b[2]-b[0])
+
+
 def _rule_above(gray, box, normal):
     left, top, right, _ = box
-    bounds = max(0, left-.09), max(0, top-1.8*normal), min(1, right+.09), max(0, top-.12*normal)
+    bounds = max(0, left-.09), max(0, top-1.8*normal), min(1, right+.09), min(1, top+.33*normal)
     with _ink(gray, bounds) as mask:
         for y in range(mask.height):
             with mask.crop((0, y, mask.width, y+1)) as row:
@@ -423,16 +427,26 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             edge_gap = after_gap if i == 0 else before_gap
             number = _NUMBER.fullmatch(line.text)
             mark = _NOTE_MARK.match(line.text)
+            column_before = next((prior for prior in reversed(positioned[:i])
+                                  if _same_column(box, prior.box)), None)
+            column_after = next((following for following in positioned[i+1:]
+                                 if _same_column(box, following.box)), None)
+            column_gap = top - column_before.box[1] if column_before else float('inf')
+            follows_note = (column_before and column_before.kind == 'footnote'
+                            and column_gap <= 1.55 * spacing)
             if id(line) in folios or edge and edge_gap > 1.35 * spacing and right - left < .10 and number:
                 line.kind = 'page_number'
             elif id(line) in headers:
                 line.kind = 'running_head'
-            elif top > .46 and before and not number and (
-                (small(line) and mark and before_gap > 1.55 * spacing)
-                or (small(line) and next_line and small(next_line)
-                    and (_rule_above(gray, box, normal)
-                         or (before_gap > 1.6 * spacing and not small(before))))
-                or (before.kind == 'footnote' and small(line) and before_gap <= 1.55 * spacing)
+            elif top > .46 and column_before and not number and (
+                (small(line) and mark and column_gap > 1.55 * spacing)
+                or (small(line) and column_after and
+                    ((small(column_after) or right-left >= .55 * (column_after.box[2]-column_after.box[0]))
+                     and _rule_above(gray, box, normal)
+                     or (small(column_after) and column_gap > 1.6 * spacing and not small(column_before))))
+                or (follows_note and (small(line) or
+                    (height <= normal and column_after and small(column_after)
+                     and column_after.box[1] - top <= 1.55 * spacing)))
             ):
                 line.kind = 'footnote'
                 line.note = mark.group(1) if mark else None
@@ -444,6 +458,13 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 if candidate and (edge_gap > 1.55 * spacing
                                   or any(_matches_margin(candidate, previous) for previous in other_margins)):
                     line.kind = 'running_head'
+
+    notes = [line for line in lines if line.kind == 'footnote' and line.box and line.words]
+    for line in lines:
+        if line.box and not line.words and any(
+                _same_column(line.box, note.box)
+                and note.box[1] <= (line.box[1]+line.box[3])/2 <= note.box[3] for note in notes):
+            line.kind = 'footnote'
 
     _verse_runs(lines, spacing)
     paragraph = 0

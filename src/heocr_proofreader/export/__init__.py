@@ -60,11 +60,28 @@ def _heading(level: int, size: int) -> str:
 _BODY_KINDS = ('text', 'verse')
 
 
-def _same_paragraph(before: TextLine | None, after: TextLine, *, page_start: bool = False) -> bool:
+_SENTENCE_END = re.compile(r'''[.?!:…]["'”’״»)\]]*$''')
+_MARGIN_TOLERANCE = .01  # allow small differences in measured edges
+
+
+def _same_paragraph(before: TextLine | None, after: TextLine, pages: tuple[list[TextLine], list[TextLine]] | None = None) -> bool:
+    """``pages``: the lines of the page that ends with ``before`` and of the one that begins with ``after``."""
     if before is None or before.kind != after.kind or after.kind not in _BODY_KINDS or after.starts is True:
         return False
-    # Page-local numbering and alignment cannot establish continuation.
-    return after.starts is False if page_start else before.paragraph == after.paragraph
+    if pages is None:
+        return before.paragraph == after.paragraph
+    if after.starts is False:
+        return True
+    # Without the proofreader's word, only prose goes on, and only when all three say so: the last line doesn't end a
+    # sentence and is a full one, and the next page's first line isn't indented.
+    if after.kind != 'text' or not before.box or not after.box or _SENTENCE_END.search(before.text.rstrip()):
+        return False
+
+    def edges(lines, side):
+        return [line.box[side] for line in lines if line.kind == 'text' and line.box and line is not before and line is not after]
+
+    left, right = edges(pages[0], 0), edges(pages[1], 2)
+    return bool(left and right and before.box[0] <= min(left) + 3 * _MARGIN_TOLERANCE and after.box[2] >= max(right) - _MARGIN_TOLERANCE)
 
 
 def _verse_subtitle(title: TextLine, line: TextLine | None, following: TextLine | None) -> bool:
@@ -165,7 +182,7 @@ def export_docx(store: Store, target: Path) -> dict:
         next_page = body_lines[page_index + 1] if page_index + 1 < len(body_lines) else []
         for line_index, line in enumerate(lines):
             following = lines[line_index + 1] if line_index + 1 < len(lines) else (next_page[0] if next_page else None)
-            same = _same_paragraph(previous_line, line, page_start=first)
+            same = _same_paragraph(previous_line, line, (body_lines[page_index - 1], lines) if first and page_index else None)
             if not same:
                 kind = line.kind
                 after_following = lines[line_index + 2] if line_index + 2 < len(lines) else None
@@ -189,7 +206,7 @@ def export_docx(store: Store, target: Path) -> dict:
                 parts.append(TAB)
             joined_next = review_end = False
             if line.kind == 'text' and nonempty:
-                if following is not None and not _same_paragraph(line, following, page_start=line_index + 1 == len(lines)):
+                if following is not None and not _same_paragraph(line, following, (lines, next_page) if line_index + 1 == len(lines) else None):
                     following = None
                 joined_next, review_end = _hyphen_action(nonempty[-1], following, known_words)
             for index, token in enumerate(nonempty):

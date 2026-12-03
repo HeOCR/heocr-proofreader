@@ -137,3 +137,18 @@ def test_read_page_can_require_the_revision_the_person_saw(session):
         session.edit('p1', {'do': 'read_page', 'revision': revision})
     assert session.store.page('p1').state == 'open'
     assert donation.waiting() == 0
+
+
+def test_undo_does_not_subtract_learning_that_failed_to_save(session, monkeypatch):
+    def failed(_weights):
+        raise OSError('cannot save weights')
+
+    monkeypatch.setattr(session.store, 'save_weights', failed)
+    with pytest.raises(OSError):
+        session.edit('p1', {'do': 'read_page'})
+    reopened = session.edit('p1', {'do': 'undo'})
+    assert reopened['page']['state'] == 'ready'
+    assert reopened['review']['unseen'] == 2
+    assert session.store.weights() == Weights()
+    assert session.store.done_text('p1') is None
+    assert donation.waiting() == 0

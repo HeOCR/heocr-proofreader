@@ -30,7 +30,7 @@ READY = 2.0  # seconds for which a reader's "ready" is remembered: the keychain 
 class _FinishUndo:
     page: Page
     snapshot: PageText | None
-    learning: Weights | None
+    learning: Weights | None = None
 
 
 class _ReviewExport:
@@ -209,9 +209,7 @@ class Session:
                        else editing.apply(text, change, self._repeat_answers(page)
                                           if action in ("confirm", "confirm_rest") else None))
             self.store.save_text(new, change)
-            if action == "undo":
-                self._undo[page].pop()
-            else:
+            if action != "undo":
                 self._remember(page, text)
             if self._repeat_sources is not None:
                 if new.repeat_answers:
@@ -222,11 +220,14 @@ class Session:
                 self.store.restore_done(page, finish.snapshot)
                 if finish.learning is not None:
                     self._adjust_learning(finish.learning, -1)
+                    finish.learning = None
                 self.store.change_page(page, state=finish.page.state)
                 self._wake.notify_all()
                 self._notify("page", {"page": page})
             elif self.store.page(page).state != "open":
                 self.store.change_page(page, state="open")
+            if action == "undo":
+                self._undo[page].pop()
             return self.page_view(page)
 
     def _remember(self, page: str, text: PageText, finish: _FinishUndo | None = None) -> None:
@@ -239,13 +240,10 @@ class Session:
         if "revision" in change and change["revision"] != text.revision:
             raise PartError("stale_page", page)
         settled = editing.read_page(self._reviewed(page) or text)
-        prior = self.store.done_text(page)
-        learning = None
-        if prior is None:
-            learning = self.parts.deciding.learn(Weights(), self._print(page), self._good(page), settled)
+        finish = _FinishUndo(before, self.store.done_text(page))
         self.store.save_text(settled, change)
-        self._remember(page, text, _FinishUndo(before, prior, learning))
-        self._complete(page, settled, before.state, learning)
+        self._remember(page, text, finish)
+        self._complete(page, settled, before.state, finish)
         self._notify("page", {"page": page})
 
     def paste(self, text: str, page: str | None = None) -> dict:
@@ -275,15 +273,18 @@ class Session:
         at = pages.index(page) + 1
         return pages[at] if at < len(pages) else None
 
-    def _complete(self, page: str, text: PageText, before: str, learning: Weights | None = None) -> None:
+    def _complete(self, page: str, text: PageText, before: str, finish: _FinishUndo | None = None) -> None:
         first = self.store.done_text(page) is None
         self.store.keep_done(page)
         self.store.change_page(page, state="done")
         if first:
-            if learning is None:
-                self.store.save_weights(self.parts.deciding.learn(self.store.weights(), self._print(page), self._good(page), text))
+            kind, readings = self._print(page), self._good(page)
+            if finish is None:
+                self.store.save_weights(self.parts.deciding.learn(self.store.weights(), kind, readings, text))
             else:
+                learning = self.parts.deciding.learn(Weights(), kind, readings, text)
                 self._adjust_learning(learning, 1)
+                finish.learning = learning
         if before != "done":
             self.parts.donation.page_done(self.store, page, self.settings)
         self._wake.notify_all()

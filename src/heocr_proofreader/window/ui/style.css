@@ -156,6 +156,7 @@ dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
 #open-panel { display: grid; gap: .75rem; align-self: start; text-align: center }
 #open-panel button + button { font-size: 1rem; padding: .4rem }
 #open-panel.drag-over { outline: 3px solid var(--accent); outline-offset: 4px }
+#opening-book:empty { display: none }
 #books { margin: 0; padding: 0; list-style: none; display: grid; gap: .5rem }
 #books button { width: 100%; text-align: start; overflow-wrap: anywhere }
 #pages {

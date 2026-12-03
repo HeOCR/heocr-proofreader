@@ -1,0 +1,82 @@
+from dataclasses import replace
+import gzip
+from importlib.resources import files
+
+import pytest
+
+from heocr_proofreader.deciding import decide
+from heocr_proofreader.model import PageText, Weights, reading_from_text
+from support import PAGES, all_read, open_madeup, wait_for
+
+
+def draft(text):
+    reading = reading_from_text(text, 'heocr', 'heocr')
+    return decide('p', {'heocr': reading}, 'old', Weights())
+
+
+@pytest.mark.parametrize('word', ['אxות', 'ש2לם', 'ז', 'מלךבת'])
+def test_unexpected_signs_are_strong_and_never_rewritten(word):
+    result = draft(word)
+    token, = result.tokens()
+    assert (token.text, token.mark, token.why) == (word, 'strong', 'one_family')
+
+
+def test_vocabulary_handles_niqqud_prefixes_and_joined_words():
+    result = draft('שָׁלוֹם וּשֶׁבַּבַּיִת בְּשָׁלוֹם־בַּבַּיִת י״ד 17 קרפנטזב')
+    assert [token.mark for token in result.tokens()] == ['', '', '', '', '', 'soft']
+
+
+def test_weakest_letter_and_fallback_line_confidence():
+    reading = reading_from_text('שלום שלום\nשלום', 'heocr-n2', 'heocr')
+    reading.lines[0].sure = .01
+    reading.lines[0].words[0].sure = 1.0
+    reading.lines[0].words[0].letter_sure = (1.0, 1.0, .76, 1.0)
+    reading.lines[0].words[1].letter_sure = (1.0, 1.0, 1.0, 1.0)
+    reading.lines[1].sure = .01
+    result = decide('p', {'heocr-n2': reading}, 'old', Weights())
+    assert [token.mark for token in result.tokens()] == ['strong', '', 'strong']
+
+
+def test_agreement_within_a_family_is_not_independent_review():
+    reader = reading_from_text('קרפנטזב', 'heocr-n2', 'heocr')
+    same_family = replace(reader, reader='heocr')
+    compared = replace(reader, reader='gemini', family='gemini')
+    single = decide('p', {'n2': reader, 'h': same_family}, 'unknown', Weights())
+    assert single.reader_family_count == 1
+    assert next(single.tokens()).mark == 'soft'
+    two = decide('p', {'n2': reader, 'h': same_family, 'gemini': compared}, 'unknown', Weights())
+    assert two.reader_family_count == 2
+    assert not next(two.tokens()).mark
+
+
+def test_page_strip_reports_family_count_even_when_there_are_no_marks(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        session.read_all()
+        wait_for(lambda: all_read(session, 2))
+        page = PAGES[0]
+        wait_for(lambda: len((session.page_view(page)['text'] or {}).get('readings', [])) == 2)
+        for token in session.store.text(page).tokens():
+            if token.mark:
+                session.edit(page, {'do': 'confirm', 'token': token.id})
+        summary, = [p for p in session.book_view()['pages'] if p['id'] == page]
+        assert (summary['strong'], summary['soft'], summary['reader_family_count']) == (0, 0, 1)
+        assert PageText(page, readings=['heocr-n2', 'heocr']).reader_family_count == 1
+    finally:
+        session.close()
+
+
+def test_bundled_lexicon_stays_under_three_megabytes():
+    source = files('heocr_proofreader.deciding').joinpath('hebrew_words.txt.gz')
+    assert 100_000 < len(gzip.decompress(source.read_bytes())) < 3_000_000
+
+
+def test_known_alternative_breaks_only_a_near_tie_between_families():
+    local = reading_from_text('שלום', 'heocr-n2', 'heocr')
+    service = reading_from_text('קרפנטזב', 'gemini', 'gemini')
+    readings = {'heocr-n2': local, 'gemini': service}
+    token, = decide('p', readings, 'modern', Weights()).tokens()
+    assert token.text == 'שלום' and token.mark and token.choices[0].text == 'שלום'
+    weights = Weights(letters={'modern': {'gemini': [30, 30], 'heocr-n2': [20, 30]}})
+    token, = decide('p', readings, 'modern', weights).tokens()
+    assert token.text == 'קרפנטזב' and token.mark

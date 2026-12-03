@@ -5,10 +5,12 @@ import copy
 import difflib
 import unicodedata
 from collections import defaultdict
+from dataclasses import replace
 from functools import cache
 
+from heocr_proofreader.deciding._doubt import doubt, prefer_known, weakest
 from heocr_proofreader.deciding._refresh import merge_current
-from heocr_proofreader.model import Choice, PageText, Print, Reading, TextLine, Token, Weights, renumber
+from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, TextLine, Token, Weights, Word, renumber
 from heocr_proofreader.parts import Pasted
 
 ORDER = ("gemini", "claude", "heocr")
@@ -120,6 +122,13 @@ def _align_gap(left, right, similarity):
     return result[::-1]
 
 
+def _line_words(line: Line) -> list[Word]:
+    if line.sure is None:
+        return line.words
+    return [replace(word, sure=line.sure) if word.sure is None and not word.letter_sure else word
+            for word in line.words]
+
+
 def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:
     ordered = _lead({k: r for k, r in readings.items() if r.status == 'ok' and any(l.words for l in r.lines)})
     if not ordered:
@@ -129,12 +138,12 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     # Each slot holds each reader's text and its original word objects.
     slots = []
     for li, line in enumerate(anchor.lines):
-        for word in line.words:
+        for word in _line_words(line):
             slots.append({'line': li, 'values': {anchor.reader: ([word], word.text)}})
     for reading in ordered:
         if reading is anchor:
             continue
-        words = [w for line in reading.lines for w in line.words]
+        words = [w for line in reading.lines for w in _line_words(line)]
         old = slots
         slots = []
         for a, b, c, d in _align([next(iter(s['values'].values()))[1] for s in old], [w.text for w in words]):
@@ -158,6 +167,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         if family not in representatives or accuracy[r.reader] > accuracy[representatives[family]]:
             representatives[family] = r.reader
     families = representatives.keys()
+    text.reader_families = list(families)
     two_family = families == {'gemini', 'heocr'}
     has_paste_and_api = 'gemini-pasted' in accuracy and 'gemini' in accuracy
     for index, slot in enumerate(slots):
@@ -193,6 +203,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             pointed = [(v, r) for v, r in ranked if _letters(v) == best and v != best]
             if pointed:
                 winner = max(pointed, key=lambda vote: _score(vote[1], 'points', weights, print))[0]
+        if len(families) == len(deciding_votes) == 2 and not paste_conflict:
+            winner = prefer_known(winner, deciding_votes, accuracy)
         choices.sort(key=lambda c: c.text != winner)
         readings_by_family = [value for value, _ in votes.values()]
         why = 'paste_disagrees' if paste_conflict else _disagreement(readings_by_family)
@@ -205,11 +217,14 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             why = _disagreement([choice.text for choice in choices])
             if why == 'missing' and not winner:
                 why = 'extra'
-            if not why and len(families) == 1 and any(
-                w.sure is not None and w.sure < .8 for ws, _ in vals.values() for w in ws
-            ):
-                why = 'one_family'
             mark = 'soft' if why else ''
+            if len(families) == 1 and winner:
+                confidence = weakest([w for words, value in vals.values() if value == winner for w in words])
+                line = text.lines[slot['line']]
+                label = line.kind == 'page_number' or (line.kind == 'footnote' and winner == line.note)
+                warning = doubt(winner, confidence, label=label)
+                if warning and (not mark or warning == 'strong'):
+                    mark, why = warning, why or 'one_family'
         anchor_words = vals.get(anchor.reader, ([], ''))[0]
         box = anchor_words[0].box if anchor_words else None
         exact = bool(anchor_words and anchor_words[0].exact)

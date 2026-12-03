@@ -82,7 +82,8 @@ class Session:
         for page in book.pages:
             text = self.store.text(page)
             marks = [t.mark for t in text.tokens()] if text else []
-            pages.append({**dump(self.store.page(page)), "strong": marks.count("strong"), "soft": marks.count("soft")})
+            pages.append({**dump(self.store.page(page)), "strong": marks.count("strong"), "soft": marks.count("soft"),
+                          "reader_family_count": text.reader_family_count if text else 0})
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
 
@@ -94,7 +95,9 @@ class Session:
             undo = bool(self._undo.get(page))
         readings = [{"reader": r.reader, "family": r.family, "status": r.status, "reason": r.reason, "cost_usd": r.cost_usd, "seconds": r.seconds}
                     for r in self.store.readings(page).values()]
-        return {"page": dump(self.store.page(page)), "text": dump(text) if text else None, "readings": readings, "busy": busy, "undo": undo}
+        return {"page": dump(self.store.page(page)), "text": dump(text) if text else None,
+                "reader_family_count": text.reader_family_count if text else 0,
+                "readings": readings, "busy": busy, "undo": undo}
 
     def scan(self, page: str) -> Path:
         with self._scans:

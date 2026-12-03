@@ -10,6 +10,7 @@ import re
 import stat
 import statistics
 import threading
+from contextlib import contextmanager
 from difflib import SequenceMatcher
 from functools import lru_cache
 from pathlib import Path
@@ -18,6 +19,7 @@ from PIL import Image
 
 from heocr_proofreader.model import Box, Line, Reading, Word
 from heocr_proofreader.parts import PageJob, Reader
+from heocr_proofreader.reading._coverage import recover
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
 os.environ['HEOCR_MODELS'] = str(RESOURCES / 'models')
@@ -122,6 +124,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     right_margin = max((line.box[2] for line in body), default=.9)
 
     for i, line in enumerate(positioned):
+        if not line.words:
+            continue
         left, top, right, bottom = box = line.box
         line.words = word_places(line.text, box, image)
         line.kind, line.note = 'text', None
@@ -150,7 +154,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 line.kind = 'running_head'
 
     # Consecutive short lines aligned away from the prose margin suggest verse.
-    candidates = [i for i, line in enumerate(lines) if line.kind == 'text' and line.box
+    candidates = [i for i, line in enumerate(lines) if line.kind == 'text' and line.box and line.words
                   and line.box[2] - line.box[0] < .48 and line.box[2] < .82]
     groups = []
     for i in candidates:
@@ -235,13 +239,14 @@ class Heocr:
         result = queue.Queue(maxsize=1)
         def run():
             try:
-                result.put((self._read_document(job, cancel), None))
+                doc, model, fallback = self._read_document(job, cancel)
+                result.put((self._finish(job, doc, model, fallback, cancel), None))
             except Exception as exc:
                 result.put((None, exc))
         threading.Thread(target=run, daemon=True).start()
         while not cancel.is_set():
             try:
-                document, error = result.get(timeout=.1)
+                reading, error = result.get(timeout=.1)
                 break
             except queue.Empty:
                 continue
@@ -252,7 +257,9 @@ class Heocr:
             if isinstance(error, FileNotFoundError) and self.id == 'heocr-n2' and self.ready() == 'no_model':
                 reason = 'no_model'
             return Reading(self.id, self.family, 'failed', reason=reason)
-        doc, model, fallback = document
+        return reading
+
+    def _finish(self, job, doc, model, fallback, cancel):
         if cancel.is_set():
             return Reading(self.id, self.family, 'failed', reason='cancelled')
         try:
@@ -269,7 +276,10 @@ class Heocr:
                     lines.append(Line(spread_words(line.text, box), box=box))
             if cancel.is_set():
                 return Reading(self.id, self.family, 'failed', reason='cancelled')
-            with Image.open(job.scan) as image:
+            with Image.open(job.scan) as image, self._line_reader(doc, cancel) as recognize:
+                recover(image, lines, recognize, cancel)
+                if cancel.is_set():
+                    return Reading(self.id, self.family, 'failed', reason='cancelled')
                 self._layout(job.page, lines, image)
             return Reading(self.id, self.family, 'ok' if lines else 'empty',
                            reason='model_fallback' if fallback and lines else '', lines=lines,
@@ -278,6 +288,39 @@ class Heocr:
             return Reading(self.id, self.family, 'failed', reason='unreadable')
         except Exception:
             return Reading(self.id, self.family, 'failed', reason='bug')
+
+    @contextmanager
+    def _line_reader(self, doc, cancel):
+        from heocr.ocr.tesseract import OcrUnavailable, Tesseract, _temporary_models
+
+        engine = getattr(doc, '_ocr_engine', None)
+
+        def recognize(crops):
+            nonlocal engine
+            if self.id == 'heocr-n2' and (crnn := getattr(doc, '_crnn', None)) is not None:
+                return crnn.recognize_many(crops)
+            if engine is None:
+                return []
+            # extract() closes its temporary traineddata when the page read ends.
+            if not engine.tessdata.is_dir():
+                previous = engine
+                engine = Tesseract.find(previous.cmd, model=previous.released.name if previous.released else None)
+                engine.hebrew_page = previous.hebrew_page
+            try:
+                results = engine.recognize_line_batch(crops, dpi=300)
+            except OcrUnavailable:
+                results = []
+                for crop in crops:
+                    if cancel.is_set():
+                        break
+                    try:
+                        results.append(engine.recognize(crop, dpi=300, psm=7))
+                    except OcrUnavailable:
+                        results.append(None)
+            return [' '.join(line.text for line in result.lines) if result else '' for result in results]
+
+        with _temporary_models():
+            yield recognize
 
 
 def _file_stamp(path: Path) -> tuple[int, ...] | None:

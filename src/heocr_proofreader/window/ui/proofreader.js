@@ -126,10 +126,10 @@ function drawPage(view) {
     number.setAttribute("aria-label", number.title);
     const words = el("div", "", "words");
     for (const token of line.tokens) {
-      const label = token.text || t("missingWord");
+      const label = token.text || t(token.why === "unread_line" ? "unread_line" : "missingWord");
       const word = button("", () => selectWord(token.id), `word ${token.mark}`);
       word.dataset.token = token.id;
-      word.append(el("bdi", token.text || "□"));
+      word.append(el("bdi", token.text || (token.why === "unread_line" ? label : "□")));
       word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
       if (token.mark && token.why) word.title = t(token.why);
       words.append(word, " ");

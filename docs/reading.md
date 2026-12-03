@@ -27,3 +27,26 @@ python -m pip install --force-reinstall --no-deps "heocr @ git+https://github.co
 
 This branch provides heocr's own bidirectional code for n2. The proofreader
 reports `no_model` while the weights or this runtime are unavailable.
+
+## Recovering missed lines
+
+After local OCR, the scan is checked for groups of similarly sized ink components
+outside the reported line boxes. The same recognizer retries those areas as
+line crops. The ordinary reader reopens the same model for the crops, and n2
+uses the CRNN already loaded for the page. Nearby ink on the same row can
+extend an existing line when the retry also retains its first reading.
+Unreadable candidates stay in the draft as boxed, strong review marks. The
+mark is editable and is not copied into the text as a word.
+
+To repeat the synthetic coverage comparison, install the print models and use
+an OFL-licensed Hebrew font such as Noto Serif Hebrew:
+
+```sh
+PYTHONPATH=src python tests/reading/coverage_trial.py --font /path/to/font.ttf --scratch /path/to/scratch
+```
+
+The script measures first-pass lines, lines with a matching reading after
+recovery, and geometric coverage (which includes unread candidates). It
+generates deterministic pages with exact ink bounds and removes those generated
+pages afterward. Optional `--trial-images` writes inspection overlays in the
+scratch folder without treating those pages as ground truth.

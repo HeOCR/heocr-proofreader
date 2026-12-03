@@ -1,5 +1,5 @@
 # Intake
 
-Intake copies PDF, Word and image sources into the book and creates page records. Scans are rendered on demand; PDF pages render individually. Word pictures follow their order in the document, and multi-frame TIFF images become separate pages. Image names are sorted numerically. EXIF orientation is applied before cropping.
+Intake copies PDF, Word and image sources into the book and creates page records. Scans are rendered on demand. Word pictures follow their order in the document, and multi-frame TIFF images become separate pages. Image names are sorted numerically. EXIF orientation is applied before cropping.
 
-Wide pages are split only when a sustained blank or dark central strip separates two printed regions. The right half comes first; the proofreader can change the split or keep the page whole.
+PDFs and images use the same automatic cut. A dark binding needs a sustained shadow with a visible opening where the leaves meet. A flat scan needs a clear strip from edge to edge and two separate footer marks consistent with page numbers. An ambiguous page stays whole, even when its shape suggests a spread. The proofreader can adjust the cut or keep the page whole, and the right half comes first when split.

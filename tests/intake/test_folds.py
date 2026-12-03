@@ -2,7 +2,6 @@ import pytest
 from PIL import Image, ImageDraw
 
 from heocr_proofreader import intake
-from heocr_proofreader.intake._fold import dark_fold
 
 
 @pytest.mark.parametrize("suffix", ["png", "pdf"])
@@ -10,6 +9,8 @@ def test_scan_with_blank_half_splits_at_dark_fold(tmp_path, suffix):
     path = tmp_path / f"spread.{suffix}"
     with Image.new("RGB", (1000, 700), "white") as image:
         draw = ImageDraw.Draw(image)
+        draw.rectangle((0, 0, 999, 15), fill="#302925")
+        draw.polygon([(430, 15), (490, 15), (460, 54)], fill="#302925")
         draw.rectangle((455, 20, 465, 680), fill="#60504a")
         for y in range(140, 560, 31):
             draw.rectangle((555, y, 885, y + 5), fill="black")
@@ -20,10 +21,64 @@ def test_scan_with_blank_half_splits_at_dark_fold(tmp_path, suffix):
     assert abs(store.page("p0001r").crop[0] - .46) < .01
 
 
-def test_intersecting_table_rules_are_not_a_fold():
+def test_intersecting_table_rules_are_not_a_fold(tmp_path):
     with Image.new("RGB", (1000, 700), "white") as image:
         draw = ImageDraw.Draw(image)
         draw.rectangle((455, 20, 465, 680), fill="black")
         for y in range(130, 600, 31):
             draw.line((50, y, 950, y), fill="black", width=4)
-        assert dark_fold(image) is None
+        path = tmp_path / "table.png"
+        image.save(path)
+    assert intake.create_book([path], tmp_path / "books").book().pages == ["p0001"]
+
+
+@pytest.mark.parametrize("angle", [-15, -10, -5, 0, 5, 10, 15])
+def test_angled_single_sheet_stays_whole(tmp_path, angle):
+    path = tmp_path / "sheet.jpg"
+    with Image.new("RGB", (1080, 700), "#28252a") as view:
+        draw = ImageDraw.Draw(view)
+        draw.rectangle((0, 0, 540, 699), fill="#4a4240")
+        with Image.new("RGBA", (880, 500), "#eee0bc") as sheet:
+            pen = ImageDraw.Draw(sheet)
+            for y in range(45, 455, 27):
+                pen.text((85, y), "A single line of print follows the river across the sheet.", fill="#242221", font_size=25)
+            with sheet.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True) as tilted:
+                view.paste(tilted, ((view.width - tilted.width) // 2, (view.height - tilted.height) // 2), tilted)
+        view.save(path, quality=90)
+
+    store = intake.create_book([path], tmp_path / "books")
+    assert store.book().pages == ["p0001"]
+    assert store.page("p0001").crop == (0, 0, 1, 1)
+
+
+@pytest.mark.parametrize("crease", [False, True], ids=["two-columns", "creased-sheet"])
+def test_wide_single_sheet_with_two_print_columns_stays_whole(tmp_path, crease):
+    path = tmp_path / "columns.png"
+    with Image.new("RGB", (1000, 700), "#f2ead6") as image:
+        draw = ImageDraw.Draw(image)
+        if crease:
+            draw.rectangle((492, 0, 508, 699), fill="#665e57")
+        for row in range(85, 620, 28):
+            draw.text((100, row), "First column of the sheet", fill="black", font_size=24)
+            draw.text((592, row), "Second column of the sheet", fill="black", font_size=24)
+        draw.text((492 if not crease else 201, 655), "7", fill="black", font_size=22)
+        image.save(path)
+
+    store = intake.create_book([path], tmp_path / "books")
+    assert store.book().pages == ["p0001"]
+    assert intake.set_split(store, 0, .5) == ["p0001r", "p0001l"]
+
+
+def test_print_in_the_gutter_vetoes_automatic_cut(tmp_path):
+    path = tmp_path / "crossing.png"
+    with Image.new("RGB", (1000, 700), "white") as image:
+        draw = ImageDraw.Draw(image)
+        draw.text((454, 38), "One sheet", fill="black", font_size=28)
+        for y in range(85, 610, 29):
+            draw.rectangle((50, y, 430, y + 5), fill="black")
+            draw.rectangle((550, y, 950, y + 5), fill="black")
+        draw.text((250, 650), "1", fill="black", font_size=24)
+        draw.text((750, 650), "2", fill="black", font_size=24)
+        image.save(path)
+
+    assert intake.create_book([path], tmp_path / "books").book().pages == ["p0001"]

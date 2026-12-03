@@ -72,33 +72,64 @@ def test_n2_requires_verified_model(tmp_path, monkeypatch):
     assert reader.ready() == ''
 
 
-def test_n2_needs_importable_bidi(monkeypatch):
-    import builtins
+def test_n2_requires_the_new_heocr_crnn_runtime(monkeypatch):
+    from heocr.ocr import crnn
 
-    actual_import = builtins.__import__
-
-    def import_with_broken_bidi(name, *args, **kwargs):
-        if name == 'bidi.algorithm':
-            raise ImportError('bidi could not load')
-        return actual_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, '__import__', import_with_broken_bidi)
     monkeypatch.setattr(reading, '_n2_model', lambda: (Path('n2.onnx'), 'invented digest'))
-    reading._n2_runtime_available.cache_clear()
+    monkeypatch.setattr(reading, 'tesseract', lambda: 'tesseract')
+    monkeypatch.setattr(reading.importlib.util, 'find_spec', lambda name: True)
     try:
+        monkeypatch.delattr(crnn, 'display', raising=False)
+        reading._n2_runtime_available.cache_clear()
         assert reading.HeocrN2().ready() == 'no_model'
+        monkeypatch.setattr(crnn, 'display', lambda text: text, raising=False)
+        reading._n2_runtime_available.cache_clear()
+        assert reading.HeocrN2().ready() == ''
     finally:
         reading._n2_runtime_available.cache_clear()
 
 
 def test_model_selection_and_faithful_text(tmp_path, monkeypatch):
+    from types import SimpleNamespace
     import heocr
+
     calls = []
-    monkeypatch.setattr(heocr, 'extract', lambda *args, **kw: calls.append(kw))
+
+    def extract(*args, **kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(flags=[], pages=[])
+
+    monkeypatch.setattr(heocr, 'extract', extract)
     for kind in ('modern', 'old', 'pointed', 'unknown'):
-        reading.Heocr()._extract(PageJob('p', tmp_path / 'scan.jpg', kind))
+        reading.Heocr()._read_document(PageJob('p', tmp_path / 'scan.jpg', kind), threading.Event())
     assert [call['ocr_model'] for call in calls] == ['modern-documents', 'old-print', 'pointed', 'modern-literature']
     assert all(call['repairs'] is False for call in calls)
+
+
+def test_missing_requested_model_still_produces_a_noticed_reading(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import heocr
+
+    called = []
+
+    def extract(*args, ocr_model, **kwargs):
+        called.append(ocr_model)
+        if ocr_model == 'modern-literature':
+            return SimpleNamespace(flags=[], pages=[SimpleNamespace(flags=['route_unavailable'])])
+        line = SimpleNamespace(text='הסירה שבה', bbox=(10, 10, 90, 20))
+        page = SimpleNamespace(flags=[], width=100, height=140, index=0)
+        return SimpleNamespace(flags=[], pages=[page], blocks=[SimpleNamespace(page=0, lines=[line])],
+                               text=line.text)
+
+    monkeypatch.setattr(heocr, 'extract', extract)
+    scan = tmp_path / 'scan.jpg'
+    with Image.new('L', (100, 140), 'white') as image:
+        image.save(scan)
+    result = reading.Heocr().read(PageJob('p', scan), threading.Event())
+
+    assert called == ['modern-literature', 'modern-documents']
+    assert (result.status, result.reason, result.text) == ('ok', 'model_fallback', 'הסירה שבה')
+    assert 'modern-documents' in result.version
 
 
 def test_real_heocr_word_places(tmp_path, monkeypatch):

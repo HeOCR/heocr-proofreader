@@ -175,6 +175,18 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     return lines
 
 
+PRINT_MODELS = {
+    'modern': 'modern-documents',
+    'old': 'old-print',
+    'pointed': 'pointed',
+    'unknown': 'modern-literature',
+}
+
+
+def _route_unavailable(document) -> bool:
+    return any('route_unavailable' in page.flags for page in document.pages)
+
+
 class Heocr:
     id, family, paid = 'heocr', 'heocr', False
 
@@ -195,11 +207,27 @@ class Heocr:
     def estimate(self, job: PageJob) -> float:
         return 0.0
 
-    def _extract(self, job: PageJob):
+    def _models(self, job: PageJob) -> tuple[str, ...]:
+        preferred = PRINT_MODELS.get(job.print, PRINT_MODELS['unknown'])
+        others = (model for model in PRINT_MODELS.values() if model != preferred)
+        return preferred, *others, 'heb'
+
+    def _extract(self, job: PageJob, model: str):
         import heocr
-        models = {'modern': 'modern-documents', 'old': 'old-print', 'pointed': 'pointed', 'unknown': 'modern-literature'}
         return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
-                             repairs=False, ocr_model=models.get(job.print, 'modern-literature'))
+                             repairs=False, ocr_model=model)
+
+    def _read_document(self, job: PageJob, cancel: threading.Event):
+        models = self._models(job)
+        for model in models:
+            if cancel.is_set():
+                return None, model, False
+            doc = self._extract(job, model)
+            # A bundled model can already have fallen back to stock inside heocr.
+            # Try the other print models first in that case.
+            if not _route_unavailable(doc) and 'bundled_model_unavailable' not in doc.flags:
+                break
+        return doc, model, model != models[0]
 
     def read(self, job: PageJob, cancel: threading.Event) -> Reading:
         if cancel.is_set():
@@ -207,13 +235,13 @@ class Heocr:
         result = queue.Queue(maxsize=1)
         def run():
             try:
-                result.put((self._extract(job), None))
+                result.put((self._read_document(job, cancel), None))
             except Exception as exc:
                 result.put((None, exc))
         threading.Thread(target=run, daemon=True).start()
         while not cancel.is_set():
             try:
-                doc, error = result.get(timeout=.1)
+                document, error = result.get(timeout=.1)
                 break
             except queue.Empty:
                 continue
@@ -221,12 +249,15 @@ class Heocr:
             return Reading(self.id, self.family, 'failed', reason='cancelled')
         if error:
             reason = 'unreadable' if isinstance(error, OSError) else 'bug'
-            if isinstance(error, FileNotFoundError) and self.id == 'heocr-n2' and _n2_model() is None:
+            if isinstance(error, FileNotFoundError) and self.id == 'heocr-n2' and self.ready() == 'no_model':
                 reason = 'no_model'
             return Reading(self.id, self.family, 'failed', reason=reason)
+        doc, model, fallback = document
+        if cancel.is_set():
+            return Reading(self.id, self.family, 'failed', reason='cancelled')
         try:
             import heocr
-            if any('route_unavailable' in (getattr(page, 'flags', None) or []) for page in doc.pages):
+            if _route_unavailable(doc):
                 return Reading(self.id, self.family, 'failed', reason='no_model')
             size = {p.index: (p.width, p.height) for p in doc.pages}
             lines = []
@@ -240,7 +271,9 @@ class Heocr:
                 return Reading(self.id, self.family, 'failed', reason='cancelled')
             with Image.open(job.scan) as image:
                 self._layout(job.page, lines, image)
-            return Reading(self.id, self.family, 'ok' if lines else 'empty', lines=lines, version=heocr.__version__, raw=doc.text)
+            return Reading(self.id, self.family, 'ok' if lines else 'empty',
+                           reason='model_fallback' if fallback and lines else '', lines=lines,
+                           version=f'{heocr.__version__} ({model})', raw=doc.text)
         except OSError:
             return Reading(self.id, self.family, 'failed', reason='unreadable')
         except Exception:
@@ -284,7 +317,7 @@ def _verified_n2(path: Path, stamp: tuple[int, ...], manifest: Path | None,
         try:
             data = json.loads(manifest.read_text(encoding='utf-8'))
             entries = data.get('files', data)
-            entry = entries.get('n2.onnx', entries.get('n2', {}))
+            entry = data.get('n2', entries.get('n2.onnx', entries.get('n2', {})))
             expected = entry.get('sha256') if isinstance(entry, dict) else entry
             if not isinstance(expected, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', expected):
                 return None
@@ -308,28 +341,34 @@ def _verified_n2(path: Path, stamp: tuple[int, ...], manifest: Path | None,
 @lru_cache(maxsize=1)
 def _n2_runtime_available() -> bool:
     try:
-        from bidi.algorithm import get_display
-    except (ImportError, OSError):
+        from heocr.ocr import crnn
+    except ImportError:
         return False
-    return callable(get_display) and all(importlib.util.find_spec(name) is not None for name in ('numpy', 'onnxruntime'))
+    # heocr#339 exposes its own display function in the CRNN module.
+    return callable(getattr(crnn, 'display', None)) and all(
+        importlib.util.find_spec(name) is not None for name in ('numpy', 'onnxruntime')
+    )
 
 
 class HeocrN2(Heocr):
     id = 'heocr-n2'
 
     def ready(self) -> str:
-        if not _n2_runtime_available() or _n2_model() is None:
+        if _n2_model() is None or not _n2_runtime_available():
             return 'no_model'
         return super().ready()
 
-    def _extract(self, job: PageJob):
+    def _models(self, job: PageJob) -> tuple[str, ...]:
+        return ('modern-literature',)
+
+    def _extract(self, job: PageJob, model: str):
         import heocr
-        model = _n2_model()
-        if model is None:
-            raise FileNotFoundError('n2 model unavailable')
-        path, digest = model
+        weights = _n2_model()
+        if weights is None or not _n2_runtime_available():
+            raise FileNotFoundError('n2 model or runtime unavailable')
+        path, digest = weights
         return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
-                             repairs=False, ocr_model='modern-literature',
+                             repairs=False, ocr_model=model,
                              crnn_model=str(path), crnn_sha256=digest)
 
 

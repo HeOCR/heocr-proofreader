@@ -12,4 +12,19 @@ For macOS and Windows, free, Apache-2.0.
 
 > **In development.** There's no release yet.
 
+## Run from a checkout
+
+Use Python 3.12. From the repository root:
+
+```sh
+python scripts/prebuild_wheels.py
+python -m pip install --find-links build/wheels ".[app]"
+python scripts/get_models.py
+```
+
+Install Tesseract with Hebrew language data and set `HEOCR_PROOFREADER_DEV_TESSERACT`
+to the absolute path of its executable. Then run `python -m heocr_proofreader`.
+The model setup command needs internet access once. The local reader works offline
+afterward. See [Local reading](docs/reading.md) for the optional n2 trial setup.
+
 How it's built: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). For contributors and agents: [AGENTS.md](AGENTS.md).

@@ -102,7 +102,7 @@ class Reading:
     reader: str  # "heocr", "heocr-n2", "gemini", "gemini-pasted", "claude": also the file's name
     family: Family
     status: Literal["ok", "empty", "refused", "failed", "over_cap"] = "ok"
-    reason: str = ""  # a code for the window (docs/ARCHITECTURE.md), never a sentence; "" when ok
+    reason: str = ""  # a code for the window (docs/ARCHITECTURE.md), never a sentence; "model_fallback" can accompany a successful reading
     lines: list[Line] = field(default_factory=list)
     version: str = ""  # of the model or package
     seconds: float = 0.0

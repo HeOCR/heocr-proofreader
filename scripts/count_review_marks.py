@@ -270,7 +270,7 @@ def evaluate(items):
     """Leave the entire scored book out, including its n2-only draft."""
     result = {}
     for book in sorted({item.book for item in items}):
-        rates = fit([item for item in items if item.book != book])
+        rates = fit([item for item in items if item.book not in (book, 'made-up')])
         for item in (item for item in items if item.book == book):
             group = result.setdefault(item.source, {}).setdefault(book, {})
             group.setdefault('main', Counter()).update(score(item, item.marks))

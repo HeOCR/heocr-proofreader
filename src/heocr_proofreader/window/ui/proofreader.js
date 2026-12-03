@@ -10,8 +10,9 @@ const state = {
   overCap: new Map(),
   stripPages: [], dirtyCards: new Set(),
   reviewAll: false,
+  selectingLines: false, kindLines: new Set(),
 };
-const kinds = ["text", "heading", "verse", "footnote", "running_head", "page_number", "caption"];
+const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const services = ["gemini", "claude"];
 const pageWidth = 134;
 
@@ -47,7 +48,14 @@ function translate() {
     }
   }
   $("language").lang = state.language === "he" ? "en" : "he";
-  $("line-kind").replaceChildren(...kinds.map(kind => new Option(t(kind), kind)));
+  for (const [id, bulk] of [["line-kind-buttons", false], ["bulk-kind-buttons", true]]) {
+    $(id).replaceChildren(...kinds.map((kind, index) => {
+      const action = button(t(kind), () => act(() => setLineKinds(kind, bulk ? state.kindLines : [state.editor.id])));
+      action.dataset.kind = kind;
+      action.setAttribute("aria-keyshortcuts", `Alt+${index + 1}`);
+      return action;
+    }));
+  }
 }
 
 function status(key, values) {
@@ -131,7 +139,10 @@ function drawPage(view) {
   $("lines").replaceChildren(...list.map((line, index) => {
     const row = el("div", "", `line line-${line.kind}`);
     if (index && line.paragraph !== list[index - 1].paragraph) row.classList.add("paragraph");
-    const number = button(String(index + 1), () => act(() => openLine(line.id)), "line-number");
+    const number = button(String(index + 1), () => {
+      if (state.selectingLines) toggleKindLine(line.id);
+      else act(() => openLine(line.id));
+    }, "line-number");
     number.dataset.line = line.id;
     number.title = t("line", {number: index + 1});
     number.setAttribute("aria-label", number.title);
@@ -150,6 +161,7 @@ function drawPage(view) {
     return row;
   }));
   if (state.selected && !currentToken()) state.selected = null;
+  drawKindSelection();
   paintSelection();
   if (focusedWord || focusedLine) {
     (wordNode(focusedWord) ?? lineNode(focusedLine) ?? $("text")).focus({preventScroll: true});
@@ -212,6 +224,8 @@ async function showPage(page, selected = null, showChoices = true) {
   state.selected = selected;
   $("reader-status").hidden = true;
   state.reviewAll = false;
+  state.selectingLines = false;
+  state.kindLines.clear();
   $("text").scrollTop = 0;
   $("scan").scrollTo(0, 0);
   $("image-frame").hidden = true;
@@ -721,7 +735,7 @@ function openLine(id) {
       markScan(true);
     }
     openEditor({mode: "line", id, number: index + 1, choices, text: line.tokens.map(word => word.text).filter(Boolean).join(" ")});
-    $("line-kind").value = line.kind;
+    drawCurrentKind(line.kind);
     $("paragraph").checked = index === 0 || line.paragraph !== lines()[index - 1].paragraph;
     $("paragraph").disabled = index === 0;
     $("join-next").disabled = index === lines().length - 1;
@@ -747,6 +761,48 @@ async function reshapeLine(change) {
     : current;
   closeEditor(false);
   (lineNode(lines()[edited]?.id) ?? $("text")).focus();
+}
+
+function drawCurrentKind(kind) {
+  for (const control of $("line-kind-buttons").children) {
+    control.setAttribute("aria-pressed", String(control.dataset.kind === kind));
+  }
+}
+
+function drawKindSelection() {
+  const list = lines();
+  const ids = new Set(list.map(line => line.id));
+  for (const id of state.kindLines) if (!ids.has(id)) state.kindLines.delete(id);
+  $("select-lines").disabled = !list.length;
+  $("select-lines").setAttribute("aria-pressed", String(state.selectingLines));
+  $("bulk-kinds").hidden = !state.selectingLines;
+  const count = state.kindLines.size;
+  if (state.selectingLines) {
+    $("selected-lines").textContent = t(count ? "linesSelected" : "selectLinesHint", {count});
+    for (const button of $("bulk-kind-buttons").children) button.disabled = !count;
+  }
+  for (const number of $("lines").querySelectorAll(".line-number")) {
+    if (state.selectingLines) number.setAttribute("aria-pressed", String(state.kindLines.has(number.dataset.line)));
+    else number.removeAttribute("aria-pressed");
+  }
+}
+
+function toggleKindLine(id) {
+  if (state.kindLines.has(id)) state.kindLines.delete(id);
+  else state.kindLines.add(id);
+  drawKindSelection();
+}
+
+async function setLineKinds(kind, ids) {
+  const selected = new Set(ids);
+  const pending = lines().filter(line => selected.has(line.id) && (line.kind !== kind || line.by !== "user"));
+  let view;
+  try {
+    for (const line of pending) view = await call("edit", state.page, {do: "kind", line: line.id, kind});
+  } finally {
+    if (view) drawPage(view);
+    if (state.editor?.mode === "line") drawCurrentKind(lines().find(line => line.id === state.editor.id)?.kind);
+  }
 }
 
 function openNote(token = null) {
@@ -992,8 +1048,14 @@ function keyboard(event) {
   const key = event.key;
   const row = line?.dataset.line ?? (word && lines().find(item => item.tokens.some(token => token.id === word.dataset.token))?.id);
   const index = lines().findIndex(item => item.id === row);
+  const kind = event.altKey && !event.ctrlKey && !event.metaKey && /^Digit[1-7]$/.test(event.code)
+    ? kinds[Number(event.code.at(-1)) - 1] : null;
   let handler;
-  if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "f") {
+  if (kind && place) {
+    const id = row ?? (editor?.mode === "line" ? editor.id : null);
+    if (state.selectingLines && state.kindLines.size) handler = () => act(() => setLineKinds(kind, state.kindLines));
+    else if (id) handler = () => act(() => setLineKinds(kind, [id]));
+  } else if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "f") {
     handler = showFind;
   } else if (state.view?.line_edits && event.altKey && !event.ctrlKey && !event.metaKey
       && ["ArrowUp", "ArrowDown"].includes(key) && (row || node === $("text") && !lines().length)) {
@@ -1177,7 +1239,13 @@ $("editor-form").onsubmit = event => {
   event.preventDefault();
   act(() => saveEditor($("editor-input").value));
 };
-$("line-kind").onchange = event => act(() => changeText({do: "kind", line: state.editor.id, kind: event.target.value}));
+$("select-lines").onclick = () => {
+  closeEditor(false);
+  state.selectingLines = !state.selectingLines;
+  state.kindLines.clear();
+  drawKindSelection();
+  if (state.selectingLines) $("lines").querySelector(".line-number")?.focus();
+};
 $("paragraph").onchange = event => act(() => changeText({do: "paragraph", line: state.editor.id, start: event.target.checked}));
 $("first-line").onclick = () => insertLine(null, "below");
 $("insert-above").onclick = () => insertLine(state.editor.id, "above");

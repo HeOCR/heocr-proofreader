@@ -216,7 +216,11 @@
     "oneReaderShort": "קורא אחד בלבד",
     "reviewPage": "בדיקה מתחילת העמוד",
     "nextWord": "המילה הבאה",
-    "reviewEnd": "הגעתם לסוף העמוד."
+    "reviewEnd": "הגעתם לסוף העמוד.",
+    "selectLines": "בחירת שורות",
+    "selectLinesHint": "לחצו על מספרי השורות שתרצו לשנות.",
+    "linesSelected": "שורות שנבחרו: {count}",
+    "kindKeys": "אפשר לבחור סוג שורה גם ב־Alt ומספר (1–7)."
   },
   "en": {
     "addLine": "Add a line",
@@ -435,6 +439,10 @@
     "oneReaderShort": "Only one reader",
     "reviewPage": "Review from the start",
     "nextWord": "Next word",
-    "reviewEnd": "You’ve reached the end of the page."
+    "reviewEnd": "You’ve reached the end of the page.",
+    "selectLines": "Select lines",
+    "selectLinesHint": "Select the numbers of the lines you want to change.",
+    "linesSelected": "Lines selected: {count}",
+    "kindKeys": "You can also choose a line kind with Alt and a number (1–7)."
   }
 }

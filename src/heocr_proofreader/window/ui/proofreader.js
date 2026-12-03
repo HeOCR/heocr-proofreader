@@ -264,13 +264,13 @@ function drawStrip() {
     const index = first + offset;
     const label = t("pageShort", {number: index + 1});
     const count = t("pageMarks", {count: page.strong + page.soft});
-    const summary = `${pageStatus(page)} · ${count}`;
+    const summary = pageStatus(page);
     const item = button(label, () => gotoPage(index), "page-item");
-    item.append(el("span", summary));
+    item.append(el("span", summary), el("span", count));
     item.style.insetInlineStart = `${index * pageWidth + 4}px`;
     item.dataset.pageIndex = index;
     item.tabIndex = index === tabIndex ? 0 : -1;
-    item.setAttribute("aria-label", `${label} · ${summary}`);
+    item.setAttribute("aria-label", `${label} · ${summary} · ${count}`);
     if (index === active) item.setAttribute("aria-current", "page");
     return item;
   }));
@@ -679,12 +679,14 @@ function positionEditor() {
   const belowStart = Math.max(top, rect.bottom + 6);
   const below = bottom - belowStart;
   const above = anchorTop - top - 6;
-  const openBelow = below >= Math.min(250, above);
-  const space = beside ? bottom - top : Math.max(above, below, 120);
+  const best = Math.max(above, below);
+  const wholePane = !beside && best < Math.min(editor.scrollHeight, 300);
+  const openBelow = below >= above;
+  const space = beside || wholePane ? bottom - top : best;
   editor.style.maxHeight = `${space}px`;
   const height = editor.offsetHeight;
   const x = beside ? side : Math.max(pane.left + 8, Math.min(rect.right - width, pane.right - width - 8));
-  const y = beside ? Math.min(anchorTop, bottom - height) : openBelow ? belowStart : anchorTop - height - 6;
+  const y = wholePane ? top : beside ? Math.min(anchorTop, bottom - height) : openBelow ? belowStart : anchorTop - height - 6;
   editor.style.left = `${x}px`;
   editor.style.top = `${Math.max(top, Math.min(y, bottom - height))}px`;
 }

@@ -70,6 +70,9 @@ html[dir=rtl] .pane-bar { direction: rtl }
 #scan-status, #text-status { padding: 1rem; text-align: center; color: var(--quiet) }
 #reading-hint { padding: .4rem .75rem; color: var(--quiet); background: var(--paper); border-bottom: 1px solid var(--edge) }
 #text { background: var(--paper); padding: 1rem clamp(.65rem, 2vw, 2rem); overscroll-behavior: contain }
+#one-reader { margin: .2rem .7rem .5rem }
+#one-reader p { margin: 0 0 .25rem }
+#review-page { min-height: 32px }
 #lines, .reading, #editor-input { font-family: noto-serif-hebrew, Georgia, serif; font-size: var(--text-size); line-height: 1.85 }
 .line { display: grid; grid-template-columns: 2rem minmax(0, 1fr); gap: .6rem; align-items: baseline }
 .line + .paragraph { margin-block-start: .8em }

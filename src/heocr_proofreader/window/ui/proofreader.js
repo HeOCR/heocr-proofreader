@@ -8,6 +8,7 @@ const state = {
   editor: null, zoom: 1, share: 50, busy: false, epoch: 0, refresh: false,
   bookRefresh: false, updatedAt: 0, dropped: false, stripIndex: 0,
   overCap: new Map(),
+  stripPages: [], dirtyCards: new Set(),
 };
 const kinds = ["text", "heading", "verse", "footnote", "running_head", "page_number", "caption"];
 const services = ["gemini", "claude"];
@@ -114,6 +115,7 @@ function drawPage(view) {
   $("note").disabled = $("next").disabled = $("done").disabled = !view.text;
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft};
+  state.dirtyCards.delete(state.page);
   drawStrip();
 
   const list = lines();
@@ -217,6 +219,7 @@ async function showPage(page, selected = null, showChoices = true) {
 async function openBook(book, fresh = false) {
   state.book = book;
   state.overCap.clear();
+  state.dirtyCards.clear();
   state.stripIndex = 0;
   state.refresh = state.bookRefresh = false;
   $("title").textContent = book.title;
@@ -280,8 +283,10 @@ function drawStrip() {
   const active = pages.findIndex(page => page.id === state.page);
   const focused = document.activeElement.dataset.pageIndex;
   const items = $("page-items");
+  const visible = pages.slice(first, end);
+  state.stripPages = visible.map(page => page.id);
   items.style.width = `${pages.length * pageWidth}px`;
-  items.replaceChildren(...pages.slice(first, end).map((page, offset) => {
+  items.replaceChildren(...visible.map((page, offset) => {
     const index = first + offset;
     const label = t("pageShort", {number: index + 1});
     const count = t("pageMarks", {count: page.strong + page.soft});
@@ -314,11 +319,11 @@ function revealPage(index, focus = false) {
   if (focus) strip.querySelector(`[data-page-index="${index}"]`)?.focus({preventScroll: true});
 }
 
-function gotoPage(index) {
+function gotoPage(index, token = null) {
   const page = state.book?.pages[index];
   if (page) return act(async () => {
-    await showPage(page.id);
-    $("text").focus();
+    await showPage(page.id, token, false);
+    if (!state.selected) $("text").focus();
   });
 }
 
@@ -523,8 +528,9 @@ function keyForm(service) {
   return form;
 }
 
-function showReaders() {
+async function showReaders() {
   closeEditor(false);
+  state.book = await call("book_view");
   $("cap").value = state.book.cap_usd;
   $("gemini-with-paste").checked = state.book.api_despite_paste;
   $("readers-dialog").querySelector(".dialog-status").textContent = "";
@@ -564,6 +570,41 @@ function pasteReport(report) {
 
 function pasteTarget() {
   return $("paste-scope").value === "page" ? state.page : null;
+}
+
+function showFind() {
+  closeEditor(false);
+  $("jump-number").max = state.book.pages.length;
+  $("jump-number").value = state.book.pages.findIndex(page => page.id === state.page) + 1;
+  $("find-text").value = "";
+  $("find-report").textContent = "";
+  $("find-results").replaceChildren();
+  $("find-dialog").showModal();
+  $("find-text").focus();
+}
+
+async function runFind() {
+  $("find-results").replaceChildren();
+  $("find-report").textContent = t("searching");
+  try {
+    const report = await request("search", $("find-text").value);
+    const key = !report.total ? "searchEmpty" : report.total > report.matches.length ? "searchPartial" : "searchFound";
+    $("find-report").textContent = t(key, {count: report.total, shown: report.matches.length});
+    const numbers = new Map(state.book.pages.map((page, index) => [page.id, index]));
+    $("find-results").replaceChildren(...report.matches.map(match => {
+      const row = el("li");
+      const index = numbers.get(match.page);
+      const result = button(t("pageShort", {number: index + 1}), () => {
+        $("find-dialog").close();
+        gotoPage(index, match.token);
+      });
+      result.append(el("bdi", match.line));
+      row.append(result);
+      return row;
+    }));
+  } catch (error) {
+    $("find-report").textContent = t(error.message);
+  }
 }
 
 async function showPasteReport(report) {
@@ -869,7 +910,9 @@ function keyboard(event) {
   const place = word || line || node === $("text") || editor && $("editor").contains(node);
   const key = event.key;
   let handler;
-  if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "z" && state.view?.undo) {
+  if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "f") {
+    handler = showFind;
+  } else if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "z" && state.view?.undo) {
     handler = () => act(() => changeText({do: "undo"}));
   } else if (word && (key === "Enter" || key === "Tab" && !event.shiftKey && editor?.mode === "word" && word.matches(".soft, .strong"))) {
     handler = () => act(() => {
@@ -903,7 +946,7 @@ $("welcome-open").onclick = () => chooseFile();
 $("open-folder").onclick = () => chooseFile("folder");
 $("library").onclick = () => act(showLibrary);
 $("book-details").onclick = () => showBookDetails();
-$("readers").onclick = showReaders;
+$("readers").onclick = () => act(showReaders);
 $("export").onclick = () => act(showExport);
 $("close-export").onclick = () => $("export-dialog").close();
 $("save-export").onclick = () => act(async () => {
@@ -959,6 +1002,20 @@ $("book-form").onsubmit = event => {
 };
 $("previous-page").onclick = () => nearbyPage(-1);
 $("next-page").onclick = () => nearbyPage(1);
+$("find-book").onclick = showFind;
+$("close-find").onclick = () => $("find-dialog").close();
+$("jump-form").onsubmit = event => {
+  event.preventDefault();
+  const index = $("jump-number").valueAsNumber - 1;
+  if (Number.isInteger(index) && state.book.pages[index]) {
+    $("find-dialog").close();
+    gotoPage(index);
+  }
+};
+$("find-form").onsubmit = event => {
+  event.preventDefault();
+  act(runFind);
+};
 $("page-strip").addEventListener("scroll", drawStrip);
 $("page-strip").onkeydown = event => {
   const index = Number(event.target.dataset.pageIndex);
@@ -1093,6 +1150,7 @@ async function poll() {
       }
       if (bookId && state.book?.id === bookId) {
         for (const event of events) {
+          if (event.name === "page") state.dirtyCards.add(event.page);
           if (event.name === "over_cap") {
             if (!state.overCap.has(event.page)) state.overCap.set(event.page, new Set());
             state.overCap.get(event.page).add(event.reader);
@@ -1108,7 +1166,19 @@ async function poll() {
           state.refresh = false;
         }
       }
-      if (state.bookRefresh && state.epoch === epoch && Date.now() - state.updatedAt > 1500) {
+      const dirty = state.stripPages.filter(id => state.dirtyCards.has(id)).slice(0, 20);
+      if (state.book && dirty.length && state.epoch === epoch) {
+        const rows = await request("page_summaries", dirty);
+        if (state.epoch === epoch) {
+          for (const row of rows) {
+            const index = state.book.pages.findIndex(page => page.id === row.id);
+            if (index >= 0) state.book.pages[index] = row;
+          }
+          for (const id of dirty) state.dirtyCards.delete(id);
+          drawStrip();
+        }
+      }
+      if ($("readers-dialog").open && state.bookRefresh && state.epoch === epoch && Date.now() - state.updatedAt > 1500) {
         const book = await call("book_view");
         if (state.epoch === epoch) {
           state.book = book;

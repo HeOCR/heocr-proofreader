@@ -46,6 +46,7 @@
   <nav id="pages" data-label="pages">
     <button id="previous-page" data-t="previousPage"></button>
     <div id="page-strip" data-label="pages"><div id="page-items"></div></div>
+    <button id="find-book" data-t="findBook"></button>
     <button id="next-page" data-t="nextPage"></button>
   </nav>
   <p id="reader-status" role="status" hidden></p>
@@ -83,6 +84,22 @@
     </section>
   </div>
 </main>
+<dialog id="find-dialog" aria-labelledby="find-title">
+  <h2 id="find-title" data-t="findBook"></h2>
+  <form id="jump-form" class="inline-form">
+    <label for="jump-number" data-t="jumpPage"></label>
+    <input id="jump-number" type="number" min="1" required dir="ltr">
+    <button type="submit" data-t="goToPage"></button>
+  </form>
+  <form id="find-form" class="fields">
+    <label for="find-text" data-t="findText"></label>
+    <input id="find-text" type="search" dir="auto" required>
+    <button type="submit" data-t="search"></button>
+  </form>
+  <p id="find-report" role="status"></p>
+  <ul id="find-results"></ul>
+  <button id="close-find" data-t="close"></button>
+</dialog>
 <section id="editor" class="editor" role="dialog" aria-labelledby="editor-title" hidden>
   <div class="editor-bar">
     <h2 id="editor-title"></h2>

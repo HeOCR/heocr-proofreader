@@ -1,0 +1,53 @@
+"""Find text in the book's available transcriptions."""
+
+from bisect import bisect_right
+from collections.abc import Callable
+from unicodedata import category, normalize
+
+
+def _fold(text: str) -> str:
+    letters = (letter for letter in normalize("NFD", text.casefold())
+               if not ("\u0590" <= letter <= "\u05ff" and category(letter) == "Mn"))
+    return " ".join("".join(letters).split())
+
+
+class BookSearch:
+    def __init__(self) -> None:
+        self._pages: dict[str, list[tuple[str, str, list[int], list[str]]]] = {}
+
+    def invalidate(self, page: str) -> None:
+        self._pages.pop(page, None)
+
+    def _index(self, view: dict) -> list[tuple[str, str, list[int], list[str]]]:
+        lines = []
+        for line in (view["text"] or {}).get("lines", []):
+            words, originals, starts, ids = [], [], [], []
+            offset = 0
+            for token in line["tokens"]:
+                word = _fold(token["text"])
+                if word:
+                    words.append(word)
+                    originals.append(token["text"])
+                    starts.append(offset)
+                    ids.append(token["id"])
+                    offset += len(word) + 1
+            if words:
+                lines.append((" ".join(words), " ".join(originals), starts, ids))
+        return lines
+
+    def find(self, query: str, pages: tuple[str, ...], page_view: Callable[[str], dict]) -> dict:
+        term = _fold(query)
+        matches, total = [], 0
+        if term:
+            for page in pages:
+                if page not in self._pages:
+                    self._pages[page] = self._index(page_view(page))
+                for folded, text, starts, ids in self._pages[page]:
+                    offset = folded.find(term)
+                    if offset >= 0:
+                        total += 1
+                        if len(matches) < 50:
+                            token = ids[bisect_right(starts, offset) - 1]
+                            matches.append({"page": page, "token": token, "line": text})
+                        break
+        return {"matches": matches, "total": total}

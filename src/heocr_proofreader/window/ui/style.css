@@ -154,6 +154,10 @@ dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
   background: #eeeae1;
 }
 #page-strip { flex: 1; overflow: auto hidden; min-width: 0; scrollbar-width: thin }
+#find-form { margin-block: .85rem }
+#find-results { list-style: none; padding: 0; margin-block: .5rem }
+#find-results button { width: 100%; text-align: start; margin-block-end: .3rem }
+#find-results bdi { display: block }
 #page-items { position: relative; height: 68px }
 .page-item {
   position: absolute;

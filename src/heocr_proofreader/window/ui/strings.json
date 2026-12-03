@@ -190,7 +190,16 @@
     "noticeKey": "כדי להשתמש ב־{reader}, אפשר להוסיף מפתח בחלון ״קוראים״.",
     "noticeRetry": "{reader} לא הצליח לקרוא את העמוד. אפשר לנסות שוב בחלון ״קוראים״.",
     "noticeUnavailable": "כרגע אין קורא זמין לעמוד הזה. אפשר לבדוק מה זמין בחלון ״קוראים״.",
-    "noticeOff": "יש קוראים כבויים. אפשר להפעיל אותם בחלון ״קוראים״."
+    "noticeOff": "יש קוראים כבויים. אפשר להפעיל אותם בחלון ״קוראים״.",
+    "findBook": "חיפוש ומעבר לעמוד",
+    "jumpPage": "מספר עמוד",
+    "goToPage": "מעבר לעמוד",
+    "findText": "חיפוש בטקסט של הספר",
+    "search": "חיפוש",
+    "searching": "מחפשים בטקסט שכבר נקרא…",
+    "searchEmpty": "לא נמצאה התאמה בטקסט שכבר נקרא.",
+    "searchFound": "עמודים שנמצאו: {count}",
+    "searchPartial": "מוצגים {shown} מתוך {count} עמודים שנמצאו."
   },
   "en": {
     "app": "HeOCR Proofreader",
@@ -383,6 +392,15 @@
     "noticeKey": "To use {reader}, add a key in Readers.",
     "noticeRetry": "{reader} couldn’t read this page. You can try again in Readers.",
     "noticeUnavailable": "No reader is available for this page right now. You can check what’s available in Readers.",
-    "noticeOff": "Some readers are turned off. You can turn them on in Readers."
+    "noticeOff": "Some readers are turned off. You can turn them on in Readers.",
+    "findBook": "Find in book",
+    "jumpPage": "Page number",
+    "goToPage": "Go to page",
+    "findText": "Find in the book’s text",
+    "search": "Search",
+    "searching": "Searching the available text…",
+    "searchEmpty": "No match in the available text.",
+    "searchFound": "Matching pages: {count}",
+    "searchPartial": "Showing {shown} of {count} matching pages."
   }
 }

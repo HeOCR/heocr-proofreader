@@ -21,7 +21,7 @@ from heocr_proofreader.export._verse import printed_rows
 from heocr_proofreader.model import Page, PageText, Reading, Weights, dump, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Reader
 from heocr_proofreader.settings import CONSENT_VERSION, Settings
-from heocr_proofreader.store import Store, now
+from heocr_proofreader.store import StaleText, Store, now
 
 AHEAD = 4  # pages read before the proofreader gets there
 PAID_AT_ONCE = 3
@@ -82,6 +82,7 @@ class Session:
         self._tried: set[tuple[str, str]] = set()  # failed in this session: asked again only by read_again
         self._undo: dict[str, list[tuple[PageText, _FinishUndo | None]]] = {}
         self._undo_votes: dict[str, PageText] = {}
+        self._undo_revision: dict[str, int] = {}
         self._repeat_sources: dict[str, dict[str, str]] | None = None
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
         self._scans = threading.RLock()  # scans are made, and pages cut, one at a time
@@ -174,7 +175,10 @@ class Session:
                 if seen:
                     for token in seen:
                         token.looked = True
-                    self.store.save_text(text)
+                    try:
+                        self._save_with_undo_revision(text)
+                    except StaleText:
+                        accepted = False
             return {**self.page_view(page), "looked_revision": text.revision if accepted else None}
 
     def scan(self, page: str) -> Path:
@@ -250,6 +254,10 @@ class Session:
                 return self.page_view(page)
             text = self.store.text(page) or PageText(page) if action in ("insert_line", "undo") else self._text(page)
             finish = None
+            if page in self._undo_revision and self._undo_revision[page] != text.revision:
+                self._clear_undo(page)
+                if action == "undo":
+                    raise PartError("undo_changed")
             if action == "read_page":
                 self._read_page(page, text, change)
                 return self.page_view(page)
@@ -264,22 +272,21 @@ class Session:
                 for token in new.tokens():
                     if (token.id, token.text, token.why) in looked:
                         token.looked = True
-                if finish:
-                    self.parts.donation.page_reopened(self.store, page)
             else:
                 read = any(line.id == change.get("line") and line.text for line in text.lines)
                 new = (self.parts.deciding.replace_line(text, change["line"], change["text"]) if action == "line" and read
                        else editing.apply(text, change, self._repeat_answers(page)
                                           if action in ("confirm", "confirm_rest") else None))
-            self.store.save_text(new, change)
+            self._save_edit(new, change)
             if action != "undo":
-                self._remember(page, text)
+                self._remember(page, text, new.revision)
             if self._repeat_sources is not None:
                 if new.repeat_answers:
                     self._repeat_sources[page] = new.repeat_answers.copy()
                 else:
                     self._repeat_sources.pop(page, None)
             if finish:
+                self.parts.donation.page_reopened(self.store, page)
                 self.store.restore_done(page, finish.snapshot)
                 if finish.learning is not None:
                     self._adjust_learning(page, finish.learning, -1)
@@ -292,11 +299,30 @@ class Session:
             if action == "undo":
                 self._undo[page].pop()
                 if not self._undo[page]:
-                    self._undo_votes.pop(page, None)
+                    self._clear_undo(page)
             return self.page_view(page)
 
-    def _remember(self, page: str, text: PageText, finish: _FinishUndo | None = None) -> None:
+    def _save_with_undo_revision(self, text: PageText, change: dict | None = None) -> None:
+        previous = text.revision
+        self.store.save_text(text, change, check_revision=True)
+        if self._undo_revision.get(text.page) == previous:
+            self._undo_revision[text.page] = text.revision
+
+    def _save_edit(self, text: PageText, change: dict) -> None:
+        try:
+            self._save_with_undo_revision(text, change)
+        except StaleText:
+            self._clear_undo(text.page)
+            raise PartError("undo_changed" if change["do"] == "undo" else "stale_page") from None
+
+    def _clear_undo(self, page: str) -> None:
+        self._undo.pop(page, None)
+        self._undo_votes.pop(page, None)
+        self._undo_revision.pop(page, None)
+
+    def _remember(self, page: str, text: PageText, revision: int, finish: _FinishUndo | None = None) -> None:
         self._undo[page] = (self._undo.get(page, []) + [(text, finish)])[-UNDO:]
+        self._undo_revision[page] = revision
 
     def _read_page(self, page: str, text: PageText, change: dict) -> None:
         before = self.store.page(page)
@@ -306,8 +332,8 @@ class Session:
             raise PartError("stale_page", page)
         settled = editing.read_page(self._reviewed(page) or text)
         finish = _FinishUndo(before, self.store.done_text(page))
-        self.store.save_text(settled, change)
-        self._remember(page, text, finish)
+        self._save_edit(settled, change)
+        self._remember(page, text, settled.revision, finish)
         self._complete(page, settled, before.state, finish)
         self._notify("page", {"page": page})
 
@@ -332,7 +358,10 @@ class Session:
             before = self.store.page(page).state
             text = self._reviewed(page) or self._text(page)
             if before != "done" and any(token.review_source for token in text.tokens()):
-                self.store.save_text(text)
+                try:
+                    self._save_with_undo_revision(text)
+                except StaleText:
+                    raise PartError("stale_page", page) from None
             self._complete(page, text, before)
         pages = self.store.book().pages
         at = pages.index(page) + 1
@@ -400,8 +429,7 @@ class Session:
             self._repeat_sources = None
             for page in {*old, *pages}:
                 self._cut[page] = self._cut.get(page, 0) + 1
-                self._undo.pop(page, None)
-                self._undo_votes.pop(page, None)
+                self._clear_undo(page)
                 self._revotes.pop(page, None)
                 self._tried = {t for t in self._tried if t[0] != page}
             self._wake.notify_all()
@@ -465,7 +493,10 @@ class Session:
         if self._undo.get(page):
             self._undo_votes[page] = draft
         if updated != current:
-            self.store.save_text(updated)
+            try:
+                self._save_with_undo_revision(updated)
+            except StaleText:
+                return False
             return True
         return False
 
@@ -661,9 +692,11 @@ class Session:
             self._revotes.pop(page, None)
         if current and replace(draft, revision=current.revision) == current:
             return False
-        self.store.save_text(draft)
-        self._undo.pop(page, None)  # the steps before belong to a draft that is gone
-        self._undo_votes.pop(page, None)
+        try:
+            self.store.save_text(draft, check_revision=True)
+        except StaleText:
+            return False
+        self._clear_undo(page)  # the undo steps belong to the previous draft
         if state in ("new", "reading"):
             self.store.change_page(page, state="ready")
         return True

@@ -112,7 +112,18 @@ def _hyphen_action(last: Token, following: TextLine | None, known_words: set[str
     return False, True
 
 
+def _check_editor_lock(target: Path) -> None:
+    if not target.exists():
+        return
+    # LibreOffice and Word keep ownership files beside writable documents.
+    owners = (f".~lock.{target.name}#", f"~${target.name}", f"~${target.name[2:]}")
+    if any(target.with_name(name).exists() for name in owners):
+        raise PartError("file_open")
+
+
 def export_docx(store: Store, target: Path) -> dict:
+    target = Path(target)
+    _check_editor_lock(target)
     book, undone, strong = store.book(), [], 0
     paragraphs: list[tuple[str, list[str]]] = []
     footnotes: list[str] = []
@@ -259,13 +270,13 @@ def export_docx(store: Store, target: Path) -> dict:
         'word/footnotes.xml': f'{XML}<w:footnotes xmlns:w="{W}">{"".join(footnotes)}</w:footnotes>',
         'word/comments.xml': f'{XML}<w:comments xmlns:w="{W}">{"".join(comments)}</w:comments>',
     }
-    target = Path(target)
     fd, temp = tempfile.mkstemp(prefix='.' + target.name + '.', suffix='.tmp', dir=target.parent)
     try:
         with os.fdopen(fd, 'w+b') as f, zipfile.ZipFile(f, 'w', zipfile.ZIP_DEFLATED) as z:
             for name, content in files.items():
                 z.writestr(name, content)
         try:
+            _check_editor_lock(target)
             os.replace(temp, target)
         except PermissionError as exc:
             raise PartError('file_open') from exc

@@ -790,6 +790,8 @@ class Session:
         index = pages.index(page)
         before = self._read_folio(pages[index-1]) if index else None
         after = self._read_folio(pages[index+1]) if index+1 < len(pages) else None
+        if before is not None and after is not None and after - before == 4:
+            return {"expected_folio": before + 2}  # Only every second page has its number, or only those were scanned.
         neighbours = {value for value in (None if before is None else before+1,
                                           None if after is None else after-1)
                       if value is not None and value > 0}

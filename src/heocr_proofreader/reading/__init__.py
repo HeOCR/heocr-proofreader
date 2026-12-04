@@ -25,6 +25,7 @@ from heocr_proofreader.model import Box, Line, Reading, Word
 from heocr_proofreader.parts import PageJob, Reader
 from heocr_proofreader.reading._coverage import _components, recover
 from heocr_proofreader.reading._flow import order_columns
+from heocr_proofreader.reading._folio import find_folios
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
 os.environ['HEOCR_MODELS'] = str(RESOURCES / 'models')
@@ -312,6 +313,67 @@ def _split_folio(line, gray, recognize=None):
     return None
 
 
+def _without_folio(line, folio, title_read):
+    """The words of a running title, without the number or whatever the reader made of it."""
+    words = line.text.split()
+    if len(words) < 2 or line.box[0] >= folio.digits[2] or line.box[2] <= folio.digits[0]:
+        return words, ''
+    at_start = folio.digits[0] > folio.title[0]
+    edge, rest = (words[0], words[1:]) if at_start else (words[-1], words[:-1])
+    if found := re.fullmatch(r'[^0-9א-ת]*([0-9]{1,4})[^0-9א-ת]*', edge):
+        return rest, found[1]
+    joined = re.fullmatch(r'([0-9]{1,4})([א-ת].*)' if at_start else r'(.*[א-ת])([0-9]{1,4})', edge)
+    if joined:
+        number, word = joined.groups() if at_start else joined.groups()[::-1]
+        return [word, *rest] if at_start else [*rest, word], number
+    def like(parts):
+        return SequenceMatcher(None, title_read, ' '.join(parts)).ratio()
+    drop = not any(char.isalnum() for char in edge) or title_read and len(edge) <= 4 and like(rest) > like(words)
+    return (rest if drop else words), ''
+
+
+def _folio_row(lines, gray, normal, spacing, recognize):
+    """Put the page number that stands on the scan in a row of its own. Returns it and its running title."""
+    def inside(line, box, slack=.02):
+        left, top, right, bottom = line.box
+        return (box[0] - slack <= left and right <= box[2] + slack
+                and min(bottom, box[3]) - max(top, box[1]) >= .5 * min(bottom - top, box[3] - box[1]))
+
+    for folio in find_folios(gray, normal, spacing):
+        boxes = [folio.digits] + ([folio.title] if folio.title else [])
+        answers = _read_margin_crops(gray, recognize, boxes) if recognize else []
+        answers += [''] * (len(boxes) - len(answers))
+        number = answers[0].strip(' .,-–—־')
+        if not (re.fullmatch(r'[0-9]{1,4}', number) or folio.framed and _NUMBER.fullmatch(number)):
+            number = ''
+        own = [line for line in lines if line.box and inside(line, folio.place, .06 if folio.title is None else .02)]
+        for line in own:
+            found = re.findall(r'[0-9]+', line.text)
+            if not number and len(found) == 1 and len(found[0]) <= 4:
+                number = found[0]
+        titles = {}
+        if folio.title:
+            row = (min(folio.title[0], folio.digits[0]), folio.title[1], max(folio.title[2], folio.digits[2]), folio.title[3])
+            for line in lines:
+                if line.box and line.words and not any(line is other for other in own) and inside(line, row):
+                    titles[id(line)] = line, *_without_folio(line, folio, answers[1])
+            number = number or next((found for _, _, found in titles.values() if found), '')
+        unread = any(len(words) < len(line.text.split()) for line, words, _ in titles.values())
+        if not number and not folio.framed and not unread:
+            continue  # Nothing but the place speaks for a page number.
+        for line, words, _ in titles.values():
+            if line.box[0] < folio.digits[2] and line.box[2] > folio.digits[0]:
+                line.words, line.box = [Word(word) for word in words], folio.title
+        result = next((line for line in own if number and line.text == number),
+                      Line([Word(number)] if number else [], 'page_number', folio.place))
+        taken = {id(line) for line in own}
+        at = next((i for i, line in enumerate(lines) if id(line) in taken or id(line) in titles),
+                  0 if folio.digits[1] < .5 else len(lines))
+        lines[at:] = [result, *(line for line in lines[at:] if id(line) not in taken)]
+        return result, [line for line, _, _ in titles.values()]
+    return None
+
+
 def _same_column(a, b):
     return min(a[2], b[2]) - max(a[0], b[0]) >= .50 * min(a[2]-a[0], b[2]-b[0])
 
@@ -476,7 +538,11 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
 
         folios, headers = set(), set()
         seen = set()
-        for edge in positioned:
+        printed = _folio_row(lines, gray, normal, spacing, recognize)
+        if printed:
+            folios.add(id(printed[0]))
+            headers.update(id(line) for line in printed[1])
+        for edge in positioned if not printed else ():
             y = edge.box[1]
             if id(edge) in seen or not (y < .15 or edge.box[3] > .90):
                 continue
@@ -504,7 +570,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                         folios.add(id(line))
                         headers.update(id(p) for p in titles)
 
-        if recognize is not None:
+        if recognize is not None and not printed:
             above = min(.15, positioned[0].box[1] - .1 * normal)
             below = max(.90, max(line.box[3] for line in positioned) + .1 * normal)
             for at_top, area in ((True, (.26, .015, .76, above)), (False, (.26, below, .76, .985))):
@@ -540,7 +606,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             column_gap = top - column_before.box[1] if column_before else float('inf')
             follows_note = (column_before and column_before.kind == 'footnote'
                             and column_gap <= 1.55 * spacing)
-            if id(line) in folios or edge and edge_gap > 1.35 * spacing and right - left < .10 and number:
+            if id(line) in folios or not printed and edge and edge_gap > 1.35 * spacing and right - left < .10 and number:
                 line.kind = 'page_number'
             elif id(line) in headers:
                 line.kind = 'running_head'

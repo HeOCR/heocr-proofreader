@@ -49,6 +49,10 @@ An observed superscript reference can stay with its word when the same
 number appears as a printed footnote marker on the page. The word and its
 pointing must match the shown form. The original choices remain available.
 
+In pointed text a spaced punctuation sign can take the form read with the
+boxed word. The spelling, points and punctuation must agree before changing
+the attachment. A dash or other separately read sign keeps its own place.
+
 When Gemini or pasted Gemini supplies a whole unmatched line, its matched
 neighbours in that reading determine where it goes. A folio or running head is
 reserved for its own text. A recovered line can use an unread scan box or join

@@ -88,3 +88,7 @@ keeps its printed words and the part of the box that covers the letters.
 A rule can establish the start of a small-type commentary block even when
 the first OCR box overlaps the rule. Note continuation follows the same
 column. This keeps the first lines of the commentary with its footnotes.
+
+### Processors
+
+n2 is loaded once and stays loaded while the app is open. It uses all processors but one, which stays for the ordinary reader. Set `HEOCR_PROOFREADER_CPU_THREADS=4` to measure what a computer with four processors does. The words don't depend on the number.

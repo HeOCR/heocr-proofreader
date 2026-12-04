@@ -845,6 +845,60 @@ def _n2_runtime_available() -> bool:
     )
 
 
+def _n2_threads() -> int:
+    """The processors n2 may use: all but one, which stays for the ordinary reader."""
+    try:
+        cores = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cores = os.cpu_count() or 1
+    limit = os.environ.get('HEOCR_PROOFREADER_CPU_THREADS', '')
+    if limit.isascii() and limit.isdecimal() and int(limit):
+        cores = min(cores, int(limit))
+    return max(1, cores - 1)
+
+
+_n2_sessions: dict[str, object] = {}
+
+
+def _share_n2_session(digest: str) -> None:
+    """Let heocr read with one n2 that stays loaded and uses several processors.
+
+    heocr loads a line model anew for each call and runs it on one processor. The model's bytes, its input and its
+    reading are heocr's own: only the session is another one. Other line models are left alone.
+    """
+    from heocr.ocr import crnn
+
+    if getattr(crnn.CrnnReader, 'proofreader_n2', None) == digest:
+        return
+    original = getattr(crnn.CrnnReader, 'original', crnn.CrnnReader)
+
+    class Reader(original):
+        proofreader_n2 = digest
+
+        def __init__(self, model, sha256):
+            if sha256 != digest:
+                super().__init__(model, sha256)
+                return
+            with _n2_lock:
+                if digest not in _n2_sessions:
+                    import onnxruntime
+
+                    super().__init__(model, sha256)
+                    options = onnxruntime.SessionOptions()
+                    options.intra_op_num_threads = _n2_threads()
+                    options.inter_op_num_threads = 1
+                    options.add_session_config_entry('session.intra_op.allow_spinning', '0')
+                    self._session = onnxruntime.InferenceSession(
+                        Path(model).read_bytes(), sess_options=options, providers=['CPUExecutionProvider'])
+                    _n2_sessions.clear()
+                    _n2_sessions[digest] = dict(vars(self))
+                self.__dict__.update(_n2_sessions[digest])
+
+    Reader.original = original
+    Reader.__name__ = original.__name__
+    crnn.CrnnReader = Reader
+
+
 class HeocrN2(Heocr):
     id = 'heocr-n2'
 
@@ -865,6 +919,7 @@ class HeocrN2(Heocr):
         options = {}
         if 'crnn_word_confidence' in signature(heocr.extract).parameters:
             options['crnn_word_confidence'] = True
+        _share_n2_session(digest)
         return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
                              repairs=False, ocr_model=model,
                              crnn_model=str(path), crnn_sha256=digest, **options)

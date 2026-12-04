@@ -24,6 +24,33 @@ def _ids(prefix, taken):
             yield candidate
 
 
+def matched_slots(current: PageText, draft: PageText):
+    """Match the same reader evidence independently of the winning word."""
+    def key(token):
+        return tuple(sorted((reader, choice.text) for choice in token.choices for reader in choice.readers))
+
+    old, new = list(current.tokens()), list(draft.tokens())
+    old_keys, new_keys = list(map(key, old)), list(map(key, new))
+    matcher = SequenceMatcher(None, old_keys, new_keys, autojunk=False)
+    for a, b, size in matcher.get_matching_blocks():
+        for offset in range(size):
+            if old_keys[a + offset]:
+                yield old[a + offset], new[b + offset]
+
+
+def refresh_weights(draft: PageText, current: PageText) -> PageText:
+    """Update votes in place on a copy, using only matching untouched slots."""
+    text = deepcopy(current)
+    noted = {note.token for note in text.notes}
+    for token, fresh in matched_slots(text, draft):
+        if token.by == 'user' or token.looked or token.id in noted:
+            continue
+        token.text, token.choices = fresh.text, deepcopy(fresh.choices)
+        token.mark, token.why, token.review_cause = fresh.mark, fresh.why, fresh.review_cause
+        token.review_source = fresh.review_source
+    return text
+
+
 def merge_current(draft: PageText, current: PageText) -> PageText:
     """Update a fresh draft using earlier tokens and their order on the page."""
     if current.page != draft.page:

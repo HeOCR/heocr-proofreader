@@ -16,7 +16,7 @@ from heocr_proofreader.deciding._footnotes import keep_note_references
 from heocr_proofreader.deciding._margin import folio_value, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins
 from heocr_proofreader.deciding._niqqud import BIDI_CONTROLS, vote_niqqud
 from heocr_proofreader.deciding._review import format_cause, set_review_priorities
-from heocr_proofreader.deciding._refresh import _covered, merge_current
+from heocr_proofreader.deciding._refresh import _covered, matched_slots, merge_current, refresh_weights
 from heocr_proofreader.deciding._unread import (
     RESERVED_KINDS, box_cloud_words, covers_word_line, inline_owner, place_cloud_lines, recover_inline,
 )
@@ -950,6 +950,19 @@ def split_pasted(text: str, pages: list[tuple[str, Reading]]) -> Pasted:
     if gap:
         result.left.append(gap)
     return result
+
+
+def check_weights(final: PageText, prior: PageText, learned: PageText) -> list[int] | None:
+    """Score competing votes on checked words before that page teaches either vote."""
+    earlier = {token.id: _form(vote.text) for token, vote in matched_slots(final, prior) if token.by == 'user'}
+    errors = [0, 0]
+    for token, vote in matched_slots(final, learned):
+        old, new = earlier.get(token.id), _form(vote.text)
+        if old is not None and old != new:
+            expected = _form(token.text)
+            errors[0] += old != expected
+            errors[1] += new != expected
+    return errors if any(errors) else None
 
 
 def learn(weights: Weights, print: Print, readings: dict[str, Reading], final: PageText) -> Weights:

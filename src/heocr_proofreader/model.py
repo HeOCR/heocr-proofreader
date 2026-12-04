@@ -224,6 +224,13 @@ class Weights:
     letters: dict[str, dict[str, list[int]]] = field(default_factory=dict)  # print -> reader -> [right, asked]
     points: dict[str, dict[str, list[int]]] = field(default_factory=dict)
     schema: int = SCHEMA
+    checks: dict[str, list[int]] = field(default_factory=dict)  # finish order: page -> [prior errors, learned errors]
+
+    def for_vote(self) -> Weights:
+        recent = list(self.checks.values())[-3:]
+        if sum(learned - prior for prior, learned in recent) > 0:
+            return Weights()
+        return Weights(self.letters, self.points)
 
 
 # -- JSON ---------------------------------------------------------------------------------------------------------------------

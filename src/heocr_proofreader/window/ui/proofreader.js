@@ -65,6 +65,9 @@ function translate() {
       if (data === "title") node.setAttribute("aria-label", text);
     }
   }
+  const pageIndex = state.book?.pages.findIndex(page => page.id === state.page) ?? -1;
+  if (pageIndex >= 0) $("image").alt = t("scanOfPage", {number: pageIndex + 1});
+  if (state.size) applyTextSize(state.size);
   $("language").lang = $("book-language").lang = state.language === "he" ? "en" : "he";
   for (const [id, bulk] of [["line-kind-buttons", false], ["bulk-kind-buttons", true]]) {
     $(id).replaceChildren(...kinds.map((kind, index) => {
@@ -177,7 +180,7 @@ function drawPage(view) {
       number.dataset.kindLabel = t(line.kind);
     }
     number.title = t("line", {number: index + 1});
-    number.setAttribute("aria-label", number.title);
+    number.setAttribute("aria-label", t("lineWithKind", {number: index + 1, kind: t(line.kind)}));
     const words = el("div", "", "words");
     for (const token of line.tokens) {
       if (settledEmpty(token)) continue;
@@ -529,6 +532,7 @@ function drawStrip() {
   if (!state.book) return;
   const pages = state.book.pages;
   const active = pages.findIndex(page => page.id === state.page);
+  if (active >= 0) $("image").alt = t("scanOfPage", {number: active + 1});
   const completed = pages.filter(page => page.state === "done").length;
   const position = t("position", {number: active + 1, total: pages.length});
   $("position").textContent = position;
@@ -1495,6 +1499,7 @@ function applyTextSize(size) {
   state.size = size;
   root.style.setProperty("--text-size", `${size}pt`);
   $("size-value").textContent = size;
+  $("size-summary").setAttribute("aria-label", t("currentTextSize", {size, mode: t(state.textSize ? "fixedSize" : "fitShort")}));
   $("text-smaller").disabled = size <= 14;
   $("text-larger").disabled = size >= 36;
 }

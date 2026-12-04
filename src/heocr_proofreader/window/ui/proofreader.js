@@ -50,7 +50,7 @@ function translate() {
       if (data === "title") node.setAttribute("aria-label", text);
     }
   }
-  $("language").lang = state.language === "he" ? "en" : "he";
+  $("language").lang = $("book-language").lang = state.language === "he" ? "en" : "he";
   for (const [id, bulk] of [["line-kind-buttons", false], ["bulk-kind-buttons", true]]) {
     $(id).replaceChildren(...kinds.map((kind, index) => {
       const action = button(t(kind), () => act(() => setLineKinds(kind, bulk ? state.kindLines : [state.editor.id])));
@@ -123,10 +123,6 @@ function drawPage(view) {
   $("review-page").hidden = !oneReader;
   $("review-page").disabled = !all.length;
   if (!oneReader) state.reviewAll = false;
-  $("position").textContent = t("position", {
-    number: state.book.pages.findIndex(page => page.id === state.page) + 1,
-    total: state.book.pages.length,
-  });
   $("text-status").hidden = Boolean(view.text);
   $("text-status").textContent = t("pendingText");
   $("undo").disabled = !view.undo;
@@ -210,7 +206,15 @@ function paintSelection() {
     : $("lines").querySelector(".word.soft, .word.strong") ? "startCheckingHint" : "editWordHint");
   $("next").textContent = t(state.reviewAll ? "nextWord" : token ? "skip" : "firstCheck");
   $("confirm").disabled = !token?.mark || isUnread(token);
+  drawPrimary();
   markScan();
+}
+
+function drawPrimary() {
+  const ready = !state.editor && state.view?.text && state.view.page.state !== "done";
+  const starting = ready && !state.selected && state.view.review?.places.length > 0;
+  $("next").classList.toggle("primary", Boolean(starting));
+  $("done").classList.toggle("primary", Boolean(ready && !starting));
 }
 
 function paintWordsOnScan() {
@@ -285,7 +289,9 @@ async function openBook(book, fresh = false) {
   showBookTitle(book.title);
   $("welcome").hidden = true;
   $("book").hidden = false;
-  $("library").hidden = $("book-details").hidden = $("readers").hidden = $("export").hidden = false;
+  $("book-start").hidden = $("book-places").hidden = $("book-actions").hidden = false;
+  $("welcome-actions").hidden = true;
+  document.body.classList.add("book-open");
   const position = book.position ?? {page: book.pages[0].id, token: null};
   await showPage(position.page, position.token, false);
   if (!state.selected) $("text").focus();
@@ -308,7 +314,9 @@ function chooseFile(source = "files", fresh = true) {
 async function showLibrary() {
   closeEditor(false);
   $("book").hidden = true;
-  $("library").hidden = $("book-details").hidden = $("readers").hidden = $("export").hidden = true;
+  $("book-start").hidden = $("book-places").hidden = $("book-actions").hidden = true;
+  $("welcome-actions").hidden = false;
+  document.body.classList.remove("book-open");
   $("welcome").hidden = false;
   state.book = state.view = state.page = null;
   state.refresh = state.bookRefresh = false;
@@ -346,11 +354,25 @@ function pageStatus(page) {
 function drawStrip() {
   if (!state.book) return;
   const pages = state.book.pages;
+  const active = pages.findIndex(page => page.id === state.page);
+  const completed = pages.filter(page => page.state === "done").length;
+  const position = t("position", {number: active + 1, total: pages.length});
+  $("position").textContent = position;
+  $("find-book").setAttribute("aria-label", `${position} · ${t("findBook")}`);
+  $("done-count").textContent = t("completedPages", {count: completed});
+  const progress = $("book-progress");
+  progress.style.setProperty("--complete", `${completed / pages.length * 100}%`);
+  progress.style.setProperty("--current", `${Math.max(0, active) / pages.length * 100}%`);
+  $("previous-page").disabled = active <= 0;
+  $("next-page").disabled = active >= pages.length - 1;
+  if (!$("find-dialog").open) {
+    state.stripPages = [];
+    return;
+  }
   const strip = $("page-strip");
   const first = Math.max(0, Math.floor(Math.abs(strip.scrollLeft) / pageWidth) - 1);
   const end = first + Math.ceil(strip.clientWidth / pageWidth) + 3;
   const tabIndex = state.stripIndex >= first && state.stripIndex < end ? state.stripIndex : first;
-  const active = pages.findIndex(page => page.id === state.page);
   const focused = document.activeElement.dataset.pageIndex;
   const items = $("page-items");
   const visible = pages.slice(first, end);
@@ -362,7 +384,10 @@ function drawStrip() {
     const marks = page.strong + page.soft;
     const count = t(page.reader_family_count === 1 && !marks ? "oneReaderShort" : "pageMarks", {count: marks});
     const summary = pageStatus(page);
-    const item = button(String(index + 1), () => gotoPage(index), "page-item");
+    const item = button(String(index + 1), () => {
+      $("find-dialog").close();
+      gotoPage(index);
+    }, "page-item");
     const mark = el("span", pageStateMark[page.state] ?? "○");
     mark.setAttribute("aria-hidden", "true");
     item.append(mark);
@@ -375,10 +400,8 @@ function drawStrip() {
     return item;
   }));
   if (focused !== undefined) {
-    (items.querySelector(`[data-page-index="${focused}"]`) ?? $("previous-page")).focus({preventScroll: true});
+    (items.querySelector(`[data-page-index="${focused}"]`) ?? $("jump-number")).focus({preventScroll: true});
   }
-  $("previous-page").disabled = active <= 0;
-  $("next-page").disabled = active >= pages.length - 1;
 }
 
 function revealPage(index, focus = false) {
@@ -662,6 +685,7 @@ function showFind() {
   $("find-report").textContent = "";
   $("find-results").replaceChildren();
   $("find-dialog").showModal();
+  revealPage(state.book.pages.findIndex(page => page.id === state.page));
   $("find-text").focus();
 }
 
@@ -930,6 +954,7 @@ function openEditor(editor) {
     return row;
   }));
   $("editor").hidden = false;
+  drawPrimary();
   $("editor-content").scrollTop = 0;
   positionEditor();
 }
@@ -977,6 +1002,7 @@ function closeEditor(focus = true) {
   const {previousZoom} = state.editor;
   $("editor").hidden = true;
   state.editor = null;
+  drawPrimary();
   if (previousZoom !== undefined) {
     state.zoom = previousZoom;
     paintWordsOnScan();
@@ -1244,6 +1270,23 @@ function keyboard(event) {
   }
 }
 
+const bookMenu = $("book-menu");
+const menuToggle = bookMenu.querySelector("summary");
+bookMenu.addEventListener("click", event => {
+  if (!event.target.closest("button")) return;
+  bookMenu.open = false;
+  menuToggle.focus();
+}, {capture: true});
+bookMenu.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !bookMenu.open) return;
+  event.preventDefault();
+  bookMenu.open = false;
+  menuToggle.focus();
+});
+document.addEventListener("click", event => {
+  if (bookMenu.open && !bookMenu.contains(event.target)) bookMenu.open = false;
+});
+
 $("welcome-open").onclick = () => chooseFile();
 $("open-folder").onclick = () => chooseFile("folder");
 $("library").onclick = () => act(showLibrary);
@@ -1352,14 +1395,14 @@ sourceScan.onpointermove = event => {
 $("text-smaller").onclick = () => changeSize(-2);
 $("text-fit").onclick = () => changeSize(0);
 $("text-larger").onclick = () => changeSize(2);
-$("settings").onclick = showConsent;
+$("settings").onclick = $("book-settings").onclick = showConsent;
 $("consent-yes").onclick = () => chooseConsent("yes");
 $("consent-no").onclick = () => chooseConsent("no");
 $("close-consent").onclick = () => $("consent-dialog").close();
 $("consent-dialog").oncancel = event => {
   if (state.consent === "unasked") event.preventDefault();
 };
-$("language").onclick = () => act(async () => {
+$("language").onclick = $("book-language").onclick = () => act(async () => {
   closeEditor(false);
   const language = state.language === "he" ? "en" : "he";
   state.language = (await request("preference", "language", language)).language;

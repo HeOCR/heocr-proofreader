@@ -229,7 +229,9 @@
     "linesSelected": "שורות שנבחרו: {count}",
     "kindKeys": "אפשר לבחור סוג שורה גם ב־Alt ומספר (1–7).",
     "fitText": "התאמת הטקסט לרוחב ולגובה החלונית",
-    "fitShort": "התאמה"
+    "fitShort": "התאמה",
+    "bookMenu": "פעולות בספר",
+    "completedPages": "{count} הושלמו"
   },
   "en": {
     "addLine": "Add a line",
@@ -461,6 +463,8 @@
     "linesSelected": "Lines selected: {count}",
     "kindKeys": "You can also choose a line kind with Alt and a number (1–7).",
     "fitText": "Fit the transcription to the pane",
-    "fitShort": "Fit"
+    "fitShort": "Fit",
+    "bookMenu": "Book actions",
+    "completedPages": "{count} completed"
   }
 }

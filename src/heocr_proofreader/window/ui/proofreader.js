@@ -1234,6 +1234,8 @@ function saveVisits(batch) {
     if (seen.looked_revision === null) {
       drawPage(seen);
     } else {
+      // This revision changes visit bookkeeping alone, so the pending confirmation still applies.
+      if (state.finishRevision === revision) state.finishRevision = seen.looked_revision;
       state.view = {...view, text: {...view.text, revision: seen.looked_revision}, review: seen.review};
       if (queuedVisits?.page === page && queuedVisits.revision === revision) {
         queuedVisits.revision = seen.looked_revision;

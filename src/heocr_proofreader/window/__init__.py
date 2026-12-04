@@ -117,7 +117,7 @@ class Api:
         generation = self._generation
         self._session = self._make_session(store, lambda name, data: self._event(generation, name, data))
         book = self._session.book_view()
-        self._set_window_title(book["title"])
+        self._set_window_title(book.get("title"))
         self._book_id = book["id"]
         self._opened_at = now()
         self._page_ids = tuple(page["id"] for page in book["pages"])
@@ -324,7 +324,7 @@ class Api:
             changes = {**changes, "families": ["heocr", *(service for service in sorted(PAID) if service in families)]}
         book = self._session.set_book(**changes)
         if "title" in changes:
-            self._set_window_title(book["title"])
+            self._set_window_title(book.get("title"))
         return book
 
     def _page_with_undo(self, page: str, view: dict) -> dict:

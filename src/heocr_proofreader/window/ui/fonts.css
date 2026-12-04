@@ -1,0 +1,41 @@
+/* Approved offline font subsets. page_html embeds these URLs as data URIs. */
+@font-face { font-family: "Noto Sans Hebrew"; font-style: normal; font-weight: 400; font-display: block;
+  src: url(fonts/noto-sans-hebrew-400.woff2) format("woff2"); }
+@font-face { font-family: "Noto Sans Hebrew"; font-style: normal; font-weight: 500; font-display: block;
+  src: url(fonts/noto-sans-hebrew-500.woff2) format("woff2"); }
+@font-face { font-family: "Noto Sans Hebrew"; font-style: normal; font-weight: 700; font-display: block;
+  src: url(fonts/noto-sans-hebrew-700.woff2) format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 500; font-display: block;
+  src: url(fonts/jetbrains-mono-500.woff2) format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-style: normal; font-weight: 700; font-display: block;
+  src: url(fonts/jetbrains-mono-700.woff2) format("woff2"); }
+@font-face { font-family: "Frank Ruhl Libre"; font-weight: 400; font-style: normal; font-display: block;
+  src: url(fonts/frank-ruhl-libre-400.woff2) format("woff2"); }
+@font-face { font-family: "Frank Ruhl Libre"; font-weight: 400; font-style: normal; font-display: block;
+  unicode-range: U+0000-00FF, U+2000-206F;
+  src: url(fonts/frank-ruhl-libre-400-latin.woff2) format("woff2"); }
+@font-face { font-family: "Frank Ruhl Libre"; font-weight: 500; font-style: normal; font-display: block;
+  src: url(fonts/frank-ruhl-libre-500.woff2) format("woff2"); }
+@font-face { font-family: "Frank Ruhl Libre"; font-weight: 500; font-style: normal; font-display: block;
+  unicode-range: U+0000-00FF, U+2000-206F;
+  src: url(fonts/frank-ruhl-libre-500-latin.woff2) format("woff2"); }
+@font-face { font-family: "Frank Ruhl Libre"; font-weight: 700; font-style: normal; font-display: block;
+  src: url(fonts/frank-ruhl-libre-700.woff2) format("woff2"); }
+@font-face { font-family: "Frank Ruhl Libre"; font-weight: 700; font-style: normal; font-display: block;
+  unicode-range: U+0000-00FF, U+2000-206F;
+  src: url(fonts/frank-ruhl-libre-700-latin.woff2) format("woff2"); }
+@font-face { font-family: "Noto Serif Hebrew"; font-weight: 400; font-style: normal; font-display: block;
+  src: url(fonts/noto-serif-hebrew-400.woff2) format("woff2"); }
+@font-face { font-family: "Noto Serif Hebrew"; font-weight: 400; font-style: normal; font-display: block;
+  unicode-range: U+0000-00FF, U+2000-206F;
+  src: url(fonts/noto-serif-hebrew-400-latin.woff2) format("woff2"); }
+@font-face { font-family: "Noto Serif Hebrew"; font-weight: 500; font-style: normal; font-display: block;
+  src: url(fonts/noto-serif-hebrew-500.woff2) format("woff2"); }
+@font-face { font-family: "Noto Serif Hebrew"; font-weight: 500; font-style: normal; font-display: block;
+  unicode-range: U+0000-00FF, U+2000-206F;
+  src: url(fonts/noto-serif-hebrew-500-latin.woff2) format("woff2"); }
+@font-face { font-family: "Noto Serif Hebrew"; font-weight: 700; font-style: normal; font-display: block;
+  src: url(fonts/noto-serif-hebrew-700.woff2) format("woff2"); }
+@font-face { font-family: "Noto Serif Hebrew"; font-weight: 700; font-style: normal; font-display: block;
+  unicode-range: U+0000-00FF, U+2000-206F;
+  src: url(fonts/noto-serif-hebrew-700-latin.woff2) format("woff2"); }

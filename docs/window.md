@@ -56,7 +56,7 @@ One Undo restores the previous types of every line in that selection.
 
 From an installed checkout run `python scripts/preview_window.py`, then open the printed loopback URL in a browser. It opens the invented fixture through `tests/support.py`. Use `--home` to see the opening screen or `--consent unasked` to see the first-start donation question. The preview keeps its preferences in memory and uses no real service keys or donation. Stop it with Ctrl+C to close the session and remove its temporary book. The desktop window embeds the same HTML, CSS and JavaScript in the system web view.
 
-The bundled Hebrew WOFF2 files are the weight-axis Hebrew subsets of the Noto Sans Hebrew and Noto Serif Hebrew Fontsource variable packages, both version 5.3.0. The bundled SIL Open Font License files are in `window/ui/fonts`.
+The offline window embeds the approved Noto Sans Hebrew, JetBrains Mono, Frank Ruhl Libre and Noto Serif Hebrew WOFF2 subsets. Their SIL Open Font License files are in `window/ui/fonts`. The page counter opens search and page navigation, and the line below the toolbar shows book completion and the current page.
 
 ## Large-book preview
 

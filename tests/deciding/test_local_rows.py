@@ -436,3 +436,21 @@ def test_two_local_peers_share_one_row_for_the_same_unread_ink():
     assert [row.box for row in out.lines] == [first.box, middle.box, last.box]
     assert out.lines[-1].text == last.text
     assert {choice.text for choice in out.lines[1].tokens[-1].choices} >= {'הים', 'המים'}
+
+
+def test_unread_last_word_of_verse_stays_on_its_line():
+    from heocr_proofreader import editing
+    from heocr_proofreader.model import Line, Reading, Weights, Word
+
+    opening = Line([Word('קול'), Word('עלה'), Word('לאט')], 'verse', (.36, .33, .81, .37))
+    gap = Line(box=(.25, .336, .35, .356))
+    following = Line([Word('ושב'), Word('אל'), Word('הבית')], 'verse', (.27, .38, .81, .41))
+    result = decide('p', {'heocr': Reading('heocr', 'heocr', lines=[opening, gap, following])},
+                    'pointed', Weights())
+    assert len([line for line in result.lines if line.text]) == 2
+    verse = next(line for line in result.lines if line.text.startswith('קול'))
+    token = verse.tokens[-1]
+    assert editing.required_review(token) == 'empty_ink'
+    assert token.box == gap.box
+    updated = editing.apply(result, {'do': 'type', 'token': token.id, 'text': 'בערב'})
+    assert updated.lines[0].text == 'קול עלה לאט בערב'

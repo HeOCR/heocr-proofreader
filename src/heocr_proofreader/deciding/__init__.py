@@ -501,6 +501,7 @@ def _review_unread(text, local, rows):
         return (box[2] - box[0]) * (box[3] - box[1])
 
     inline = {}
+    tails = []
     marks = []
     for candidate in candidates:
         box = candidate.box
@@ -511,9 +512,14 @@ def _review_unread(text, local, rows):
             continue
         owner = inline_owner(box, row_lines)
         if owner is not None:
+            row, leading = owner
             token = Token(f't-inline-{len(marks)}', '', [Choice('', [])],
-                          'soft', 'missing', box, review_cause='omission')
-            homes[id(owner)].tokens.insert(0, token)
+                          'soft', 'missing', box, exact=not leading, review_cause='omission')
+            home = homes[id(row)]
+            if leading:
+                home.tokens.insert(0, token)
+            else:
+                tails.append((home, token))
             inline[box] = token
             marks.append(box)
             continue
@@ -527,7 +533,7 @@ def _review_unread(text, local, rows):
         line.tokens.append(Token(f't-unread-{len(marks)}', '', [Choice('', [])],
                                  'strong', 'unread_line', box))
         marks.append(box)
-    return inline
+    return inline, tails
 
 
 def _local_peer_rows(rows, slots, representative):
@@ -669,7 +675,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         rows.append((Line(), anchor.reader, False))
     anchor_lines = [TextLine(f'l{i}', [], l.kind, l.box, l.paragraph, l.note) for i, (l, _, _) in enumerate(rows)]
     text.lines = anchor_lines.copy()
-    inline = _review_unread(text, local, rows)
+    inline, tails = _review_unread(text, local, rows)
     recovered = (place_cloud_lines(text.lines, anchor_lines, slots, [reader for _, reader, _ in rows])
                  if anchor in local else {})
     accuracy = {r.reader: _score(r.reader, 'letters', weights, print) for r in ordered}
@@ -842,6 +848,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         token = Token(f't{index}', winner, choices, mark, why, box, exact, review_cause=cause)
         if rank is not None:
             review.append((rank, index, token, warning))
+        line.tokens.append(token)
+    for line, token in sorted(tails, key=lambda pair: -pair[1].box[2]):
         line.tokens.append(token)
     # Use reading order for ties. Unscored fallback words retain their normal marks.
     # Obvious sign marks do not consume the confidence budget.

@@ -6,14 +6,15 @@ import re
 import tempfile
 import zipfile
 from pathlib import Path
-from unicodedata import category
 from xml.sax.saxutils import escape
 
 from heocr_proofreader.model import TextLine, Token
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import Store
 
-from ._paragraphs import BODY_KINDS, continues_page, printed_body
+from ._notes import paired_notes
+from ._paragraphs import BODY_KINDS, MARGIN_KINDS, continues_page, printed_body
+from ._speakers import inline_end, label_end, standalone
 from ._verse import printed_rows
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -23,23 +24,20 @@ XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 RPR = '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:lang w:bidi="he-IL"/></w:rPr>'
 LINE_BREAK = f'<w:r>{RPR}<w:br/></w:r>'
 TAB = f'<w:r>{RPR}<w:tab/></w:r>'
+NOTE_LABEL_CONTROL = '\u200b'
 
 
-def run(text: str, *, review: bool = False) -> str:
-    props = RPR.replace('<w:rtl/>', '<w:highlight w:val="yellow"/><w:rtl/>') if review else RPR
-    return f'<w:r>{props}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
+def run(text: str) -> str:
+    return f'<w:r>{RPR}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
 
 
-def page_number(number: str) -> str:
-    """The printed page number appears where that page begins."""
-    return run(f'[{number}] ') if number else ''
-
-
-def footnote_reference(ident: int, mark: str | None) -> str:
-    if not mark:
-        return f'<w:r>{RPR}<w:footnoteReference w:id="{ident}"/></w:r>'
+def footnote_reference(ident: int, mark: str) -> str:
+    # Word uses one label at both ends of a note, even when the printed
+    # superscript and the label at the foot use different signs. Reserve
+    # the native label for layout and render each printed mark once.
     return (f'<w:r>{RPR}<w:footnoteReference w:id="{ident}" w:customMarkFollows="1"/>'
-            f'<w:t>{escape(mark)}</w:t></w:r>')
+            f'<w:t>{NOTE_LABEL_CONTROL}</w:t></w:r>'
+            f'<w:hyperlink w:anchor="ProofreaderFootnote_{ident}">{run(mark)}</w:hyperlink>')
 
 
 def paragraph(content: str, kind: str = "text") -> str:
@@ -59,7 +57,7 @@ def _heading(level: int, size: int) -> str:
 
 
 def _same_paragraph(before: TextLine | None, after: TextLine) -> bool:
-    return (before is not None and before.kind == after.kind and after.kind in BODY_KINDS
+    return (before is not None and before.kind == after.kind and after.kind in (*BODY_KINDS, 'footnote')
             and after.starts is not True and before.paragraph == after.paragraph)
 
 
@@ -79,37 +77,40 @@ def _verse_subtitle(title: TextLine, line: TextLine | None, following: TextLine 
             and 0 < top - title_top <= .10)
 
 
-def _printed_mark(note: TextLine, body: list[TextLine]) -> str | None:
-    """The mark a footnote begins with, when nobody noted it apart (the proofreader said that the line is a footnote) and a
-    word of the page carries the same mark."""
-    found = re.match(r'\(?(\*+|\d{1,3})[).\]]?\s*\S', note.text.strip())
-    if not found:
-        return None
-    mark = found[1]
-    carried = re.compile(r'[^\W\d]\W{0,2}(?<![\d*])' + re.escape(mark) + r'(?![\d*])')
-    return mark if any(carried.search(token.text) for line in body for token in line.tokens) else None
+def _line_runs(line, text, comments, anchored, *, split=None, references=None, cue=0):
+    refs = references or {}
+    parts = []
+    tokens = [token for token in line.tokens if token.text.strip()]
+    if cue and not refs and not any(note.token in {token.id for token in tokens} for note in text.notes):
+        # A cue can span several tokens. Keep it in one run and keep the
+        # exact separator before any stage direction or speech.
+        parts.append(run(line.text[:cue]))
+        if line.text[cue:]:
+            parts.append(run(line.text[cue:]))
+        return parts
 
-
-def _word(text: str) -> str:
-    word = text.strip('.,?!:;()[]{}"\'“”‘’״׳*…«»')
-    if word and word[0].isalpha() and all(ch.isalpha() or category(ch).startswith('M') for ch in word):
-        return word
-    return ''
-
-
-def _hyphen_action(last: Token, following: TextLine | None, known_words: set[str]) -> tuple[bool, bool]:
-    """Return whether to remove a hyphen or highlight it for review."""
-    tail = last.text.split()[-1]
-    stem = _word(tail[:-1]) if tail.endswith('-') else ''
-    if last.by == 'user' or not stem:
-        return False, False
-    next_token = next((token for token in following.tokens if token.text.strip()), None) if following else None
-    if next_token is not None and next_token.by != 'user':
-        fragment = next_token.text.split()[0]
-        ending = _word(fragment)
-        if fragment[0].isalpha() and ending and stem + ending in known_words:
-            return True, False
-    return False, True
+    for index, token in enumerate(tokens):
+        if index:
+            parts.append(TAB if index == split else run(' '))
+        attached = [note for note in text.notes if note.token == token.id]
+        first_comment = len(comments)
+        for note in attached:
+            anchored.add(note.id)
+            cid = len(comments)
+            comments.append(f'<w:comment w:id="{cid}" w:author="Proofreader">{paragraph(run(note.text))}</w:comment>')
+            parts.append(f'<w:commentRangeStart w:id="{cid}"/>')
+        value = token.text
+        end = 0
+        for start, stop, ident in refs.get(index, ()):
+            if start > end:
+                parts.append(run(value[end:start]))
+            parts.append(footnote_reference(ident, value[start:stop]))
+            end = stop
+        if end < len(value):
+            parts.append(run(value[end:]))
+        for cid in reversed(range(first_comment, len(comments))):
+            parts.append(f'<w:commentRangeEnd w:id="{cid}"/><w:r>{RPR}<w:commentReference w:id="{cid}"/></w:r>')
+    return parts
 
 
 def _check_editor_lock(target: Path) -> None:
@@ -129,64 +130,56 @@ def export_docx(store: Store, target: Path) -> dict:
     footnotes: list[str] = []
     comments: list[str] = []
     pages = [store.text(page) for page in book.pages]
-    printed_lines = [[line for line in text.lines if line.text.strip()] if text else [] for text in pages]
-    bodies = [printed_body(text.lines) if text else [] for text in pages]
-    layouts = [printed_rows(lines) for lines in bodies]
-    body_lines = [lines for lines, _, _ in layouts]
-    continued = [False] + [continues_page(before, after) for before, after in zip(body_lines, body_lines[1:])]
-    # Intact words in the book supply local evidence. Unresolved readings
-    # and line-ending fragments cannot establish that a word is known.
-    known_words = {
-        word
-        for lines in body_lines for line in lines if line.kind in BODY_KINDS
-        for token in line.tokens if token.by == 'user' or not token.mark
-        for raw in token.text.split() if (word := _word(raw))
-    }
+    layouts = [printed_rows([line for line in text.lines if line.text.strip()]) if text else ([], {}, set())
+               for text in pages]
+    bodies = [printed_body(lines) for lines, _, _ in layouts]
+    continued = [False] + [continues_page(before, after) for before, after in zip(bodies, bodies[1:])]
     previous_line = None
-    joined_next = False
-    for page_index, (page, text, lines) in enumerate(zip(book.pages, pages, body_lines)):
+    for page_index, (page, text, layout) in enumerate(zip(book.pages, pages, layouts)):
         if store.page(page).state != "done":
             undone.append(page)
-        if not lines:
-            previous_line = None
-            joined_next = False
         if not text:
+            previous_line = None
             continue
         strong += sum(t.mark == "strong" for t in text.tokens())
-        page_lines = printed_lines[page_index]
-        number = ' '.join(line.text for line in page_lines if line.kind == 'page_number')
+        lines, splits, markers = layout
         anchored = set()
-        # Keep all footnote text, including its printed mark, in the footnote part.
-        notes = []
-        for line in page_lines:
-            if line.kind == 'footnote':
-                mark = line.note or _printed_mark(line, lines)
-                if notes and mark is None and notes[-1][0] == line.paragraph:
-                    notes[-1][2].append(line.text)
-                else:
-                    notes.append([line.paragraph, mark, [line.text]])
-        refs = []
-        for _, mark, contents in notes:
+        references, printed_notes = {}, {}
+        for (row, col, start, stop), place, group in paired_notes(lines):
             ident = len(footnotes) + 1
-            content = " ".join(contents)
-            # Word renders the note's reference mark. Keep the printed mark in the reference
-            # and remove its duplicate at the start of the note text.
-            if mark:
-                pattern = r'^\(?' + re.escape(mark) + (r'(?!\d)' if mark.isdigit() else '') + r'[)\]]?'
-                content = re.sub(pattern, '', content, count=1).lstrip()
-            note_body = f'<w:r>{RPR}<w:footnoteRef/></w:r>{run(" " + content)}'
-            footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(note_body)}</w:footnote>')
-            refs.append([mark, ident, False])
-        first = True
+            references.setdefault(row, {}).setdefault(col, []).append((start, stop, ident))
+            label = (f'<w:bookmarkStart w:id="{2 * ident - 1}" w:name="ProofreaderFootnote_{ident}"/>'
+                     f'<w:bookmarkEnd w:id="{2 * ident - 1}"/>')
+            content = LINE_BREAK.join(''.join(_line_runs(line, text, comments, anchored)) for line in group)
+            footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(label + content)}</w:footnote>')
+            printed_notes.update(dict.fromkeys(range(place, place + len(group))))
+            printed_notes[place] = ident
+        speakers = standalone(lines)
+        body = bodies[page_index]
+        first_body = body[0] if body else None
+        last_body = body[-1] if body else None
+        before_body = True
+        after_body = False
         page_last = None
-        _, splits, markers = layouts[page_index]
-        next_page = body_lines[page_index + 1] if page_index + 1 < len(body_lines) else []
         for line_index, line in enumerate(lines):
-            following = lines[line_index + 1] if line_index + 1 < len(lines) else (next_page[0] if next_page else None)
-            same = continued[page_index] if first else _same_paragraph(previous_line, line)
+            if line_index in printed_notes:
+                if ident := printed_notes[line_index]:
+                    # Preserve the original location in the draft's reading
+                    # order, even if a printed folio follows this note.
+                    page_last.append(f'<w:bookmarkStart w:id="{2 * ident}" w:name="ProofreaderNote_{ident}"/>'
+                                     f'<w:bookmarkEnd w:id="{2 * ident}"/>')
+                continue
+            following = lines[line_index + 1] if line_index + 1 < len(lines) else None
+            after_following = lines[line_index + 2] if line_index + 2 < len(lines) else None
+            after_cue = line_index > 0 and previous_line is not None and previous_line.id in speakers
+            margin = line.kind in MARGIN_KINDS and line.kind != 'footnote'
+            through_margin = (margin and after_body and page_index + 1 < len(continued) and continued[page_index + 1])
+            continued_opening = (before_body and continued[page_index] and previous_line is not None
+                                 and (line is first_body or margin))
+            same = (through_margin or continued_opening or after_cue and line.starts is not True
+                    or line_index > 0 and line.id not in speakers and _same_paragraph(previous_line, line))
             if not same:
                 kind = line.kind
-                after_following = lines[line_index + 2] if line_index + 2 < len(lines) else None
                 if previous_line and previous_line.kind == 'heading' and _verse_subtitle(previous_line, line, following):
                     kind = 'text'
                 elif kind == 'heading' and following and (following.kind == 'verse' or _verse_subtitle(line, following, after_following)):
@@ -194,62 +187,23 @@ def export_docx(store: Store, target: Path) -> dict:
                 paragraphs.append((kind, []))
             parts = paragraphs[-1][1]
             if same and parts:
-                if line.kind == 'verse':
-                    parts.append(LINE_BREAK)
-                elif not joined_next:
-                    parts.append(run(' '))
-            if first:
-                parts.append(page_number(number))
-                first = False
-            nonempty = [t for t in line.tokens if t.text.strip()]
-            if (all(token.id in markers for token in nonempty) and line.box
+                line_break = (margin or previous_line.kind in MARGIN_KINDS
+                              or line.kind == 'verse' or after_cue)
+                parts.append(LINE_BREAK if line_break else run(' '))
+            if (all(token.id in markers for token in line.tokens) and line.box
                     and .4 <= (line.box[0] + line.box[2]) / 2 <= .6):
                 parts.append(TAB)
-            joined_next = review_end = False
-            if line.kind == 'text' and nonempty:
-                if following is not None:
-                    same_next = (continued[page_index + 1] if line_index + 1 == len(lines)
-                                 else _same_paragraph(line, following))
-                    if not same_next:
-                        following = None
-                joined_next, review_end = _hyphen_action(nonempty[-1], following, known_words)
-            for index, token in enumerate(nonempty):
-                if index:
-                    parts.append(TAB if index == splits.get(line.id) else run(' '))
-                attached = [n for n in text.notes if n.token == token.id]
-                first_comment = len(comments)
-                anchored.update(n.id for n in attached)
-                for note in attached:
-                    cid = len(comments)
-                    comments.append(f'<w:comment w:id="{cid}" w:author="Proofreader">{paragraph(run(note.text))}</w:comment>')
-                    parts.append(f'<w:commentRangeStart w:id="{cid}"/>')
-                last = index == len(nonempty) - 1
-                value = token.text.rstrip()[:-1] if last and joined_next else token.text
-                for ref in (() if token.id in markers else refs):
-                    mark, ident, used = ref
-                    # A numeric mark must not match a digit inside a number.
-                    match = re.search(r'(?<!\d)' + re.escape(mark) + r'(?!\d)' if mark and mark.isdigit() else re.escape(mark or '\0'), value) if not used else None
-                    if match:
-                        if match.start():
-                            parts.append(run(value[:match.start()], review=last and review_end))
-                        parts.append(footnote_reference(ident, mark))
-                        value = value[match.end():]
-                        ref[2] = True
-                if value:
-                    parts.append(run(value, review=last and review_end))
-                for cid in reversed(range(first_comment, len(comments))):
-                    parts.append(f'<w:commentRangeEnd w:id="{cid}"/><w:r>{RPR}<w:commentReference w:id="{cid}"/></w:r>')
+            cue = (label_end(line.text) if line.id in speakers else inline_end(line.text)
+                   if line.kind == 'text' and line.id not in splits else 0)
+            parts.extend(_line_runs(line, text, comments, anchored, split=splits.get(line.id),
+                                    references={col: sorted(spans) for col, spans in references.get(line_index, {}).items()},
+                                    cue=cue))
             previous_line, page_last = line, parts
-        if first and number:
-            paragraphs.append(('text', [page_number(number)]))
-            page_last = paragraphs[-1][1]
-        if refs and page_last is None:
-            paragraphs.append(('text', []))
-            page_last = paragraphs[-1][1]
-        for mark, ident, used in refs:
-            if not used:
-                page_last.append(footnote_reference(ident, mark))
-        # Keep notes without a surviving word anchor at the end of the page.
+            before_body = before_body and line is not first_body
+            after_body = after_body or line is last_body
+        if not lines:
+            previous_line = None
+        # User annotations are Word comments, separate from the printed text.
         for note in (n for n in text.notes if n.id not in anchored):
             if page_last is None:
                 paragraphs.append(('text', []))

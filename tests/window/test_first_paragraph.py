@@ -12,6 +12,14 @@ from heocr_proofreader.workflow import Session
 from support import SCANS, parts
 
 
+def _word_paragraphs(target):
+    with ZipFile(target) as doc:
+        root = ElementTree.fromstring(doc.read("word/document.xml"))
+    return ["".join((node.text or "") if node.tag.endswith("}t") else "\n" if node.tag.endswith("}br") else ""
+                    for node in p.iter())
+            for p in root.findall(".//{*}p")]
+
+
 @pytest.mark.parametrize('folio', [False, True])
 def test_first_line_can_continue_or_begin_a_word_paragraph(tmp_path, folio):
     store = create_book(SCANS, tmp_path, "ספר לדוגמה")
@@ -35,15 +43,12 @@ def test_first_line_can_continue_or_begin_a_word_paragraph(tmp_path, folio):
             assert view["continuation"] == {"line": "line", "joins": not start, "enabled": True}
             target = tmp_path / f"{name}.docx"
             session.export(target)
-            with ZipFile(target) as doc:
-                root = ElementTree.fromstring(doc.read("word/document.xml"))
-            return ["".join(node.text for node in p.findall(".//{*}t")) for p in root.findall(".//{*}p")]
+            return _word_paragraphs(target)
 
         assert session.page_view(second)["continuation"] == {"line": "line", "joins": False, "enabled": True}
-        label = "[7] " if folio else ""
-        assert f"רוח שקטה {label}על המים. עבר ענן." in choose(False, "continued")
-        separated = choose(True, "separate")
-        assert "רוח שקטה" in separated and f"{label}על המים. עבר ענן." in separated
+        boundary = "\n7\n" if folio else " "
+        assert choose(False, "continued") == [f"רוח שקטה{boundary}על המים. עבר ענן."]
+        assert choose(True, "separate") == ["רוח שקטה", *(["7"] if folio else []), "על המים. עבר ענן."]
     finally:
         session.close()
 
@@ -76,9 +81,33 @@ def test_default_continuation_is_visible_and_an_explicit_break_survives_reopenin
         assert reopened.show(second)["continuation"] == {"line": "line", "joins": False, "enabled": True}
         target = tmp_path / "separate.docx"
         reopened.export(target)
-        with ZipFile(target) as doc:
-            root = ElementTree.fromstring(doc.read("word/document.xml"))
-        paragraphs = ["".join(t.text for t in p.findall(".//{*}t")) for p in root.findall(".//{*}p")]
-        assert paragraphs == ["ליד החלון עמד ילד והביט", "[7] בעננים הלבנים. הוא שמע קול."]
+        assert _word_paragraphs(target) == [
+            "ליד החלון עמד ילד והביט", "פתקים", "7", "בעננים הלבנים. הוא שמע קול.",
+        ]
     finally:
         reopened.close()
+
+
+def test_explicit_continuation_survives_an_anchored_footnote(tmp_path):
+    store = create_book(SCANS, tmp_path, "ספר לדוגמה")
+    first, second, *_ = store.book().pages
+    store.save_text(PageText(first, [
+        TextLine("body", [Token("word", "הלך¹) בכפר")]),
+        TextLine("foot", [Token("foot", "1) הערה קצרה")], kind="footnote"),
+    ]))
+    store.save_text(PageText(second, [
+        TextLine("body", [Token("word", "ושם פגש חבר.")], starts=False),
+    ]))
+    fixture = parts(services=False, reading=SimpleNamespace(local_readers=lambda: []))
+    session = Session(store, Settings(), parts=fixture)
+    try:
+        assert session.page_view(second)["continuation"] == {"line": "body", "joins": True, "enabled": True}
+        target = tmp_path / "continued.docx"
+        session.export(target)
+        with ZipFile(target) as doc:
+            root = ElementTree.fromstring(doc.read("word/document.xml"))
+            notes = ElementTree.fromstring(doc.read("word/footnotes.xml"))
+        assert len(root.findall(".//{*}p")) == len(root.findall(".//{*}footnoteReference")) == len(notes) == 1
+        assert _word_paragraphs(target) == ["הלך\u200b¹) בכפר ושם פגש חבר."]
+    finally:
+        session.close()

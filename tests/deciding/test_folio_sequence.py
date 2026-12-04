@@ -55,6 +55,8 @@ def test_following_folio_resolves_an_earlier_page(tmp_path, neighbour_first, mon
         session.export(target)
         with ZipFile(target) as doc:
             xml = doc.read('word/document.xml').decode('utf-8')
-        assert '[6]' in xml and '[27]' not in xml
+        assert '>6</w:t>' in xml
+        shown = [token['text'] for line in view['text']['lines'] for token in line['tokens']]
+        assert ('>27</w:t>' in xml) == ('27' in shown)
     finally:
         session.close()

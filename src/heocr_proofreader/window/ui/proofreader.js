@@ -458,12 +458,35 @@ function presentScan(prepared) {
   if (!state.editor && !currentToken()) $("scan").scrollTop = imageRestingScroll();
 }
 
+function scanProblem(key) {
+  $("image-frame").hidden = true;
+  $("scan-status").hidden = false;
+  $("scan-status").textContent = t(key);
+}
+
+function loadScan(source) {
+  const image = $("image");
+  const {book, page} = state;
+  const finished = loaded => {
+    image.onload = image.onerror = null;
+    if (state.book !== book || state.page !== page) return;
+    if (loaded) presentScan();
+    else scanProblem("unreadable");
+  };
+  // WebView2 can defer decode even when the image has already loaded.
+  image.onload = () => finished(true);
+  image.onerror = () => finished(false);
+  image.src = source;
+  if (image.complete) finished(image.naturalWidth > 0);
+}
+
 async function showPage(page, selected = null, showChoices = true) {
   const visits = takeVisits();
   const warm = preparedPage?.book === state.book && preparedPage?.view.page.id === page ? preparedPage : null;
   preparedPage = null;
   const previous = {page: state.page, view: state.view, selected: state.selected,
     image: $("image"), textScroll: $("text").scrollTop, scanScroll: $("scan").scrollTop};
+  previous.image.onload = previous.image.onerror = null;
   closeEditor(false);
   state.page = page;
   state.track.clear();
@@ -485,20 +508,9 @@ async function showPage(page, selected = null, showChoices = true) {
     const result = await opened;
     if (!result.unchanged) {
       const {scan: prepared, ...view} = result;
-      const image = $("image");
-      const scan = (prepared ? Promise.resolve(prepared) : request("scan", page)).then(src => {
-        image.src = src;
-        return image.decode().then(() => null, () => "unreadable");
-      }, error => error.message);
+      const scan = prepared ? Promise.resolve(prepared) : request("scan", page);
       drawPage(view);
-      const scanError = await scan;
-      if (scanError) {
-        $("image-frame").hidden = true;
-        $("scan-status").hidden = false;
-        $("scan-status").textContent = t(scanError);
-      } else {
-        presentScan();
-      }
+      await scan.then(loadScan, error => scanProblem(error.message));
     }
   } catch (error) {
     if (warm && previous.view) {

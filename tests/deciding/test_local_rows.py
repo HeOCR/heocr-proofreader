@@ -63,6 +63,28 @@ def test_parallel_columns_keep_the_source_order_without_joined_peer_rows():
     assert [line.text for line in draft(columns, columns).lines] == [line.text for line in columns]
 
 
+def test_cloud_joined_verse_places_both_boxed_halves_once():
+    from heocr_proofreader.model import reading_from_text
+
+    first = printed('גשר קטן', .61, .91, .21)
+    second = printed('נישא מעל הנהר', .14, .45, .21)
+    third = printed('רוח קרירה', .61, .91, .26)
+    fourth = printed('חלפה בין העצים', .15, .44, .26)
+    note = printed('כאן בא הסבר קצר', .6, .88, .76)
+    note.kind = 'footnote'
+    columns = [first, third, note, second, fourth]
+    for line in columns:
+        for word in line.words:
+            word.exact = True
+    boxed = Reading('heocr', 'heocr', lines=columns)
+    neural = Reading('heocr-n2', 'heocr', lines=columns)
+    joined = reading_from_text(f'{first.text} {second.text}\n{third.text} {fourth.text}\n{note.text}', 'gemini', 'gemini')
+    result = decide('p', {r.reader: r for r in (neural, boxed, joined)}, 'pointed', Weights())
+    assert [line.text for line in result.lines] == [line.text for line in (first, second, third, fourth, note)]
+    assert not any(required_review(token) for token in result.tokens())
+    assert boxed.lines == columns and neural.lines == columns
+
+
 def test_local_reading_fills_unread_first_row_and_marks_only_its_words():
     opening = printed('הסירה הפליגה מעבר לגשר עם אור ראשון של בוקר', .10, .90, .20)
     following = printed('הרוח עוד נשבה מעבר לים', .20, .90, .24)
@@ -91,10 +113,11 @@ def test_locally_read_row_between_matches_keeps_its_measured_words():
     assert [token.box for token in line.tokens] == [word.box for word in middle.words]
     assert all(token.mark and not required_review(token) for token in line.tokens)
 
-    # A local-only line outside the matched passage is still an open omission.
+    # The peer's exact word boxes support a soft reading even at the edge.
     unbounded = draft([middle, after], [after])
     line = next(line for line in unbounded.lines if line.box == middle.box)
-    assert all(required_review(token) == 'empty_ink' for token in line.tokens)
+    assert line.text == middle.text
+    assert all(token.mark == 'soft' and not required_review(token) for token in line.tokens)
 
 
 def test_inline_label_read_by_a_peer_is_separate_from_its_first_word():

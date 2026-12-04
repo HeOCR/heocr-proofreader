@@ -5,7 +5,7 @@ import copy
 import difflib
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import replace
 from functools import cache
 from itertools import groupby
@@ -224,6 +224,58 @@ def _same_row(a, b):
 
 def _same_place(a, b):
     return _same_row(a, b) and _overlap(a, b, 0) >= .55 * min(a[2]-a[0], b[2]-b[0])
+
+
+def _row_letters(text):
+    return ''.join(char for char in _letters(text) if char.isalnum())
+
+
+def _cloud_joins(fragments, cloud_rows):
+    parts = [_row_letters(line.text) for line in fragments]
+    if any(len(part) < 5 for part in parts):
+        return False
+    combined = ''.join(parts)
+    for row in cloud_rows:
+        if min(len(combined), len(row)) < .82 * max(len(combined), len(row)):
+            continue
+        compared = difflib.SequenceMatcher(None, combined, row, autojunk=False)
+        if compared.ratio() < .84:
+            continue
+        start = 0
+        for part in parts:
+            end = start + len(part)
+            if sum(max(0, min(end, block.a + block.size) - max(start, block.a))
+                   for block in compared.get_matching_blocks()) < .8 * len(part):
+                break
+            start = end
+        else:
+            return True
+    return False
+
+
+def _join_cloud_fragments(lines, cloud_rows):
+    """Bring a left half beside its boxed right half when the cloud read both."""
+    if not cloud_rows:
+        return lines
+    body = [(i, line) for i, line in enumerate(lines)
+            if line.box and line.words and line.kind in ('text', 'verse')]
+    pairs = []
+    for i, right in body:
+        for j, left in body:
+            a, b = right.box, left.box
+            # The same baseline can have a small overlap between word boxes.
+            if (a[0] <= b[0] or a[2] <= b[2] or b[2] - a[0] > .025
+                    or not _same_row(a, b)):
+                continue
+            if _cloud_joins((right, left), cloud_rows):
+                pairs.append((i, j))
+    uses = Counter(i for pair in pairs for i in pair)
+    beside = {i: j for i, j in pairs if uses[i] == uses[j] == 1}
+    if len(beside) < 2:
+        return lines
+    moved = set(beside.values())
+    return [row for i, line in enumerate(lines) if i not in moved
+            for row in ((line, lines[beside[i]]) if i in beside else (line,))]
 
 
 def _restore_fragment_order(lines, peer_rows):
@@ -478,7 +530,9 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     if not ordered:
         return merge_current(PageText(page), current) if current is not None else PageText(page)
     local = [r for r in ordered if r.family == 'heocr']
-    if len(local) > 1:
+    cloud_rows = [_row_letters(line.text) for r in ordered if r.family != 'heocr' for line in r.lines
+                  if print == 'pointed' or line.kind == 'verse']
+    if local and (len(local) > 1 or cloud_rows):
         merged = {}
         for r in local:
             peers = [other for other in local if other is not r]
@@ -486,7 +540,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             for other in peers:
                 aligned = restore_local_margins(aligned, other)
             peer_rows = [line for other in peers for line in other.lines if line.words]
-            lines = _coalesce_fragments(_restore_fragment_order(aligned.lines, peer_rows), peer_rows)
+            lines = _join_cloud_fragments(aligned.lines, cloud_rows)
+            lines = _coalesce_fragments(_restore_fragment_order(lines, peer_rows), peer_rows)
             merged[r.reader] = replace(aligned, lines=lines)
         ordered = [merged.get(r.reader, r) for r in ordered]
         local = [merged[r.reader] for r in local]
@@ -697,6 +752,12 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 why, mark = why or 'extra', mark or 'soft'
         box = source_words[0].box if source_words else None
         exact = bool(source_words and source_words[0].exact)
+        if not winner and box and exact and line.kind in ('text', 'verse', 'footnote'):
+            # A measured word is a reading of this ink, even when another
+            # reader omitted it. Let the proofreader review the word itself.
+            winner = ' '.join(word.text for word in source_words)
+            mark, why, cause = 'soft', 'missing', 'omission'
+            choices.sort(key=lambda choice: choice.text != winner)
         n2_words = vals.get('heocr-n2', ([], ''))[0]
         if all(choice.text != winner for choice in choices):
             # Reader IDs belong to the original readings.

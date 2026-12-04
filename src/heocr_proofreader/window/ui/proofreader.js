@@ -289,14 +289,14 @@ function reviewTag() {
 function drawPrimary() {
   const view = state.view;
   const finished = view?.page.state === "done";
-  const waiting = !view?.text;
+  const waiting = !view?.text && !view?.blank;
   const pending = view?.review?.places ?? [];
   const places = trackedPlaces();
   const index = places.findIndex(place => place.token === state.selected);
   const band = Boolean(state.editor);
   const starting = !waiting && !finished && !band && (pending.length > 0 || state.reviewAll);
   const marks = $("marks");
-  const name = waiting ? "readingTitle" : finished ? "pageIsDone" :
+  const name = view?.blank ? "blankCandidateShort" : waiting ? "readingTitle" : finished ? "pageIsDone" :
     band && index >= 0 ? "placeOf" : pending.length === 1 ? "placeLeft1" :
       pending.length ? "placesLeft" : places.length ? "allChecked" :
         view?.reader_family_count === 1 ? "oneReaderShort" : "noPlaces";
@@ -657,11 +657,12 @@ function costLabel(amount) {
 
 function drawWaiting(view) {
   const box = $("reading-page");
-  box.hidden = Boolean(view.text);
-  $("text").classList.toggle("waiting", !view.text);
+  box.hidden = Boolean(view.text) && !view.blank;
+  $("text").classList.toggle("waiting", !box.hidden);
+  $("confirm-blank").hidden = !view.blank;
   if (box.hidden) return;
   const noDraft = !view.busy.length && (view.readings.length > 0 || view.page.state !== "reading");
-  $("text-status").textContent = t(noDraft ? "noDraft" : "readingTitle");
+  $("text-status").textContent = t(view.blank ? "blankCandidate" : noDraft ? "noDraft" : "readingTitle");
   $("reading-pending").hidden = noDraft;
   const rows = new Map(state.book.readers.map(reader => [reader.id, reader]));
   for (const service of services) {
@@ -1412,7 +1413,7 @@ function drawSavedPage() {
   $("export-finished").hidden = !allRead;
 }
 
-async function finishPage(confirmed = false) {
+async function finishPage(confirmed = false, blank = false) {
   await lookedSave;
   const view = state.view;
   const review = view.review.places;
@@ -1433,7 +1434,9 @@ async function finishPage(confirmed = false) {
     return;
   }
   try {
-    await changeText({do: "read_page", revision: confirmed ? state.finishRevision : view.text.revision});
+    const change = blank ? {do: "read_page", blank: true}
+      : {do: "read_page", revision: confirmed ? state.finishRevision : view.text.revision};
+    await changeText(change);
   } catch (error) {
     if (!["stale_page", "unread_places"].includes(error.reason)) throw error;
     drawPage(await call("page_view", state.page));
@@ -1912,6 +1915,7 @@ function reviewFromStart() {
 }
 $("review-page").onclick = reviewFromStart;
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
+$("confirm-blank").onclick = () => act(() => finishPage(false, true));
 $("done").onclick = () => act(finishPage);
 $("finish-dialog").onclose = event => {
   if (event.target.returnValue === "finish") act(() => finishPage(true));

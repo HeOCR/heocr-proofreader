@@ -4,18 +4,17 @@ const $ = id => document.getElementById(id);
 const root = document.documentElement;
 const api = () => window.pywebview.api;
 const state = {
-  language: "he", size: 14, textSize: 0, consent: "unasked", book: null, page: null, view: null, selected: null,
-  editor: null, zoom: 1, share: 50, busy: false, epoch: 0, refresh: false,
+  language: "he", size: 18, textSize: 0, consent: "unasked", book: null, page: null, view: null, selected: null,
+  editor: null, zoom: 1, share: 46, busy: false, epoch: 0, refresh: false,
   bookRefresh: false, updatedAt: 0, dropped: false, stripIndex: 0,
   overCap: new Map(),
   stripPages: [], dirtyCards: new Set(),
   reviewAll: false,
-  savedPage: null,
+  savedPage: null, finishRevision: null, track: new Map(),
   selectingLines: false, kindLines: new Set(),
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const services = ["gemini", "claude"];
-const pageWidth = 62;
 const pageStateMark = {new: "○", reading: "…", ready: "●", open: "◐", done: "✓"};
 let lookedSave = Promise.resolve();
 
@@ -68,7 +67,7 @@ function status(key, values) {
 
 async function request(name, ...args) {
   const result = await api()[name](...args);
-  if (result?.error) throw new Error(result.error);
+  if (result?.error) throw Object.assign(new Error(result.error), {reason: result.reason});
   return result;
 }
 
@@ -115,11 +114,10 @@ function drawPage(view) {
   const focusedContinuation = active.dataset.continuation;
   state.view = view;
   const all = tokens();
-  const strong = all.filter(word => word.mark === "strong").length;
-  const soft = all.filter(word => word.mark === "soft").length;
+  const strong = view.review_groups?.strong.length ?? 0;
+  const soft = view.review_groups?.soft.length ?? 0;
   const families = view.reader_family_count;
   const oneReader = Boolean(view.text) && families === 1;
-  $("marks").textContent = view.text && !oneReader ? t("markCount", {strong, soft}) : "";
   $("review-page").hidden = !oneReader;
   $("review-page").disabled = !all.length;
   if (!oneReader) state.reviewAll = false;
@@ -128,27 +126,33 @@ function drawPage(view) {
   $("undo").disabled = !view.undo;
   $("note").disabled = $("next").disabled = !view.text;
   $("done").disabled = !view.text || view.page.state === "done";
-  const unread = new Set((view.review?.places ?? []).filter(place => place.kind === "unread_line").map(place => place.line)).size;
-  const unseen = view.review?.unseen ?? 0;
-  const reviewStatus = $("page-review-status");
-  reviewStatus.hidden = !unread && !unseen;
-  reviewStatus.textContent = unread ? t("unreadLinesLeft", {count: unread}) : unseen ? t("unseenWords", {count: unseen}) : "";
+  drawReviewStatus();
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, reader_family_count: families};
   drawSavedPage();
   state.dirtyCards.delete(state.page);
   drawStrip();
 
+  for (const place of view.review?.places ?? []) state.track.set(place.token, place.kind);
   const list = lines().filter(line => !line.tokens.length || !line.tokens.every(dismissedUnread));
+  $("lines").classList.toggle("pointed", state.book.print === "pointed" ||
+    list.some(line => line.kind === "verse" && line.tokens.some(token => /[ְ-ּׁׂ]/.test(token.text))));
+  const columns = columnStarts(list);
   $("first-line").hidden = !view.line_edits || list.length > 0;
-  $("lines").replaceChildren(...list.map((line, index) => {
+  renderRows(list.map((line, index) => {
     const row = el("div", "", `line line-${line.kind}`);
+    row.dataset.row = line.id;
+    if (columns.has(line.id)) row.append(el("p", t(columns.get(line.id)), "column-label"));
+    if (line.by === "user" && line.tokens.every(token => token.by === "user")) row.classList.add("added-line");
     if (index && line.paragraph !== list[index - 1].paragraph) row.classList.add("paragraph");
     const number = button(String(index + 1), () => {
       if (state.selectingLines) toggleKindLine(line.id);
       else act(() => openLine(line.id));
     }, "line-number");
     number.dataset.line = line.id;
+    if (!["text", "verse"].includes(line.kind)) {
+      number.dataset.kindLabel = t(line.kind);
+    }
     number.title = t("line", {number: index + 1});
     number.setAttribute("aria-label", number.title);
     const words = el("div", "", "words");
@@ -156,7 +160,10 @@ function drawPage(view) {
       if (dismissedUnread(token)) continue;
       const unread = isUnread(token);
       const label = token.text || t(unread ? "unread_line" : "missingWord");
-      const word = button("", () => selectWord(token.id), `word ${token.mark}`);
+      const word = button("", null, `word ${token.mark}`);
+      if (unread) word.classList.add("unread");
+      if (token.settled_by === "word" && token.choices?.[0]?.text !== token.text) word.classList.add("chosen");
+      if (view.text?.notes.some(note => note.token === token.id)) word.classList.add("has-note");
       word.dataset.token = token.id;
       word.append(el("bdi", unread ? label : token.text || "□"));
       word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
@@ -186,10 +193,20 @@ function drawPage(view) {
     (wordNode(focusedWord) ?? lineNode(focusedLine) ?? $("text")).focus({preventScroll: true});
   }
   if (state.editor?.mode === "line") paintParagraph();
+  if (state.editor?.mode === "word") updateEditorInput();
   positionEditor();
   drawReaderStatus();
   scheduleFit();
   if ($("readers-dialog").open) drawReaders();
+}
+
+function drawReviewStatus() {
+  const view = state.view;
+  const unread = new Set((view.review?.places ?? []).filter(place => place.kind === "unread_line").map(place => place.line)).size;
+  const unseen = view.review?.unseen ?? 0;
+  const reviewStatus = $("page-review-status");
+  reviewStatus.hidden = !unread && !unseen;
+  reviewStatus.textContent = unread ? t("unreadLinesLeft", {count: unread}) : unseen ? t("unseenWords", {count: unseen}) : "";
 }
 
 function paintSelection() {
@@ -204,38 +221,121 @@ function paintSelection() {
   hint.hidden = !state.view?.text;
   hint.textContent = hint.hidden ? "" : t(isUnread(token) ? "unreadLineHint" : token?.mark ? "markedWordHint"
     : $("lines").querySelector(".word.soft, .word.strong") ? "startCheckingHint" : "editWordHint");
-  $("next").textContent = t(state.reviewAll ? "nextWord" : token ? "skip" : "firstCheck");
-  $("confirm").disabled = !token?.mark || isUnread(token);
+  for (const badge of $("lines").querySelectorAll(".word .word-box")) badge.remove();
+  if (chosen && state.editor) {
+    const box = el("span", "", "word-box box");
+    box.setAttribute("aria-hidden", "true");
+    paintBox(box, reviewTag());
+    chosen.append(box);
+  }
   drawPrimary();
   markScan();
 }
 
+function columnStarts(rows) {
+  const columns = new Map();
+  const boxed = rows.filter(row => row.box && ["text", "verse"].includes(row.kind));
+  const side = row => row.box[0] >= .5 ? "rightColumn" : row.box[2] <= .5 ? "leftColumn" : "";
+  const right = boxed.filter(row => side(row) === "rightColumn");
+  const left = boxed.filter(row => side(row) === "leftColumn");
+  if (right.length >= 2 && left.length >= 2 && boxed.indexOf(right.at(-1)) < boxed.indexOf(left[0])
+      && left[0].box[1] < right.at(-1).box[1]) {
+    columns.set(right[0].id, "rightColumn");
+    columns.set(left[0].id, "leftColumn");
+  }
+  return columns;
+}
+
+function trackedPlaces() {
+  const pending = new Map((state.view?.review?.places ?? []).map(place => [place.token, place.kind]));
+  return tokens().filter(token => state.track.has(token.id)).map(token => ({
+    token: token.id, kind: pending.get(token.id) ?? state.track.get(token.id), done: !pending.has(token.id),
+  }));
+}
+
+function reviewTag() {
+  const places = trackedPlaces();
+  const index = places.findIndex(place => place.token === state.selected);
+  if (state.editor?.mode === "addLine") return "+";
+  const line = editorLine();
+  if (state.editor?.mode === "line" && line) return t("line", {number: lines().indexOf(line) + 1});
+  return index >= 0 ? `${index + 1}/${places.length}` : "";
+}
+
 function drawPrimary() {
-  const ready = !state.editor && state.view?.text && state.view.page.state !== "done";
-  const starting = ready && !state.selected && state.view.review?.places.length > 0;
-  $("next").classList.toggle("primary", Boolean(starting));
-  $("done").classList.toggle("primary", Boolean(ready && !starting));
+  const view = state.view;
+  const finished = view?.page.state === "done";
+  const waiting = !view?.text;
+  const pending = view?.review?.places ?? [];
+  const places = trackedPlaces();
+  const index = places.findIndex(place => place.token === state.selected);
+  const band = Boolean(state.editor);
+  const starting = !waiting && !finished && !band && (pending.length > 0 || state.reviewAll);
+  const marks = $("marks");
+  const name = waiting ? "readingTitle" : finished ? "pageIsDone" :
+    band && index >= 0 ? "placeOf" : pending.length === 1 ? "placeLeft1" :
+      pending.length ? "placesLeft" : places.length ? "allChecked" : "noPlaces";
+  marks.textContent = t(name, {count: pending.length || places.length, number: index + 1, total: places.length});
+  marks.classList.toggle("review-complete", Boolean(finished || !waiting && !pending.length && places.length));
+  const track = $("place-track");
+  track.hidden = finished || waiting || !places.length;
+  track.classList.toggle("many", places.length > 30);
+  track.replaceChildren(...places.map((place, i) => el("i", "", [
+    place.kind === "soft" ? "" : "strong", place.done ? "checked" : "", i === index && band ? "current" : "",
+  ].join(" "))));
+  $("next").hidden = !starting;
+  $("next-label").textContent = t(state.reviewAll ? "nextWord" : "firstShort");
+  $("next").classList.toggle("primary", starting);
+  const finishPrimary = !waiting && !finished && !band && !starting;
+  $("done").classList.toggle("primary", finishPrimary);
+  $("done").querySelector("kbd").hidden = !finishPrimary;
 }
 
 function paintWordsOnScan() {
-  $("image-frame").style.width = `${state.zoom * 100}%`;
-  markScan(true);
+  const image = $("image");
+  const frame = $("image-frame");
+  if (!image.naturalWidth) return;
+  const rows = lines().filter(line => line.box && ["text", "verse"].includes(line.kind));
+  const box = rows.length ? [
+    Math.min(...rows.map(line => line.box[0])), Math.max(...rows.map(line => line.box[2])),
+  ] : [0, 1];
+  const printedShare = Math.max(.55, box[1] - box[0]);
+  const width = Math.min($("scan").clientWidth / printedShare, image.naturalWidth * .6);
+  frame.style.width = `${width * state.zoom}px`;
+  $("image-tail").src = image.src;
+  drawScanBand();
+  if (bandOffset === null) markScan(true);
 }
 
 function markScan(scroll = false) {
-  const box = currentToken()?.box;
+  const token = currentToken();
+  const box = state.editor ? bandBox() ?? token?.box : token?.box;
   const mark = $("scan-mark");
-  mark.hidden = !box;
-  if (!box || !$("image").complete) return;
-  const [x0, y0, x1, y1] = box;
-  mark.style.left = `calc(${x0 * 100}% - 3px)`;
-  mark.style.top = `calc(${y0 * 100}% - 3px)`;
-  mark.style.width = `calc(${(x1 - x0) * 100}% + 6px)`;
-  mark.style.height = `calc(${(y1 - y0) * 100}% + 6px)`;
-  if (scroll) {
-    const align = state.editor?.mode === "unread_line" ? "center" : "nearest";
-    mark.scrollIntoView({block: align, inline: align});
+  const row = $("scan-row");
+  const image = $("image");
+  const lineBox = state.editor && !$("editor").classList.contains("page-note") ? editorLine()?.box : null;
+  row.hidden = !lineBox || image.naturalWidth === 0;
+  if (!row.hidden) {
+    const height = image.getBoundingClientRect().height;
+    row.style.top = `${lineBox[1] * height}px`;
+    row.style.height = `${(lineBox[3] - lineBox[1]) * height}px`;
   }
+  mark.hidden = !box || image.naturalWidth === 0;
+  if (mark.hidden) return;
+  const [x0, y0, x1, y1] = box;
+  const height = image.getBoundingClientRect().height;
+  const cut = $("scan-top").offsetHeight;
+  const gap = $("scan-band").hidden ? 0 : $("scan-band").offsetHeight;
+  mark.style.left = `calc(${x0 * 100}% - 3px)`;
+  mark.style.top = `${y0 * height - 3 + (y0 * height >= cut ? gap : 0)}px`;
+  mark.style.width = `calc(${(x1 - x0) * 100}% + 6px)`;
+  mark.style.height = `${(y1 - y0) * height + 6}px`;
+  const tag = reviewTag();
+  if (mark.dataset.tag !== tag) {
+    paintBox(mark, tag);
+    mark.dataset.tag = tag;
+  }
+  if (scroll && bandOffset === null) mark.scrollIntoView({block: "nearest", inline: "nearest"});
 }
 
 let positionSave = Promise.resolve();
@@ -250,13 +350,14 @@ function rememberPosition() {
 async function showPage(page, selected = null, showChoices = true) {
   closeEditor(false);
   state.page = page;
+  state.track.clear();
   state.selected = selected;
   $("reader-status").hidden = true;
   state.reviewAll = false;
   state.selectingLines = false;
   state.kindLines.clear();
   $("text").scrollTop = 0;
-  $("scan").scrollTo(0, 0);
+  $("scan").scrollTo(0, imageRestingScroll());
   $("image-frame").hidden = true;
   $("scan-status").hidden = false;
   $("scan-status").textContent = t("pendingScan");
@@ -268,6 +369,7 @@ async function showPage(page, selected = null, showChoices = true) {
     $("image").src = await request("scan", page);
     $("image-frame").hidden = false;
     $("scan-status").hidden = true;
+    $("scan").scrollTop = imageRestingScroll();
   } catch (error) {
     $("scan-status").textContent = t(error.message);
   }
@@ -369,51 +471,41 @@ function drawStrip() {
     state.stripPages = [];
     return;
   }
-  const strip = $("page-strip");
-  const first = Math.max(0, Math.floor(Math.abs(strip.scrollLeft) / pageWidth) - 1);
-  const end = first + Math.ceil(strip.clientWidth / pageWidth) + 3;
-  const tabIndex = state.stripIndex >= first && state.stripIndex < end ? state.stripIndex : first;
+  const first = Math.max(0, Math.min(state.stripIndex - 5, pages.length - 11));
+  const visible = pages.slice(first, first + 11);
   const focused = document.activeElement.dataset.pageIndex;
-  const items = $("page-items");
-  const visible = pages.slice(first, end);
   state.stripPages = visible.map(page => page.id);
-  items.style.width = `${pages.length * pageWidth}px`;
-  items.replaceChildren(...visible.map((page, offset) => {
+  $("page-summary").textContent = t("nearbySummary", {count: completed, total: pages.length});
+  $("page-strip").replaceChildren(...visible.map((page, offset) => {
     const index = first + offset;
     const label = t("pageShort", {number: index + 1});
     const marks = page.strong + page.soft;
     const count = t(page.reader_family_count === 1 && !marks ? "oneReaderShort" : "pageMarks", {count: marks});
     const summary = pageStatus(page);
-    const item = button(String(index + 1), () => {
+    const item = button("", () => {
       $("find-dialog").close();
       gotoPage(index);
     }, "page-item");
-    const mark = el("span", pageStateMark[page.state] ?? "○");
+    const row = el("li");
+    const mark = el("span", pageStateMark[page.state] ?? "○", "page-icon");
     mark.setAttribute("aria-hidden", "true");
-    item.append(mark);
-    item.style.insetInlineStart = `${index * pageWidth + 4}px`;
+    item.append(el("span", label, "page-number"), mark, el("span", summary), el("span", count, "quiet"));
     item.dataset.pageIndex = index;
-    item.tabIndex = index === tabIndex ? 0 : -1;
-    item.title = `${label} · ${summary} · ${count}`;
-    item.setAttribute("aria-label", item.title);
+    item.tabIndex = index === state.stripIndex ? 0 : -1;
     if (index === active) item.setAttribute("aria-current", "page");
-    return item;
+    row.append(item);
+    return row;
   }));
   if (focused !== undefined) {
-    (items.querySelector(`[data-page-index="${focused}"]`) ?? $("jump-number")).focus({preventScroll: true});
+    ($("page-strip").querySelector(`[data-page-index="${focused}"]`) ?? $("jump-number")).focus({preventScroll: true});
   }
 }
 
 function revealPage(index, focus = false) {
   if (index < 0 || index >= state.book.pages.length) return;
   state.stripIndex = index;
-  const strip = $("page-strip");
-  const left = Math.abs(strip.scrollLeft);
-  const start = index * pageWidth;
-  const target = start < left ? start : Math.max(left, start + pageWidth - strip.clientWidth);
-  strip.scrollLeft = root.dir === "rtl" ? -target : target;
   drawStrip();
-  if (focus) strip.querySelector(`[data-page-index="${index}"]`)?.focus({preventScroll: true});
+  if (focus) $("page-strip").querySelector(`[data-page-index="${index}"]`)?.focus({preventScroll: true});
 }
 
 function gotoPage(index, token = null) {
@@ -757,12 +849,7 @@ function selectWord(id, showEditor = true) {
   markScan(true);
   if (showEditor && isUnread(token)) {
     const line = lines().find(row => row.tokens.some(word => word.id === id));
-    openEditor({mode: "unread_line", id: line.id, token: id, text: "", previousZoom: state.zoom});
-    if (token.box) {
-      const [left, , right] = token.box;
-      state.zoom = Math.max(state.zoom, Math.min(4, .94 / (right - left)));
-      paintWordsOnScan();
-    }
+    openEditor({mode: "unread_line", id: line.id, token: id, text: ""});
     $("editor-input").focus();
   } else if (showEditor) {
     openEditor({mode: "word", id, choices: token.choices, text: token.text, reason: token.mark && token.why});
@@ -781,13 +868,16 @@ function reportLooked(token) {
     const view = state.view;
     if (page !== state.page || !view.review?.places.some(place => place.token === token && !place.looked)) return;
     const seen = await call("looked", page, [token], view.text.revision);
-    if (page === state.page && view === state.view) drawPage(seen);
+    if (page === state.page && view === state.view) {
+      state.view = {...view, review: seen.review};
+      drawReviewStatus();
+    }
   }).catch(error => status(error.message));
 }
 
 async function moveNext(confirm) {
   const token = currentToken();
-  if (confirm && token?.mark && !isUnread(token)) await changeText({do: "type", token: token.id, text: token.text});
+  if (confirm && token?.mark && !isUnread(token)) await changeText({do: "confirm", token: token.id});
   if (state.reviewAll) {
     const words = tokens();
     const next = words[words.findIndex(word => word.id === token?.id) + 1];
@@ -795,15 +885,16 @@ async function moveNext(confirm) {
     else status("reviewEnd");
     return;
   }
-  const target = await call("next_place", state.page, token?.id ?? null);
+  const pending = state.view.review?.places ?? [];
+  const order = tokens().map(item => item.id);
+  const current = order.indexOf(token?.id);
+  const target = pending.find(place => order.indexOf(place.token) > current) ?? pending.find(place => place.token !== token?.id);
   closeEditor(false);
   if (!target) {
     status("noMore");
-    (wordNode(state.selected) ?? $("text")).focus();
-  } else if (target.page === state.page) {
-    selectWord(target.token);
+    $("done").focus();
   } else {
-    await showPage(target.page, target.token);
+    selectWord(target.token);
   }
 }
 
@@ -915,7 +1006,8 @@ const segments = new Intl.Segmenter("he", {granularity: "grapheme"});
 
 function drawChoices(choices) {
   $("choices").replaceChildren(...choices.map((choice, index) => {
-    const option = button("", () => act(() => saveEditor(choice.text)), "choice");
+    const option = button("", () => act(() => chooseEditor(index)), "choice");
+    option.setAttribute("aria-keyshortcuts", String(index + 1));
     const number = el("kbd", String(index + 1));
     const reading = el("bdi", "", "reading");
     if (!choice.text) reading.textContent = t("missingWord");
@@ -928,6 +1020,10 @@ function drawChoices(choices) {
     });
     const names = el("span", choice.readers.map(id => t(id)).join(" · "), "reader-names");
     option.append(number, reading, names);
+    if (state.editor.mode === "word" && choice.text === state.editor.text) {
+      option.classList.add("current-reading");
+      option.append(el("span", t("currentReading"), "current-label"));
+    }
     return option;
   }));
 }
@@ -935,17 +1031,38 @@ function drawChoices(choices) {
 function openEditor(editor) {
   state.editor = editor;
   const {mode, id, number, choices, text, reason} = editor;
+  const marked = mode === "word" && Boolean(currentToken()?.mark);
   $("editor").dataset.mode = mode;
-  $("editor-title").textContent = t(mode === "note" ? id ? "wordNote" : "pageNote" : mode, {number});
+  $("editor-title").textContent = t(mode === "note" ? id ? "wordNote" : "pageNote" :
+    mode === "addLine" ? "newLine" : mode, {number});
+  $("editor").setAttribute("aria-label", t(["word", "note"].includes(mode) ? "wordBand" : "lineBand"));
+  $("editor").removeAttribute("aria-labelledby");
   $("editor-label").textContent = t({word: "wordText", note: "noteText"}[mode] ?? "lineText");
-  $("editor-reason").textContent = reason ? t(reason) : "";
-  $("editor-input").value = text;
-  drawChoices(choices ?? []);
+  const index = lines().indexOf(editorLine());
+  $("editor-title").classList.toggle("strong", marked && currentToken()?.mark === "strong" || mode === "unread_line");
+  if (marked || mode === "unread_line") {
+    $("editor-title").textContent = [reviewTag(), t(mode === "unread_line" ? "strong" : currentToken().mark)].filter(Boolean).join(" · ");
+  }
+  $("editor-reason").textContent = mode === "unread_line" ? t("unreadBand") :
+    mode === "addLine" && index >= 0 ? t(editor.where === "above" ? "newAbove" : "newBelow", {number: index + 1}) :
+      reason ? t(reason) : mode === "word" ? t("editWordHint") : "";
+  const field = $("editor-input");
+  field.rows = mode === "note" ? 3 : 1;
+  field.value = text;
+  const lineReadings = $("line-readings");
+  lineReadings.hidden = mode !== "line" || !choices?.length;
+  lineReadings.open = false;
+  if (mode === "line") lineReadings.append($("choices"));
+  else $("editor-content").prepend($("choices"));
+  drawChoices(mode === "word" && !marked ? [] : choices ?? []);
   $("line-options").hidden = mode !== "line";
-  $("dismiss-unread").hidden = mode !== "unread_line";
+  $("dismiss-unread").hidden = mode !== "unread_line" &&
+    !state.view.review.places.some(place => place.token === id && place.kind === "empty_ink");
   $("line-structure").hidden = mode !== "line" || !state.view.line_edits;
   $("line-structure").open = false;
-  for (const name of ["word-note", "editor-confirm", "editor-next"]) $(name).hidden = mode !== "word";
+  $("word-note").hidden = mode !== "word";
+  $("editor-next").hidden = !marked && mode !== "unread_line";
+  $("editor-shortcuts").hidden = !marked;
   const notes = (state.view.text?.notes ?? []).filter(note => note.token === (id ?? null));
   $("notes").replaceChildren(...notes.map(note => {
     const row = el("li");
@@ -954,59 +1071,77 @@ function openEditor(editor) {
     return row;
   }));
   $("editor").hidden = false;
-  drawPrimary();
   $("editor-content").scrollTop = 0;
-  positionEditor();
-}
-
-function editorAnchor() {
-  const editor = state.editor;
-  if (!editor) return null;
-  if (["line", "unread_line", "addLine"].includes(editor.mode)) return lineNode(editor.id) ?? $("text");
-  return wordNode(editor.id) ?? $("note");
-}
-
-function positionEditor() {
-  const anchor = editorAnchor();
-  if (!anchor) return;
-  const rect = anchor.getBoundingClientRect();
-  const pane = $("text-pane").getBoundingClientRect();
-  const editor = $("editor");
-  editor.style.width = `${Math.min(416, pane.width - 16)}px`;
-  const width = editor.offsetWidth;
-  const top = $("text").getBoundingClientRect().top + 4;
-  const bottom = pane.bottom - 8;
-  const side = root.dir === "rtl" ? rect.left - width - 8 : rect.right + 8;
-  const beside = side >= pane.left + 8 && side + width <= pane.right - 8;
-  const anchorTop = Math.max(top, Math.min(rect.top, bottom));
-  const belowStart = Math.max(top, rect.bottom + 6);
-  const below = bottom - belowStart;
-  const above = anchorTop - top - 6;
-  const best = Math.max(above, below);
-  const content = $("editor-content");
-  const needed = editor.offsetHeight - content.offsetHeight + Math.min(content.scrollHeight, 180);
-  const wholePane = !beside && best < needed;
-  const openBelow = below >= above;
-  const space = beside || wholePane ? bottom - top : best;
-  editor.style.maxHeight = `${space}px`;
-  const height = editor.offsetHeight;
-  const x = beside ? side : Math.max(pane.left + 8, Math.min(rect.right - width, pane.right - width - 8));
-  const y = wholePane ? top : beside ? Math.min(anchorTop, bottom - height) : openBelow ? belowStart : anchorTop - height - 6;
-  editor.style.left = `${x}px`;
-  editor.style.top = `${Math.max(top, Math.min(y, bottom - height))}px`;
+  updateEditorInput();
+  paintSelection();
+  positionEditor(true);
+  $("live").textContent = [marked ? $("marks").textContent : $("editor-title").textContent,
+    marked ? t(currentToken().mark) : "", $("editor-reason").textContent].filter(Boolean).join(". ");
 }
 
 function closeEditor(focus = true) {
   if (!state.editor) return;
-  if (focus) (editorAnchor() ?? $("text")).focus({preventScroll: true});
-  const {previousZoom} = state.editor;
-  $("editor").hidden = true;
+  const anchor = editorAnchor();
+  if (state.editor.mode === "word") restoreWord(state.editor.id);
   state.editor = null;
-  drawPrimary();
-  if (previousZoom !== undefined) {
-    state.zoom = previousZoom;
-    paintWordsOnScan();
+  $("editor").hidden = true;
+  drawScanBand();
+  paintSelection();
+  for (const line of $("lines").querySelectorAll(".working")) line.classList.remove("working");
+  if (focus) (anchor ?? $("text")).focus({preventScroll: true});
+}
+
+function restoreWord(id) {
+  const token = tokens().find(item => item.id === id);
+  const word = wordNode(id);
+  if (!word || !token) return;
+  word.querySelector("bdi").textContent = token.text || "□";
+  word.classList.remove("typing");
+}
+
+function updateEditorInput() {
+  const editor = state.editor;
+  if (!editor) return;
+  const typed = $("editor-input").value;
+  const marked = editor.mode === "word" && Boolean(currentToken()?.mark);
+  const known = editor.choices?.some(choice => choice.text === typed.trim());
+  const finish = marked ? (known ? "confirmNext" : "saveNext") :
+    editor.mode === "unread_line" ? "saveNext" : "save";
+  $("editor-save-label").textContent = t(finish);
+  if (editor.mode === "word") {
+    const word = wordNode(editor.id);
+    if (word) {
+      word.querySelector("bdi").textContent = typed || "□";
+      word.classList.toggle("typing", typed !== editor.text);
+    }
   }
+}
+
+async function chooseEditor(index) {
+  const {mode, id, choices} = state.editor;
+  const chosen = choices?.[index];
+  if (!chosen) return;
+  if (mode !== "word") {
+    await saveEditor(chosen.text);
+    return;
+  }
+  try {
+    await changeText({do: "choose", token: id, choice_text: chosen.text});
+  } catch (error) {
+    if (error.message !== "stale_choice") throw error;
+    drawPage(await call("page_view", state.page));
+    if (state.editor?.id === id) {
+      const word = currentToken();
+      state.editor.choices = (word?.choices ?? []).slice(0, 4);
+      drawChoices(state.editor.choices);
+      $("editor-input").focus({preventScroll: true});
+      updateEditorInput();
+    }
+    status("stale_choice");
+    return;
+  }
+  closeEditor();
+  await moveNext(false);
 }
 
 async function saveEditor(text) {
@@ -1017,23 +1152,38 @@ async function saveEditor(text) {
     if (text.trim()) await reshapeLine({do: "insert_line", line: id, where: editor.where, text});
     return;
   }
+  if (["note", "unread_line"].includes(mode) && !text.trim()) return;
+  const marked = mode === "word" && Boolean(currentToken()?.mark);
+  const index = editor.choices?.findIndex(choice => choice.text === text.trim()) ?? -1;
+  if (marked && index >= 0) {
+    await chooseEditor(index);
+    return;
+  }
+  if (marked && text.trim() === editor.text && currentToken()?.text === editor.text) {
+    await moveNext(true);
+    return;
+  }
   const change = mode === "line" || mode === "unread_line" ? {do: "line", line: id, text}
     : {do: mode === "note" ? "note" : "type", token: id, text};
-  if (["note", "unread_line"].includes(mode) && !text.trim()) return;
   await changeText(change);
   closeEditor();
   if (mode === "unread_line") {
     const first = lines().find(line => line.id === id)?.tokens[0];
     if (first) selectWord(first.id, false);
   }
-  if (mode === "note") status("noteSaved");
+  if (marked || mode === "unread_line") await moveNext(false);
+  if (mode === "note") {
+    status("noteSaved");
+    if (id) selectWord(id);
+  }
 }
 
 async function dismissUnread() {
   const editor = state.editor;
-  if (editor?.mode !== "unread_line") return;
-  await changeText({do: "remove", token: editor.token});
+  if (!editor || $("dismiss-unread").hidden) return;
+  await changeText({do: "remove", token: editor.token ?? editor.id});
   closeEditor();
+  await moveNext(false);
 }
 
 function drawSavedPage() {
@@ -1044,17 +1194,37 @@ function drawSavedPage() {
   const allRead = pages.every(page => page.state === "done");
   $("page-saved-text").textContent = t(allRead ? "allPagesRead" : "pageSaved", {number: index + 1});
   $("back-to-saved").hidden = state.page === state.savedPage;
+  $("export-finished").hidden = !allRead;
 }
 
-async function finishPage() {
+async function finishPage(confirmed = false) {
   await lookedSave;
-  const review = state.view.review.places;
+  const view = state.view;
+  const review = view.review.places;
   const first = review.find(place => place.kind === "unread_line") ?? review.find(place => place.required);
   if (first) {
     selectWord(first.token);
     return;
   }
-  await changeText({do: "read_page", revision: state.view.text.revision});
+  if (!confirmed && view.review_groups.strong.length) {
+    closeEditor(false);
+    state.finishRevision = view.text.revision;
+    $("finish-question").textContent = t("finishQuestion", {count: view.review_groups.strong.length});
+    $("finish-remaining").textContent = t("finishRemaining", {soft: view.review_groups.soft.length, unseen: view.review.unseen});
+    $("finish-soft").hidden = !view.review_groups.soft.length;
+    const dialog = $("finish-dialog");
+    dialog.returnValue = "cancel";
+    dialog.showModal();
+    return;
+  }
+  try {
+    await changeText({do: "read_page", revision: confirmed ? state.finishRevision : view.text.revision});
+  } catch (error) {
+    if (!["stale_page", "unread_places"].includes(error.reason)) throw error;
+    drawPage(await call("page_view", state.page));
+    status(error.reason);
+    return;
+  }
   closeEditor(false);
   state.savedPage = state.page;
   const pages = state.book.pages;
@@ -1065,84 +1235,88 @@ async function finishPage() {
     $("text").focus();
   } else {
     drawSavedPage();
-    $("undo").focus();
+    $("export-finished").focus();
   }
 }
 
 function setShare(value) {
-  state.share = Math.round(Math.max(25, Math.min(75, Number.isFinite(value) ? value : 50)));
+  state.share = Math.round(Math.max(28, Math.min(72, Number.isFinite(value) ? value : 46)));
   $("divider").setAttribute("aria-valuenow", state.share);
   root.style.setProperty("--scan-share", `${state.share}%`);
+  paintWordsOnScan();
   positionEditor();
-  markScan(true);
 }
+
+const textSteps = [14, 16, 18, 20, 22, 24, 26, 28, 32, 36];
+let fitFrame = 0;
 
 function applyTextSize(size) {
   state.size = size;
   root.style.setProperty("--text-size", `${size}pt`);
-  $("text-smaller").disabled = size <= fitSizes.least;
-  $("text-larger").disabled = state.textSize === 44;
+  $("size-value").textContent = size;
+  $("text-smaller").disabled = size <= 14;
+  $("text-larger").disabled = size >= 36;
 }
-
-let fitFrame = 0;
-const fitSizes = {least: 11, most: 24, prose: 16};  // points
 
 function scheduleFit() {
   if (state.textSize || fitFrame) return;
   fitFrame = requestAnimationFrame(() => {
     fitFrame = 0;
-    const pane = $("text");
-    if (state.textSize || !pane.clientHeight) return;
-    const rows = Array.from($("lines").children);
+    if (state.textSize || !$("text").clientHeight) return;
+    const rows = [...$("lines").querySelectorAll(".line")];
     if (!rows.length) return;
-    const words = rows.map(row => row.querySelector(".words"));
-    const style = getComputedStyle(pane);
-    const available = pane.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-    // What can't fit even in the smallest type wraps (a joined line, a reading with whole paragraphs) and doesn't count.
     for (const row of rows) row.classList.remove("long");
-    applyTextSize(fitSizes.least);
-    const long = rows.filter((row, index) => words[index].scrollWidth > words[index].clientWidth);
-    for (const row of long) row.classList.add("long");
-    const printed = rows.filter(row => !long.includes(row));
-    if (!printed.length) {
-      applyTextSize(fitSizes.prose);
-      positionEditor();
-      return;
+    applyTextSize(18);
+    const printed = rows.filter(row => {
+      const words = row.querySelector(".words");
+      const fits = words.scrollWidth <= words.clientWidth;
+      row.classList.toggle("long", !fits);
+      return fits;
+    });
+    let size = 18;
+    for (let point = 24; printed.length && point > 18; point--) {
+      applyTextSize(point);
+      if (printed.every(row => {
+        const words = row.querySelector(".words");
+        return words.scrollWidth <= words.clientWidth;
+      })) {
+        size = point;
+        break;
+      }
     }
-    let low = fitSizes.least;
-    let high = fitSizes.most;
-    while (low < high) {
-      const size = Math.ceil((low + high) / 2);
-      applyTextSize(size);
-      const widthFits = printed.every(row => row.lastChild.scrollWidth <= row.lastChild.clientWidth);
-      const heightFits = printed.slice(0, 14).reduce((sum, row) => sum + row.offsetHeight + parseFloat(getComputedStyle(row).marginBlockStart), 0) <= available;
-      if (widthFits && heightFits) low = size;
-      else high = size - 1;
-    }
-    applyTextSize(low);
-    positionEditor();
+    applyTextSize(size);
+    positionEditor(true);
   });
 }
 
 function setSize(value) {
-  state.textSize = value;
-  $("lines").classList.toggle("text-fit", !value);
-  $("text-fit").setAttribute("aria-pressed", String(!value));
-  if (value) {
-    applyTextSize(value);
-    positionEditor();
-  } else {
-    applyTextSize(14);
-    scheduleFit();
+  state.textSize = value ? Math.max(14, Math.min(36, value)) : 0;
+  $("lines").classList.toggle("text-fit", !state.textSize);
+  $("text-fit").setAttribute("aria-pressed", String(!state.textSize));
+  for (const step of $("text-steps").querySelectorAll("button")) {
+    step.setAttribute("aria-pressed", String(Number(step.textContent) === state.textSize));
   }
+  applyTextSize(state.textSize || 18);
+  scheduleFit();
+  positionEditor(true);
+}
+
+function setFace(face) {
+  root.dataset.face = face === "noto" ? "noto" : "frank";
+  for (const button of $("size-menu").querySelectorAll("[data-face]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.face === root.dataset.face));
+  }
+  scheduleFit();
+  positionEditor(true);
+}
+
+function saveSize(size) {
+  return act(async () => setSize((await request("preference", "text_size", size)).text_size));
 }
 
 function changeSize(amount) {
-  act(async () => {
-    const size = amount ? Math.max(fitSizes.least, Math.min(44, state.size + amount)) : 0;
-    if (amount && size === state.size) return;
-    setSize((await request("preference", "text_size", size)).text_size);
-  });
+  const size = Math.max(14, Math.min(36, state.size + amount));
+  if (size !== state.size) saveSize(size);
 }
 
 function consentSummary() {
@@ -1173,6 +1347,11 @@ function chooseConsent(choice) {
 function scanWord(x, y) {
   const rect = $("image").getBoundingClientRect();
   const fx = (x - rect.left) / rect.width;
+  const gap = $("scan-band");
+  if (!gap.hidden) {
+    if (y >= gap.getBoundingClientRect().top && y < gap.getBoundingClientRect().bottom) return;
+    if (y >= gap.getBoundingClientRect().bottom) y -= gap.offsetHeight;
+  }
   const fy = (y - rect.top) / rect.height;
   const hit = tokens().filter(token => token.box).map(token => {
     const [x0, y0, x1, y1] = token.box;
@@ -1199,7 +1378,7 @@ function keyboard(event) {
   if (!state.page || event.isComposing || document.querySelector("dialog[open]")) return;
   const node = event.target;
   const editor = state.editor;
-  if (editor?.mode === "unread_line" && event.altKey && event.code === "KeyX") {
+  if (editor && !$("dismiss-unread").hidden && event.altKey && event.code === "KeyX") {
     event.preventDefault();
     act(dismissUnread);
     return;
@@ -1213,6 +1392,12 @@ function keyboard(event) {
       && ($("text-pane").contains(node) || $("editor").contains(node))) {
     event.preventDefault();
     changeSize(event.key === "-" ? -2 : 2);
+    return;
+  }
+  if (node === $("editor-input") && editor && event.key === "Enter" && !event.altKey &&
+      (!event.shiftKey || editor.mode !== "note")) {
+    event.preventDefault();
+    if (!state.busy) act(() => saveEditor(node.value));
     return;
   }
   if (node.matches("input, textarea, select, [contenteditable]") || state.busy) return;
@@ -1241,14 +1426,17 @@ function keyboard(event) {
     handler = () => act(() => reshapeLine({do: "join_line", line: row}));
   } else if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "z" && state.view?.undo) {
     handler = () => act(() => changeText({do: "undo"}));
-  } else if (word && !event.altKey && (key === "Enter" || key === "Tab" && !event.shiftKey && editor?.mode === "word" && word.matches(".soft, .strong"))) {
-    handler = () => act(() => {
-      if (state.selected !== word.dataset.token) selectWord(word.dataset.token, false);
-      reportLooked(word.dataset.token);
-      return moveNext(false);
-    });
+  } else if (word && !event.altKey && key === "Enter") {
+    handler = () => {
+      if (editor?.mode === "word" && editor.id === word.dataset.token) {
+        return act(() => saveEditor($("editor-input").value));
+      }
+      selectWord(word.dataset.token);
+    };
+  } else if (word && key === "Tab" && !event.shiftKey && editor && currentToken()?.mark) {
+    handler = () => act(() => moveNext(false));
   } else if (place && editor?.choices?.[Number(key) - 1] && /^[1-4]$/.test(key)) {
-    handler = () => act(() => saveEditor(editor.choices[Number(key) - 1].text));
+    handler = () => act(() => chooseEditor(Number(key) - 1));
   } else if (place && key === "F2" && editor) {
     handler = () => $("editor-input").focus();
   } else if (word && (key === "F4" || event.altKey && event.code === "KeyL")) {
@@ -1259,10 +1447,12 @@ function keyboard(event) {
     handler = () => {
       if (word && (editor?.mode !== "word" || editor.id !== word.dataset.token)) selectWord(word.dataset.token);
       $("editor-input").value = key;
+      updateEditorInput();
       $("editor-input").focus();
     };
   } else if (node === $("text") && key === "Enter") {
-    handler = () => act(() => moveNext(false));
+    handler = () => act(() => state.view.text && !state.view.review.places.length && !state.reviewAll &&
+      state.view.page.state !== "done" ? finishPage() : moveNext(false));
   }
   if (handler) {
     event.preventDefault();
@@ -1365,13 +1555,12 @@ $("find-form").onsubmit = event => {
   event.preventDefault();
   act(runFind);
 };
-$("page-strip").addEventListener("scroll", drawStrip);
 $("page-strip").onkeydown = event => {
   const index = Number(event.target.dataset.pageIndex);
-  if (!Number.isInteger(index) || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  if (!Number.isInteger(index) || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
   const direction = root.dir === "rtl" ? -1 : 1;
-  revealPage({ArrowLeft: index - direction, ArrowRight: index + direction, Home: 0, End: state.book.pages.length - 1}[event.key], true);
+  revealPage({ArrowLeft: index - direction, ArrowRight: index + direction, ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: state.book.pages.length - 1}[event.key], true);
 };
 $("split").onclick = () => act(showSplit);
 $("cancel-split").onclick = () => $("split-dialog").close();
@@ -1393,7 +1582,20 @@ sourceScan.onpointermove = event => {
   if (sourceScan.hasPointerCapture(event.pointerId)) dragCut(event);
 };
 $("text-smaller").onclick = () => changeSize(-2);
-$("text-fit").onclick = () => changeSize(0);
+$("text-fit").onclick = () => saveSize(0);
+for (const step of textSteps) $("text-steps").append(button(String(step), () => saveSize(step)));
+$("size-menu").addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !$("size-menu").open) return;
+  event.stopPropagation();
+  $("size-menu").open = false;
+  $("size-summary").focus();
+});
+document.addEventListener("click", event => {
+  if (!$("size-menu").contains(event.target)) $("size-menu").open = false;
+});
+for (const face of $("size-menu").querySelectorAll("[data-face]")) {
+  face.onclick = () => act(async () => setFace((await request("preference", "text_face", face.dataset.face)).text_face));
+}
 $("text-larger").onclick = () => changeSize(2);
 $("settings").onclick = $("book-settings").onclick = showConsent;
 $("consent-yes").onclick = () => chooseConsent("yes");
@@ -1421,8 +1623,17 @@ $("review-page").onclick = () => {
   selectWord(first.id, isUnread(first));
 };
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
-$("confirm").onclick = $("editor-confirm").onclick = () => act(() => moveNext(true));
 $("done").onclick = () => act(finishPage);
+$("finish-dialog").onclose = event => {
+  if (event.target.returnValue === "finish") act(() => finishPage(true));
+  else if (event.target.returnValue === "soft") act(() => changeText({do: "confirm_rest"}));
+};
+$("export-finished").onclick = () => act(showExport);
+$("lines").addEventListener("click", event => {
+  const word = event.target.closest(".word");
+  if (word && !window.getSelection()?.toString()) selectWord(word.dataset.token);
+});
+$("editor-input").addEventListener("input", updateEditorInput);
 $("back-to-saved").onclick = () => act(async () => {
   await showPage(state.savedPage);
   $("undo").focus();
@@ -1455,11 +1666,17 @@ $("insert-below").onclick = () => insertLine(state.editor.id, "below");
 $("join-next").onclick = () => act(() => reshapeLine({do: "join_line", line: state.editor.id}));
 $("split-line").onclick = () => act(() => reshapeLine(
   {do: "split_line", line: state.editor.id, after: $("split-after").value}));
-$("text").addEventListener("scroll", positionEditor);
+for (const scroller of [$("text"), $("scan")]) {
+  scroller.addEventListener("scroll", () => syncBandScroll(scroller), {passive: true});
+}
+new ResizeObserver(() => { if (state.editor) drawScanBand(); }).observe($("editor"));
 $("zoom-out").onclick = () => zoom(.8);
 $("zoom-in").onclick = () => zoom(1.25);
 $("zoom-fit").onclick = () => zoom(0);
-$("image").onload = paintWordsOnScan;
+$("image").onload = () => {
+  paintWordsOnScan();
+  if (!state.editor && !currentToken()) $("scan").scrollTop = imageRestingScroll();
+};
 
 const divider = $("divider");
 const moveDivider = event => setShare(100 * (event.clientX - $("spread").getBoundingClientRect().left) / $("spread").clientWidth);
@@ -1476,7 +1693,7 @@ divider.onpointermove = event => {
   if (divider.hasPointerCapture(event.pointerId)) moveDivider(event);
 };
 divider.onlostpointercapture = saveShare;
-const dividerKeys = {ArrowLeft: -3, ArrowRight: 3, Home: -50, End: 50};
+const dividerKeys = {ArrowLeft: -2, ArrowRight: 2, Home: -50, End: 50};
 divider.onkeydown = event => {
   if (!Object.hasOwn(dividerKeys, event.key)) return;
   event.preventDefault();
@@ -1489,7 +1706,7 @@ divider.onkeyup = event => {
 const frame = $("image-frame");
 let drag;
 frame.onpointerdown = event => {
-  if (event.button !== 0) return;
+  if (event.button !== 0 || event.target.closest("#scan-band")) return;
   drag = {x: event.clientX, y: event.clientY, left: $("scan").scrollLeft, top: $("scan").scrollTop, moved: false};
   frame.setPointerCapture(event.pointerId);
 };
@@ -1584,7 +1801,8 @@ document.addEventListener("drop", event => event.preventDefault());
 new ResizeObserver(scheduleFit).observe($("text"));
 document.fonts.addEventListener("loadingdone", scheduleFit);  // the Hebrew font loads only when the first page is drawn
 window.addEventListener("resize", () => {
-  positionEditor();
+  paintWordsOnScan();
+  positionEditor(true);
   drawStrip();
 });
 translate();
@@ -1595,6 +1813,7 @@ async function ready() {
     state.language = settings.language === "en" ? "en" : "he";
     state.consent = settings.consent;
     translate();
+    setFace(settings.text_face);
     setSize(settings.text_size);
     setShare(settings.scan_share);
     if (window.previewOpen && state.consent !== "unasked") {

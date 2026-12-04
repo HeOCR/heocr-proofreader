@@ -16,6 +16,7 @@
   --bad: #a3221b;
   --bad-soft: #fbeceb;
   --radius: 2px;
+  --text-inset: 36px;
   --ui: "Noto Sans Hebrew", "Segoe UI", system-ui, sans-serif;
   --mono: "JetBrains Mono", ui-monospace, monospace;
   /* proofreader */
@@ -27,15 +28,16 @@
   --mark-changed: #56607a;
   --diff-bg: #dfe5ff;
   --sel-bg: #eef0f7;
-  --text-size: 14pt;
+  --text-size: 18pt;
   --bar-h: 46px;
-  --scan-share: 50%;
+  --scan-share: 46%;
   color-scheme: light;
   font: 400 14px/1.45 var(--ui);
   color: var(--text);
   background: var(--bg);
 }
 
+:root[data-face=noto] { --serif: "Noto Serif Hebrew", serif }
 * { box-sizing: border-box }
 [hidden] { display: none !important }
 body { margin: 0; display: flex; flex-direction: column; height: 100vh }
@@ -89,6 +91,34 @@ button.primary:disabled { background: var(--bg); color: var(--muted); border-col
 #done-count { font-size: 12.5px; white-space: nowrap }
 .places { flex: 1; justify-content: center }
 .places button, .book-actions button { white-space: nowrap }
+#place-track { display: flex; gap: 2px; align-items: center; max-width: 25vw; overflow: hidden }
+#place-track i { width: 9px; height: 10px; border: 1px solid var(--line-strong); flex: none }
+#place-track .strong { border-color: var(--text) }
+#place-track .checked { background: var(--accent); border-color: var(--accent) }
+#place-track .current { width: 11px; height: 14px; border: 2px solid var(--accent) }
+#place-track.many i { width: 3px }
+#place-track.many .current { width: 6px }
+#marks.review-complete { color: var(--ok); font-weight: 700 }
+#marks.review-complete::before { content: "✓ "; }
+kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid var(--line-strong);
+  border-radius: var(--radius); font: 500 10.5px/16px var(--mono); text-align: center; direction: ltr; unicode-bidi: isolate }
+.primary kbd { border-color: #ffffff99; margin-inline-start: 4px; color: inherit }
+#size-menu { position: relative; z-index: 5 }
+#size-menu summary { list-style: none; padding: 0 6px; gap: 4px }
+#size-menu summary::-webkit-details-marker { display: none }
+#size-menu .ico { width: 14px; height: 14px }
+#size-value { font: 500 13px/1 var(--mono) }
+.size-panel { position: absolute; inset-inline-end: 0; inset-block-start: 35px; width: 268px; padding: 12px;
+  background: var(--bg); border: 1px solid var(--control-line); border-radius: var(--radius);
+  display: grid; gap: 8px }
+.size-panel h3 { margin: 0; font-size: 12px; color: var(--muted); font-weight: 500 }
+#text-steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; direction: ltr }
+#text-steps button { font-family: var(--mono); padding-inline: 4px }
+.size-panel button[aria-pressed=true], .face-choices button[aria-pressed=true] { background: var(--text); color: var(--bg) }
+.face-choices { display: flex }
+.face-choices button { flex: 1 }
+.face-choices [data-face=frank] { font-family: "Frank Ruhl Libre", serif }
+.face-choices [data-face=noto] { font-family: "Noto Serif Hebrew", serif }
 #welcome-actions { margin-inline-start: auto }
 .book-action-icon { display: inline-flex }
 #book-menu { position: relative }
@@ -112,7 +142,7 @@ button.primary:disabled { background: var(--bg); color: var(--muted); border-col
 .pane { min-width: 0; min-height: 0; display: flex; flex-direction: column }
 .pane-bar { height: 38px; flex: none; gap: 2px; padding: 0 8px;
   border-bottom: 1px solid var(--line); background: var(--bg) }
-html[dir=rtl] #text-pane .pane-bar { direction: rtl }
+html[dir=rtl] .pane-bar { direction: rtl }
 #readers { color: var(--muted); font-size: 12.5px; padding-inline: 6px }
 #text-fit[aria-pressed=true] { background: var(--tag); border-color: var(--line-strong) }
 .letter { font-family: var(--serif); font-weight: 500; line-height: 1 }
@@ -130,73 +160,124 @@ html[dir=rtl] #text-pane .pane-bar { direction: rtl }
   .book-start h1, #done-count, #readers span { display: none }
 }
 @media (max-width: 960px) {
-  #note .book-action-label { display: none }
+  #note .book-action-label, #place-track { display: none }
+  :root { --text-inset: 22px }
 }
 #scan, #text { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable }
-#scan { background: var(--scan-bg); overscroll-behavior: contain; padding: 12px }
-#image-frame { position: relative; width: 100%; margin-inline: auto; cursor: grab; touch-action: none; user-select: none }
+#scan { background: var(--scan-bg); overscroll-behavior: contain; overflow-anchor: none }
+#image-frame { position: relative; width: 100%; margin: 45vh auto; cursor: grab; touch-action: none; user-select: none }
 #image-frame.dragging { cursor: grabbing }
-#image { width: 100%; display: block }
-#scan-mark { position: absolute; pointer-events: none; border: 2px solid var(--accent); border-radius: var(--radius); background: #2447f920 }
+.scan-part { position: relative; overflow: hidden }
+#image, #image-tail { width: 100%; display: block }
+#image-tail { position: absolute; left: 0 }
+#scan-band { display: flex; justify-content: center; align-items: center; position: relative; overflow: hidden;
+  border-block: 1px solid var(--control-line); background: var(--surface); cursor: default; touch-action: auto }
+#scan-loupe { display: grid; gap: 6px; margin: 0; max-width: 100% }
+[dir=rtl] #scan-loupe { direction: rtl }
+#loupe-label { font-size: 11.5px; color: var(--muted) }
+#scan-crop { position: relative; overflow: hidden; background: var(--scan-bg); border: 1px solid var(--line-strong) }
+#crop-image { position: absolute; max-width: none }
+#crop-mark { position: absolute; top: 15px; left: 15px }
+.box { position: absolute; outline: 1.5px solid var(--accent); outline-offset: -1px; pointer-events: none }
+.box-tag { position: absolute; right: 0; top: -20px; min-width: 18px; padding: 2px 4px; font: 500 11px/14px var(--mono);
+  white-space: nowrap; color: var(--bg); background: var(--accent) }
+.box-tag:empty { display: none }
+.handle { position: absolute; width: 8px; height: 8px; background: var(--accent); z-index: 1 }
+.handle.top-left { top: -4px; left: -4px }
+.handle.top-right { top: -4px; right: -4px }
+.handle.bottom-left { bottom: -4px; left: -4px }
+.handle.bottom-right { bottom: -4px; right: -4px }
+#scan-mark { z-index: 2 }
+#scan-row { position: absolute; inset-inline: 0; pointer-events: none; background: #2447f90f; border-inline-start: 3px solid var(--accent) }
 #scan-status, #text-status { padding: 1rem; text-align: center; color: var(--muted) }
 #reader-status { padding: .12rem .65rem; color: var(--muted); background: var(--surface); border-bottom: 1px solid var(--line) }
 #reader-status, #status { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
-#text { background: var(--bg); padding: .3rem .45rem; overscroll-behavior: contain; direction: rtl }
-#lines, .reading, #editor-input { font-family: var(--serif); font-size: var(--text-size); line-height: 1.34 }
-.line { display: grid; grid-template-columns: 1.55rem minmax(0, 1fr); gap: .32rem; align-items: baseline }
+#text { background: var(--bg); padding: 28px var(--text-inset) 0; overscroll-behavior: contain; direction: rtl; overflow-anchor: none }
+#lines { padding-bottom: 45vh; font: 400 var(--text-size)/1.72 var(--serif); user-select: text }
+#lines.pointed { line-height: 2 }
+.line { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 8px; align-items: baseline }
+.line .words { min-width: 0; padding-inline-start: 1.6em; text-indent: -1.6em; overflow-wrap: anywhere }
+.line.paragraph .words { text-indent: -.6em }
 .text-fit .line:not(.long) .words { white-space: nowrap }
-.line + .paragraph { margin-block-start: .28em }
-.page-continuation { grid-column: 2; display: flex; gap: .45rem; align-items: center; width: fit-content; color: var(--muted);
-  font: .85rem var(--ui); margin-block: .2rem }
+.line + .paragraph { margin-block-start: .25em }
+.pointed .line-verse.paragraph { margin-block-start: .9em }
+.column-label { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; color: var(--muted);
+  font: 500 11.5px/1 var(--ui); margin-block: 1em .5em }
+.column-label::after { content: ""; flex: 1; border-top: 1px solid var(--line) }
+.page-continuation { grid-column: 2; display: flex; gap: .45rem; align-items: center; width: fit-content;
+  color: var(--muted); font: .85rem var(--ui); margin-block: .2rem }
 .page-continuation input { margin: 0 }
-.line-number { font: .8rem var(--ui); padding: 0; min-height: 24px; color: var(--muted) }
-.line-number[aria-pressed="true"] { border: 2px solid var(--text); font-weight: 700 }
+.line-number { font: 500 11px/1 var(--mono); padding: 0; min-width: 32px; min-height: 32px;
+  color: var(--muted); position: relative; border-color: transparent }
+.line-number[data-kind-label]::after { content: attr(data-kind-label); position: absolute; inset: 0;
+  display: grid; align-items: center; background: var(--bg); font: 500 10.5px/1.2 var(--ui) }
+.line:hover .line-number::after, .line-number:focus-visible::after, .line-number[aria-pressed]::after { display: none }
+.line-number[aria-pressed=true] { border-color: var(--text); font-weight: 700 }
+.line.working { position: relative; background: #2447f90f }
+.line.working::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 3px; background: var(--accent) }
+.line.selected-line { background: var(--sel-bg) }
 .kind-panel { margin: .25rem .7rem }
 .kind-panel p, .kind-hint { margin: 0 0 .2rem }
 .kind-buttons { display: flex; flex-wrap: wrap; gap: .25rem; margin-block-end: .3rem }
 .kind-buttons button { min-height: 32px; padding: .15rem .5rem }
-.line-heading .words { font-weight: 700 }
-.line-footnote .words, .line-caption .words { font-size: .85em }
-.word {
-  font: inherit;
-  border: 0;
-  border-radius: var(--radius);
-  background: transparent;
-  min-height: 0;
-  padding: 0 .08em;
-}
-.word.soft { text-decoration: underline dotted var(--mark-soft); text-underline-offset: .18em; text-decoration-thickness: 2px }
-.word.strong { background: var(--mark-strong-bg); text-decoration: underline solid var(--mark-strong); text-decoration-thickness: 2.5px; text-underline-offset: .17em }
-.word.selected { background: var(--accent-soft); outline: 1.5px solid var(--accent) }
+.line-heading .words { font-weight: 700; font-size: 1.18em; margin-block: .25em .35em }
+.line-footnote .words, .line-caption .words { font-size: .82em }
+.line-running_head .words, .line-page_number .words { font-size: .72em; color: #3f475e }
+.word { font: inherit; position: relative; border: 0; border-radius: 0; background: transparent; min-height: 0;
+  max-width: 100%; padding: 0 .08em; user-select: text; cursor: pointer }
+.word.soft { text-decoration: underline dotted var(--mark-soft); text-underline-offset: .34em; text-decoration-thickness: 2px }
+.pointed .word { padding-block-end: .16em }
+.pointed .word.soft { text-underline-offset: .5em }
+.word.strong { background: var(--mark-strong-bg); text-decoration: underline solid var(--mark-strong);
+  text-decoration-thickness: 2.5px; text-underline-offset: .24em }
+.word.chosen, .added-line .word, .word.typing { text-decoration: underline var(--mark-changed); text-underline-offset: .2em }
+.word.unread { border: 1px dashed var(--control-line); font: 500 13.5px/28px var(--ui); padding-inline: 8px; text-decoration: none }
+.word.has-note::after { content: "*"; color: var(--accent); font: 700 12px/1 var(--ui); margin-inline-start: 2px }
+.word-box { inset: -2px; text-indent: 0; z-index: 1 }
 .editor {
-  position: fixed;
-  z-index: 1;
-  width: min(29rem, calc(100vw - 24px));
-  max-height: min(70vh, 32rem);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: var(--bg);
-  border: 1px solid var(--control-line);
-  border-radius: var(--radius);
-  padding: .75rem;
+  position: relative;
+  margin-inline: calc(-1 * var(--text-inset));
+  padding: 12px max(14px, var(--text-inset));
+  background: var(--surface);
+  border-block: 1px solid var(--control-line);
+  font: 400 14px/1.45 var(--ui);
+  user-select: none;
 }
-.editor-bar button { min-width: 36px }
-.editor > .editor-bar, #editor-form { flex: none }
-#editor-content { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 3px; margin: -3px }
+[dir=ltr] .editor { direction: ltr }
+.editor.page-note { position: fixed; width: min(340px, 90vw); margin: 0; padding: 12px;
+  z-index: 10; border: 1px solid var(--control-line); border-radius: var(--radius); background: var(--bg) }
+.editor-bar button { min-width: 32px }
+.editor-bar h2 { padding-inline: 7px; background: var(--tag); font: 700 11.5px/18px var(--ui) }
+.editor-bar h2.strong { background: var(--accent); color: var(--on-accent) }
+dialog .editor-bar h2 { background: transparent; padding-inline: 0; font: 700 17px/1.45 var(--ui) }
 #editor-reason:empty, #notes:empty, #choices:empty { display: none }
-#choices { display: grid; gap: .35rem; margin-block: .65rem }
-.editor[data-mode=word] #choices { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)) }
-.choice { display: grid; grid-template-columns: 1.7rem 1fr; gap: 0 .4rem; text-align: start; padding: .25rem .45rem }
-.choice kbd { padding-block-start: .3rem; grid-row: span 2 }
-.reading { overflow-wrap: anywhere }
-.reading, #editor-input { line-height: 1.3 }
-.reader-names { color: var(--muted); font-size: .86rem }
-.difference { background: var(--diff-bg); border-bottom: 1px solid var(--accent) }
-#editor-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem; align-items: end; margin-top: .45rem }
-#editor-form label { grid-column: 1 / -1 }
-#editor-input { width: 100%; min-width: 0; padding: 0 .4rem }
-.editor-actions, .dialog-actions, #line-options { display: flex; gap: .5rem; flex-wrap: wrap; margin-block-start: .65rem }
+#choices { display: grid; gap: 5px; margin-block: 8px }
+#line-readings summary, #line-structure summary { cursor: pointer; padding-block: 5px }
+.editor[data-mode=word] #choices { display: flex; flex-wrap: wrap; gap: 8px }
+.choice { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  text-align: start; padding: 8px 12px 7px; min-width: 112px; border-color: var(--line-strong) }
+.choice.current-reading { border-color: var(--control-line) }
+.choice kbd { position: absolute; inset-inline-end: 6px; bottom: 6px }
+.choice .reading { direction: rtl; padding-inline-end: 16px }
+.choice .current-label { color: var(--muted); font-size: 11px }
+.reading { font: 500 42px/1.18 var(--serif); overflow-wrap: anywhere }
+.editor[data-mode=line] .reading { font-size: 22px }
+.reader-names { grid-column: 2; color: var(--muted); font-size: 11.5px }
+.difference { background: var(--diff-bg); border-bottom: 3px solid var(--accent) }
+#editor-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 8px; margin-block-start: 8px }
+#editor-form label { flex-basis: 100% }
+.editor[data-mode=word] #editor-input { flex: 1 1 200px; max-width: 340px }
+#editor-shortcuts { flex-basis: 100%; margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line) }
+#editor-form label { color: var(--muted); font-size: 12.5px }
+#editor-input { width: 100%; min-width: 0; min-height: 40px; padding: 6px 10px;
+  font: 500 22px/1.2 var(--serif); resize: none; user-select: text }
+.editor-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-block-start: 4px }
+.editor-actions, .dialog-actions, #line-options { display: flex; gap: 8px; flex-wrap: wrap; margin-block-start: 8px }
+@media (max-height: 720px) {
+  .reading { font-size: 32px }
+  #editor-shortcuts { display: none }
+  .editor { padding-block: 8px }
+}
 #notes { margin-block: .6rem 0; padding-inline-start: 1.4rem }
 #notes li { overflow-wrap: anywhere }
 dialog { width: min(32rem, calc(100vw - 32px)); max-height: calc(100vh - 32px); border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); color: var(--text); padding: 1.4rem }
@@ -226,23 +307,16 @@ dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
 #opening-book:empty { display: none }
 #books { margin: 0; padding: 0; list-style: none; display: grid; gap: .5rem }
 #books button { width: 100%; text-align: start; overflow-wrap: anywhere }
-#page-strip { overflow: auto hidden; min-width: 0; scrollbar-width: thin }
+#page-strip, #find-results { list-style: none; padding: 0; margin-block: 6px }
 #find-form { margin-block: .85rem }
-#find-results { list-style: none; padding: 0; margin-block: .5rem }
 #find-results button { width: 100%; text-align: start; margin-block-end: .3rem }
 #find-results bdi { display: block }
-#page-items { position: relative; height: 32px }
-.page-item {
-  position: absolute;
-  width: 54px;
-  top: 2px;
-  min-height: 28px;
-  padding: .1rem .25rem;
-  text-align: center;
-  line-height: 1.3;
-}
-.page-item span { margin-inline-start: .28rem; font-size: .75rem; color: var(--muted) }
-.page-item[aria-current=page] { border: 2px solid var(--accent); background: var(--accent-soft) }
+.page-item { display: grid; grid-template-columns: 82px 20px 1fr auto; align-items: center;
+  gap: 5px; width: 100%; min-height: 32px; padding: 4px 7px; text-align: start; border-color: transparent;
+  border-bottom: 1px solid var(--line); background: var(--bg) }
+.page-item[aria-current=page] { outline: 1px solid var(--accent); outline-offset: -1px; background: var(--accent-soft) }
+.page-number { font-variant-numeric: tabular-nums }
+.page-icon { text-align: center }
 .fields { display: grid; gap: .35rem }
 .fields input, .fields select, .fields textarea { width: 100%; padding: .35rem .5rem }
 .fields label:not(:first-child) { margin-top: .35rem }

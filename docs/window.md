@@ -1,11 +1,11 @@
 # HeOCR Proofreader window
 
-The scan is on the left and the transcription is on the right. Select a word in either pane to locate it in both. A dotted underline marks a soft disagreement. A double underline marks a strong disagreement. Drag the divider to make either pane wider. Use the scan buttons to zoom and drag the scan to pan.
+The scan is on the left and the transcription is on the right. Select a word in either pane to locate it in both. A dotted underline marks a soft disagreement. A blue ground and solid underline mark a strong one. Open a place to see its readings beside the enlarged scan in a band under the line. The two panes stay aligned while the band is open. Drag the divider to make either pane wider. Use the scan controls to zoom and drag the scan to pan.
 
 | Key | Action |
 | --- | --- |
 | Tab / Shift+Tab | Move between controls. On a selected word with its choices open, Tab skips that word. |
-| Enter | On a word, confirm the displayed text if it is marked and go to the next mark. On the transcription pane, go to the first mark. |
+| Enter | On a word, open its band. With a marked word’s band open, confirm or save and move to the next mark. On the transcription pane, go to the first mark or finish if review is complete. |
 | Left / Right | Move through the words in the transcription. On the divider, change pane widths. |
 | Home / End | Move the focused divider to its limits. |
 | Left / Right, Home / End | With a page card focused, move between cards. Press Enter to open the focused page. |
@@ -17,19 +17,22 @@ The scan is on the left and the transcription is on the right. Select a word in 
 | Escape | Close the choices or cancel the confirmation dialog. |
 | Ctrl+Z / Cmd+Z | Undo the most recent change on this page. In a text field, undo typing. |
 
-The word and line editors keep the replacement field and Save button visible while choices scroll. Line numbers open the line’s readings, kind and paragraph options. On the first line, the paragraph option becomes **Continue from the previous page**.
+The word and line editors open under the line at work. The line band's readings and structure tools expand separately. Line numbers open the line’s readings, kind and paragraph options. On the first line, the paragraph option becomes **Continue from the previous page**.
 A dash shows that Word export will use the print and punctuation to decide.
 Use the page or word note button for an annotation. The Page done button saves the page and opens the next. It asks for confirmation when strong marks remain.
 
 Readers shows how each reader did on the open page and offers retries. The cost cap applies to the current book. For whole-book reading, Stop reading the rest of the book leaves the current page and the nearby reading queue running. Under Service keys, the app clears the password field when you save and displays the result of the key check. Paste text from Gemini accepts pasted text or a Word `.docx` for one page or a whole book and lists the pages it matched.
 
 The first-launch donation question stays unanswered until you activate one of its two buttons. Close the desktop window to leave the question for next time. Open Settings to change your choice later. The language, transcription size and divider position are saved between launches.
-The transcription toolbar has its own −, + and **Fit** buttons. In the
-transcription, Ctrl/Cmd+− and Ctrl/Cmd++ change its size. Fit keeps the printed
-lines together, chooses 11–24 points, and keeps up to fourteen lines in view
-when they fit. A line that is too long even at 11 points (two lines joined, a
-whole paragraph from a service) wraps and doesn't make the others smaller. Nothing
-scrolls sideways.
+The transcription toolbar starts at 18 points. Its size menu offers 14–36 points,
+Fit to pane, Frank Ruhl Libre and Noto Serif Hebrew. Ctrl/Cmd+− and Ctrl/Cmd++
+change the transcription size. Fit chooses 18–24 points and lets lines that cannot
+fit at 18 points wrap. The working zoom and divider do not change with page layout.
+
+**I've read this page** asks before settling remaining strong marks and takes
+you to the next unfinished page. An unread line or measured empty place must
+be resolved individually. The saved-page message offers a way back, where
+Undo restores the prior draft and completion state.
 
 Save as Word shows the number of unfinished pages and remaining strong marks before you pick a destination. The same dialog reports the counts from the saved file. In the preview the Word file is saved beside the temporary fixture book.
 

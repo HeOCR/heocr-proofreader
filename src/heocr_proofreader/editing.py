@@ -217,9 +217,17 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
         line, i = _token(text, change["token"])
         token = line.tokens[i]
         if do == "choose":
-            if not 0 <= change["choice"] < len(token.choices):
-                raise PartError("bad_change", "no such choice")
-            _settle(token, token.choices[change["choice"]].text)
+            if "choice_text" in change:
+                chosen = change["choice_text"]
+                if not isinstance(chosen, str):
+                    raise PartError("bad_change", "choice text must be a string")
+                if not any(choice.text == chosen for choice in token.choices):
+                    raise PartError("stale_choice")
+            else:
+                if not 0 <= change["choice"] < len(token.choices):
+                    raise PartError("bad_change", "no such choice")
+                chosen = token.choices[change["choice"]].text
+            _settle(token, chosen)
         elif do == "type":
             _settle(token, change["text"])
         elif do == "confirm":

@@ -391,3 +391,23 @@ def test_neighbouring_folio_supports_a_cloud_number_on_a_boxed_margin():
     absent = decide('p', {local.reader: local}, 'old', Weights(), expected_folio=9)
     token = absent.lines[1].tokens[0]
     assert token.text == '0' and token.mark and token.box == misread.words[0].box
+
+
+def test_two_local_peers_share_one_row_for_the_same_unread_ink():
+    first = printed('עם בוקר הסירה התקרבה אל החוף', .16, .85, .20)
+    middle = printed('הרוח עברה מעל הים', .18, .85, .25)
+    alternate = printed('הרוח עברה מעל המים', .18, .85, .25)
+    last = printed('הרוח עברה מעל הים', .18, .85, .31)
+    unread = Line(box=middle.box)
+    peer_first = Line([Word(word.text) for word in first.words], box=first.box)
+    peer_last = Line([Word(word.text) for word in last.words], box=last.box)
+    readings = {
+        'heocr': Reading('heocr', 'heocr', lines=[first, unread, last]),
+        'heocr-n2': Reading('heocr-n2', 'heocr', lines=[peer_first, middle, peer_last]),
+        'heocr-o1': Reading('heocr-o1', 'heocr', lines=[peer_first, alternate, peer_last]),
+    }
+    out = decide('p', readings, 'pointed', Weights())
+    assert len(out.lines) == 3
+    assert [row.box for row in out.lines] == [first.box, middle.box, last.box]
+    assert out.lines[-1].text == last.text
+    assert {choice.text for choice in out.lines[1].tokens[-1].choices} >= {'הים', 'המים'}

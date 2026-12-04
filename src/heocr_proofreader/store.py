@@ -23,6 +23,7 @@ import os
 import re
 import secrets
 import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,10 @@ def now() -> str:
 def folder_name(title: str) -> str:
     """A title as a folder's name, on every system."""
     return (re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title).strip(" .")[:80] or "book") + SUFFIX
+
+
+class StaleText(Exception):
+    """The page changed since the caller read its revision."""
 
 
 class Store:
@@ -162,9 +167,28 @@ class Store:
         path = self.page_folder(page) / "text.json"
         return load(PageText, self._read(path)) if path.is_file() else None
 
-    def save_text(self, text: PageText, change: dict | None = None) -> PageText:
-        """Save a page's text. ``change`` says what the proofreader did (``{"do": "type", "token": "t12", …}``) and goes to the log."""
-        with self._lock:
+    @contextmanager
+    def _text_writer(self):
+        """Serialize revision checks and writes even across app processes."""
+        with open(self.folder / ".text.lock", "a+b") as lock:
+            if os.name == "nt":
+                import msvcrt
+
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            yield  # Closing the descriptor releases either kind of lock.
+
+    def save_text(self, text: PageText, change: dict | None = None, *, check_revision: bool = False) -> PageText:
+        """Save a page's text and record a proofreader's change when supplied."""
+        with self._lock, self._text_writer():
+            if check_revision:
+                current = self.text(text.page)
+                if text.revision != (current.revision if current else 0):
+                    raise StaleText
             text.revision += 1
             self._write(self.page_folder(text.page) / "text.json", text)
             if change is not None:

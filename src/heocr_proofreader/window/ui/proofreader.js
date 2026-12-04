@@ -16,7 +16,7 @@ const state = {
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
   "bad_change", "bad_key", "bug", "docx_extension", "encrypted", "key_access", "file_missing", "file_open", "no_pages", "no_such_place",
-  "not_read_yet", "not_supported", "page_open", "read_first", "stale_choice", "stale_page", "unreadable", "unread_places",
+  "not_read_yet", "not_supported", "page_open", "read_first", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
 const pageStateMark = {new: "○", reading: "…", ready: "●", open: "◐", done: "✓"};
@@ -1062,8 +1062,14 @@ function selectWord(id, showEditor = true) {
   rememberPosition();
 }
 
-function changeText(change) {
-  return lookedSave.then(() => call("edit", state.page, change)).then(drawPage);
+async function changeText(change) {
+  await lookedSave;
+  try {
+    drawPage(await call("edit", state.page, change));
+  } catch (error) {
+    if (error.message === "undo_changed") drawPage(await call("page_view", state.page));
+    throw error;
+  }
 }
 
 function reportLooked(token) {

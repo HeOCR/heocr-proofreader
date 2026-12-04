@@ -305,3 +305,24 @@ def test_a_line_marked_as_a_footnote_by_hand_finds_its_word(tmp_path, word, note
     assert ('והלך' in after) is anchored
     assert ''.join(node.text or '' for node in read(target, 'footnotes').iter(W + 't')).strip() == left
 
+
+
+@pytest.mark.parametrize('owner', ['.~lock.chapter.docx#', '~$apter.docx', '~$chapter.docx'])
+def test_export_preserves_document_with_editor_lock(tmp_path, owner):
+    store = Store.create(tmp_path, 'Invented book')
+    target = tmp_path / 'chapter.docx'
+    target.write_bytes(b'Existing document')
+    lock = tmp_path / owner
+    lock.touch()
+
+    with pytest.raises(PartError, match='file_open'):
+        export.export_docx(store, target)
+
+    assert target.read_bytes() == b'Existing document'
+    assert lock.is_file()
+    alternate = tmp_path / 'chapter-corrected.docx'
+    export.export_docx(store, alternate)
+    assert zipfile.is_zipfile(alternate)
+    lock.unlink()
+    export.export_docx(store, target)
+    assert zipfile.is_zipfile(target)

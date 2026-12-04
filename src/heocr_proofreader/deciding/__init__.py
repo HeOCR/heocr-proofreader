@@ -20,7 +20,8 @@ from heocr_proofreader.deciding._niqqud import BIDI_CONTROLS, checked_point_coun
 from heocr_proofreader.deciding._review import format_cause, set_review_priorities
 from heocr_proofreader.deciding._refresh import _covered, matched_slots, merge_current, refresh_weights
 from heocr_proofreader.deciding._unread import (
-    RESERVED_KINDS, box_cloud_words, covers_word_line, inline_owner, place_cloud_lines, recover_inline,
+    RESERVED_KINDS, box_cloud_words, covered_by_rows, covers_word_line, inline_owner, place_cloud_lines,
+    recover_inline,
 )
 from heocr_proofreader.deciding._verse_order import order_boxed_verse
 from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, TextLine, Token, Weights, Word, renumber
@@ -408,11 +409,17 @@ def _draft_rows(anchor, local):
         if line.words or not line.box:
             rows.append((line, anchor.reader, False))
             continue
-        matches = [(other, reading.reader, True) for reading in local if reading is not anchor
-                   for other in reading.lines if other.words and _same_place(line.box, other.box)
-                   and not any(old.words and _same_place(old.box, other.box) for old in anchor.lines)
-                   and not any(placed.words and _same_place(placed.box, other.box) for placed, _, _ in rows)]
-        rows.extend(matches or [(line, anchor.reader, False)])
+        before = len(rows)
+        for reading in local:
+            if reading is anchor:
+                continue
+            for other in reading.lines:
+                if (other.words and _same_place(line.box, other.box)
+                        and not any(old.words and _same_place(old.box, other.box) for old in anchor.lines)
+                        and not any(placed.words and _same_place(placed.box, other.box) for placed, _, _ in rows)):
+                    rows.append((other, reading.reader, True))
+        if len(rows) == before:
+            rows.append((line, anchor.reader, False))
     has_folio = any(line.kind == 'page_number' for line, _, _ in rows)
     if not has_folio or any(review for _, _, review in rows):
         # A folio seen by another local reader still has its own place.
@@ -476,41 +483,50 @@ def _insertion_home(slots, at, overflow):
 
 def _review_unread(text, local, rows):
     """Turn uncovered scan regions into editable, strong review places."""
-    def covers(outer, inner):
+    def covers(outer, inner, fraction=.60):
         if not outer:
             return False
         horizontal = max(0, min(outer[2], inner[2]) - max(outer[0], inner[0]))
         vertical = max(0, min(outer[3], inner[3]) - max(outer[1], inner[1]))
-        return horizontal * vertical >= .60 * (inner[2]-inner[0]) * (inner[3]-inner[1])
+        return horizontal * vertical >= fraction * (inner[2]-inner[0]) * (inner[3]-inner[1])
 
     found = [line.box for line, _, _ in rows if line.words and line.box]
     row_lines = [line for line, _, _ in rows if line.words]
     homes = {id(row): line for (row, _, _), line in zip(rows, text.lines)}
+    candidates = [line for reading in local for line in reading.lines
+                  if not line.words and line.box and not any(covers(box, line.box) for box in found)
+                  and not covered_by_rows(line.box, found)]
+
+    def area(box):
+        return (box[2] - box[0]) * (box[3] - box[1])
+
     inline = {}
     marks = []
-    for reading in local:
-        for candidate in reading.lines:
-            box = candidate.box
-            if candidate.words or not box or any(covers(other, box) for other in found + marks):
-                continue
-            owner = inline_owner(box, row_lines)
-            if owner is not None:
-                token = Token(f't-inline-{len(marks)}', '', [Choice('', [])],
-                              'soft', 'missing', box, review_cause='omission')
-                homes[id(owner)].tokens.insert(0, token)
-                inline[box] = token
-                marks.append(box)
-                continue
-            line = next((line for line in text.lines if not line.tokens and line.box == box), None)
-            if line is None:
-                line = TextLine(f'l-unread-{len(marks)}', kind=candidate.kind, box=box,
-                                paragraph=candidate.paragraph, note=candidate.note)
-                index = next((i for i, prior in enumerate(text.lines) if prior.box and
-                              (prior.box[1], -prior.box[2]) > (box[1], -box[2])), len(text.lines))
-                text.lines.insert(index, line)
-            line.tokens.append(Token(f't-unread-{len(marks)}', '', [Choice('', [])],
-                                     'strong', 'unread_line', box))
+    for candidate in candidates:
+        box = candidate.box
+        # Keep one stop for near-contained reports from two readers. A
+        # partial overlap can still represent ink outside the larger box.
+        if (any(area(other.box) > area(box) and covers(other.box, box, .95) for other in candidates)
+                or any(covers(other, box) for other in marks)):
+            continue
+        owner = inline_owner(box, row_lines)
+        if owner is not None:
+            token = Token(f't-inline-{len(marks)}', '', [Choice('', [])],
+                          'soft', 'missing', box, review_cause='omission')
+            homes[id(owner)].tokens.insert(0, token)
+            inline[box] = token
             marks.append(box)
+            continue
+        line = next((line for line in text.lines if not line.tokens and line.box == box), None)
+        if line is None:
+            line = TextLine(f'l-unread-{len(marks)}', kind=candidate.kind, box=box,
+                            paragraph=candidate.paragraph, note=candidate.note)
+            index = next((i for i, prior in enumerate(text.lines) if prior.box and
+                          (prior.box[1], -prior.box[2]) > (box[1], -box[2])), len(text.lines))
+            text.lines.insert(index, line)
+        line.tokens.append(Token(f't-unread-{len(marks)}', '', [Choice('', [])],
+                                 'strong', 'unread_line', box))
+        marks.append(box)
     return inline
 
 

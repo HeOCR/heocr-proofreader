@@ -15,7 +15,9 @@ from heocr_proofreader.deciding._margin import folio_value, margin_partners, pro
 from heocr_proofreader.deciding._niqqud import BIDI_CONTROLS, vote_niqqud
 from heocr_proofreader.deciding._review import format_cause, set_review_priorities
 from heocr_proofreader.deciding._refresh import _covered, merge_current
-from heocr_proofreader.deciding._unread import RESERVED_KINDS, box_cloud_words, covers_word_line, place_cloud_lines
+from heocr_proofreader.deciding._unread import (
+    RESERVED_KINDS, box_cloud_words, covers_word_line, inline_owner, place_cloud_lines, recover_inline,
+)
 from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, TextLine, Token, Weights, Word, renumber
 from heocr_proofreader.parts import Pasted
 
@@ -392,11 +394,22 @@ def _review_unread(text, local, rows):
         return horizontal * vertical >= .60 * (inner[2]-inner[0]) * (inner[3]-inner[1])
 
     found = [line.box for line, _, _ in rows if line.words and line.box]
+    row_lines = [line for line, _, _ in rows if line.words]
+    homes = {id(row): line for (row, _, _), line in zip(rows, text.lines)}
+    inline = {}
     marks = []
     for reading in local:
         for candidate in reading.lines:
             box = candidate.box
             if candidate.words or not box or any(covers(other, box) for other in found + marks):
+                continue
+            owner = inline_owner(box, row_lines)
+            if owner is not None:
+                token = Token(f't-inline-{len(marks)}', '', [Choice('', [])],
+                              'soft', 'missing', box, review_cause='omission')
+                homes[id(owner)].tokens.insert(0, token)
+                inline[box] = token
+                marks.append(box)
                 continue
             line = next((line for line in text.lines if not line.tokens and line.box == box), None)
             if line is None:
@@ -408,6 +421,31 @@ def _review_unread(text, local, rows):
             line.tokens.append(Token(f't-unread-{len(marks)}', '', [Choice('', [])],
                                      'strong', 'unread_line', box))
             marks.append(box)
+    return inline
+
+
+def _local_peer_rows(rows, slots, representative):
+    """Recover a measured peer row between two rows the leading reader matched."""
+    row_slots = defaultdict(list)
+    for slot in slots:
+        row_slots[slot['line']].append(slot['values'])
+
+    def matched(i):
+        _, reader, _ = rows[i]
+        return sum(reader in vals and representative in vals
+                   and _letters(vals[reader][1]) == _letters(vals[representative][1])
+                   for vals in row_slots[i]) >= 2
+
+    return {
+        i for i, (line, reader, _) in enumerate(rows[1:-1], 1)
+        if reader != representative and line.kind in ('text', 'verse') and line.box
+        and len(line.words) >= 2 and all(word.exact and word.box for word in line.words)
+        and len(row_slots[i]) == len(line.words)
+        and all(set(vals) == {reader} for vals in row_slots[i])
+        and rows[i - 1][0].box and rows[i + 1][0].box
+        and rows[i - 1][0].box[1] < line.box[1] < rows[i + 1][0].box[1]
+        and matched(i - 1) and matched(i + 1)
+    }
 
 
 def _corroborated(readings, read, key):
@@ -516,7 +554,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         rows.append((Line(), anchor.reader, False))
     anchor_lines = [TextLine(f'l{i}', [], l.kind, l.box, l.paragraph, l.note) for i, (l, _, _) in enumerate(rows)]
     text.lines = anchor_lines.copy()
-    _review_unread(text, local, rows)
+    inline = _review_unread(text, local, rows)
     recovered = (place_cloud_lines(text.lines, anchor_lines, slots, [reader for _, reader, _ in rows])
                  if anchor in local else {})
     accuracy = {r.reader: _score(r.reader, 'letters', weights, print) for r in ordered}
@@ -530,17 +568,22 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     # Both local engines can disagree, even though heocr still has one family vote.
     local_voices = {r.reader for r in local if any(line.words for line in r.lines)}
     two_local = {'heocr', 'heocr-n2'} <= local_voices
+    peer_rows = _local_peer_rows(rows, slots, representatives['heocr']) if two_local and len(ordered) == 2 else set()
     n2_only = len(ordered) == 1 and ordered[0].reader == 'heocr-n2'
     unread_boxes = {r.reader: [line.box for line in r.lines if not line.words and line.box] for r in local}
     review = []
     for index, slot in enumerate(slots):
         vals = slot['values']
+        if inline:
+            vals = recover_inline(vals, inline)
+            if not vals:
+                continue
         rank = None
         warning = ''
         cause = ''
         line, cloud_readers = recovered.get(index, (anchor_lines[slot['line']], None))
         _, row_reader, review_row = rows[slot['line']]
-        review_row = review_row and cloud_readers is None
+        review_row = (review_row or slot['line'] in peer_rows) and cloud_readers is None
         scoped = cloud_readers if cloud_readers is not None else (vals.keys() if slot['guard'] is not None else None)
         if scoped is None:
             # A boxed local word may already be in the right line. A second

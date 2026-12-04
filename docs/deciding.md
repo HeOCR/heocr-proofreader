@@ -65,6 +65,14 @@ their left halves. When a boxed peer reads the two fragments as one line
 on multiple rows, the draft puts those body fragments in scan order before
 aligning words. Separate columns without that evidence keep their reader order.
 
+With only the two local readers, a measured row supplied by the peer can
+be displayed for review between two neighbouring rows they both read.
+A narrow inline label or note-reference fragment belongs to the adjacent
+row. It keeps a soft place for review, with its text when a peer supplies
+the same measured box. A separate unread line still requires a decision.
+Scan preprocessing identifies metre-only boxes before they enter the
+reading. A saved empty box has no ink classification until rereading.
+
 ## Reviewing marks
 
 The draft retains main's marks and strengths. Metre signs and ornaments

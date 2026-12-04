@@ -1,4 +1,5 @@
 from heocr_proofreader.deciding import decide
+from heocr_proofreader.editing import required_review
 from heocr_proofreader.model import Line, Reading, Weights, Word
 
 
@@ -75,6 +76,66 @@ def test_local_reading_fills_unread_first_row_and_marks_only_its_words():
     assert len(out.lines[0].tokens) == 9
     assert all(t.mark == 'strong' and t.why == 'missing' and t.box for t in out.lines[0].tokens)
     assert all(t.text and not t.mark for t in out.lines[1].tokens)
+
+
+def test_locally_read_row_between_matches_keeps_its_measured_words():
+    before = printed('מעל הגן זרח הירח', .15, .86, .20)
+    middle = printed('נחל קטן זרם בשקט', .16, .83, .24)
+    after = printed('ובבוקר קמו כולם', .17, .80, .28)
+    for word in middle.words:
+        word.exact = True
+
+    result = draft([before, middle, after], [before, after])
+    line = next(line for line in result.lines if line.box == middle.box)
+    assert line.text == middle.text
+    assert [token.box for token in line.tokens] == [word.box for word in middle.words]
+    assert all(token.mark and not required_review(token) for token in line.tokens)
+
+    # A local-only line outside the matched passage is still an open omission.
+    unbounded = draft([middle, after], [after])
+    line = next(line for line in unbounded.lines if line.box == middle.box)
+    assert all(required_review(token) == 'empty_ink' for token in line.tokens)
+
+
+def test_inline_label_read_by_a_peer_is_separate_from_its_first_word():
+    body = printed('רוח קטנה עברה בשדות', .15, .82, .20)
+    label = (.830, .207, .847, .216)
+    peer = Line([Word('טו.', label, exact=True), *body.words], box=(.15, .20, .847, .224))
+    following = printed('בין העצים רחשו עלים', .16, .83, .25)
+    last = printed('טל בהיר נפל על הדשא הרך', .20, .86, .30)
+
+    result = draft([peer, following], [Line(box=label), body, following, last])
+    line = next(line for line in result.lines if line.box == body.box)
+    assert line.text == f'טו. {body.text}'
+    marker, word, *_ = line.tokens
+    assert marker.box == label and marker.mark == 'soft'
+    assert marker.choices[0].readers == ['heocr']
+    assert all('טו.' not in choice.text for choice in word.choices)
+    assert not any(required_review(token) for token in line.tokens)
+    assert sum(token.text == marker.text for token in result.tokens()) == 1
+
+
+def test_unread_note_fragment_keeps_a_soft_place_beside_the_note():
+    note = printed('סימן זה בא בתחילת הבית', .13, .78, .20)
+    note.kind = 'footnote'
+    fragment = (.787, .201, .809, .221)
+    unread = (.23, .26, .81, .28)
+
+    result = draft([note], [Line(box=fragment), note, Line(box=unread)])
+    line = next(line for line in result.lines if line.kind == 'footnote')
+    assert line.text == note.text
+    assert line.tokens[0].box == fragment and line.tokens[0].mark == 'soft'
+    assert [(token.box, required_review(token)) for token in result.tokens() if required_review(token)] == [
+        (unread, 'unread_line'),
+    ]
+
+
+def test_a_boxed_scansion_reading_does_not_block_review():
+    verse = printed('כוכב נח מעל הגן', .18, .86, .25)
+    scansion = printed('˘ – ◡ –', .44, .82, .19)
+    result = draft([scansion, verse], [Line(box=scansion.box), verse])
+    assert not any(required_review(token) for token in result.tokens())
+    assert not any(token.mark for token in result.tokens() if token.box and token.box[1] < verse.box[1])
 
 
 def test_folio_from_donor_does_not_join_filled_first_row():

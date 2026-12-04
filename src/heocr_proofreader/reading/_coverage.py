@@ -8,6 +8,7 @@ from unicodedata import normalize
 from PIL import ImageFilter, ImageOps
 
 from heocr_proofreader.model import Line, Word
+from heocr_proofreader.reading._bands import scan_bands
 from heocr_proofreader.reading._metre import metre_strips, trim_ocr_strips
 
 
@@ -229,6 +230,57 @@ def _read_crops(image, boxes, recognize, bounds, *, narrow=False, extended=False
         return [(answers[i] or '').split() if i < len(answers) else [] for i in range(len(boxes))]
 
 
+def _rebuild_bands(image, lines, bands, recognize, cancel):
+    """When OCR repeatedly fragments one column, retry each physical row once."""
+    if len(bands) < 10 or cancel.is_set():
+        return []
+    height = median(box[3] - box[1] for box in bands)
+    groups = [[] for _ in bands]
+    for line in lines:
+        if not line.box:
+            continue
+        at = min(range(len(bands)), key=lambda i: abs(_centre(bands[i]) - _centre(line.box)))
+        a, b, c, d = bands[at]
+        if (b - .15 * height <= _centre(line.box) <= d + .15 * height
+                and line.box[3] - line.box[1] <= 1.8 * height
+                and min(c, line.box[2]) > max(a, line.box[0])):
+            groups[at].append(line)
+    if sum(len(group) > 1 for group in groups) < 4:
+        return []
+
+    scaled = [_scaled(box, *image.size) for box in bands]
+    jobs = []
+    kept = []
+    for box, group in zip(bands, groups):
+        if len(group) == 1 and group[0].words and group[0].box[0] <= box[0] + .025 and group[0].box[2] >= box[2] - .025:
+            kept.append(group[0])
+        else:
+            jobs.append((box, group))
+
+    for offset in range(0, len(jobs), 16):
+        if cancel.is_set():
+            return []
+        chunk = jobs[offset:offset+16]
+        answers = _read_crops(image, [box for box, _ in chunk], recognize, scaled, narrow=True, extended=True)
+        for (box, group), words in zip(chunk, answers):
+            if any('א' <= char <= 'ת' for word in words for char in word):
+                kept.append(Line([Word(word) for word in words], box=box))
+            else:
+                # An unsuccessful retry cannot replace the only readable parts.
+                # Overlapping snippets are rival readings of the same ink.
+                visible = []
+                for line in sorted((line for line in group if line.words),
+                                   key=lambda line: line.box[0] - line.box[2]):
+                    if all(min(prior.box[2], line.box[2]) <= max(prior.box[0], line.box[0]) for prior in visible):
+                        visible.append(line)
+                words = [word for line in sorted(visible, key=lambda line: -line.box[2]) for word in line.words]
+                kept.append(Line(words, box=box))
+    replaced = {id(line) for group in groups for line in group}
+    lines[:] = sorted([line for line in lines if id(line) not in replaced] + kept,
+                      key=lambda line: (_centre(line.box), -line.box[2]) if line.box else (0, 0))
+    return bands
+
+
 def recover(image, lines, recognize, cancel, *, pointed=False):
     """Retry uncovered print with line OCR; leave a boxed empty line on failure."""
     with image.convert('L') as preview:
@@ -238,7 +290,10 @@ def recover(image, lines, recognize, cancel, *, pointed=False):
         strips = metre_strips(components, max(.019 * h, _line_height(lines, h)))
         measured = [(a/w, b/h, c/w, d/h) for a, b, c, d in strips]
         trim_ocr_strips(lines, measured)
-        regions = list(_regions(preview, lines, components, strips))
+        bands = scan_bands(preview) if len(lines) >= 14 and not strips else []
+        repaired = _rebuild_bands(image, lines, bands, recognize, cancel)
+        # All ink in a rebuilt row was already sent to the line reader together.
+        regions = list(_regions(preview, lines, components, strips + [_scaled(box, w, h) for box in repaired]))
     if measured and regions and not cancel.is_set():
         # Clear strip pixels from every retry, including padded crops below them.
         with image.copy() as cleaned:
@@ -248,6 +303,13 @@ def recover(image, lines, recognize, cancel, *, pointed=False):
             _recover_regions(cleaned, lines, regions, recognize, cancel, pointed)
     else:
         _recover_regions(image, lines, regions, recognize, cancel, pointed)
+        # A page can gain its fragments during the component-based retry.
+        if not strips and not repaired and len(lines) >= 14 and not cancel.is_set():
+            if not bands:
+                with image.convert('L') as preview:
+                    preview.thumbnail((1500, 1500))
+                    bands = scan_bands(preview)
+            _rebuild_bands(image, lines, bands, recognize, cancel)
 
 
 def _recover_regions(image, lines, regions, recognize, cancel, pointed):

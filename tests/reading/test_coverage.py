@@ -63,6 +63,37 @@ def test_a_page_where_nothing_can_be_read_still_has_a_review_mark():
     assert page.lines[0].tokens[0].why == 'unread_line'
 
 
+def test_fragmented_single_column_is_read_once_per_physical_row():
+    with Image.new('L', (600, 750), 240) as scan:
+        draw = ImageDraw.Draw(scan)
+        lines = []
+        for i in range(12):
+            y = 85 + 32 * i
+            for x in range(58 + i % 9, 548, 11):
+                draw.rectangle((x, y, x + 7, y + 13), fill=40)
+                draw.point((x + 2, y + 16), fill=50)  # a detached vowel point
+            if i == 6:
+                continue
+            box = (60/600, y/750, 550/600, (y+15)/750)
+            if i < 6:
+                lines.append(Line([Word('אוֹר')], box=(.51, box[1], box[2], box[3])))
+                lines.append(Line([Word('שָׁקֵט')], box=(box[0], box[1], .56, box[3])))
+            else:
+                lines.append(Line([Word('אוֹר'), Word('שָׁקֵט')], box=box))
+
+        def recognize(crops):
+            assert len(crops) == 7
+            assert all(crop.width > 7 * crop.height for crop in crops)
+            return ['אוֹר שָׁקֵט'] * 6 + ['']
+
+        recover(scan, lines, recognize, Event(), pointed=True)
+    assert len(lines) == 12
+    assert [i for i, line in enumerate(lines) if not line.words] == [6]
+    page = deciding.decide('p1', {'heocr': Reading('heocr', 'heocr', lines=lines)}, 'pointed', Weights())
+    assert len(page.lines) == 12
+    assert [i for i, line in enumerate(page.lines) if any(t.why == 'unread_line' for t in line.tokens)] == [6]
+
+
 def test_n2_passes_line_images_to_the_loaded_crnn():
     from types import SimpleNamespace
     from heocr_proofreader.reading import HeocrN2

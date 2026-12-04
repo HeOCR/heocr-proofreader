@@ -362,3 +362,14 @@ def test_local_layout_finishes_the_right_prose_column_before_switching_left():
     with Image.new('L', (700, 950), 'white') as scan:
         reading.layout(mixed, scan)
     assert mixed == [title, *right, *left, footer]
+
+
+def test_unread_box_across_a_newspaper_gutter_does_not_mix_the_columns():
+    right = [printed('הגשם ירד על הבתים בכפר', .16+i*.035, left=.505, right=.94) for i in range(12)]
+    left = [printed('הרוח עברה בין עצי הגן', .165+i*.035, left=.055, right=.492) for i in range(12)]
+    unread = Line(box=(.476, .33, .525, .347))
+    mixed = [*right[:4], *left[:6], unread, *right[4:], *left[6:]]
+    with Image.new('L', (700, 950), 'white') as scan:
+        reading.layout(mixed, scan)
+    assert [line for line in mixed if line.words] == right + left
+    assert unread in mixed

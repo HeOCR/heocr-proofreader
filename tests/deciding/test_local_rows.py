@@ -102,6 +102,15 @@ def test_the_second_local_reader_supplies_a_row_with_no_anchor_box():
     assert all(token.mark for token in out.lines[1].tokens)
 
 
+def test_a_short_unread_fragment_does_not_mark_every_word_in_the_row():
+    whole = printed('רוח טובה נשבה מן הים', .15, .88, .30)
+    fragment = Line(box=(.55, .30, .88, .324))
+    following = printed('הסירה שכנה ליד הנהר', .18, .87, .36)
+    out = draft([fragment, following], [whole, following])
+    assert out.lines[0].text == whole.text
+    assert not any(token.mark == 'strong' for token in out.lines[0].tokens)
+
+
 def test_nested_unread_boxes_make_one_stop_at_the_larger_box():
     small = Line(box=(.21, .08, .24, .10))
     large = Line(box=(.17, .08, .24, .106))

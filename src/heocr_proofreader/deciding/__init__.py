@@ -465,7 +465,10 @@ def _draft_rows(anchor, local):
                 rows.insert(index, (line, reading.reader, True))
     unread = [line.box for reading in local if reading is not anchor
               for line in reading.lines if not line.words and line.box]
-    return [(line, reader, review or any(_same_place(line.box, box) for box in unread))
+    return [(line, reader, review or any(
+                line.box and _placed_row_overlap(line.box, box)
+                and _overlap(line.box, box, 0) >= .8 * (line.box[2] - line.box[0])
+                for box in unread))
             for line, reader, review in rows]
 
 

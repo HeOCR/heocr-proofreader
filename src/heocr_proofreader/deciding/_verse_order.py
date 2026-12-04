@@ -1,11 +1,17 @@
 """Put locally measured verse fragments back into their printed rows."""
 
-from itertools import groupby
+from itertools import groupby, pairwise
+import re
 from statistics import median
 
 
 BODY = {'text', 'verse'}
 MARGIN = {'page_number', 'running_head', 'heading'}
+_NUMERAL = re.compile(r'[קרשת]{0,2}(?:ט[וז]|[יכלמנסעפצ]?[אבגדהוזחט]?)')
+_ORDINAL_SIGNS = str.maketrans('', '', '.׳״\'"')
+_ORDINAL_VALUES = dict(zip('אבגדהוזחטיכלמנסעפצקרשת', (
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400,
+)))
 
 
 def _height(line):
@@ -73,10 +79,8 @@ def _order_commentary(lines):
     return result
 
 
-def order_boxed_verse(lines):
+def _order_half_rows(lines):
     """Repair an alternating half-row layout when the boxes establish a verse block."""
-    if not all(line.box for line in lines):
-        return lines
     body = [line for line in lines if line.kind in BODY and len(line.words) >= 2 and _width(line) >= .12]
     bands = _bands(body)
     paired = [(i, pair) for i, row in enumerate(bands) if (pair := _pair(row))]
@@ -139,3 +143,44 @@ def order_boxed_verse(lines):
     suffix = [line for line in outside if _baseline(line) >= top]
     ordered = [line for row in _bands(verse) for line in sorted(row, key=lambda line: line.kind == 'footnote')]
     return prefix + ordered + _order_commentary(notes) + suffix
+
+
+def _stanza_numbers(lines):
+    """Join the reading order of a column of numbers to the lines beside them."""
+    body = [line for line in lines if line.kind in BODY and len(line.words) >= 2 and _width(line) >= .12]
+    neighbors = []
+    for label in lines:
+        if label.kind not in BODY or len(label.words) != 1 or _width(label) > .055:
+            continue
+        numeral = label.text.translate(_ORDINAL_SIGNS)
+        if not numeral or len(numeral) > 3 or not _NUMERAL.fullmatch(numeral):
+            continue
+        targets = [line for line in body
+                   if .018 <= label.box[0] - line.box[2] <= .145
+                   and abs(_baseline(label) - _baseline(line)) <= .55 * _height(line)]
+        if targets:
+            closest = max(targets, key=lambda line: line.box[2])
+            neighbors.append((label, closest, sum(_ORDINAL_VALUES[c] for c in numeral)))
+    if len(neighbors) < 3:
+        return lines
+    margin = median(label.box[0] for label, _, _ in neighbors)
+    column = sorted((pair for pair in neighbors if abs(pair[0].box[0] - margin) <= .025),
+                    key=lambda pair: _baseline(pair[1]))
+    before = {id(line): label for label, line, _ in column}
+    steps = [b[2] - a[2] for a, b in pairwise(column)]
+    if len(before) != len(column) or len(steps) < 2 or min(steps) <= 0 or len(set(steps)) == len(steps):
+        return lines
+    moved = {id(label) for label in before.values()}
+    rows = []
+    for line in lines:
+        if id(line) in before:
+            rows.append(before[id(line)])
+        if id(line) not in moved:
+            rows.append(line)
+    return rows
+
+
+def order_boxed_verse(lines):
+    if not all(line.box for line in lines):
+        return lines
+    return _stanza_numbers(_order_half_rows(lines))

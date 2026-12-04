@@ -193,6 +193,41 @@ def _read_margin_crops(gray, recognize, boxes):
             return []
 
 
+def _framed_margin(gray, area, normal):
+    """Locate a short group of upright glyphs between two horizontal bars."""
+    if area[3] - area[1] < normal:
+        return None
+    width, height = gray.size
+    letter = normal * height
+    with _gray_crop(gray, area) as crop:
+        parts = [box for box, _ in _components(crop)]
+    bars = sorted(box for box in parts if .012 * width <= box[2] - box[0] <= .07 * width
+                  and box[2] - box[0] >= 4 * (box[3] - box[1]))
+    frames = []
+    x0, y0 = round(area[0] * width), round(area[1] * height)
+
+    def page_box(left, top, right, bottom):
+        return ((x0 + left) / width, (y0 + top) / height, (x0 + right) / width, (y0 + bottom) / height)
+
+    for i, left in enumerate(bars):
+        for right in bars[i+1:]:
+            if (not .025 * width <= right[0] - left[2] <= .13 * width
+                    or abs(left[1] - right[1]) > .22 * letter):
+                continue
+            middle = [box for box in parts if left[2] < box[0] and box[2] < right[0]
+                      and left[1] - .75 * letter <= box[1] <= left[1] + .25 * letter
+                      and box[3] <= left[3] + .4 * letter]
+            upright = [box for box in middle if .34 * letter <= box[3] - box[1] <= 1.15 * letter
+                       and box[2] - box[0] <= box[3] - box[1]]
+            if not 1 <= len(upright) <= 4 or len(middle) > 2 * len(upright) + 1:
+                continue
+            top = min(left[1], right[1], *(box[1] for box in middle))
+            bottom = max(left[3], right[3], *(box[3] for box in middle))
+            frames.append((page_box(left[0], top, right[2], bottom),
+                           page_box(min(box[0] for box in middle), top, max(box[2] for box in middle), bottom)))
+    return frames[0] if len(frames) == 1 else None
+
+
 def _split_folio(line, gray, recognize=None):
     """Separate a compact outside folio across an actual gap in the ink."""
     left, top, right, bottom = line.box
@@ -411,6 +446,20 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                     if titles:
                         folios.add(id(line))
                         headers.update(id(p) for p in titles)
+
+        if recognize is not None:
+            above = min(.15, positioned[0].box[1] - .1 * normal)
+            below = max(.90, max(line.box[3] for line in positioned) + .1 * normal)
+            for at_top, area in ((True, (.26, .015, .76, above)), (False, (.26, below, .76, .985))):
+                if any(id(line) in folios and (line.box[1] < .5) == at_top for line in lines):
+                    continue
+                if frame := _framed_margin(gray, area, normal):
+                    place, digits = frame
+                    answers = _read_margin_crops(gray, recognize, [digits])
+                    words = [Word(answers[0])] if answers and _NUMBER.fullmatch(answers[0]) else []
+                    folio = Line(words, 'page_number', place)
+                    lines.insert(0 if at_top else len(lines), folio)
+                    folios.add(id(folio))
 
         positioned = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])
         for i, line in enumerate(positioned):

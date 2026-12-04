@@ -371,3 +371,20 @@ def test_a_gap_and_the_adjacent_folio_split_a_joined_running_head():
         ('running_head', 'פתקי הכפר'), ('page_number', '9'), ('text', body.text),
     ]
     assert out.lines[1].box == folio.box
+
+
+def test_neighbouring_folio_supports_a_cloud_number_on_a_boxed_margin():
+    from heocr_proofreader.model import reading_from_text
+
+    head = printed('פתקים מן הכפר', .40, .58, .075)
+    head.kind = 'running_head'
+    misread = printed('0', .10, .15, .075)
+    misread.kind = 'page_number'
+    body = printed('הילדים מצאו אבן חלקה', .18, .86, .15)
+    cloud = reading_from_text('פתקים מן הכפר 9\n' + body.text, 'gemini', 'gemini')
+    local = Reading('heocr', 'heocr', lines=[head, misread, body])
+    out = decide('p', {local.reader: local, cloud.reader: cloud}, 'old', Weights(), expected_folio=9)
+    assert [(line.kind, line.text) for line in out.lines] == [
+        ('running_head', head.text), ('page_number', '9'), ('text', body.text),
+    ]
+    assert {choice.text for choice in out.lines[1].tokens[0].choices} == {'0', '9'}

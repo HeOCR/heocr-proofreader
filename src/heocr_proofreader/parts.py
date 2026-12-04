@@ -109,7 +109,7 @@ class Deciding(Protocol):
         With ``current``: make it again after another reader answered. Tokens with ``by == "user"``, all notes, the kind of lines with
         ``by == "user"`` and every ``starts`` stay, with their ids; call ``model.renumber`` after copying ``starts``. Everything else comes
         from the readings, so the result is the same in whatever order they arrived. The adjacent pages may supply an expected
-        printed folio. It is used only when a local reading places that number in the margin."""
+        printed folio. It supports a reader's choice for a folio located on the scan."""
 
     def line_choices(self, text: PageText, line: str, readings: dict[str, Reading]) -> list[Choice]:
         """This whole line as each reader has it, equal ones together, the likeliest first."""

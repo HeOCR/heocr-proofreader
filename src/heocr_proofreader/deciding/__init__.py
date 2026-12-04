@@ -437,9 +437,9 @@ def _draft_rows(anchor, local):
 _FOLIO = re.compile(r"""(?:\d{1,4}|[א-ת]['׳]|[א-ת]{1,3}["״][א-ת])""")
 
 
-def _line_guards(rows, reading, margins, local):
+def _line_guards(rows, reading, margins, local, expected_folio):
     """A reserved scan line only aligns with a whole corresponding reader line."""
-    partners = margin_partners(reading, margins, local)
+    partners = margin_partners(reading, margins, local, expected_folio)
     guards = {j: i for i, partner in partners.items()
               for j, line in enumerate(reading.lines) if line is partner}
     texts = [_letters(line.text) for line in reading.lines]
@@ -606,9 +606,9 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         if reading is anchor:
             continue
         if reading.family != 'heocr':
-            reading = split_cloud_margins(reading, margins, local, _letters)
+            reading = split_cloud_margins(reading, margins, local, _letters, expected_folio)
             reading = reconcile_cloud_rows(reading, rows, _letters)
-        guards = _line_guards(rows, reading, margins, local)
+        guards = _line_guards(rows, reading, margins, local, expected_folio)
         indexed_words = []
         for li, line in enumerate(reading.lines):
             words = _line_words(line)
@@ -738,8 +738,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         if line.kind == 'page_number' and not paste_conflict:
             confirmed = _corroborated(readers, read, folio_value)
             if expected_folio is not None:
-                confirmed = next((value for r in readers if r.family == 'heocr'
-                                  and (value := folio_value(read(r.reader))) is not None
+                confirmed = next((value for r in readers
+                                  if (value := folio_value(read(r.reader))) is not None
                                   and int(value) == expected_folio), confirmed)
             if confirmed is not None:
                 preferred = max((r for r in readers if folio_value(read(r.reader)) == confirmed),

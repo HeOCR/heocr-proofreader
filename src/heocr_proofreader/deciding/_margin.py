@@ -84,7 +84,8 @@ def observed_folio(readings):
     observations = _folio_observations(readings)
     labelled = {value for line, value in observations if _label_number(line.text, _PAGE_WORDS)}
     values = labelled or {value for line, value in observations if _direct_folio(line)}
-    return int(next(iter(values))) if len(values) == 1 else None
+    positive = {int(value) for value in values if int(value) > 0}
+    return next(iter(positive)) if len(positive) == 1 else None
 
 
 def _separate_expected_folio(line, expected):
@@ -232,7 +233,7 @@ def _stray_near_folio(line, folios):
     return any((y < .15 or line.box[3] > .90) and abs(y-folio.box[1]) < .045 for folio in folios)
 
 
-def margin_partners(reading, margins, local):
+def margin_partners(reading, margins, local, expected=None):
     # Prefer known local values when a cloud reading has no scan coordinates.
     assigned = {}
     snippets = [line for line in reading.lines if line.words]
@@ -241,6 +242,8 @@ def margin_partners(reading, margins, local):
             continue
         known = {folio_value(line.text) for source in local for line in source.lines
                  if line.kind == 'page_number' and same_margin(line.box, margin.box)}
+        if expected is not None and margin.kind == 'page_number':
+            known.add(str(expected))
         edge = snippets[:3] if margin.box[1] < .5 else snippets[-3:]
         for line in snippets:
             if any(line is consumed for consumed in assigned.values()):
@@ -306,7 +309,7 @@ def _combined_parts(words, group, folios, normalize):
     return None
 
 
-def split_cloud_margins(reading, margins, local, normalize):
+def split_cloud_margins(reading, margins, local, normalize, expected=None):
     """Project a combined cloud row onto the corresponding boxed margin roles."""
     groups = list(_margin_groups(margins))
     if not groups or all(line.box for line in reading.lines):
@@ -315,6 +318,9 @@ def split_cloud_margins(reading, margins, local, normalize):
                   if line.kind == 'page_number' and same_margin(line.box, margin.box)
                   and (value := folio_value(line.text))}
               for i, margin in margins.items() if margin.kind == 'page_number'}
+    if expected is not None:
+        for values in folios.values():
+            values.add(str(expected))
     edge = [i for i, line in enumerate(reading.lines) if line.words]
     matches = []
     for group in groups:

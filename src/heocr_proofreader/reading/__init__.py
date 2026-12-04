@@ -187,6 +187,28 @@ def _rule_line(line, gray, normal):
             and not any(b[3]-b[1] >= .3 * normal * height for b in parts if b not in flat))
 
 
+def _speck(line, lines, gray, normal):
+    """Whether a row is too small or too odd to be print: dirt, a dot, a piece of the next leaf, a small drawing."""
+    left, top, right, bottom = line.box
+    height, signs = bottom - top, sum(char.isalnum() for char in line.text)
+    if line.words and not signs and any(
+            other is not line and other.box and len(other.words) > 1 and other.box[1] < (top + bottom) / 2 < other.box[3] + .2 * normal
+            and (-.01 < left - other.box[2] < .025 or -.01 < other.box[0] - right < .025) for other in lines):
+        return False  # The full stop or the dash of the row beside it.
+    if height < .3 * normal and signs <= 3:
+        return True
+    if not line.words:
+        return False
+    if right - left < .06 and not re.search(r'''[^\s.,:;'"׳״`]''', line.text):
+        return True
+    if signs > 3:
+        return False
+    shape = (right - left) * gray.width / (height * gray.height)
+    return (bottom >= .995 and right - left < .15  # cut off by the lower edge of the scan
+            or shape < .5 and height > 2 * normal  # upright, such as the shadow of a binding
+            or signs == 1 and shape > 1.15 and 1.2 * normal < height < 4 * normal and abs((left + right) / 2 - .5) < .12)
+
+
 def _ornament_line(line, gray, normal):
     # Short OCR guesses can cover either a whole flourish or a small piece of it.
     if sum(char.isalnum() for char in line.text) > 3:
@@ -563,7 +585,7 @@ def _verse_page(lines, normal, spacing):
                    and line.box[3] - line.box[1] >= .6 * normal), key=lambda line: line.box[1])
     rows = [line for i, line in enumerate(rows) if any(
         abs(other.box[1] - line.box[1]) <= 1.65 * spacing for other in rows[max(0, i-1):i] + rows[i+1:i+2])]
-    beside = sum(after.box[1] - before.box[1] < .75 * spacing
+    beside = sum(before.box[3] - after.box[1] > .1 * normal
                  and min(before.box[2], after.box[2]) <= max(before.box[0], after.box[0])
                  for before, after in zip(rows, rows[1:]))
     if len(rows) < 8 or beside > .1 * len(rows) or sum(bool(_ITEM_MARK.match(line.text)) for line in rows) * 3 >= len(rows):
@@ -604,7 +626,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
 
     with image.convert('L') as gray:
         ornaments = {id(line) for line in lines
-                     if line.box and (_rule_line(line, gray, normal) or _ornament_line(line, gray, normal))}
+                     if line.box and (
+                         _speck(line, lines, gray, normal) or _rule_line(line, gray, normal) or _ornament_line(line, gray, normal))}
         if ornaments:
             lines[:] = [line for line in lines if id(line) not in ornaments]
             positioned = [line for line in positioned if id(line) not in ornaments]

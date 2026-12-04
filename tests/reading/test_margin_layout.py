@@ -493,3 +493,17 @@ def test_a_row_read_too_long_does_not_take_a_stanza_out_of_a_page_of_verse():
     page[1].box = (.15, *page[1].box[1:])  # A speck far to the left was taken into the row.
     page[6].box = (*page[6].box[:2], .84, page[6].box[3])
     assert kinds(page) == ['verse'] * 12
+
+
+def test_dirt_and_small_drawings_are_no_rows_but_letters_and_signs_stay():
+    rows = [row for i in range(4) for row in prose(.20 + .10 * i)]
+    chapter = printed('ב.', .17, left=.49, right=.52, height=.020)
+    stop = printed('.', rows[2].box[1] + .012, left=.135, right=.145, height=.005)
+    asterisk = printed('*', .62, left=.49, right=.51, height=.012)
+    junk = [printed('ה', .281, left=.40, right=.42, height=.005), printed('.', .64, left=.30, right=.31, height=.005),
+            Line(box=(.30, .655, .60, .660)), printed('ל 2', .98, left=.60, right=.70, height=.018),
+            printed('ו', .30, left=.93, right=.945, height=.20), printed('ג', .70, left=.45, right=.53, height=.036)]
+    with Image.new('L', (1000, 1400), 236) as scan:
+        out = reading.layout([chapter, *rows, stop, asterisk, *junk], scan)
+    assert not any(line is bad for line in out for bad in junk)
+    assert all(any(line is good for line in out) for good in (chapter, stop, asterisk, *rows))

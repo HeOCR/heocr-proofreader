@@ -187,6 +187,50 @@ def test_a_connected_ornament_recognized_as_digits_stays_out_of_the_text():
     assert number.text == '594'
 
 
+def test_split_flourish_is_not_a_digit_or_a_word_in_the_draft_or_word(tmp_path):
+    from zipfile import ZipFile
+
+    from PIL import ImageDraw
+
+    from heocr_proofreader import deciding, export
+    from heocr_proofreader.model import Page, Reading, Weights
+    from heocr_proofreader.store import Store
+
+    title = printed('שיר על גשם', .195, left=.36, right=.70)
+    rows = prose(.29)
+    ornament = printed('4', .50, left=.477, right=.530, height=.038)
+    glyphs = printed('גר ,', .491, left=.405, right=.62, height=.040)
+    real_digit = printed('7', .93, left=.49, right=.51, height=.022)
+    with Image.new('L', (600, 800), 238) as scan:
+        draw = ImageDraw.Draw(scan)
+        for start in (201, 310):
+            draw.line([(start, 406), (start+20, 403), (start+29, 389),
+                       (start+62, 389), (start+79, 407), (start+61, 424), (start+36, 415)],
+                      fill=28, width=3)
+        draw.ellipse((293, 415, 308, 431), outline=26, width=3)
+        draw.line([(301, 747), (307, 747), (302, 758)], fill=20, width=3)
+        ordinary = reading.layout([title, *rows, ornament, real_digit], scan)
+        empty_ornament = Line(box=ornament.box)
+        neural = reading.layout([title, *rows, glyphs, empty_ornament, real_digit], scan)
+
+    assert ornament not in ordinary and glyphs not in neural and empty_ornament not in neural
+    assert real_digit in neural
+    output = deciding.decide('p1', {
+        'heocr': Reading('heocr', 'heocr', lines=ordinary),
+        'heocr-n2': Reading('heocr-n2', 'heocr', lines=neural),
+    }, 'pointed', Weights())
+    assert not any(token.text in {'4', 'גר'} for token in output.tokens())
+    store = Store.create(tmp_path, 'ספר מומצא')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1'))
+    store.save_text(output)
+    target = tmp_path / 'book.docx'
+    export.export_docx(store, target)
+    with ZipFile(target) as doc:
+        xml = doc.read('word/document.xml').decode('utf-8')
+    assert '>4<' not in xml and '>גר<' not in xml
+    assert 'גשם' in xml and '[7]' in xml
+
 def test_combined_margin_can_recover_misread_number_across_a_scan_gap():
     from PIL import ImageDraw
 
@@ -265,48 +309,3 @@ def test_short_verse_subtitle_below_a_rule_does_not_start_footnotes():
         ImageDraw.Draw(scan).line((300, 500, 400, 500), fill=10)
         reading.layout([*prose(.49), subtitle, *prose(.655)], scan)
     assert subtitle.kind == 'text'
-
-
-def test_split_flourish_is_not_a_digit_or_a_word_in_the_draft_or_word(tmp_path):
-    from zipfile import ZipFile
-
-    from PIL import ImageDraw
-
-    from heocr_proofreader import deciding, export
-    from heocr_proofreader.model import Page, Reading, Weights
-    from heocr_proofreader.store import Store
-
-    title = printed('שיר על גשם', .195, left=.36, right=.70)
-    rows = prose(.29)
-    ornament = printed('4', .50, left=.477, right=.530, height=.038)
-    glyphs = printed('גר ,', .491, left=.405, right=.62, height=.040)
-    real_digit = printed('7', .93, left=.49, right=.51, height=.022)
-    with Image.new('L', (600, 800), 238) as scan:
-        draw = ImageDraw.Draw(scan)
-        for start in (201, 310):
-            draw.line([(start, 406), (start+20, 403), (start+29, 389),
-                       (start+62, 389), (start+79, 407), (start+61, 424), (start+36, 415)],
-                      fill=28, width=3)
-        draw.ellipse((293, 415, 308, 431), outline=26, width=3)
-        draw.line([(301, 747), (307, 747), (302, 758)], fill=20, width=3)
-        ordinary = reading.layout([title, *rows, ornament, real_digit], scan)
-        empty_ornament = Line(box=ornament.box)
-        neural = reading.layout([title, *rows, glyphs, empty_ornament, real_digit], scan)
-
-    assert ornament not in ordinary and glyphs not in neural and empty_ornament not in neural
-    assert real_digit in neural
-    output = deciding.decide('p1', {
-        'heocr': Reading('heocr', 'heocr', lines=ordinary),
-        'heocr-n2': Reading('heocr-n2', 'heocr', lines=neural),
-    }, 'pointed', Weights())
-    assert not any(token.text in {'4', 'גר'} for token in output.tokens())
-    store = Store.create(tmp_path, 'ספר מומצא')
-    store.change_book(pages=['p1'])
-    store.save_page(Page('p1'))
-    store.save_text(output)
-    target = tmp_path / 'book.docx'
-    export.export_docx(store, target)
-    with ZipFile(target) as doc:
-        xml = doc.read('word/document.xml').decode('utf-8')
-    assert '>4<' not in xml and '>גר<' not in xml
-    assert 'גשם' in xml and '[7]' in xml

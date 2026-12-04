@@ -19,6 +19,8 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from heocr_proofreader.layout_marks import note_start
+from heocr_proofreader.layout_stanzas import poem_groups
 from heocr_proofreader.model import Box, Line, Reading, Word
 from heocr_proofreader.parts import PageJob, Reader
 from heocr_proofreader.reading._coverage import _components, recover
@@ -115,7 +117,6 @@ def _attach_confidence(line: Line, source) -> None:
 
 MarginText = tuple[str, float]
 _NUMBER = re.compile(r"""(?:\d{1,4}|[א-ת][׳']|[א-ת]{1,3}[״"][א-ת])""")
-_NOTE_MARK = re.compile(r"^(\*+|\(?\d{1,3}[.)\]]?|[א-תA-Za-z][.)\]])\s*\S")
 
 
 def _margin_text(line: Line) -> MarginText | None:
@@ -531,7 +532,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             edge = (i == 0 and top < .13) or (next_line is None and bottom > .90)
             edge_gap = after_gap if i == 0 else before_gap
             number = _NUMBER.fullmatch(line.text)
-            mark = _NOTE_MARK.match(line.text)
+            mark = note_start(line.text)
             column_before = next((prior for prior in reversed(positioned[:i])
                                   if _same_column(box, prior.box)), None)
             column_after = next((following for following in positioned[i+1:]
@@ -554,7 +555,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                      and column_after.box[1] - top <= 1.55 * spacing)))
             ):
                 line.kind = 'footnote'
-                line.note = mark.group(1) if mark else None
+                line.note = mark
             elif (centered and len(positioned) > 1 and before_gap > 1.4 * spacing and after_gap > 1.4 * spacing
                   and (height > normal * 1.18 or (ink_density > 0 and _density(gray, box) > 1.45 * ink_density))):
                 line.kind = 'heading'
@@ -572,6 +573,11 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             line.kind = 'footnote'
 
     _verse_runs(lines, spacing)
+    stanzas = poem_groups(lines)
+    labels = {id(group[0]) for group in stanzas}
+    for group in stanzas:
+        for line in group:
+            line.kind = 'verse'
     order_columns(lines)
     paragraph = 0
     previous = None
@@ -584,7 +590,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             indent = line.kind == 'text' and previous.kind == 'text' and line.box[2] < right_margin - .025 and previous.box[2] >= right_margin - .025
             if line.kind == previous.kind == 'verse':
                 stanza_gap = gap > 1.65 * spacing and line.box[1] - previous.box[3] > .65 * spacing
-                if stanza_gap:
+                if id(line) in labels or stanza_gap and id(previous) not in labels:
                     paragraph += 1
             elif line.kind != previous.kind or gap > normal * 1.8 or indent:
                 paragraph += 1

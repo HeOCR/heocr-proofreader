@@ -133,7 +133,7 @@ def test_footnote_block_can_start_above_bottom_fifth_after_a_rule():
         *prose(.515),
         printed('שורה אחרונה לפני הפירוש', .605),
         printed('1) זהו הפירוש הראשון', .646, height=.013),
-        printed('כאן ממשיכים לפרש את העניין', .670, height=.013),
+        printed('1796, וכאן ממשיכים לפרש את העניין', .670, height=.013),
         printed('2) כאן מתחיל פירוש אחר', .694, height=.013),
     ]
     with Image.new('L', (500, 700), 'white') as scan:
@@ -271,7 +271,7 @@ def test_split_flourish_is_not_a_digit_or_a_word_in_the_draft_or_word(tmp_path):
     with ZipFile(target) as doc:
         xml = doc.read('word/document.xml').decode('utf-8')
     assert '>4<' not in xml and '>גר<' not in xml
-    assert 'גשם' in xml and '[7]' in xml
+    assert 'גשם' in xml and '>7</w:t>' in xml
 
 
 def test_a_box_of_several_unread_rows_is_not_a_title_ornament():

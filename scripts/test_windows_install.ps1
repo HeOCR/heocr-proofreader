@@ -70,13 +70,24 @@ if ($AsUser) {
     }
 }
 
-# A fresh standard account exercises per-user packaging on the disposable CI VM.
+if ($env:RUNNER_ENVIRONMENT -ne "github-hosted") {
+    throw "Run this installer check on a disposable GitHub-hosted Windows runner"
+}
+
+# The Server runner blocks unmanaged MSI installation for standard users by default.
+# Set the client policy for this test only. The child remains a standard user.
+$policy = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer"
+$previous = Get-ItemPropertyValue -Path $policy -Name DisableMSI -ErrorAction SilentlyContinue
+$policyChanged = $false
 $name = "מגיה-" + [guid]::NewGuid().ToString("N").Substring(0, 8)
 $password = ConvertTo-SecureString ("Aa1!" + [guid]::NewGuid().ToString("N")) -AsPlainText -Force
 $user = New-LocalUser -Name $name -Password $password
 $work = Join-Path $env:PUBLIC ("HeOCR installer test " + $name)
 $reports = "build/windows-install-test"
 try {
+    if (!(Test-Path $policy)) { New-Item -Path $policy -Force | Out-Null }
+    New-ItemProperty -Path $policy -Name DisableMSI -PropertyType DWord -Value 0 -Force | Out-Null
+    $policyChanged = $true
     $group = Get-LocalGroup -SID "S-1-5-32-545"
     if (!(Get-LocalGroupMember $group.Name | Where-Object SID -eq $user.SID)) {
         Add-LocalGroupMember -Group $group.Name -Member $user
@@ -99,6 +110,10 @@ try {
     if ($process.ExitCode -ne 0) { throw "Standard-user installation test failed" }
     if (!(Test-Path "$reports/windows.json")) { throw "No standard-user installation report" }
 } finally {
+    if ($policyChanged) {
+        if ($null -eq $previous) { Remove-ItemProperty -Path $policy -Name DisableMSI }
+        else { Set-ItemProperty -Path $policy -Name DisableMSI -Value $previous }
+    }
     Remove-LocalUser -SID $user.SID
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse }
 }

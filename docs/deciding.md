@@ -45,6 +45,10 @@ pointed form. Canonical comparison ignores invisible direction controls.
 Choices retain the readers' original forms, and a combined form is shown
 without attributing it to a reader.
 
+An observed superscript reference can stay with its word when the same
+number appears as a printed footnote marker on the page. The word and its
+pointing must match the shown form. The original choices remain available.
+
 When Gemini or pasted Gemini supplies a whole unmatched line, its matched
 neighbours in that reading determine where it goes. A folio or running head is
 reserved for its own text. A recovered line can use an unread scan box or join

@@ -5,6 +5,7 @@ import pytest
 
 from heocr_proofreader import deciding
 from heocr_proofreader.model import Line, Reading, Weights, Word
+from heocr_proofreader.reading._bands import scan_bands
 from heocr_proofreader.reading._coverage import recover
 
 
@@ -93,6 +94,21 @@ def test_fragmented_single_column_is_read_once_per_physical_row():
     page = deciding.decide('p1', {'heocr': Reading('heocr', 'heocr', lines=lines)}, 'pointed', Weights())
     assert len(page.lines) == 12
     assert [i for i, line in enumerate(page.lines) if any(t.why == 'unread_line' for t in line.tokens)] == [6]
+
+
+def test_the_rule_under_a_title_does_not_hide_its_printed_row():
+    with Image.new('L', (600, 750), 240) as scan:
+        draw = ImageDraw.Draw(scan)
+        for i in range(12):
+            y = 104 + i*32
+            for x in range(60 + i % 9, 550, 11):
+                draw.rectangle((x, y, x+7, y+12), fill=45)
+        for x in (259, 272, 285, 301, 317, 332, 535):
+            draw.rectangle((x, 49, x+7, 61), fill=45)
+        draw.line((60, 65, 550, 65), fill=35, width=3)
+        bands = scan_bands(scan)
+    assert len(bands) == 13
+    assert bands[0][1] <= 50/750 < bands[0][3] < 64/750
 
 
 def test_a_lost_newspaper_column_leaves_a_place_even_when_the_ink_touches():

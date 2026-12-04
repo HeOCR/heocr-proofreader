@@ -15,6 +15,12 @@ def scan_bands(gray):
     with gray.filter(ImageFilter.BoxBlur(12)) as background:
         ink = (np.asarray(gray) < 210) & (np.asarray(background, dtype=np.int16) - np.asarray(gray) > 20)
     ink = ink[:, left:right]
+    # A rule under a title can be closer than the space between letters and
+    # vowel points. Measure the straight rule separately from that print.
+    rules = np.flatnonzero(np.diff(ink.sum(axis=1) >= .70 * width, prepend=False, append=False))
+    for a, b in zip(rules[::2], rules[1::2]):
+        if b - a <= .012 * height:
+            ink[a:b] = False
     y = ink.sum(axis=1)
     smooth = np.convolve(y, (.12, .24, .28, .24, .12), mode='same')
     limits = np.flatnonzero(np.diff(smooth >= max(4, .018 * (right - left)), prepend=False, append=False))

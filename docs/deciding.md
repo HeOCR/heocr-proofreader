@@ -68,6 +68,11 @@ A local reader can return the right halves of several verse rows before
 their left halves. When a boxed peer reads the two fragments as one line
 on multiple rows, the draft puts those body fragments in scan order before
 aligning words. Separate columns without that evidence keep their reader order.
+An unboxed verse reading can also establish the pairing when each of two
+or more scan rows matches a whole reader line, including both halves.
+This can reunite halves that the local reading separated with a footnote.
+When a vote would leave a measured word empty, the draft keeps the word
+from that box and marks it softly. A genuinely unread line still needs review.
 
 With only the two local readers, a measured row supplied by the peer can
 be displayed for review between two neighbouring rows they both read.

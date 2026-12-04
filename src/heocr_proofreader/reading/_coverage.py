@@ -305,6 +305,20 @@ def _complete_rows(bands, lines, regions):
     return regions
 
 
+def _printed_run(bands):
+    if not bands:
+        return []
+    pitch = median(b-a for a, b in zip(map(_centre, bands), map(_centre, bands[1:])) if a < b)
+
+    def neighbour(a, b):
+        width = min(a[2]-a[0], b[2]-b[0])
+        return (abs(_centre(a)-_centre(b)) <= 1.65 * pitch
+                and min(a[2], b[2]) - max(a[0], b[0]) >= .65 * width)
+
+    return [box for i, box in enumerate(bands) if box[2]-box[0] >= .11 and (
+            i > 0 and neighbour(box, bands[i-1]) or i+1 < len(bands) and neighbour(box, bands[i+1]))]
+
+
 def recover(image, lines, recognize, cancel, *, pointed=False):
     """Retry uncovered print with line OCR; leave a boxed empty line on failure."""
     with image.convert('L') as preview:
@@ -314,17 +328,13 @@ def recover(image, lines, recognize, cancel, *, pointed=False):
         strips = metre_strips(components, max(.019 * h, _line_height(lines, h)))
         measured = [(a/w, b/h, c/w, d/h) for a, b, c, d in strips]
         trim_ocr_strips(lines, measured)
-        bands = scan_bands(preview) if len(lines) >= 14 and not strips else []
+        bands = scan_bands(preview) if len(lines) >= 3 and not strips else []
         repaired = _rebuild_bands(image, lines, bands, recognize, cancel)
         # All ink in a rebuilt row was already sent to the line reader together.
         regions = list(_regions(preview, lines, components, strips + [_scaled(box, w, h) for box in repaired]))
         gutter = None
         if bands and not repaired:
-            seen = sorted(_centre(line.box) for line in lines if line.box and line.words)
-            in_print = [box for box in bands if box[2]-box[0] >= .11
-                        and any(0 < _centre(box)-y <= .07 for y in seen)
-                        and any(0 < y-_centre(box) <= .07 for y in seen)]
-            regions = _complete_rows(in_print, lines, regions)
+            regions = _complete_rows(_printed_run(bands), lines, regions)
         elif len(lines) >= 16 and not strips and not bands:
             gutter, columns = column_bands(preview)
             regions = _complete_rows(columns, lines, regions)

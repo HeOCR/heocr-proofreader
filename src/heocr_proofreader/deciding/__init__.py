@@ -891,6 +891,22 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         token.mark = 'strong' if warning == 'strong' else 'soft'
         token.why = 'one_family'
         token.review_cause = 'confidence'
+    if anchor in local:
+        for i, ((source, reader, _), line) in enumerate(zip(rows, anchor_lines)):
+            if (not source.box or source.kind in RESERVED_KINDS or not any(c.isalpha() for c in source.text)
+                    or any(token.text or token.why == 'unread_line' for token in line.tokens)):
+                continue
+            # A preferred reading can omit every word on a measured scan
+            # row. Keep the local alternatives visible, or leave the box.
+            for token in line.tokens:
+                choice = next((c for c in token.choices if c.text and reader in c.readers), None)
+                if choice is not None:
+                    token.text, token.mark, token.why = choice.text, 'strong', 'missing'
+                    token.review_cause = 'omission'
+                    token.choices.remove(choice)
+                    token.choices.insert(0, choice)
+            if not any(token.text for token in line.tokens):
+                line.tokens.append(Token(f't-row-unread-{i}', '', [Choice('', [])], 'strong', 'unread_line', source.box))
     typed = []
     if current is not None and current.shaped and current.page == page:
         for line in current.lines:

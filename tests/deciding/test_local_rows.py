@@ -111,6 +111,20 @@ def test_a_short_unread_fragment_does_not_mark_every_word_in_the_row():
     assert not any(token.mark == 'strong' for token in out.lines[0].tokens)
 
 
+def test_a_preferred_reader_cannot_leave_a_whole_boxed_row_blank():
+    from heocr_proofreader.model import reading_from_text
+
+    top = printed('רוח טובה נשבה מן הים', .15, .88, .30)
+    row = printed('בינתיים חלף הגשם מעל הכפר', .22, .88, .33)
+    bottom = printed('הסירה שכנה ליד הנהר', .18, .87, .36)
+    local = Reading('heocr', 'heocr', lines=[top, row, bottom])
+    cloud = reading_from_text(f'{top.text}\n{bottom.text}', 'gemini', 'gemini')
+    result = decide('p', {r.reader: r for r in (local, cloud)}, 'modern', Weights())
+    actual = next(line for line in result.lines if line.box == row.box)
+    assert actual.text == row.text
+    assert all(token.mark == 'strong' for token in actual.tokens)
+
+
 def test_nested_unread_boxes_make_one_stop_at_the_larger_box():
     small = Line(box=(.21, .08, .24, .10))
     large = Line(box=(.17, .08, .24, .106))

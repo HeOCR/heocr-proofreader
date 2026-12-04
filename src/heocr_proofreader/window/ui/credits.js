@@ -189,7 +189,8 @@ function drawCredits(data) {
   }
   const rows = [data.app, ...data.readers, ...data.fonts, ...data.software, ...Object.values(data.texts).flat()];
   const licences = new Set(rows.map(row => row.licence).filter(Boolean));
-  $("credit-licences").append(...[...licences].map(id => creditLicence(id, rows, data.documents)));
+  const order = [...new Set([...Object.keys(creditLicences), ...licences])];
+  $("credit-licences").append(...order.filter(id => licences.has(id)).map(id => creditLicence(id, rows, data.documents)));
   filterCredits();
 }
 

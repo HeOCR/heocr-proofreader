@@ -33,12 +33,12 @@
 #credits-count { position: absolute; inset-inline-end: 8px; font-size: 11px; color: var(--muted); pointer-events: none }
 .credit-section { display: grid; gap: 8px; padding: 18px 0 8px }
 .credit-section + .credit-section { border-top: 1px solid var(--line) }
-.credit-section h3 { font-size: 15px }
-.credit-section h4 { display: flex; align-items: baseline; gap: 8px; font-size: 13px; margin-top: 8px }
+.credit-section h3 { margin: 0; font-size: 15px }
+.credit-section h4 { display: flex; align-items: baseline; gap: 8px; font-size: 13px; margin: 8px 0 0 }
 .credit-section h4 small { color: var(--muted); font: 500 11px var(--mono) }
 .credit-section .quiet, #credits-empty { font-size: 13px }
 .credit-lockup .wordmark { display: inline }
-.credit-list { list-style: none; padding: 0; border-top: 1px solid var(--line) }
+.credit-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line) }
 .credit-row {
   display: grid; grid-template-columns: minmax(0, 1fr) auto 32px; align-items: center;
   min-height: 48px; padding: 6px 0; gap: 4px 12px; border-bottom: 1px solid var(--line);

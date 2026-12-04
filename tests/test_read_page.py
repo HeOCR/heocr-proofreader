@@ -180,3 +180,40 @@ def test_looked_reports_only_the_revision_it_updated(session):
     assert session.looked('p1', ['second'], before)['looked_revision'] is None
     finished = session.edit('p1', {'do': 'read_page', 'revision': visit['looked_revision']})
     assert finished['page']['state'] == 'done'
+
+
+def test_undo_preserves_a_correction_saved_by_another_window(session, tmp_path):
+    api = Api(session.settings, position_file=tmp_path / 'position.json')
+    api._session = session
+    other = Session(Store(session.store.folder), session.settings, parts=session.parts)
+    try:
+        api.call('edit', 'p1', {'do': 'type', 'token': 'first', 'text': 'אור'})
+        session.looked('p1', ['second'])
+        other.edit('p1', {'do': 'type', 'token': 'third', 'text': 'גשם'})
+
+        assert api.call('edit', 'p1', {'do': 'undo'}) == {'error': 'undo_changed'}
+        assert api.call('page_view', 'p1')['undo'] is False
+        assert [word.text for word in Store(session.store.folder).text('p1').tokens()] == ['אור', 'ענן', 'גשם']
+    finally:
+        other.close()
+
+
+def test_an_empty_leaf_requires_confirmation_and_remains_undoable(session):
+    store = session.store
+    page = 'blank'
+    store.change_book(pages=['p1', 'p2', page])
+    store.save_page(Page(page, state='reading'))
+    store.save_reading(page, Reading('heocr', 'heocr', status='empty'))
+    store.save_reading(page, Reading('heocr-n2', 'heocr', status='failed', reason='bug'))
+    assert not session.page_view(page)['blank']
+    with pytest.raises(PartError, match='stale_page'):
+        session.edit(page, {'do': 'read_page', 'blank': True})
+    store.save_reading(page, Reading('heocr-n2', 'heocr', status='empty'))
+    view = session.page_view(page)
+    assert view['blank'] and view['page']['state'] == 'ready' and view['text'] is None
+    with pytest.raises(PartError, match='not_read_yet'):
+        session.edit(page, {'do': 'read_page'})
+    finished = session.edit(page, {'do': 'read_page', 'blank': True})
+    assert finished['page']['state'] == 'done'
+    assert not finished['blank'] and not store.done_text(page).lines
+    assert session.edit(page, {'do': 'undo'})['blank']

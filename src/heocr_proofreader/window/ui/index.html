@@ -42,6 +42,8 @@ INLINE_ICONS
       <div class="menu-panel">
         <button id="library"><svg class="ico" aria-hidden="true"><use href="#icon-library"/></svg><span data-t="library"></span></button>
         <button id="book-details"><svg class="ico" aria-hidden="true"><use href="#icon-book"/></svg><span data-t="bookDetails"></span></button>
+        <button id="menu-readers"><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span data-t="readers"></span></button>
+        <button id="menu-paste"><svg class="ico" aria-hidden="true"><use href="#icon-paste"/></svg><span data-t="pasteTitle"></span></button>
         <button id="export"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportWord"></span></button>
         <button id="book-settings"><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settings"></span></button>
         <button id="book-language"><svg class="ico" aria-hidden="true"><use href="#icon-language"/></svg><span data-t="otherLanguage"></span></button>
@@ -108,7 +110,7 @@ INLINE_ICONS
          aria-valuenow="46" aria-controls="scan-pane text-pane" data-label="divider"></div>
     <section id="text-pane" class="pane" data-label="transcription">
       <div class="pane-bar">
-        <button id="readers" class="quiet-button" data-title="readers"><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span data-t="readers"></span></button>
+        <button id="readers" class="quiet-button" data-title="readers"><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span id="reader-button-label" data-t="readers"></span></button>
         <div class="spacer"></div>
         <button id="review-page" type="button" data-t="reviewPage" hidden></button>
         <button id="select-lines" class="icon-button" type="button" aria-pressed="false" data-title="selectLines"><svg class="ico" aria-hidden="true"><use href="#icon-select-lines"/></svg></button>
@@ -265,44 +267,66 @@ INLINE_ICONS
   </div>
 </dialog>
 <dialog id="readers-dialog" aria-labelledby="readers-title">
-  <div class="editor-bar">
-    <h2 id="readers-title" data-t="readers"></h2>
-    <div class="spacer"></div>
-    <button id="close-readers" data-title="close">×</button>
+  <div class="dialog-heading">
+    <h2 id="readers-title" data-t="readersTitle"></h2>
+    <button id="close-readers" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
   </div>
   <p class="dialog-status quiet" role="status"></p>
+  <p class="quiet" data-t="readersLede"></p>
+  <h3 id="readers-page"></h3>
   <div id="reader-results" class="reader-results"></div>
-  <form id="cap-form" class="inline-form">
-    <label for="cap" data-t="cap"></label>
-    <input id="cap" type="number" min="0" step="0.01" required dir="ltr">
-    <button type="submit" data-t="save"></button>
-    <span id="spent" class="quiet"></span>
-  </form>
-  <div class="reader-actions">
-    <button id="read-all"></button>
-    <button id="open-paste" data-t="pasteTitle"></button>
-  </div>
-  <label class="check-row"><input type="checkbox" id="gemini-with-paste"> <span data-t="geminiWithPaste"></span></label>
-  <details id="key-panel">
-    <summary data-t="keys"></summary>
-    <div id="key-forms"></div>
-  </details>
+  <section class="reader-section">
+    <h3 data-t="bookCost"></h3>
+    <form id="cap-form">
+      <div class="cost-field">
+        <label for="cap" data-t="cap"></label>
+        <input id="cap" type="number" min="0" step="0.01" required dir="ltr">
+      </div>
+      <div class="cost-meter">
+        <div class="cost-label"><span id="spent" class="quiet"></span><span id="cap-label"></span></div>
+        <div id="spent-meter" class="reading-meter" role="progressbar" data-label="bookCost" aria-valuemin="0"><i></i></div>
+        <span class="quiet" data-t="capHint"></span>
+      </div>
+      <button type="submit" data-t="save"></button>
+    </form>
+  </section>
+  <section class="reader-section">
+    <h3 data-t="wholeBook"></h3>
+    <div id="whole-book-progress" hidden>
+      <p id="whole-book-label" class="quiet" role="status"></p>
+      <div class="reading-meter" aria-hidden="true"><i></i></div>
+    </div>
+    <div class="reader-actions">
+      <button id="read-all"></button>
+      <button id="open-paste"><svg class="ico" aria-hidden="true"><use href="#icon-paste"/></svg><span data-t="pasteTitle"></span></button>
+    </div>
+    <label class="check-row"><input type="checkbox" id="gemini-with-paste"> <span data-t="geminiWithPaste"></span></label>
+  </section>
+  <section class="reader-section">
+    <details id="key-panel">
+      <summary><svg class="ico" aria-hidden="true"><use href="#icon-key"/></svg><span data-t="keys"></span><svg class="ico key-chevron" aria-hidden="true"><use href="#icon-expand"/></svg></summary>
+      <div id="key-forms"></div>
+    </details>
+  </section>
+  <div class="dialog-actions"><button id="close-reader-footer" data-t="close"></button></div>
 </dialog>
 <dialog id="paste-dialog" aria-labelledby="paste-title">
   <form id="paste-form" class="fields">
     <h2 id="paste-title" data-t="pasteTitle"></h2>
-    <label for="paste-scope" data-t="pasteScope"></label>
-    <select id="paste-scope">
-      <option value="page" data-t="thisPage"></option>
-      <option value="book" data-t="wholeBook"></option>
-    </select>
+    <fieldset id="paste-scope">
+      <legend data-t="pasteScope"></legend>
+      <div class="segmented">
+        <label><input type="radio" name="scope" value="page" checked><span data-t="thisPage"></span></label>
+        <label><input type="radio" name="scope" value="book"><span data-t="wholeBook"></span></label>
+      </div>
+    </fieldset>
     <label for="pasted-text" data-t="pastedText"></label>
     <textarea id="pasted-text" dir="auto" rows="6" required spellcheck="false"></textarea>
     <p class="dialog-status quiet" role="status"></p>
     <div id="paste-report" aria-live="polite" hidden></div>
     <div class="dialog-actions">
       <button id="close-paste" type="button" data-t="close"></button>
-      <button id="paste-word" type="button" data-t="pasteWord"></button>
+      <button id="paste-word" type="button"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="pasteWord"></span></button>
       <button type="submit" class="primary" data-t="importText"></button>
     </div>
   </form>
@@ -325,6 +349,61 @@ INLINE_ICONS
     <button id="consent-no" data-t="consentNo"></button>
   </div>
   <p id="consent-foot" class="quiet" hidden><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settingsWhere"></span></p>
+</dialog>
+<dialog id="settings-dialog" aria-labelledby="settings-title">
+  <div class="dialog-heading">
+    <h2 id="settings-title" data-t="settings"></h2>
+    <button id="close-settings" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
+  </div>
+  <section class="settings-section">
+    <h3 data-t="settingsDonation"></h3>
+    <p class="quiet" data-t="consentCopy"></p>
+    <p id="settings-choice" role="status"></p>
+    <div class="consent-actions">
+      <button id="settings-donate" data-t="consentYes"></button>
+      <button id="settings-decline" data-t="consentNo"></button>
+    </div>
+  </section>
+  <section class="settings-section">
+    <h3 data-t="settingsText"></h3>
+    <fieldset>
+      <legend data-t="textFont"></legend>
+      <div class="segmented" id="settings-face">
+        <label><input type="radio" name="settingsFace" value="frank"><span data-face="frank" data-t="frankFace"></span></label>
+        <label><input type="radio" name="settingsFace" value="noto"><span data-face="noto" data-t="notoFace"></span></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend data-t="startSize"></legend>
+      <div class="segmented" id="settings-size">
+        <label><input type="radio" name="settingsSize" value="0"><span data-t="fitShort"></span></label>
+        <label><input type="radio" name="settingsSize" value="18"><span>18</span></label>
+        <label><input type="radio" name="settingsSize" value="20"><span>20</span></label>
+        <label><input type="radio" name="settingsSize" value="24"><span>24</span></label>
+        <label><input type="radio" name="settingsSize" value="28"><span>28</span></label>
+        <label id="settings-custom" hidden><input type="radio" name="settingsSize"><span></span></label>
+      </div>
+    </fieldset>
+  </section>
+  <section class="settings-section">
+    <fieldset>
+      <legend data-t="settingsLanguage"></legend>
+      <div class="segmented" id="settings-language">
+        <label><input type="radio" name="settingsLanguage" value="he"><span lang="he">עברית</span></label>
+        <label><input type="radio" name="settingsLanguage" value="en"><span lang="en">English</span></label>
+      </div>
+    </fieldset>
+  </section>
+  <section class="settings-section">
+    <button id="credits-entry" disabled>
+      <svg class="ico" aria-hidden="true"><use href="#icon-licence"/></svg>
+      <span><b data-t="creditsTitle"></b><small data-t="creditsEntryHint"></small></span>
+      <svg class="ico flip" aria-hidden="true"><use href="#icon-forward"/></svg>
+    </button>
+    <p id="app-version" class="quiet"></p>
+  </section>
+  <p class="dialog-status quiet" role="status"></p>
+  <div class="dialog-actions"><button id="close-settings-footer" data-t="close"></button></div>
 </dialog>
 <dialog id="export-dialog" aria-labelledby="export-title">
   <h2 id="export-title" data-t="exportWord"></h2>

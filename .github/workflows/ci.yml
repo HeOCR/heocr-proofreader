@@ -68,6 +68,12 @@ jobs:
           python scripts/prune_desktop_bundle.py "build/heocr_proofreader/macos/app/HeOCR Proofreader.app/Contents/Resources/app_packages"
           python scripts/package_mac.py --adhoc-sign --no-input
           wc -c dist/*.dmg
+      - name: Check the Finder layout in the built DMG
+        run: |
+          volume="$(mktemp -d)"
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$volume" dist/*.dmg
+          trap 'hdiutil detach "$volume"' EXIT
+          python scripts/package_mac.py --check-layout "$volume"
       - name: Smoke-test the packaged app (the made-up book), arm64
         run: python scripts/smoke_app.py macos
       - name: Smoke-test the packaged app, x86_64 under Rosetta (Intel coverage)

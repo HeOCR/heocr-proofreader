@@ -45,6 +45,7 @@ INLINE_ICONS
         <button id="menu-readers"><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span data-t="readers"></span></button>
         <button id="menu-paste"><svg class="ico" aria-hidden="true"><use href="#icon-paste"/></svg><span data-t="pasteTitle"></span></button>
         <button id="export"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportWord"></span></button>
+        <button id="key-help"><svg class="ico" aria-hidden="true"><use href="#icon-keyboard"/></svg><span data-t="keyHelp"></span></button>
         <button id="book-settings"><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settings"></span></button>
         <button id="book-language"><svg class="ico" aria-hidden="true"><use href="#icon-language"/></svg><span data-t="otherLanguage"></span></button>
       </div>
@@ -71,6 +72,7 @@ INLINE_ICONS
       </div>
       <p id="book-file-types" class="quiet" data-t="bookFileTypes"></p>
       <p class="quiet" data-t="dropFiles"></p>
+      <p id="import-problem" class="problem" role="alert" hidden></p>
     </section>
   </div>
 </main>
@@ -130,7 +132,10 @@ INLINE_ICONS
         </details>
         <button id="text-larger" class="icon-button" type="button" data-title="largerText" aria-controls="text"><span class="letter large" aria-hidden="true">א</span></button>
       </div>
-      <p id="reader-status" role="status" tabindex="0" hidden></p>
+      <div id="reader-status" class="page-notice" hidden>
+        <span id="notice-message" role="status"></span>
+        <button id="notice-action" class="quiet-button" hidden></button>
+      </div>
       <p id="reading-hint" class="visually-hidden" hidden></p>
       <div id="bulk-kinds" class="kind-panel" hidden>
         <p id="selected-lines" class="quiet" role="status"></p>
@@ -142,6 +147,7 @@ INLINE_ICONS
           <h2 id="text-status" data-t="readingTitle"></h2>
           <p class="quiet" data-t="pendingText"></p>
           <ul id="waiting-readers"></ul>
+          <p id="reading-empty" class="quiet" hidden></p>
         </div>
         <button id="first-line" type="button" data-t="addLine" hidden></button>
       </div>
@@ -254,16 +260,22 @@ INLINE_ICONS
   </form>
 </dialog>
 <dialog id="split-dialog" aria-labelledby="split-title">
-  <h2 id="split-title" data-t="splitScan"></h2>
-  <p data-t="splitHint"></p>
-  <div id="split-preview" dir="ltr"><div id="source-scan"><span id="cut-line"></span></div></div>
-  <input id="cut-slider" type="range" min="5" max="95" step="1" value="50" dir="ltr" data-label="cutPosition">
-  <p id="split-status" class="dialog-status" role="status"></p>
-  <div class="dialog-actions">
-    <button id="cancel-split" data-t="close"></button>
-    <button id="turn" data-t="turn"></button>
+  <div class="dialog-heading">
+    <h2 id="split-title" data-t="splitScan"></h2>
+    <span id="split-book-name" class="quiet" dir="auto"></span>
+    <button id="cancel-split" class="quiet-button"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg><span data-t="close"></span></button>
+  </div>
+  <div id="split-preview" dir="ltr"><div id="source-scan"><span id="cut-line"><span class="cut-grip"></span></span></div></div>
+  <div class="cut-controls">
+    <p class="quiet" data-t="splitHint"></p>
+    <div class="cut-position">
+      <label for="cut-slider" data-t="cutPosition"></label>
+      <input id="cut-slider" type="range" min="5" max="95" step="1" value="50" dir="ltr">
+    </div>
+    <button id="turn"><svg class="ico" aria-hidden="true"><use href="#icon-rotate"/></svg><span data-t="turn"></span></button>
     <button id="keep-whole" data-t="keepWhole"></button>
-    <button id="apply-cut" class="primary" data-t="applyCut"></button>
+    <button id="apply-cut" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-cut"/></svg><span data-t="applyCut"></span></button>
+    <p id="split-status" class="dialog-status" role="status"></p>
   </div>
 </dialog>
 <dialog id="readers-dialog" aria-labelledby="readers-title">
@@ -405,14 +417,45 @@ INLINE_ICONS
   <p class="dialog-status quiet" role="status"></p>
   <div class="dialog-actions"><button id="close-settings-footer" data-t="close"></button></div>
 </dialog>
+<dialog id="keyboard-dialog" aria-labelledby="keyboard-title">
+  <div class="dialog-heading">
+    <h2 id="keyboard-title" data-t="keyHelp"></h2>
+    <button id="close-key-help" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
+  </div>
+  <dl id="shortcuts"></dl>
+  <section class="shortcut-kinds">
+    <h3 data-t="lineKind"></h3>
+    <p class="quiet" data-t="kindKeys"></p>
+    <ul id="kind-shortcuts"></ul>
+  </section>
+  <div class="dialog-actions"><button id="close-key-help-footer" class="primary" data-t="close"></button></div>
+</dialog>
+<dialog id="book-complete-dialog" aria-labelledby="book-complete-title">
+  <div class="dialog-heading">
+    <h2 id="book-complete-title"><svg class="ico" aria-hidden="true"><use href="#icon-check"/></svg><span data-t="bookDoneTitle"></span></h2>
+    <button id="close-book-complete" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
+  </div>
+  <p id="book-complete-summary"></p>
+  <ul id="complete-counts" class="figures"></ul>
+  <div class="dialog-actions">
+    <button id="finished-library" data-t="backLibrary"></button>
+    <button id="finished-word" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportWord"></span><kbd aria-hidden="true">↵</kbd></button>
+  </div>
+</dialog>
 <dialog id="export-dialog" aria-labelledby="export-title">
-  <h2 id="export-title" data-t="exportWord"></h2>
-  <p id="export-result" aria-live="polite"></p>
-  <ul id="export-counts"></ul>
+  <div class="dialog-heading">
+    <h2 id="export-title" data-t="exportWord"></h2>
+    <button id="dismiss-export" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
+  </div>
+  <p id="export-ready" class="result-line" hidden></p>
+  <p id="export-result" class="result-line" aria-live="polite"></p>
+  <p id="export-path" dir="auto" hidden></p>
+  <ul id="export-counts" class="figures"></ul>
   <p class="dialog-status quiet" role="status"></p>
   <div class="dialog-actions">
     <button id="close-export" data-t="close"></button>
-    <button id="save-export" class="primary" data-t="chooseWordFile"></button>
+    <button id="reveal-export" data-t="revealExport" hidden></button>
+    <button id="save-export" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="chooseWordFile"></span></button>
   </div>
 </dialog>
 <footer id="status" role="status" aria-live="polite"></footer>

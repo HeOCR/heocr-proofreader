@@ -40,6 +40,8 @@ Undo restores the prior draft and completion state.
 
 Save as Word shows the number of unfinished pages and remaining strong marks before you pick a destination. The same dialog reports the counts from the saved file. In the preview the Word file is saved beside the temporary fixture book.
 
+Open **Keyboard** in the book menu for the shortcuts and the number associated with each line kind. When all pages are done, the book completion dialog shows the completed pages and the donations recorded on this computer. After saving a Word document, **Show in folder** reveals the file.
+
 ## Editing lines
 
 A marked unread line opens a line field and enlarges its place on the scan.

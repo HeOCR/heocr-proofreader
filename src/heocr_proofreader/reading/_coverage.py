@@ -8,6 +8,7 @@ from unicodedata import normalize
 from PIL import ImageFilter, ImageOps
 
 from heocr_proofreader.model import Line, Word
+from heocr_proofreader.reading._bands import column_bands, scan_bands
 from heocr_proofreader.reading._metre import metre_strips, trim_ocr_strips
 
 
@@ -162,12 +163,20 @@ def _extend(line, words, gaps):
     return [box for box in gaps if box not in accounted]
 
 
-def _merge_unread(additions, lines, x_scale, y_scale):
+def _merge_unread(additions, lines, x_scale, y_scale, gutters=()):
     """Combine nearby unread ink while keeping intervening text separate."""
     marks = [line.box for line in additions if not line.words]
+    if gutters:
+        split = []
+        for x0, y0, x1, y1 in marks:
+            edges = (x0, *(cut for cut in gutters if x0 < cut < x1), x1)
+            split.extend((a, y0, b, y1) for a, b in zip(edges, edges[1:]))
+        marks = split
     text = [line for line in [*lines, *additions] if line.words and line.box]
 
     def close(a, b):
+        if any(a[0] >= cut >= b[2] or b[0] >= cut >= a[2] for cut in gutters):
+            return False
         x0, y0, x1, y1 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
         if y1-y0 >= .5 * min(a[3]-a[1], b[3]-b[1]) and x0-x1 <= x_scale:
             between = x1, y0, x0, y1
@@ -229,6 +238,93 @@ def _read_crops(image, boxes, recognize, bounds, *, narrow=False, extended=False
         return [(answers[i] or '').split() if i < len(answers) else [] for i in range(len(boxes))]
 
 
+def _rebuild_bands(image, lines, bands, recognize, cancel):
+    """When OCR repeatedly fragments one column, retry each physical row once."""
+    if len(bands) < 10 or cancel.is_set():
+        return []
+    height = median(box[3] - box[1] for box in bands)
+    groups = [[] for _ in bands]
+    for line in lines:
+        if not line.box:
+            continue
+        at = min(range(len(bands)), key=lambda i: abs(_centre(bands[i]) - _centre(line.box)))
+        a, b, c, d = bands[at]
+        if (b - .15 * height <= _centre(line.box) <= d + .15 * height
+                and line.box[3] - line.box[1] <= 1.8 * height
+                and min(c, line.box[2]) > max(a, line.box[0])):
+            groups[at].append(line)
+    if sum(len(group) > 1 for group in groups) < 4:
+        return []
+
+    scaled = [_scaled(box, *image.size) for box in bands]
+    jobs = []
+    kept = []
+    for box, group in zip(bands, groups):
+        if len(group) == 1 and group[0].words and group[0].box[0] <= box[0] + .025 and group[0].box[2] >= box[2] - .025:
+            kept.append(group[0])
+        else:
+            jobs.append((box, group))
+
+    for offset in range(0, len(jobs), 16):
+        if cancel.is_set():
+            return []
+        chunk = jobs[offset:offset+16]
+        answers = _read_crops(image, [box for box, _ in chunk], recognize, scaled, narrow=True, extended=True)
+        for (box, group), words in zip(chunk, answers):
+            if any('א' <= char <= 'ת' for word in words for char in word):
+                kept.append(Line([Word(word) for word in words], box=box))
+            else:
+                # An unsuccessful retry cannot replace the only readable parts.
+                # Overlapping snippets are rival readings of the same ink.
+                visible = []
+                for line in sorted((line for line in group if line.words),
+                                   key=lambda line: line.box[0] - line.box[2]):
+                    if all(min(prior.box[2], line.box[2]) <= max(prior.box[0], line.box[0]) for prior in visible):
+                        visible.append(line)
+                words = [word for line in sorted(visible, key=lambda line: -line.box[2]) for word in line.words]
+                kept.append(Line(words, box=box))
+    replaced = {id(line) for group in groups for line in group}
+    lines[:] = sorted([line for line in lines if id(line) not in replaced] + kept,
+                      key=lambda line: (_centre(line.box), -line.box[2]) if line.box else (0, 0))
+    return bands
+
+
+def _complete_rows(bands, lines, regions):
+    def beside(a, b):
+        y = min(a[3], b[3]) - max(a[1], b[1])
+        x = min(a[2], b[2]) - max(a[0], b[0])
+        height = min(a[3]-a[1], b[3]-b[1])
+        return (y >= .42 * height and abs(_centre(a)-_centre(b)) <= .63 * height
+                and x >= .55 * min(a[2]-a[0], b[2]-b[0]))
+
+    read = [line.box for line in lines if line.box and line.words]
+    for box in bands:
+        if any(beside(box, known) for known in read):
+            continue
+        if any(beside(box, other) and other[0] <= box[0] + .025 and other[2] >= box[2] - .025
+               for _, other in regions):
+            continue
+        regions = [(owner, other) for owner, other in regions
+                   if owner is not None or not beside(box, other)
+                   or other[0] < box[0] - .025 or other[2] > box[2] + .025]
+        regions.append((None, box))
+    return regions
+
+
+def _printed_run(bands):
+    if not bands:
+        return []
+    pitch = median(b-a for a, b in zip(map(_centre, bands), map(_centre, bands[1:])) if a < b)
+
+    def neighbour(a, b):
+        width = min(a[2]-a[0], b[2]-b[0])
+        return (abs(_centre(a)-_centre(b)) <= 1.65 * pitch
+                and min(a[2], b[2]) - max(a[0], b[0]) >= .65 * width)
+
+    return [box for i, box in enumerate(bands) if box[2]-box[0] >= .11 and (
+            i > 0 and neighbour(box, bands[i-1]) or i+1 < len(bands) and neighbour(box, bands[i+1]))]
+
+
 def recover(image, lines, recognize, cancel, *, pointed=False):
     """Retry uncovered print with line OCR; leave a boxed empty line on failure."""
     with image.convert('L') as preview:
@@ -238,7 +334,16 @@ def recover(image, lines, recognize, cancel, *, pointed=False):
         strips = metre_strips(components, max(.019 * h, _line_height(lines, h)))
         measured = [(a/w, b/h, c/w, d/h) for a, b, c, d in strips]
         trim_ocr_strips(lines, measured)
-        regions = list(_regions(preview, lines, components, strips))
+        bands = scan_bands(preview) if len(lines) >= 3 and not strips else []
+        repaired = _rebuild_bands(image, lines, bands, recognize, cancel)
+        # All ink in a rebuilt row was already sent to the line reader together.
+        regions = list(_regions(preview, lines, components, strips + [_scaled(box, w, h) for box in repaired]))
+        gutters = ()
+        if bands and not repaired:
+            regions = _complete_rows(_printed_run(bands), lines, regions)
+        elif len(lines) >= 16 and not strips and not bands:
+            gutters, columns = column_bands(preview)
+            regions = _complete_rows(columns, lines, regions)
     if measured and regions and not cancel.is_set():
         # Clear strip pixels from every retry, including padded crops below them.
         with image.copy() as cleaned:
@@ -247,10 +352,17 @@ def recover(image, lines, recognize, cancel, *, pointed=False):
                 cleaned.paste('white', box)
             _recover_regions(cleaned, lines, regions, recognize, cancel, pointed)
     else:
-        _recover_regions(image, lines, regions, recognize, cancel, pointed)
+        _recover_regions(image, lines, regions, recognize, cancel, pointed, gutters)
+        # A page can gain its fragments during the component-based retry.
+        if not strips and not repaired and len(lines) >= 14 and not cancel.is_set():
+            if not bands:
+                with image.convert('L') as preview:
+                    preview.thumbnail((1500, 1500))
+                    bands = scan_bands(preview)
+            _rebuild_bands(image, lines, bands, recognize, cancel)
 
 
-def _recover_regions(image, lines, regions, recognize, cancel, pointed):
+def _recover_regions(image, lines, regions, recognize, cancel, pointed, gutters=()):
     if not regions or cancel.is_set():
         return
     jobs, extensions = [], {}
@@ -294,7 +406,7 @@ def _recover_regions(image, lines, regions, recognize, cancel, pointed):
                 additions.extend(Line(box=gap) for gap in gaps)
 
     typical = _line_height(lines, height)
-    additions = _merge_unread(additions, lines, 1.25 * typical / width, .85 * typical / height)
+    additions = _merge_unread(additions, lines, 1.25 * typical / width, .85 * typical / height, gutters)
     # Keep the original reading order. On a shared row the right half comes first.
     for line in sorted(additions, key=lambda l: (_centre(l.box), -l.box[2])):
         box = line.box

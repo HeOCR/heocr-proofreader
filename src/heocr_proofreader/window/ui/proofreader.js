@@ -118,7 +118,7 @@ function lines() {
 }
 
 function tokens() {
-  return lines().flatMap(line => line.tokens).filter(token => !dismissedUnread(token));
+  return lines().flatMap(line => line.tokens).filter(token => !settledEmpty(token));
 }
 
 function currentToken() {
@@ -157,7 +157,7 @@ function drawPage(view) {
   drawStrip();
 
   for (const place of view.review?.places ?? []) state.track.set(place.token, place.kind);
-  const list = lines().filter(line => !line.tokens.length || !line.tokens.every(dismissedUnread));
+  const list = lines().filter(line => !line.tokens.length || !line.tokens.every(settledEmpty));
   $("lines").classList.toggle("pointed", state.book.print === "pointed" ||
     list.some(line => line.kind === "verse" && line.tokens.some(token => /[ְ-ּׁׂ]/.test(token.text))));
   const columns = columnStarts(list);
@@ -180,7 +180,7 @@ function drawPage(view) {
     number.setAttribute("aria-label", number.title);
     const words = el("div", "", "words");
     for (const token of line.tokens) {
-      if (dismissedUnread(token)) continue;
+      if (settledEmpty(token)) continue;
       const unread = isUnread(token);
       const label = token.text || t(unread ? "unread_line" : "missingWord");
       const word = button("", null, `word ${token.mark}`);
@@ -1044,8 +1044,9 @@ function isUnread(token) {
   return token?.why === "unread_line" && !token.text && Boolean(token.mark);
 }
 
-function dismissedUnread(token) {
-  return token.why === "unread_line" && !token.text && !token.mark && token.by === "user";
+function settledEmpty(token) {
+  return !token.text && !token.mark && token.by === "user" &&
+    (token.why === "unread_line" || token.settled_by === "page");
 }
 
 function selectWord(id, showEditor = true) {

@@ -86,3 +86,28 @@ def test_default_continuation_is_visible_and_an_explicit_break_survives_reopenin
         ]
     finally:
         reopened.close()
+
+
+def test_explicit_continuation_survives_an_anchored_footnote(tmp_path):
+    store = create_book(SCANS, tmp_path, "ספר לדוגמה")
+    first, second, *_ = store.book().pages
+    store.save_text(PageText(first, [
+        TextLine("body", [Token("word", "הלך¹) בכפר")]),
+        TextLine("foot", [Token("foot", "1) הערה קצרה")], kind="footnote"),
+    ]))
+    store.save_text(PageText(second, [
+        TextLine("body", [Token("word", "ושם פגש חבר.")], starts=False),
+    ]))
+    fixture = parts(services=False, reading=SimpleNamespace(local_readers=lambda: []))
+    session = Session(store, Settings(), parts=fixture)
+    try:
+        assert session.page_view(second)["continuation"] == {"line": "body", "joins": True, "enabled": True}
+        target = tmp_path / "continued.docx"
+        session.export(target)
+        with ZipFile(target) as doc:
+            root = ElementTree.fromstring(doc.read("word/document.xml"))
+            notes = ElementTree.fromstring(doc.read("word/footnotes.xml"))
+        assert len(root.findall(".//{*}p")) == len(root.findall(".//{*}footnoteReference")) == len(notes) == 1
+        assert _word_paragraphs(target) == ["הלך\u200b¹) בכפר ושם פגש חבר."]
+    finally:
+        session.close()

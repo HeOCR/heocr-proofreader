@@ -168,7 +168,6 @@ def export_docx(store: Store, target: Path) -> dict:
                     # order, even if a printed folio follows this note.
                     page_last.append(f'<w:bookmarkStart w:id="{2 * ident}" w:name="ProofreaderNote_{ident}"/>'
                                      f'<w:bookmarkEnd w:id="{2 * ident}"/>')
-                previous_line = None
                 continue
             following = lines[line_index + 1] if line_index + 1 < len(lines) else None
             after_following = lines[line_index + 2] if line_index + 2 < len(lines) else None

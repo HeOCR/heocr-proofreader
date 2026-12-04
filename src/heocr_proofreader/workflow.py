@@ -126,15 +126,28 @@ class Session:
         with self._lock:
             text = self._reviewed(page)
             busy = [r for p, r in self._busy if p == page]
+            blank = self._can_finish_blank(page, text)
             undo = bool(self._undo.get(page))
             readings = [{"reader": r.reader, "family": r.family, "status": r.status, "reason": r.reason,
                          "cost_usd": r.cost_usd, "seconds": r.seconds} for r in self.store.readings(page).values()]
-            return {"page": dump(self.store.page(page)), "text": dump(text) if text else None,
+            record = dump(self.store.page(page))
+            if blank:
+                record["state"] = "ready"
+            return {"page": record, "text": dump(text) if text else None, "blank": blank,
                     "reader_family_count": text.reader_family_count if text else 0,
                     "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
                     "review": editing.page_review(text),
                     "continuation": self._continuation(page, text),
                     "readings": readings, "busy": busy, "undo": undo, "line_edits": True}
+
+    def _can_finish_blank(self, page: str, text: PageText | None) -> bool:
+        if (text and text.lines or self.store.page(page).state == "done"
+                or any(at == page for at, _ in self._busy)):
+            return False
+        results = self.store.readings(page)
+        return (any(result.family == "heocr" for result in results.values())
+                and all(result.status == "empty" for result in results.values())
+                and all(reader.id in results or self._not_ready(reader) for reader in self._local))
 
     def _continuation(self, page: str, text: PageText | None) -> dict | None:
         current, _, _ = printed_rows(printed_body(text.lines if text else []))
@@ -233,6 +246,12 @@ class Session:
         """One change to the text, {"do": "read_page"}, or {"do": "undo"}."""
         with self._lock:
             action = change.get("do")
+            if action == "read_page" and change.get("blank") is True:
+                text = self.store.text(page)
+                if not self._can_finish_blank(page, text):
+                    raise PartError("stale_page", page)
+                self._read_page(page, text or PageText(page), change)
+                return self.page_view(page)
             text = self.store.text(page) or PageText(page) if action in ("insert_line", "undo") else self._text(page)
             finish = None
             if page in self._undo_revision and self._undo_revision[page] != text.revision:

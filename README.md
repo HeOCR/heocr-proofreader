@@ -25,6 +25,6 @@ python scripts/get_models.py
 Install Tesseract with Hebrew language data and set `HEOCR_PROOFREADER_DEV_TESSERACT`
 to the absolute path of its executable. Then run `python -m heocr_proofreader`.
 The model setup command needs internet access once. The local reader works offline
-afterward. See [Local reading](docs/reading.md) for the optional n2 trial setup.
+afterward. See [Local reading](docs/reading.md) for the print models and n2.
 
 How it's built: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). For contributors and agents: [AGENTS.md](AGENTS.md).

@@ -9,14 +9,14 @@ HeOCR Proofreader is Apache-2.0. This is every component its macOS app and Windo
 
 | Component | Version | Licence | Notes |
 |---|---|---|---|
-| heocr | [0.4.0](https://pypi.org/project/heocr/0.4.0/) from PyPI | Apache-2.0 | Its NOTICE ships in its `dist-info`. heocr's own audit of its dependencies: [THIRD_PARTY_LICENSES.md](https://github.com/HeOCR/heocr/blob/main/THIRD_PARTY_LICENSES.md) |
+| heocr | [`0.4.1+g418b8c5`](https://github.com/HeOCR/heocr/commit/418b8c504cca173dce47b70e2bffdecc5ea41504) | Apache-2.0 | Its NOTICE ships in its `dist-info`. heocr's own audit of its dependencies: [THIRD_PARTY_LICENSES.md](https://github.com/HeOCR/heocr/blob/main/THIRD_PARTY_LICENSES.md) |
 | pypdfium2 | 5.15.2 | Apache-2.0 or BSD-3-Clause | Bundles PDFium (BSD-3-Clause) with Abseil, Highway, AGG, Dragonbox, fast_float, FreeType (FTL), HarfBuzz (MIT), ICU (Unicode-3.0), Little CMS (MIT), libjpeg-turbo, OpenJPEG, libpng, libtiff, simdutf, zlib, Brotli, libyuv and LLVM libc pieces, all permissive; listed in heocr's audit |
 | Pillow | 13.0.0 | MIT-CMU (HPND) | Bundles libjpeg-turbo, libtiff, libwebp, OpenJPEG, libpng, zlib-ng, FreeType (FTL), HarfBuzz, Little CMS, libavif, Brotli, liblzma (0BSD), libxcb/libXau (MIT); listed in heocr's audit |
 | truststore | 0.10.5 | MIT | Uses the certificates of the operating system for the two services and the donation |
 | defusedxml | 0.7.1 | PSF-2.0 | |
 | PP-OCRv5 mobile text detection (`ppocrv5_mobile_det.onnx`) | PaddlePaddle's ONNX release | Apache-2.0 | Inside the heocr wheel, with its LICENSE and NOTICE. Finds the text of photos. |
 | HeOCR orientation classifier (`orient-v1.onnx`) | v1 | Apache-2.0 | Inside the heocr wheel, with its NOTICE. |
-| onnxruntime | 1.23.2 | MIT | Runs the two models above. Its `ThirdPartyNotices.txt` ships with it. Its conversion tools and its separate C library are removed by `scripts/prune_desktop_bundle.py`; the packages only those use (sympy, protobuf, flatbuffers, coloredlogs, packaging) are not installed. Microsoft's Windows build emits trace events by default; the app switches them off before any model is loaded (`engine.quiet_onnxruntime`). |
+| onnxruntime | 1.23.2 | MIT | Runs the bundled ONNX models. Its `ThirdPartyNotices.txt` ships with it. Its conversion tools and its separate C library are removed by `scripts/prune_desktop_bundle.py`; the packages only those use (sympy, protobuf, flatbuffers, coloredlogs, packaging) are not installed. Microsoft's Windows build emits trace events by default; the app switches them off before any model is loaded (`engine.quiet_onnxruntime`). |
 | NumPy | 2.5.5 | BSD-3-Clause | Bundles OpenBLAS and LAPACK (BSD-3-Clause) with parts of GCC's runtime (GPL-3.0 with the GCC Runtime Library Exception, see below); its licence texts are in its `dist-info`. |
 
 ## OCR
@@ -29,6 +29,7 @@ HeOCR Proofreader is Apache-2.0. This is every component its macOS app and Windo
 | HeOCR Literature MEASURED (`heocr_literature`) | v1.0 | Apache-2.0 | HeOCR/heocr-literature-measured, doi:10.5281/zenodo.24620176. Bundled with the model menu |
 | HeOCR P-hist MEASURED (`phist_v2`) | v1.1 | Apache-2.0 | HeOCR/heocr-p-hist-measured, doi:10.5281/zenodo.24581274. Bundled with the model menu |
 | HeOCR Pointed MEASURED (`heocr_pointed`) | v1.0 | Apache-2.0 | HeOCR/heocr-pointed-measured, doi:10.5281/zenodo.24620184. Bundled with the model menu |
+| HeOCR Hebrew line reader (n2) | [`5b66854`](https://huggingface.co/HeOCR/heocr-lines-n2/tree/5b66854542f8f5561bd4212e465cffc0139741e5) | Apache-2.0 | Bundled with the four print models. Its licence, notice and training-data credits ship in `resources/licenses/heocr-model-n2-*.txt`. |
 | Leptonica | 1.87.0 | Leptonica licence (BSD-2-Clause style) | Static, via vcpkg 2026.10.16 |
 | libpng | 1.6.59 | PNG Reference Library License v2 | Static, inside Tesseract |
 | zlib | 1.3.2 | zlib | Static, inside Tesseract |
@@ -84,7 +85,6 @@ On macOS the app removes the parts of Python it never uses: Tcl/Tk, curses (ncur
 ## Not bundled, on purpose
 
 - **LibreOffice** (MPL-2.0), which heocr can use for DOC, RTF, ODT, XLS, ODS, PPT and ODP. The app turns conversion off and says so for those files.
-- **HeOCR's trained models.** Both apps use the stock Tesseract `heb` model selected explicitly.
 
 ## Acknowledgements the licences ask for
 

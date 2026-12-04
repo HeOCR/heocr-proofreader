@@ -709,13 +709,19 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     order_columns(lines)
     paragraph = 0
     previous = None
+    left_margins = {kind: statistics.quantiles(ends, n=5)[0] for kind in ('text', 'footnote') if len(
+        ends := [line.box[0] for line in lines if line.kind == kind and line.box and line.words]) >= 2}
+    note_margin = max((line.box[2] for line in lines if line.kind == 'footnote' and line.box and line.words), default=1)
     for line in lines:
         if not line.words:
             line.paragraph = paragraph
             continue
         if previous and line.box and previous.box:
             gap = line.box[1] - previous.box[1]
-            indent = line.kind == 'text' and previous.kind == 'text' and line.box[2] < right_margin - .025 and previous.box[2] >= right_margin - .025
+            margin = {'text': right_margin, 'footnote': note_margin}.get(line.kind)
+            # The row before an indent is full, or it is the short end of a paragraph of one row.
+            indent = (margin and line.kind == previous.kind and line.box[2] < margin - .025
+                      and (previous.box[2] >= margin - .025 or previous.box[0] > left_margins.get(line.kind, 1) + .06))
             if line.kind == previous.kind == 'verse':
                 stanza_gap = gap > 1.65 * spacing and line.box[1] - previous.box[3] > .65 * spacing
                 if id(line) in labels or stanza_gap and id(previous) not in labels:

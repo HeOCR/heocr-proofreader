@@ -458,3 +458,26 @@ def test_smaller_rows_in_the_middle_of_ordinary_text_are_no_notes():
         row.box = (*row.box[:3], row.box[1] + .018)
     scan = Image.new('L', (1000, 1400), 120)
     assert {line.kind for line in reading.layout(rows, scan)} == {'text'}
+
+
+def test_every_note_begins_a_paragraph_at_its_indent():
+    rows = [row for i in range(4) for row in prose(.33 + .09 * i)]
+    notes = [printed(text, .735 + .025 * i, right=right, height=.017) for i, (text, right) in enumerate((
+        ('מן הספר הקודם עמוד ראשון', .82), ('ושם נזכר גם שם ההר', .87), ('כתב יד שבידי המחבר', .82), ('וכן בדפוס השני', .868)))]
+    with ruled([(.69, .87, .712)]) as scan:
+        out = reading.layout([*rows, *notes], scan)
+    assert [line.kind for line in out[12:]] == ['footnote'] * 4
+    first, second, third, fourth = (line.paragraph for line in out[12:])
+    assert first == second < third == fourth
+
+
+def test_short_speeches_one_below_the_other_are_paragraphs_of_their_own():
+    rows = [row for i in range(3) for row in prose(.20 + .09 * i)]
+    speeches = [printed('"לאן אתה?"', .47, left=.62, right=.83), printed('"אל החוף."', .50, left=.64, right=.83),
+                printed('"חכה לי שם עד שאשוב מן ההר ואביא"', .53, right=.83), printed('"את הפנס."', .56, left=.70)]
+    with Image.new('L', (500, 700), 'white') as scan:
+        out = reading.layout([*rows, *speeches], scan)
+    assert {line.kind for line in out} == {'text'}
+    assert len({line.paragraph for line in out[:9]}) == 1
+    body, one, two, three, end = (out[i].paragraph for i in (8, 9, 10, 11, 12))
+    assert body < one < two < three == end

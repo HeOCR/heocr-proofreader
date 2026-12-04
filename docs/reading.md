@@ -37,6 +37,12 @@ extend an existing line when the retry also retains its first reading.
 Unreadable candidates stay in the draft as boxed, strong review marks. The
 mark is editable and is not copied into the text as a word.
 
+When OCR repeatedly fragments the rows of a single column, the reader tries
+whole rows measured from the scan. Failed retries preserve readable fragments
+or leave one required review place for the unread row. On dense pages, a clear
+gutter allows the same check inside each column, including where letters touch.
+The local layout keeps unread places visible when ordering the two columns.
+
 To repeat the synthetic coverage comparison, install the print models and use
 an OFL-licensed Hebrew font such as Noto Serif Hebrew:
 

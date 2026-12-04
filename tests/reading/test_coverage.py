@@ -1,9 +1,11 @@
 from threading import Event
 
 from PIL import Image, ImageDraw
+import pytest
 
 from heocr_proofreader import deciding
 from heocr_proofreader.model import Line, Reading, Weights, Word
+from heocr_proofreader.reading._bands import scan_bands
 from heocr_proofreader.reading._coverage import recover
 
 
@@ -61,6 +63,96 @@ def test_a_page_where_nothing_can_be_read_still_has_a_review_mark():
     assert len(lines) == 1 and not lines[0].words
     page = deciding.decide('p1', {'heocr': Reading('heocr', 'heocr', lines=lines)}, 'old', Weights())
     assert page.lines[0].tokens[0].why == 'unread_line'
+
+
+def test_fragmented_single_column_is_read_once_per_physical_row():
+    with Image.new('L', (600, 750), 240) as scan:
+        draw = ImageDraw.Draw(scan)
+        lines = []
+        for i in range(12):
+            y = 85 + 32 * i
+            for x in range(58 + i % 9, 548, 11):
+                draw.rectangle((x, y, x + 7, y + 13), fill=40)
+                draw.point((x + 2, y + 16), fill=50)  # a detached vowel point
+            if i == 6:
+                continue
+            box = (60/600, y/750, 550/600, (y+15)/750)
+            if i < 6:
+                lines.append(Line([Word('אוֹר')], box=(.51, box[1], box[2], box[3])))
+                lines.append(Line([Word('שָׁקֵט')], box=(box[0], box[1], .56, box[3])))
+            else:
+                lines.append(Line([Word('אוֹר'), Word('שָׁקֵט')], box=box))
+
+        def recognize(crops):
+            assert len(crops) == 7
+            assert all(crop.width > 7 * crop.height for crop in crops)
+            return ['אוֹר שָׁקֵט'] * 6 + ['']
+
+        recover(scan, lines, recognize, Event(), pointed=True)
+    assert len(lines) == 12
+    assert [i for i, line in enumerate(lines) if not line.words] == [6]
+    page = deciding.decide('p1', {'heocr': Reading('heocr', 'heocr', lines=lines)}, 'pointed', Weights())
+    assert len(page.lines) == 12
+    assert [i for i, line in enumerate(page.lines) if any(t.why == 'unread_line' for t in line.tokens)] == [6]
+
+
+def test_the_rule_under_a_title_does_not_hide_its_printed_row():
+    with Image.new('L', (600, 750), 240) as scan:
+        draw = ImageDraw.Draw(scan)
+        for i in range(12):
+            y = 104 + i*32
+            for x in range(60 + i % 9, 550, 11):
+                draw.rectangle((x, y, x+7, y+12), fill=45)
+        for x in (259, 272, 285, 301, 317, 332, 535):
+            draw.rectangle((x, 49, x+7, 61), fill=45)
+        draw.line((60, 65, 550, 65), fill=35, width=3)
+        bands = scan_bands(scan)
+    assert len(bands) == 13
+    assert bands[0][1] <= 50/750 < bands[0][3] < 64/750
+
+
+@pytest.mark.parametrize('columns', [((85, 354), (419, 688)), ((58, 237), (291, 469), (525, 707))])
+def test_a_lost_newspaper_column_leaves_a_place_even_when_the_ink_touches(columns):
+    with Image.new('L', (780, 1000), 245) as scan:
+        draw = ImageDraw.Draw(scan)
+        lines = []
+        for i in range(24):
+            y = 140 + 24*i
+            for left, right in columns:
+                for x in range(left + i % 9, right, 11):
+                    draw.rectangle((x, y, x + 7, y + 9), fill=40)
+                if left == columns[0][0] and 4 <= i < 10:
+                    # Blotches connect the small type. No separate letters in
+                    # this row are available to the component-based fallback.
+                    draw.line((left, y + 4, right + 4, y + 4), fill=45)
+                else:
+                    lines.append(Line([Word('רוח')], box=(left/780, y/1000, (right+6)/780, (y+10)/1000)))
+        recover(scan, lines, lambda crops: [''] * len(crops), Event())
+    page = deciding.decide('p1', {'heocr': Reading('heocr', 'heocr', lines=lines)}, 'old', Weights())
+    for i in range(4, 10):
+        y = (145 + 24*i)/1000
+        assert any(box and box[0] < .18 and box[2] < columns[1][0]/780 and box[1] <= y <= box[3]
+                   for box in (t.box for t in page.tokens() if t.why == 'unread_line'))
+
+
+@pytest.mark.parametrize('missing', [(6,), tuple(range(6, 16))])
+def test_unread_rows_in_a_narrow_poem_remain_visible(missing):
+    with Image.new('L', (650, 750), 242) as scan:
+        draw = ImageDraw.Draw(scan)
+        lines = []
+        for i in range(16):
+            y = 102 + 30*i
+            left = 190 + i % 9
+            for x in range(left, 478, 11):
+                draw.rectangle((x, y, x + 7, y + 11), fill=65)
+            if i in missing:
+                draw.line((left, y + 5, 480, y + 5), fill=70)
+            else:
+                lines.append(Line([Word('שִׁיר קָטָן')], box=(left/650, y/750, 487/650, (y+12)/750)))
+        recover(scan, lines, lambda crops: [''] * len(crops), Event(), pointed=True)
+    page = deciding.decide('p1', {'heocr': Reading('heocr', 'heocr', lines=lines)}, 'pointed', Weights())
+    marks = [t.box for t in page.tokens() if t.why == 'unread_line']
+    assert all(any(box[1] < (107+30*i)/750 < box[3] for box in marks) for i in missing)
 
 
 def test_n2_passes_line_images_to_the_loaded_crnn():

@@ -175,6 +175,8 @@ def _ornament_line(line, gray, normal):
     if sum(char.isalnum() for char in line.text) > 3:
         return False
     left, top, right, bottom = line.box
+    if not line.words and bottom - top > 3 * normal:
+        return False  # The recovery box can enclose a whole paragraph.
     width, height = gray.size
     if line.text.isdecimal() and right - left >= .12:
         with _gray_crop(gray, line.box) as crop:

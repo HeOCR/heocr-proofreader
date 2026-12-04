@@ -273,6 +273,19 @@ def test_split_flourish_is_not_a_digit_or_a_word_in_the_draft_or_word(tmp_path):
     assert '>4<' not in xml and '>גר<' not in xml
     assert 'גשם' in xml and '>7</w:t>' in xml
 
+
+def test_a_box_of_several_unread_rows_is_not_a_title_ornament():
+    from PIL import ImageDraw
+
+    unread = Line(box=(.25, .28, .68, .51))
+    with Image.new('L', (600, 800), 238) as scan:
+        draw = ImageDraw.Draw(scan)
+        for y in range(228, 406, 23):
+            for x in (151, 220, 275, 357):
+                draw.rectangle((x, y, x+45, y+9), fill=35)
+        lines = reading.layout([*prose(.12), unread, *prose(.55)], scan)
+    assert unread in lines
+
 def test_combined_margin_can_recover_misread_number_across_a_scan_gap():
     from PIL import ImageDraw
 
@@ -362,3 +375,24 @@ def test_local_layout_finishes_the_right_prose_column_before_switching_left():
     with Image.new('L', (700, 950), 'white') as scan:
         reading.layout(mixed, scan)
     assert mixed == [title, *right, *left, footer]
+
+
+def test_unread_box_across_a_newspaper_gutter_does_not_mix_the_columns():
+    right = [printed('הגשם ירד על הבתים בכפר', .16+i*.035, left=.505, right=.94) for i in range(12)]
+    left = [printed('הרוח עברה בין עצי הגן', .165+i*.035, left=.055, right=.492) for i in range(12)]
+    unread = Line(box=(.476, .33, .525, .347))
+    mixed = [*right[:4], *left[:6], unread, *right[4:], *left[6:]]
+    with Image.new('L', (700, 950), 'white') as scan:
+        reading.layout(mixed, scan)
+    assert [line for line in mixed if line.words] == right + left
+    assert unread in mixed
+
+
+def test_two_column_repair_keeps_a_third_newspaper_column_in_its_place():
+    columns = [[printed('הגשם ירד על הבתים בכפר', .10+i*.035, left=a, right=b)
+                for i in range(13)] for a, b in ((.68, .95), (.36, .64), (.05, .33))]
+    expected = [line for column in columns for line in column]
+    page = expected.copy()
+    with Image.new('L', (700, 950), 'white') as scan:
+        reading.layout(page, scan)
+    assert page == expected

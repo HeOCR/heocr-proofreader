@@ -63,6 +63,14 @@ def test_parallel_columns_keep_the_source_order_without_joined_peer_rows():
     assert [line.text for line in draft(columns, columns).lines] == [line.text for line in columns]
 
 
+def test_joined_peer_boxes_cannot_interleave_sustained_prose_columns():
+    right = [printed('הרוח הטובה נשבה מן ההרים עד הכפר', .51, .93, .15+i*.029) for i in range(12)]
+    left = [printed('הגשם ירד על הסירה ליד רציף האבן', .08, .49, .15+i*.029) for i in range(12)]
+    joined = [printed(f'{a.text} {b.text}', .08, .93, a.box[1]) for a, b in zip(right[::4], left[::4])]
+    result = draft(joined, right+left)
+    assert [line.box for line in result.lines] == [line.box for line in right+left]
+
+
 def test_two_read_rows_cover_one_tall_unread_region():
     a = printed('רוח טובה נשבה מן הים', .15, .88, .30)
     b = printed('הסירה שכנה ליד הנהר', .18, .87, .329)
@@ -78,6 +86,51 @@ def test_a_read_row_on_either_side_does_not_cover_unread_ink():
     unread = Line(box=(.14, .30, .89, .384))
     out = draft([unread], [a, b])
     assert [token.box for token in out.tokens() if required_review(token)] == [unread.box]
+
+
+def test_a_tall_box_does_not_clear_the_next_printed_baseline():
+    high = printed('זאת השורה הראשונה שבדף', .15, .88, .30)
+    high.box = (.15, .30, .88, .346)
+    unread = Line(box=(.24, .336, .88, .346))
+    low = printed('הסירה שכנה ליד הנהר', .18, .87, .356)
+    out = draft([high, unread, low], [high, low])
+    assert [token.box for token in out.tokens() if required_review(token)] == [unread.box]
+
+
+def test_the_second_local_reader_supplies_a_row_with_no_anchor_box():
+    high = printed('רוח טובה נשבה מן הים', .15, .88, .30)
+    mid = printed('בינתיים חלף הגשם מעל הכפר', .22, .88, .33)
+    low = printed('הסירה שכנה ליד הנהר עם דייגים חדשים', .18, .87, .36)
+    # Force the more verbose but incomplete reader to supply the page layout.
+    fragment = printed('הרוח הטובה נשבה מן הים עוד ועוד כל הזמן במשך כל הלילה הקר', .15, .88, .30)
+    out = draft([high, mid, low], [fragment, low])
+    assert len(out.lines) == 3
+    assert out.lines[1].text == mid.text
+    assert out.lines[1].box == mid.box
+    assert all(token.mark for token in out.lines[1].tokens)
+
+
+def test_a_short_unread_fragment_does_not_mark_every_word_in_the_row():
+    whole = printed('רוח טובה נשבה מן הים', .15, .88, .30)
+    fragment = Line(box=(.55, .30, .88, .324))
+    following = printed('הסירה שכנה ליד הנהר', .18, .87, .36)
+    out = draft([fragment, following], [whole, following])
+    assert out.lines[0].text == whole.text
+    assert not any(token.mark == 'strong' for token in out.lines[0].tokens)
+
+
+def test_a_preferred_reader_cannot_leave_a_whole_boxed_row_blank():
+    from heocr_proofreader.model import reading_from_text
+
+    top = printed('רוח טובה נשבה מן הים', .15, .88, .30)
+    row = printed('בינתיים חלף הגשם מעל הכפר', .22, .88, .33)
+    bottom = printed('הסירה שכנה ליד הנהר', .18, .87, .36)
+    local = Reading('heocr', 'heocr', lines=[top, row, bottom])
+    cloud = reading_from_text(f'{top.text}\n{bottom.text}', 'gemini', 'gemini')
+    result = decide('p', {r.reader: r for r in (local, cloud)}, 'modern', Weights())
+    actual = next(line for line in result.lines if line.box == row.box)
+    assert actual.text == row.text
+    assert all(token.mark == 'strong' for token in actual.tokens)
 
 
 def test_nested_unread_boxes_make_one_stop_at_the_larger_box():

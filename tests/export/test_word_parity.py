@@ -1,6 +1,5 @@
 """Compare displayed draft words with the Word document in printed order."""
 
-from difflib import SequenceMatcher
 import json
 import os
 from pathlib import Path
@@ -83,8 +82,16 @@ def screen_words(session, page):
 
 
 def changed_words(expected, actual):
-    return sum(max(b - a, d - c) for op, a, b, c, d in
-               SequenceMatcher(None, expected, actual, autojunk=False).get_opcodes() if op != 'equal')
+    if expected == actual:
+        return 0
+    cost = list(range(len(actual) + 1))
+    for i, wanted in enumerate(expected, 1):
+        diagonal, cost[0] = cost[0], i
+        for j, shown in enumerate(actual, 1):
+            above = cost[j]
+            cost[j] = min(cost[j - 1] + 1, above + 1, diagonal + (wanted != shown))
+            diagonal = above
+    return cost[-1]
 
 
 def audit(source, target, *, legacy=False, complete=False):

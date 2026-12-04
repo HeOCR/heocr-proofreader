@@ -133,7 +133,7 @@ def test_footnote_block_can_start_above_bottom_fifth_after_a_rule():
         *prose(.515),
         printed('שורה אחרונה לפני הפירוש', .605),
         printed('1) זהו הפירוש הראשון', .646, height=.013),
-        printed('כאן ממשיכים לפרש את העניין', .670, height=.013),
+        printed('1796, וכאן ממשיכים לפרש את העניין', .670, height=.013),
         printed('2) כאן מתחיל פירוש אחר', .694, height=.013),
     ]
     with Image.new('L', (500, 700), 'white') as scan:

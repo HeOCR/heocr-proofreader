@@ -63,6 +63,31 @@ def test_parallel_columns_keep_the_source_order_without_joined_peer_rows():
     assert [line.text for line in draft(columns, columns).lines] == [line.text for line in columns]
 
 
+def test_two_read_rows_cover_one_tall_unread_region():
+    a = printed('רוח טובה נשבה מן הים', .15, .88, .30)
+    b = printed('הסירה שכנה ליד הנהר', .18, .87, .329)
+    unread = Line(box=(.14, .30, .89, .353))
+    out = draft([unread], [a, b])
+    assert [row.text for row in out.lines] == [a.text, b.text]
+    assert not any(required_review(token) for token in out.tokens())
+
+
+def test_a_read_row_on_either_side_does_not_cover_unread_ink():
+    a = printed('רוח טובה נשבה מן הים', .15, .88, .30)
+    b = printed('הסירה שכנה ליד הנהר', .18, .87, .36)
+    unread = Line(box=(.14, .30, .89, .384))
+    out = draft([unread], [a, b])
+    assert [token.box for token in out.tokens() if required_review(token)] == [unread.box]
+
+
+def test_nested_unread_boxes_make_one_stop_at_the_larger_box():
+    small = Line(box=(.21, .08, .24, .10))
+    large = Line(box=(.17, .08, .24, .106))
+    a = printed('רוח טובה נשבה מן הים', .15, .88, .30)
+    out = draft([small, a], [large, a])
+    assert [token.box for token in out.tokens() if required_review(token)] == [large.box]
+
+
 def test_cloud_joined_verse_places_both_boxed_halves_once():
     from heocr_proofreader.model import reading_from_text
 

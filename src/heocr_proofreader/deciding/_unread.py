@@ -1,11 +1,31 @@
 """Place cloud text using its matched scan neighbours."""
 
 from collections import defaultdict
+from statistics import median
 
 from heocr_proofreader.deciding._refresh import _covered
 from heocr_proofreader.model import Choice, TextLine
 
 RESERVED_KINDS = {'page_number', 'running_head'}
+
+
+def covered_by_rows(box, rows):
+    """A tall unread box can describe several rows another reader already read."""
+    left, top, right, bottom = box
+    coverage = [(max(top, y0), min(bottom, y1), y1 - y0) for x0, y0, x1, y1 in rows
+                if min(right, x1) - max(left, x0) >= .8 * (right - left)
+                and min(bottom, y1) > max(top, y0)]
+    if len(coverage) < 2:
+        return False
+    max_gap = .6 * median(height for _, _, height in coverage)
+    end = top
+    covered = 0.0
+    for start, stop, _ in sorted(coverage):
+        if start - end > max_gap:
+            return False
+        covered += max(0, stop - max(end, start))
+        end = max(end, stop)
+    return bottom - end <= max_gap and covered >= .75 * (bottom - top)
 
 
 def _union(boxes):

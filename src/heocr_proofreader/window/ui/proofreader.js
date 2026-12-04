@@ -299,7 +299,7 @@ function drawPrimary() {
   const name = view?.blank ? "blankCandidateShort" : waiting ? "readingTitle" : finished ? "pageIsDone" :
     band && index >= 0 ? "placeOf" : pending.length === 1 ? "placeLeft1" :
       pending.length ? "placesLeft" : places.length ? "allChecked" :
-        view?.reader_family_count === 1 ? "oneReaderShort" : "noPlaces";
+        view?.reader_family_count === 1 ? "compareWholePage" : "noPlaces";
   marks.textContent = t(name, {count: pending.length || places.length, number: index + 1, total: places.length});
   if (state.savedMoment || finished || name === "allChecked") {
     marks.prepend(icon("check"));
@@ -550,7 +550,7 @@ function drawStrip() {
     const index = first + offset;
     const label = t("pageShort", {number: index + 1});
     const marks = page.strong + page.soft;
-    const count = t(page.reader_family_count === 1 && !marks ? "oneReaderShort" : "pageMarks", {count: marks});
+    const count = t(page.reader_family_count === 1 && !marks ? "compareWholePage" : "pageMarks", {count: marks});
     const summary = pageStatus(page);
     const item = button("", () => {
       $("find-dialog").close();
@@ -679,6 +679,10 @@ function drawWaiting(view) {
   }));
 }
 
+function successfulReadings(view) {
+  return view?.readings.filter(result => result.status === "ok").length ?? 0;
+}
+
 function drawReaderStatus() {
   const view = state.view;
   const result = readerNotice(state.book, view, state.overCap.get(state.page));
@@ -687,9 +691,11 @@ function drawReaderStatus() {
   const notice = $("notice-message");
   const count = tokens().filter(token => token.mark).length;
   const single = view?.text && view.reader_family_count === 1;
-  const key = result?.key ?? (single ? count ? "oneReaderMarks" : "oneReaderNoMarks" : null);
+  const readings = successfulReadings(view);
+  const key = result?.key ?? (single ? readings > 1 ? "sameFamilyReview" :
+    count ? "oneReaderMarks" : "oneReaderNoMarks" : null);
   const reader = result?.reader ? `\u2068${t(result.reader)}\u2069` : "";
-  const text = key ? t(key, {count, reader}) : "";
+  const text = key ? t(key, {count, reader, readings}) : "";
   const busy = key === "noticeReading";
   const problem = result && !busy;
   if (notice.textContent !== text) notice.replaceChildren(icon(busy ? "spinner" : problem ? "warning" : "info"), el("span", text));
@@ -721,9 +727,8 @@ function drawReaderButton() {
   const active = state.book.readers.filter(reader => !reader.ready &&
     (!reader.paid || state.book.families.includes(reader.family)));
   const reading = state.view.busy.length > 0;
-  const good = state.view.readings.filter(result => result.status === "ok").length;
-  const key = reading ? "readersSome" : state.view.reader_family_count === 1 ? "oneReaderShort" :
-    good ? "readersAll" : "readers";
+  const good = successfulReadings(state.view);
+  const key = reading ? "readersSome" : good === 1 ? "oneReaderShort" : good ? "readersAll" : "readers";
   const label = t(key, {a: good, n: reading ? Math.max(good, active.length) : good});
   const button = $("readers");
   button.querySelector("use").setAttribute("href", reading ? "#icon-spinner" : "#icon-readers");

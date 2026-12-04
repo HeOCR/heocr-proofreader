@@ -12,8 +12,10 @@ import sys
 import threading
 import time
 import traceback
+import unicodedata
 import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--app", type=Path, required=True)
@@ -29,8 +31,6 @@ args.work.mkdir(parents=True, exist_ok=False)
 os.environ["HEOCR_PROOFREADER_HOME"] = str(args.work / "preferences")
 os.environ["HEOCR_PROOFREADER_WINDOW_CHECK"] = str(args.work / "walk.json")
 os.environ["HEOCR_PROOFREADER_INSTALL_TEST"] = str(args.work)
-if sys.platform == "win32":
-    os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--force-device-scale-factor=1.25"
 sys.path[:0] = [str(args.app.resolve()), str(args.packages.resolve())]
 
 import webview
@@ -105,15 +105,27 @@ def watch(window, report_path):
            f"$({json.dumps(element)}).dispatchEvent(new Event('input', {{bubbles: true}}));")
 
     def fit():
-        for _ in range(3):
-            current = read("[innerWidth, innerHeight, devicePixelRatio]")
-            if current[:2] == [width, height]:
-                break
-            units = current[2] if sys.platform == "win32" else 1
-            window.resize(round(window.width + (width - current[0]) * units),
-                          round(window.height + (height - current[1]) * units))
-            time.sleep(.4)
-        return read("[innerWidth, innerHeight, devicePixelRatio]")
+        if sys.platform == "win32":
+            from System import Func, Object
+            from webview.platforms.winforms import BrowserView
+
+            control = BrowserView.instances[window.uid].webview
+            settings = json.dumps({"width": width, "height": height, "deviceScaleFactor": scale,
+                                   "screenWidth": width, "screenHeight": height, "mobile": False})
+            task = control.Invoke(Func[Object](lambda: control.CoreWebView2.CallDevToolsProtocolMethodAsync(
+                "Emulation.setDeviceMetricsOverride", settings)))
+            assert task.Wait(10000), "WebView2 did not apply the target viewport"
+        else:
+            for _ in range(3):
+                current_width, current_height = read("[innerWidth, innerHeight]")
+                if (current_width, current_height) == (width, height):
+                    break
+                window.resize(window.width + width - current_width, window.height + height - current_height)
+                time.sleep(.4)
+        viewport = read("[innerWidth, innerHeight, devicePixelRatio]")
+        if sys.platform == "win32" and viewport != [width, height, scale]:
+            raise AssertionError(f"Unexpected WebView2 viewport: {viewport!r}")
+        return viewport
 
     def visible(selector):
         return js(f"(() => {{const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect(); "
@@ -157,10 +169,9 @@ def watch(window, report_path):
                     if any(reader["status"] != "ok" for reader in record["readers"]):
                         record["friction"].append("An OCR reader returned no successful reading")
                     record["step"] = "correct"
-                    if js('!$("next").hidden && !state.view.review.places[0]?.required'):
-                        click("#next")
-                    else:
-                        click("#lines .word:not(.unread)")
+                    body = "#lines :is(.line-text, .line-verse) .word:not(.unread)"
+                    marked = f"{body}:is(.strong, .soft)"
+                    click(marked if js(f"Boolean(document.querySelector({json.dumps(marked)}))") else body)
                     wait("state.editor?.mode === 'word'")
                     if not visible("#editor-input") or not visible("#editor-save"):
                         record["friction"].append("The correction or Save button opens below the visible window")
@@ -186,8 +197,9 @@ def watch(window, report_path):
                     click("#save-export")
                     wait("!$('export-path').hidden && $('export-path').textContent.endsWith('.docx')", 90)
                     with zipfile.ZipFile(target) as docx:
-                        document = docx.read("word/document.xml").decode("utf-8")
-                        assert marker in document, "Saved correction is absent from Word"
+                        document = ElementTree.fromstring(docx.read("word/document.xml"))
+                        contents = unicodedata.normalize("NFC", "".join(document.itertext()))
+                        assert unicodedata.normalize("NFC", marker) in contents, "Saved correction is absent from Word"
                         record["word"] = True
                     click("#close-export")
                     record["step"] = "reopen"

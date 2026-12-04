@@ -408,11 +408,17 @@ def _draft_rows(anchor, local):
         if line.words or not line.box:
             rows.append((line, anchor.reader, False))
             continue
-        matches = [(other, reading.reader, True) for reading in local if reading is not anchor
-                   for other in reading.lines if other.words and _same_place(line.box, other.box)
-                   and not any(old.words and _same_place(old.box, other.box) for old in anchor.lines)
-                   and not any(placed.words and _same_place(placed.box, other.box) for placed, _, _ in rows)]
-        rows.extend(matches or [(line, anchor.reader, False)])
+        before = len(rows)
+        for reading in local:
+            if reading is anchor:
+                continue
+            for other in reading.lines:
+                if (other.words and _same_place(line.box, other.box)
+                        and not any(old.words and _same_place(old.box, other.box) for old in anchor.lines)
+                        and not any(placed.words and _same_place(placed.box, other.box) for placed, _, _ in rows)):
+                    rows.append((other, reading.reader, True))
+        if len(rows) == before:
+            rows.append((line, anchor.reader, False))
     has_folio = any(line.kind == 'page_number' for line, _, _ in rows)
     if not has_folio or any(review for _, _, review in rows):
         # A folio seen by another local reader still has its own place.

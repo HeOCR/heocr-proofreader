@@ -12,6 +12,7 @@ from itertools import groupby
 
 from heocr_proofreader.deciding._doubt import SOFT_CONFIDENCE, doubt, n2_margin, prefer_known, weakest, word_evidence
 from heocr_proofreader.deciding._margin import folio_value, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins
+from heocr_proofreader.deciding._niqqud import BIDI_CONTROLS, vote_niqqud
 from heocr_proofreader.deciding._review import format_cause, set_review_priorities
 from heocr_proofreader.deciding._refresh import _covered, merge_current
 from heocr_proofreader.deciding._unread import RESERVED_KINDS, box_cloud_words, covers_word_line, place_cloud_lines
@@ -20,7 +21,6 @@ from heocr_proofreader.parts import Pasted
 
 ORDER = ("gemini", "claude", "heocr")
 COMPARE_SIGNS = str.maketrans({'״': '"', '׳': "'", '־': '-'})
-BIDI_CONTROLS = str.maketrans('', '', '\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069')
 # Provisional estimates. The lead's comparison favors n2 for old print;
 # the lead chose Gemini as the starting reader for modern and unknown print.
 PRIORS = {
@@ -616,6 +616,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                      if not (paste_conflict and len(votes) > 1 and r.family == 'gemini')
                      and read(r.reader)]
             winner = _pointed_word(winner, letters, forms, weights)
+            winner = vote_niqqud(winner, forms, weights)
         choices.sort(key=lambda c: c.text != winner)
         readings_by_family = [value for value, _ in votes.values()]
         why = 'paste_disagrees' if paste_conflict else _disagreement(readings_by_family)

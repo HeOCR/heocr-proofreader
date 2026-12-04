@@ -126,7 +126,8 @@ def test_gemini_letters_keep_their_signs_with_n2_points_on_matching_words():
         'gemini': reading('gemini', 'gemini', 'שֵׁם-כָּאן בַּיִת'),
         'heocr-n2': reading('heocr-n2', 'heocr', 'שָׁם־כַּאן דֶּלֶת'),
     }
-    draft = decide('p', readers, 'pointed', Weights())
+    weights = Weights(points={'pointed': {'heocr-n2': [30, 30]}})
+    draft = decide('p', readers, 'pointed', weights)
     matched, mismatched = draft.tokens()
     assert (matched.text, matched.why) == ('שָׁם-כַּאן', 'points')
     assert (mismatched.text, mismatched.why) == ('בַּיִת', 'letters')
@@ -146,7 +147,8 @@ def test_transferred_points_match_hebrew_presentation_forms_and_keep_direction()
         'gemini': reading('gemini', 'gemini', 'שׁ\u200fֵם'),
         'heocr-n2': reading('heocr-n2', 'heocr', 'שָׁם'),
     }
-    token, = decide('p', readers, 'pointed', Weights()).tokens()
+    weights = Weights(points={'pointed': {'heocr-n2': [30, 30]}})
+    token, = decide('p', readers, 'pointed', weights).tokens()
     assert token.text == 'שָׁ\u200fם'
     assert token.why == 'points'
 
@@ -161,6 +163,32 @@ def test_when_the_points_winner_read_other_letters_keep_the_letter_winners_point
     token, = decide('p', readers, 'pointed', learned).tokens()
     assert token.text == 'שֵׁם'
     assert token.why == 'letters'
+
+
+def test_pointed_draft_combines_observed_marks_and_keeps_its_letter_winners_signs():
+    readers = {
+        'gemini': reading('gemini', 'gemini', 'שָׁלַם!'),
+        'heocr-n2': reading('heocr-n2', 'heocr', 'שַׂלֹם'),
+        'heocr': reading('heocr', 'heocr', 'שַׂלַם'),
+    }
+    token, = decide('p', readers, 'pointed', Weights()).tokens()
+    assert token.text == 'שַׁלַם!'
+    assert token.mark
+    assert token.choices[0].text == token.text and not token.choices[0].readers
+    assert {choice.text for choice in token.choices[1:]} == {r.text for r in readers.values()}
+
+
+def test_pasted_gemini_does_not_add_weight_to_the_api_point_vote():
+    readers = {
+        'gemini': reading('gemini', 'gemini', 'שָׁלַם'),
+        'heocr-n2': reading('heocr-n2', 'heocr', 'שַׁלֹם'),
+        'heocr': reading('heocr', 'heocr', 'שַׁלַם'),
+    }
+    token, = decide('p', readers, 'pointed', Weights()).tokens()
+    assert token.text == 'שַׁלַם'
+    readers['gemini-pasted'] = reading('gemini-pasted', 'gemini', 'שָׁלַם')
+    pasted, = decide('p', readers, 'pointed', Weights()).tokens()
+    assert pasted.text == token.text
 
 
 @pytest.mark.parametrize(('gemini', 'n2', 'expected'), [

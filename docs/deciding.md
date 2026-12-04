@@ -2,7 +2,7 @@
 
 The deciding package uses Python’s standard library and reads only its bundled vocabulary at runtime. It anchors matching words across the page and aligns changed spans in a narrow band, allowing a one-to-two-word match, and uses heocr's line structure and places when available. Missing places are estimated from nearby boxes. Choices retain the actual reader forms, including printing errors; similar-looking quotation marks and hyphens compare alike. A split reading may occupy one token containing two words.
 
-Each family gets one vote. The two heocr readers are represented by their higher-weight reader. When pasted Gemini and API Gemini disagree, the other families choose and the place is marked. When only Gemini and heocr vote, the family with the higher letter weight for the print kind supplies the displayed reading. Old print (including pre-1950 literature) starts with a higher weight for heocr-n2. Modern and unknown print start with a higher weight for Gemini. Learning can change the lead. With two independent votes within five percentage points, a known Hebrew word can replace a vocabulary miss. This rule leaves missing words, unusual signs, family majorities, and paste conflicts to the usual voting rules. Any disagreement between the two families is marked. A disagreement found only among a family's other readings gets a soft mark and does not affect the vote. For three families the sum of the reader confidence odds selects the letters; a majority is marked soft even when a higher weight changes the selection. Pointing is compared separately, and an actual pointed reading with matching letters can be selected. The initial confidence estimates are deliberately provisional; twenty prior observations smooth learned counts for each print type. `learn` records only disputed places and keeps letter and point counts separate.
+For letters, each family gets one vote. The two heocr readers are represented by their higher-weight reader. When pasted Gemini and API Gemini disagree, the other families choose and the place is marked. When only Gemini and heocr vote, the family with the higher letter weight for the print kind supplies the displayed reading. Old print (including pre-1950 literature) starts with a higher weight for heocr-n2. Modern and unknown print start with a higher weight for Gemini. Learning can change the lead. With two independent votes within five percentage points, a known Hebrew word can replace a vocabulary miss. This rule leaves missing words, unusual signs, family majorities, and paste conflicts to the usual voting rules. Any disagreement between the two families is marked. A disagreement found only among a family's other readings gets a soft mark and does not affect the vote. For three families the sum of the reader confidence odds selects the letters; a majority is marked soft even when a higher weight changes the selection. Pointing is compared separately, and an actual pointed reading with matching letters can be selected. The initial confidence estimates are deliberately provisional; twenty prior observations smooth learned counts for each print type. `learn` records only disputed places and keeps letter and point counts separate.
 
 When a new answer arrives, alignment maps existing places to the new draft, retaining user tokens, their IDs and notes. Matched lines keep their IDs and the proofreader's paragraph overrides. A line keeps its earlier kind and footnote marker only if the proofreader set its kind. Paragraph numbers are then recomputed from the new reading and the overrides. Line replacement keeps unchanged tokens, gives inserted words new IDs and estimates their boxes.
 
@@ -27,24 +27,23 @@ When both local engines return text, their disagreements are marks even when n2
 supplies the shown word. Agreeing local words do not get single-reader doubt
 marks. The local engines still share one family vote.
 
-In pointed print the letters and niqqud use separate scores. The starting
-weights come from disagreements on 30 development pages from ten scan items
-absent from n2's training list. Point accuracy uses only readers with the
-correct letters when their pointing differs. Each rate adds two correct and
-two incorrect observations to smooth it toward 0.5. Pasted Gemini starts with
-Gemini's rates. Readers outside the comparison start at the pooled rates.
-Voting and learning use
-Unicode canonical order for points and ignore invisible direction controls.
-Meteg and the two holam forms keep their distinctions. The point weights choose
-a reader independently, including both local readers. The draft keeps the
-letter winner's letters and punctuation. When the two winners agree on the
-letters, the draft copies the marks onto those letters. A bare reading never
-supplies points. A bare letter winner takes the highest-weight pointing
-available for its letters. A pointed letter winner keeps its own points
-when the point winner read different letters. Choices retain the readers'
-original texts.
-A tie keeps the letter winner's form. Proofread pages can teach different
-weights.
+In pointed print the letters and niqqud use separate scores. The draft keeps
+the letter winner's text and punctuation and votes on vowels, dagesh, shin
+dots, and other points separately at each letter. A holam moving between a
+letter and the adjacent vav is voted as one placement. Voters must have read
+the same letters and supplied some pointing. API and pasted Gemini share a
+voice. Both local readers can vote on points.
+
+The mark priors come from 34 checked development pages from 12 books. They
+use accuracy on disputed sites, with rates for each mark and letter-agreement
+context smoothed toward the reader's overall rate. Claude starts at the mean
+of the three measured production readers. The book's learned point counts
+are applied as before, with twenty prior observations. The word-level
+pointing is the fallback when there is no mark decision, including ties.
+A bare letter winner can take compatible pointing when there is only one
+pointed form. Canonical comparison ignores invisible direction controls.
+Choices retain the readers' original forms, and a combined form is shown
+without attributing it to a reader.
 
 When Gemini or pasted Gemini supplies a whole unmatched line, its matched
 neighbours in that reading determine where it goes. A folio or running head is

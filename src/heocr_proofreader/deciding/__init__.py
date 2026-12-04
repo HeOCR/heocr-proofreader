@@ -22,6 +22,7 @@ from heocr_proofreader.deciding._refresh import _covered, matched_slots, merge_c
 from heocr_proofreader.deciding._unread import (
     RESERVED_KINDS, box_cloud_words, covers_word_line, inline_owner, place_cloud_lines, recover_inline,
 )
+from heocr_proofreader.deciding._verse_order import order_boxed_verse
 from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, TextLine, Token, Weights, Word, renumber
 from heocr_proofreader.parts import Pasted
 
@@ -568,9 +569,10 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         return merge_current(PageText(page), current) if current is not None else PageText(page)
     ordered = local_folios(ordered, expected_folio)
     local = [r for r in ordered if r.family == 'heocr']
+    boxed_verse = print == 'pointed' and len(local) == len(ordered)
     cloud_rows = [_row_letters(line.text) for r in ordered if r.family != 'heocr' for line in r.lines
                   if print == 'pointed' or line.kind == 'verse']
-    if local and (len(local) > 1 or cloud_rows):
+    if local and (len(local) > 1 or cloud_rows or boxed_verse):
         merged = {}
         for r in local:
             peers = [other for other in local if other is not r]
@@ -580,6 +582,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             peer_rows = [line for other in peers for line in other.lines if line.words]
             lines = _join_cloud_fragments(aligned.lines, cloud_rows)
             lines = _coalesce_fragments(_restore_fragment_order(lines, peer_rows), peer_rows)
+            if boxed_verse:
+                lines = order_boxed_verse(lines)
             merged[r.reader] = replace(aligned, lines=lines)
         ordered = [merged.get(r.reader, r) for r in ordered]
         local = [merged[r.reader] for r in local]

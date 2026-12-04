@@ -28,4 +28,5 @@ def test_dashed_folio_missed_by_page_ocr_has_a_place_for_the_cloud(crop_text):
     cloud = reading_from_text('— 17 —\n' + '\n'.join(line.text for line in lines[1:]), 'gemini', 'gemini')
     out = deciding.decide('p', {local.reader: local, cloud.reader: cloud}, 'old', Weights())
     assert out.lines[0].kind == 'page_number' and '17' in out.lines[0].text
+    assert out.lines[0].tokens[0].box is not None
     assert all(line.text == body[1].text for line in out.lines[1:])

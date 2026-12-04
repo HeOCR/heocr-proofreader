@@ -388,3 +388,6 @@ def test_neighbouring_folio_supports_a_cloud_number_on_a_boxed_margin():
         ('running_head', head.text), ('page_number', '9'), ('text', body.text),
     ]
     assert {choice.text for choice in out.lines[1].tokens[0].choices} == {'0', '9'}
+    absent = decide('p', {local.reader: local}, 'old', Weights(), expected_folio=9)
+    token = absent.lines[1].tokens[0]
+    assert token.text == '0' and token.mark and token.box == misread.words[0].box

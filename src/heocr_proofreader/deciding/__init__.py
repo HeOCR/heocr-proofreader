@@ -790,12 +790,17 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                              'confidence' if confidence is not None and confidence < SOFT_CONFIDENCE else 'vocabulary')
         if review_row and winner:
             mark, why = 'strong', why or 'missing'
+        if line.kind == 'page_number' and expected_folio is not None and (value := folio_value(winner)):
+            if int(value) != expected_folio:
+                mark, why, cause = mark or 'soft', why or 'letters', cause or 'confidence'
         source_words = vals.get(row_reader, ([], ''))[0]
         if cloud_readers is not None:
             source_words = [w for r in local for w in vals.get(r.reader, ([], ''))[0] if w.box]
             if line.box is None and not source_words:
                 why, mark = why or 'extra', mark or 'soft'
         box = source_words[0].box if source_words else None
+        if line.kind == 'page_number' and box is None:
+            box = line.box
         exact = bool(source_words and source_words[0].exact)
         if not winner and box and exact and line.kind not in RESERVED_KINDS:
             # A measured word is a reading of this ink, even when another

@@ -17,7 +17,6 @@ from defusedxml import ElementTree
 from PIL import Image, ImageOps
 
 from heocr_proofreader.intake._fold import dark_fold
-from heocr_proofreader.intake._leaf import hide_facing_leaf
 from heocr_proofreader.model import Page, Source
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import Store
@@ -245,8 +244,6 @@ def prepare_scan(store: Store, page: str) -> Path:
                 temporary = Path(output.name)
                 cropped.thumbnail((4500, 4500))
                 with cropped.convert('RGB') as rgb:
-                    if p.crop == (0, 0, 1, 1):
-                        hide_facing_leaf(rgb)
                     rgb.save(output, format='JPEG', quality=92)
                 width, height = cropped.size
         store.change_page(page, width=width, height=height)

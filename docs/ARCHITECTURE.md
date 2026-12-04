@@ -75,7 +75,7 @@ With three families the majority decides, and the place is marked softly. The st
 `workflow.Session` is one open book. Each local reader has its own worker and can deliver a draft while the other reader runs. Three workers serve the optional online readers. Donation and weight updates run on separate workers.
 
 1. `intake.create_book` copies the files and makes the pages. Nothing is read until a Session is open.
-2. `show(page)`: this page and the next 4 are read. `read_all()`: the rest too.
+2. `show(page)`: this page and the next 4 are read. Once the visible scan is available, the next scan is prepared locally even if its reading is still pending. `read_all()`: the rest too.
 3. Each answer is saved as a `Reading`, and `deciding.decide` makes the page's draft again from all good readings. A refusal or a failure is saved too: the window shows it, and the others go on.
 4. `edit(page, change)` is one change by the proofreader. The old text is kept for undo.
 5. `done(page)` marks the page, teaches the weights (once a page), puts it in line for the donation when both the consent and the book allow it, and returns the next page.

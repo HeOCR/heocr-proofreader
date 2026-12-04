@@ -117,6 +117,7 @@ class Session:
         self._threads = [threading.Thread(target=self._work, args=([reader],), daemon=True) for reader in self._local]
         self._threads += [threading.Thread(target=self._work, args=(self._services,), daemon=True) for _ in range(PAID_AT_ONCE)]
         self._threads.append(threading.Thread(target=self._refresh_votes, daemon=True))
+        self._threads.append(threading.Thread(target=self._prepare_next_scan, daemon=True))
         self._threads.append(threading.Thread(target=self._donate, daemon=True))
         for thread in self._threads:
             thread.start()
@@ -228,7 +229,12 @@ class Session:
 
     def scan(self, page: str) -> Path:
         with self._scans:
-            return self.parts.intake.prepare_scan(self.store, page)
+            prepared = self.store.scan(page).is_file()
+            path = self.parts.intake.prepare_scan(self.store, page)
+        if not prepared:
+            with self._wake:
+                self._wake.notify_all()
+        return path
 
     def cached_scan(self, page: str) -> bytes | None:
         """Read a prepared scan without opening its source document."""
@@ -627,6 +633,32 @@ class Session:
                 self._notify('page', {'page': page})
 
     # -- the readers at work -----------------------------------------------------------------------
+
+    def _prepare_next_scan(self) -> None:
+        """Render one page ahead as soon as the displayed scan is on disk."""
+        attempted = set()
+        while not self._closing.is_set():
+            with self._wake:
+                pages = self.store.book().pages
+                visible = self._visible
+                following = self._current + 1
+                if visible is None or following >= len(pages) or not self.store.scan(visible).is_file():
+                    self._wake.wait()
+                    continue
+                page = pages[following]
+                key = page, self._cut.get(page, 0)
+                if key in attempted or self.store.scan(page).is_file():
+                    self._wake.wait()
+                    continue
+            with self._scans:
+                with self._wake:
+                    if self._closing.is_set() or visible != self._visible or key[1] != self._cut.get(page, 0):
+                        continue
+                    attempted.add(key)
+                try:
+                    self.scan(page)
+                except (OSError, PartError):
+                    pass  # explicit opening still prepares the image and reports failures
 
     def _wanted(self, page: str, reader: Reader, book) -> bool:
         if (page, reader.id) in self._busy or (page, reader.id) in self._tried or self._not_ready(reader):

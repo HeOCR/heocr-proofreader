@@ -56,7 +56,7 @@ function button(text, handler, className = "") {
 function translate() {
   root.lang = state.language;
   root.dir = state.language === "he" ? "rtl" : "ltr";
-  document.title = t("app");
+  document.title = state.book ? `⁨${state.book.title}⁩ · ${t("app")}` : t("app");
   for (const [data, attr] of [["t", null], ["title", "title"], ["label", "aria-label"], ["alt", "alt"]]) {
     for (const node of document.querySelectorAll(`[data-${data}]`)) {
       const text = t(node.dataset[data]);
@@ -408,6 +408,7 @@ function showBookTitle(title) {
   const heading = $("title");
   heading.textContent = title;
   heading.title = title;
+  document.title = `⁨${title}⁩ · ${t("app")}`;
 }
 
 async function openBook(book, fresh = false) {
@@ -458,6 +459,7 @@ async function showLibrary() {
   document.body.classList.remove("book-open");
   $("welcome").hidden = false;
   state.book = state.view = state.page = null;
+  document.title = t("app");
   state.refresh = state.bookRefresh = false;
   drawLibrary(await request("library"));
 }

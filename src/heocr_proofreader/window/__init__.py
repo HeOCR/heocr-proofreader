@@ -117,6 +117,7 @@ class Api:
         generation = self._generation
         self._session = self._make_session(store, lambda name, data: self._event(generation, name, data))
         book = self._session.book_view()
+        self._set_window_title(book.get("title"))
         self._book_id = book["id"]
         self._opened_at = now()
         self._page_ids = tuple(page["id"] for page in book["pages"])
@@ -129,6 +130,14 @@ class Api:
             page = next((page for page in pages if page["state"] != "done"), pages[0] if pages else None)
             book["position"] = {"page": page["id"], "token": None} if page else None
         return book
+
+    def _set_window_title(self, book_title: str | None = None) -> None:
+        window = self._window
+        if not hasattr(window, "set_title") or self._closing.is_set():
+            return
+        strings = _strings()
+        app = strings.get(self._settings.language, strings["he"])["app"]
+        window.set_title(f"\u2068{book_title}\u2069 · {app}" if book_title else app)
 
     def _make_session(self, store: Store, notify: Notify) -> Session:
         return Session(store, self._settings, notify)
@@ -223,6 +232,7 @@ class Api:
                 self._pending["drop", None, None] = {"name": "drop"}
 
     def library(self) -> list[dict] | dict:
+        self._set_window_title()
         try:
             books = []
             for path in Store.books(self._settings.library_folder):
@@ -312,7 +322,10 @@ class Api:
             if not isinstance(families, list) or not set(families) <= {"heocr"} | PAID:
                 return {"error": "bad_change"}
             changes = {**changes, "families": ["heocr", *(service for service in sorted(PAID) if service in families)]}
-        return self._session.set_book(**changes)
+        book = self._session.set_book(**changes)
+        if "title" in changes:
+            self._set_window_title(book.get("title"))
+        return book
 
     def _page_with_undo(self, page: str, view: dict) -> dict:
         if view.get("undo") is False:

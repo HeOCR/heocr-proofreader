@@ -557,6 +557,37 @@ def _verse_runs(lines, spacing):
             run.append(row)
 
 
+def _verse_page(lines, normal, spacing):
+    """Complete the verse of a page of poems, where one row that was read too long or too short breaks a stanza."""
+    rows = sorted((line for line in lines if line.kind in ('text', 'verse') and line.box and len(line.words) >= 2
+                   and line.box[3] - line.box[1] >= .6 * normal), key=lambda line: line.box[1])
+    rows = [line for i, line in enumerate(rows) if any(
+        abs(other.box[1] - line.box[1]) <= 1.65 * spacing for other in rows[max(0, i-1):i] + rows[i+1:i+2])]
+    beside = sum(after.box[1] - before.box[1] < .75 * spacing
+                 and min(before.box[2], after.box[2]) <= max(before.box[0], after.box[0])
+                 for before, after in zip(rows, rows[1:]))
+    if len(rows) < 8 or beside > .1 * len(rows) or sum(bool(_ITEM_MARK.match(line.text)) for line in rows) * 3 >= len(rows):
+        return  # Rows beside each other belong to columns, or stand around a picture.
+    width = statistics.median(line.box[2] - line.box[0] for line in rows)
+    if width >= .62 or not _ragged([line.box[0] for line in rows], width):
+        return
+    # Every row of verse begins at the right edge or at one indent, or in the middle.
+    ends = [line.box[2] for line in rows]
+    for _ in range(2):
+        edge = max(ends, key=lambda value: sum(abs(value - other) <= .018 for other in ends))
+        ends = [value for value in ends if abs(value - edge) > .018] or [0]
+    centres = [(line.box[0] + line.box[2]) / 2 for line in rows]
+    middle = statistics.median(centres)
+    if len(ends) > .2 * len(rows) and sum(abs(value - middle) > .018 for value in centres) > .2 * len(rows):
+        return
+    for i, line in enumerate(rows):
+        title = (line.kind == 'text' and line.box[2] - line.box[0] < .65 * width
+                 and (i == 0 or line.box[1] - rows[i-1].box[1] > 1.4 * spacing)
+                 and i + 1 < len(rows) and rows[i+1].box[1] - line.box[1] > 1.1 * spacing)
+        if not title:
+            line.kind = 'verse'
+
+
 def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginText, ...] = (),
            recognize=None) -> list[Line]:
     """Only call a line a heading or margin role when its geometry supports it."""
@@ -706,6 +737,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     for group in stanzas:
         for line in group:
             line.kind = 'verse'
+    _verse_page(lines, normal, spacing)
     order_columns(lines)
     paragraph = 0
     previous = None

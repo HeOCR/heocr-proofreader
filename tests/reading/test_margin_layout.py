@@ -481,3 +481,15 @@ def test_short_speeches_one_below_the_other_are_paragraphs_of_their_own():
     assert len({line.paragraph for line in out[:9]}) == 1
     body, one, two, three, end = (out[i].paragraph for i in (8, 9, 10, 11, 12))
     assert body < one < two < three == end
+
+
+def test_a_row_read_too_long_does_not_take_a_stanza_out_of_a_page_of_verse():
+    page, top = [], .20
+    for stanza in range(3):
+        for i, left in enumerate((.42, .50, .38, .55)):
+            page.append(printed('הרוח נושבת אל החוף', top, left=left, right=.78 if i % 2 == 0 else .74))
+            top += .030
+        top += .030
+    page[1].box = (.15, *page[1].box[1:])  # A speck far to the left was taken into the row.
+    page[6].box = (*page[6].box[:2], .84, page[6].box[3])
+    assert kinds(page) == ['verse'] * 12

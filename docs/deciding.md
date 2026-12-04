@@ -8,6 +8,11 @@ When a new answer arrives, alignment maps existing places to the new draft, reta
 
 Pasted-book matching indexes page words and searches likely page locations in order. Unmatched material is returned as `left` and weak or missing matches are `unsure`. It is a heuristic: highly repetitive pages, moved footnotes and insertions inside a matched span can require manual review.
 
+On a two-column page, unboxed lines with unique textual matches are put
+into the boxed order before word alignment. The matches can distinguish
+two portions of a local line that crosses the gutter. Repeated text from
+an unboxed answer uses a single matching boxed row once. Text that matches
+two distinct printed places keeps both.
 
 With a single reader family, unexpected letters or mixed digits, a bare Hebrew letter, and a final letter in the middle of a word are strong marks. A vocabulary miss is a soft mark. The vocabulary covers Hebrew prefixes and ignores vowel points when checking membership. Hebrew abbreviations written with geresh or gershayim are exempt from vocabulary checks. The shown text always stays as read. See the [vocabulary licence and build recipe](../src/heocr_proofreader/deciding/LEXICON-LICENSE.md).
 

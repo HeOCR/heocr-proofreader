@@ -10,6 +10,7 @@ from dataclasses import replace
 from functools import cache
 from itertools import groupby
 
+from heocr_proofreader.deciding._cloud_rows import reconcile_cloud_rows
 from heocr_proofreader.deciding._doubt import SOFT_CONFIDENCE, doubt, n2_margin, prefer_known, weakest, word_evidence
 from heocr_proofreader.deciding._footnotes import keep_note_references
 from heocr_proofreader.deciding._margin import folio_value, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins
@@ -514,6 +515,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             continue
         if reading.family != 'heocr':
             reading = split_cloud_margins(reading, margins, local, _letters)
+            reading = reconcile_cloud_rows(reading, rows, _letters)
         guards = _line_guards(rows, reading, margins, local)
         indexed_words = []
         for li, line in enumerate(reading.lines):

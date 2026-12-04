@@ -292,3 +292,81 @@ def test_combined_margin_can_match_three_neighbouring_scan_lines():
     out = decide('p', {local.reader: local, cloud.reader: cloud}, 'old', Weights())
     assert [line.text for line in out.lines] == [title.text, subtitle.text, folio.text, verse.text]
     assert all('gemini' in line.tokens[0].choices[0].readers for line in out.lines[:3])
+
+
+def test_printed_page_label_beats_the_issue_number_at_the_same_edge():
+    from heocr_proofreader.model import reading_from_text
+
+    issue = printed('גליון 11', .08, .22, .05)
+    mistaken = printed('11', .10, .15, .05)
+    mistaken.kind = 'page_number'
+    labelled = printed('עמוד 6', .74, .91, .05)
+    body = printed('הרוח עברה בשדה ירוק', .24, .91, .16)
+    cloud = reading_from_text('עמוד 6\nגליון 11\n' + body.text, 'gemini', 'gemini')
+    out = decide('p', {
+        'heocr': Reading('heocr', 'heocr', lines=[labelled, issue, body]),
+        'heocr-n2': Reading('heocr-n2', 'heocr', lines=[mistaken, body]),
+        'gemini': cloud,
+    }, 'old', Weights(), expected_folio=6)
+    assert [(line.kind, line.text) for line in out.lines if line.kind != 'running_head'] == [
+        ('page_number', '6'), ('text', body.text),
+    ]
+
+
+def test_contextual_dashed_folio_with_a_running_head_gets_the_cloud_vote():
+    from heocr_proofreader.model import reading_from_text
+
+    folio = printed('– 17', .08, .17, .06)
+    folio.kind = 'running_head'
+    title = printed('אגרות מן הגבעה', .42, .61, .06)
+    title.kind = 'running_head'
+    body = printed('שמענו את הרוח בחלון', .20, .88, .145)
+    cloud = reading_from_text('אגרות מן הגבעה — 17 —\n' + body.text, 'gemini', 'gemini')
+    out = decide('p', {
+        'heocr-n2': Reading('heocr-n2', 'heocr', lines=[title, folio, body]),
+        'gemini': cloud,
+    }, 'old', Weights(), expected_folio=17)
+    assert [(line.kind, line.text) for line in out.lines] == [
+        ('running_head', title.text), ('page_number', folio.text), ('text', body.text),
+    ]
+    assert any(choice.text == '— 17 —' and 'gemini' in choice.readers
+               for choice in out.lines[1].tokens[0].choices)
+
+
+def test_a_number_on_the_body_baseline_cannot_become_the_expected_folio():
+    number = printed('7', .07, .10, .08)
+    body = printed('הילדים הלכו יחד אל הבית האחרון בקצה רחוב ארוך', .18, .89, .08)
+    out = decide('p', {'heocr': Reading('heocr', 'heocr', lines=[body, number])},
+                 'old', Weights(), expected_folio=7)
+    assert [line.kind for line in out.lines] == ['text', 'text']
+
+
+def test_boxed_folio_and_head_stay_separate_when_another_local_reader_joins_them():
+    folio = printed('9', .09, .16, .075)
+    head = printed('מכתבים מן החוף', .40, .59, .075)
+    head.kind = 'running_head'
+    combined = printed('מכתבים מן החוף — 9 —', .09, .59, .075)
+    combined.kind = 'running_head'
+    body = printed('עופות המים עברו בשקט', .20, .87, .15)
+    out = decide('p', {
+        'heocr': Reading('heocr', 'heocr', lines=[head, folio, body]),
+        'heocr-n2': Reading('heocr-n2', 'heocr', lines=[combined, body]),
+    }, 'old', Weights(), expected_folio=9)
+    title, label, first = out.lines
+    assert (title.kind, title.text, label.kind, first.text) == (
+        'running_head', head.text, 'page_number', body.text)
+    assert {'9', '— 9 —'} == {choice.text for choice in label.tokens[0].choices}
+
+
+def test_a_gap_and_the_adjacent_folio_split_a_joined_running_head():
+    title_words = [Word('פתקי', (.51, .06, .57, .08), exact=True),
+                   Word('הכפר', (.42, .06, .50, .08), exact=True)]
+    folio = Word('9', (.36, .06, .38, .08), exact=True)
+    joined = Line(title_words + [folio], box=(.36, .06, .57, .08))
+    body = printed('בבית הקטן דלק עוד אור', .20, .90, .17)
+    local = Reading('heocr', 'heocr', lines=[joined, body])
+    out = decide('p', {local.reader: local}, 'old', Weights(), expected_folio=9)
+    assert [(line.kind, line.text) for line in out.lines] == [
+        ('running_head', 'פתקי הכפר'), ('page_number', '9'), ('text', body.text),
+    ]
+    assert out.lines[1].box == folio.box

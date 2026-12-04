@@ -10,11 +10,138 @@ from heocr_proofreader.model import Word
 MARGIN_KINDS = ('page_number', 'running_head')
 _DASHES = '-‐‑–—−'
 _NUMBER = re.compile(rf"[{_DASHES}]*\s*(\d{{1,4}})\s*[{_DASHES}]*")
+_PAGE_WORDS = {"עמוד", "עמ׳", "עמ'"}
+_ISSUE_WORDS = {"גליון", "גיליון", "גליון־", "גיליון־"}
 
 
 def folio_value(text):
+    return _label_number(text, _PAGE_WORDS) or _number(text)
+
+
+def _number(text):
     match = _NUMBER.fullmatch(text.strip())
     return match[1] if match else None
+
+
+def _label_number(text, labels):
+    words = text.split()
+    if len(words) >= 2 and words[0].rstrip(':') in labels:
+        return _number(' '.join(words[1:]))
+    if len(words) >= 2 and words[-1].rstrip(':') in labels:
+        return _number(' '.join(words[:-1]))
+    return None
+
+
+def _at_edge(line):
+    return line.box and (line.box[1] < .15 or line.box[3] > .90)
+
+
+def _folio_candidate(line, lines):
+    if (not _at_edge(line) or (value := folio_value(line.text)) is None
+            or line.box[2] - line.box[0] > .24):
+        return None
+    a = line.box
+    peers = [other for other in lines if other is not line and other.box and other.words
+             and _overlap(a, other.box, 1) >= .65 * min(a[3]-a[1], other.box[3]-other.box[1])]
+    if any(_overlap(a, other.box, 0) > 0 or (
+            other.kind not in MARGIN_KINDS and not _label_number(other.text, _ISSUE_WORDS)
+            and not _label_number(other.text, _PAGE_WORDS))
+           for other in peers):
+        return None
+    return value
+
+
+def _issue_labels(readings):
+    return [line for reading in readings if reading.family == 'heocr' for line in reading.lines
+            if _at_edge(line) and _label_number(line.text, _ISSUE_WORDS)]
+
+
+def _folio_observations(readings):
+    issues = _issue_labels(readings)
+    return [(line, value) for reading in readings if reading.family == 'heocr' and reading.status == 'ok'
+            for line in reading.lines if (value := _folio_candidate(line, reading.lines))
+            and not any(same_margin(line.box, issue.box) for issue in issues)]
+
+
+def _direct_folio(line):
+    return (line.kind == 'page_number' or _label_number(line.text, _PAGE_WORDS)
+            or line.text.strip()[0] in _DASHES and line.text.strip()[-1] in _DASHES)
+
+
+def observed_folio(readings):
+    """Use only an unambiguous boxed folio as evidence for an adjacent page."""
+    observations = _folio_observations(readings)
+    labelled = {value for line, value in observations if _label_number(line.text, _PAGE_WORDS)}
+    values = labelled or {value for line, value in observations if _direct_folio(line)}
+    return int(next(iter(values))) if len(values) == 1 else None
+
+
+def _separate_expected_folio(line, expected):
+    """Separate a folio that both local readers may have joined to the head."""
+    if (not _at_edge(line) or line.kind not in ('text', 'running_head')
+            or not 2 <= len(line.words) <= 8 or folio_value(line.text)
+            or _label_number(line.text, _ISSUE_WORDS)
+            or not all(word.box and word.exact for word in line.words)):
+        return [line]
+
+    def box_of(words):
+        return (min(word.box[0] for word in words), min(word.box[1] for word in words),
+                max(word.box[2] for word in words), max(word.box[3] for word in words))
+
+    for count in reversed(range(1, min(4, len(line.words)))):
+        for digits, title in ((line.words[:count], line.words[count:]),
+                              (line.words[-count:], line.words[:-count])):
+            value = folio_value(' '.join(word.text for word in digits))
+            if value is None or int(value) != expected:
+                continue
+            number_box, title_box = box_of(digits), box_of(title)
+            gap = -_overlap(number_box, title_box, 0)
+            if gap >= max(.014, .75 * (title_box[3] - title_box[1])) and title_box[2] - title_box[0] <= .36:
+                return sorted([replace(line, words=digits, box=number_box, kind='page_number'),
+                               replace(line, words=title, box=title_box, kind='running_head')],
+                              key=lambda part: -part.box[2])
+    return [line]
+
+
+def local_folios(readings, expected):
+    if expected is not None:
+        readings = [replace(reading, lines=[part for line in reading.lines
+                                           for part in _separate_expected_folio(line, expected)])
+                    if reading.family == 'heocr' else reading for reading in readings]
+    observations = _folio_observations(readings)
+    explicit = [line for line, _ in observations if _label_number(line.text, _PAGE_WORDS)]
+    in_sequence = [line for line, value in observations if expected is not None and int(value) == expected]
+    selected = ([line for line in explicit if line in in_sequence] or explicit or in_sequence
+                or [line for line, _ in observations if _direct_folio(line)])
+    issue_labels = _issue_labels(readings)
+    ambiguous = bool(selected and any(not same_margin(line.box, selected[0].box) for line in selected[1:]))
+    if ambiguous:
+        selected = []
+
+    def place(line, candidates):
+        return any(same_margin(line.box, candidate.box)
+                   and line.box[2] - line.box[0] <= max(.12, 1.4 * (candidate.box[2] - candidate.box[0]))
+                   for candidate in candidates)
+
+    def classify(line):
+        if not _at_edge(line) or not line.words:
+            return line
+        value = folio_value(line.text)
+        if place(line, issue_labels) and (value or _label_number(line.text, _ISSUE_WORDS)):
+            return replace(line, kind='running_head')
+        if value and place(line, selected):
+            label = _label_number(line.text, _PAGE_WORDS)
+            words = [word for word in line.words if word.text.rstrip(':') not in _PAGE_WORDS] if label else line.words
+            return replace(line, words=words, kind='page_number')
+        if line.kind == 'page_number' and value:
+            if ambiguous:
+                return replace(line, kind='text')
+            if selected and (explicit or in_sequence):
+                return replace(line, kind='running_head')
+        return line
+
+    return [replace(reading, lines=[classify(line) for line in reading.lines])
+            if reading.family == 'heocr' else reading for reading in readings]
 
 
 def _overlap(box, place, axis):
@@ -27,7 +154,7 @@ def same_margin(box, place):
 
 
 def _split_combined(line, references):
-    if line.kind in MARGIN_KINDS or not line.box or not line.words:
+    if line.kind == 'page_number' or not line.box or not line.words:
         return [line]
     heads = [head for head in references if head.kind == 'running_head' and same_margin(line.box, head.box)]
     folios = [folio for folio in references if folio.kind == 'page_number' and same_margin(line.box, folio.box)]
@@ -37,6 +164,16 @@ def _split_combined(line, references):
                     or _overlap(head.box, folio.box, 0) > 0
                     or line.box[2]-line.box[0] < .85 * (max(head.box[2], folio.box[2]) - min(head.box[0], folio.box[0]))):
                 continue
+            for count in reversed(range(1, min(4, len(line.words)))):
+                for number_words, title_words in ((line.words[:count], line.words[count:]),
+                                                  (line.words[-count:], line.words[:-count])):
+                    number = ' '.join(word.text for word in number_words)
+                    title = ' '.join(word.text for word in title_words)
+                    if (folio_value(number) == folio_value(folio.text) and folio_value(number) is not None
+                            and SequenceMatcher(None, title, head.text).ratio() >= .88):
+                        return sorted([replace(line, words=title_words, kind='running_head', box=head.box),
+                                       replace(line, words=number_words, kind='page_number', box=folio.box)],
+                                      key=lambda part: -part.box[2])
             for i in (0, -1):
                 match = re.fullmatch(r"(\d{1,4})(.*)" if i == 0 else r"(.*?)(\d{1,4})", line.words[i].text)
                 title = list(line.words)
@@ -112,8 +249,10 @@ def margin_partners(reading, margins, local):
             if len(suggested) == 1:
                 assigned[i] = suggested[0]
         elif margin.kind == 'running_head':
+            issue = _label_number(margin.text, _ISSUE_WORDS)
             titles = [line for line in unlocated
-                      if SequenceMatcher(None, margin.text, line.text).ratio() >= .88]
+                      if SequenceMatcher(None, margin.text, line.text).ratio() >= .88
+                      or issue is not None and _number(line.text) == issue]
             if len(titles) == 1:
                 assigned[i] = titles[0]
     return assigned

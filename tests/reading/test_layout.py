@@ -167,23 +167,55 @@ def test_unreadable_page_is_not_a_bug(tmp_path, monkeypatch):
     assert (result.status, result.reason) == ('failed', 'unreadable')
 
 
-def test_the_ordinary_reading_decides_about_columns(monkeypatch):
+def test_the_ordinary_reading_decides_about_columns(monkeypatch, tmp_path):
     """Where heocr used its photo reader, the ordinary reading replaces it when only one of the two sees lines side by side."""
     from types import SimpleNamespace as N
     import heocr
 
     def document(columns, photo):
         boxes = [(x, 100 + 30 * y, x + 350, 120 + 30 * y) for x in ((50, 550) if columns else (50,)) for y in range(8)]
-        return N(pages=[N(index=0, width=1000, flags=['ocr_photo_pieces'] if photo else [])],
+        return N(pages=[N(index=0, width=1000, height=500, flags=['ocr_photo_pieces'] if photo else [])],
                  blocks=[N(page=0, lines=[N(bbox=box) for box in boxes])])
 
+    scan = tmp_path / 'scan.png'  # White: nothing on it speaks against columns.
+    Image.new('L', (1000, 500), 236).save(scan)
     for photo_columns, ordinary_columns in ((False, True), (True, False), (True, True), (False, False)):
         photo, ordinary = document(photo_columns, True), document(ordinary_columns, False)
         monkeypatch.setattr(heocr, 'extract', lambda *a, ocr_photo_pieces=True, **k: photo if ocr_photo_pieces else ordinary)
-        found = reading.Heocr()._extract(PageJob('p', Path('scan.jpg')), 'old-print')
+        found = reading.Heocr()._extract(PageJob('p', scan), 'old-print')
         assert found is (ordinary if photo_columns != ordinary_columns else photo)
 
     plain, asked = document(True, False), []
     monkeypatch.setattr(heocr, 'extract', lambda *a, **k: asked.append(k) or plain)
-    assert reading.Heocr()._extract(PageJob('p', Path('scan.jpg')), 'old-print') is plain and len(asked) == 1
+    assert reading.Heocr()._extract(PageJob('p', scan), 'old-print') is plain and len(asked) == 1
 
+
+
+def test_a_page_of_plain_prose_is_read_once(monkeypatch, tmp_path):
+    """The second reading only tells about columns. Two columns that the photo reader ran together still get it."""
+    from random import Random
+    from types import SimpleNamespace as N
+    from PIL import ImageDraw
+    import heocr
+
+    for gutter, readings in ((False, 1), (True, 2)):
+        rng = Random(5)
+        with Image.new('L', (1000, 600), 236) as image:
+            draw = ImageDraw.Draw(image)
+            for y in range(14):
+                x = 60
+                while x < 930:
+                    end = x + rng.randint(40, 120)
+                    if gutter and x < 520 < end + 15:
+                        x = 530
+                        continue
+                    draw.rectangle((x, 40 + 36 * y, min(end, 940), 60 + 36 * y), fill=20)
+                    x = end + 15
+            image.save(tmp_path / 'scan.png')
+        boxes = [(55, 36 + 36 * y, 945, 64 + 36 * y) for y in range(14)]
+        document = N(pages=[N(index=0, width=1000, height=600, flags=['ocr_photo_pieces'])],
+                     blocks=[N(page=0, lines=[N(bbox=box) for box in boxes])])
+        asked = []
+        monkeypatch.setattr(heocr, 'extract', lambda *a, **k: asked.append(k) or document)
+        assert reading.Heocr()._extract(PageJob('p', tmp_path / 'scan.png'), 'old-print') is document
+        assert len(asked) == readings

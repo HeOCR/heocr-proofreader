@@ -136,11 +136,7 @@ jobs:
           briefcase create macOS -a heocr_proofreader --no-input
           briefcase build macOS -a heocr_proofreader --no-input
           python scripts/prune_desktop_bundle.py "build/heocr_proofreader/macos/app/HeOCR Proofreader.app/Contents/Resources/app_packages"
-          if [ -f scripts/package_mac.py ]; then
-            python scripts/package_mac.py --adhoc-sign --no-notarize --no-input
-          else
-            briefcase package macOS -a heocr_proofreader --adhoc-sign --no-notarize --no-input
-          fi
+          python scripts/package_mac.py --adhoc-sign --no-notarize --no-input
       - name: Test both architectures and save build for maintainer signing
         run: |
           python scripts/smoke_app.py macos

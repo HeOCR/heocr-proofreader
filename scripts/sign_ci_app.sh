@@ -7,7 +7,7 @@
 # build/heocr_proofreader/macos/app folder). Run it from a checkout at the commit CI built. It:
 #   1. unpacks the app into build/heocr_proofreader/macos (which must not exist yet);
 #   2. signs every binary with the Developer ID Application identity, hardened runtime on
-#      (`briefcase package --identity`: signing only, no build);
+#      (`scripts/package_mac.py --identity`: signing only, no build);
 #   3. notarizes and staples the app, puts it into Briefcase's DMG, then signs, notarizes and
 #      staples the DMG, as scripts/release_mac.sh does after its own build.
 # Signing and notarizing are light: use this when local builds must wait (a gate window). The
@@ -21,9 +21,10 @@ cd "$(dirname "$0")/.."
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 IDENTITY="${HEOCR_SIGN_IDENTITY:-Developer ID Application: Shay Palachy Affek (8X657D2YAU)}"
 PROFILE="${HEOCR_NOTARY_PROFILE:-heocr-notary}"
-BRIEFCASE="${BRIEFCASE:-briefcase}"
-VERSION=$("${PYTHON:-python3}" -c 'import runpy; print(runpy.run_path("src/heocr_proofreader/__init__.py")["__version__"])')
-BUNDLE_VERSION=$("${PYTHON:-python3}" -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["tool"]["briefcase"]["version"])')
+# Set PYTHON to the interpreter that has the pinned Briefcase installed.
+PY="${PYTHON:-python3}"
+VERSION=$("$PY" -c 'import runpy; print(runpy.run_path("src/heocr_proofreader/__init__.py")["__version__"])')
+BUNDLE_VERSION=$("$PY" -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["tool"]["briefcase"]["version"])')
 APP="build/heocr_proofreader/macos/app/HeOCR Proofreader.app"
 [ ! -e build/heocr_proofreader/macos ] || { echo "build/heocr_proofreader/macos exists; move it to the Trash first"; exit 1; }
 mkdir -p build/heocr_proofreader/macos
@@ -31,7 +32,7 @@ tar -xzf "$TGZ" -C build/heocr_proofreader/macos
 PLIST_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
 [ "$PLIST_VERSION" = "$BUNDLE_VERSION" ] || { echo "the app says $PLIST_VERSION, this checkout says $BUNDLE_VERSION: check out the commit CI built"; exit 1; }
 
-"$BRIEFCASE" package macOS -a heocr_proofreader --identity "$IDENTITY" --no-notarize --no-input
+"$PY" scripts/package_mac.py --identity "$IDENTITY" --no-notarize --no-input
 codesign --verify --deep --strict --verbose=2 "$APP"
 TESS="$APP/Contents/Resources/app/heocr_proofreader/resources/tesseract/tesseract"
 codesign -dv "$TESS" 2>&1 | grep -E "Authority=Developer ID Application|flags=.*runtime" || { echo "tesseract not signed with hardened runtime"; exit 1; }

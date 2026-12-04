@@ -42,7 +42,7 @@ PLIST_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "
 [ "$PLIST_VERSION" = "$BUNDLE_VERSION" ] || { echo "Info.plist says $PLIST_VERSION, pyproject.toml says $BUNDLE_VERSION"; exit 1; }
 
 # Sign the app bundle (Briefcase signs nested binaries inside-out, with --options runtime).
-briefcase package macOS -a heocr_proofreader --identity "$IDENTITY" --no-notarize --no-input
+"$PY" scripts/package_mac.py --identity "$IDENTITY" --no-notarize --no-input
 codesign --verify --deep --strict --verbose=2 "$APP"
 codesign -d --entitlements - --xml "$APP" >/dev/null
 TESS="$APP/Contents/Resources/app/heocr_proofreader/resources/tesseract/tesseract"

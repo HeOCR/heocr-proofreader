@@ -22,6 +22,7 @@ from PIL import Image, ImageOps
 from heocr_proofreader.model import Box, Line, Reading, Word
 from heocr_proofreader.parts import PageJob, Reader
 from heocr_proofreader.reading._coverage import _components, recover
+from heocr_proofreader.reading._flow import order_columns
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
 os.environ['HEOCR_MODELS'] = str(RESOURCES / 'models')
@@ -467,6 +468,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             line.kind = 'footnote'
 
     _verse_runs(lines, spacing)
+    order_columns(lines)
     paragraph = 0
     previous = None
     for line in lines:

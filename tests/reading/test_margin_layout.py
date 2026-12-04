@@ -265,3 +265,14 @@ def test_short_verse_subtitle_below_a_rule_does_not_start_footnotes():
         ImageDraw.Draw(scan).line((300, 500, 400, 500), fill=10)
         reading.layout([*prose(.49), subtitle, *prose(.655)], scan)
     assert subtitle.kind == 'text'
+
+
+def test_local_layout_finishes_the_right_prose_column_before_switching_left():
+    title = printed('מכתבים מן הכפר', .06, left=.30, right=.70, height=.033)
+    right = [printed('הגשם ירד על הבתים בכפר', .16+i*.035, left=.505, right=.94) for i in range(10)]
+    left = [printed('הרוח עברה בין עצי הגן', .165+i*.035, left=.055, right=.492) for i in range(10)]
+    footer = printed('17', .94, left=.48, right=.52, height=.016)
+    mixed = [title, *right[:4], *left[:5], *right[4:], *left[5:], footer]
+    with Image.new('L', (700, 950), 'white') as scan:
+        reading.layout(mixed, scan)
+    assert mixed == [title, *right, *left, footer]

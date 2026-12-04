@@ -11,6 +11,7 @@ from functools import cache
 from itertools import groupby
 
 from heocr_proofreader.deciding._doubt import SOFT_CONFIDENCE, doubt, n2_margin, prefer_known, weakest, word_evidence
+from heocr_proofreader.deciding._footnotes import keep_note_references
 from heocr_proofreader.deciding._margin import folio_value, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins
 from heocr_proofreader.deciding._niqqud import BIDI_CONTROLS, vote_niqqud
 from heocr_proofreader.deciding._review import format_cause, set_review_priorities
@@ -700,6 +701,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 token.box = tuple((a+b)/2 for a, b in zip(left, right))
             else:
                 token.box = left or right
+    if print == 'pointed':
+        keep_note_references(text.lines, _form)
     if current is not None:
         text = merge_current(text, current)
     set_review_priorities(text)

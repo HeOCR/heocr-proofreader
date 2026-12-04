@@ -16,6 +16,7 @@ def test_book_details_only_pass_on_an_explicit_title(tmp_path):
             assert api.call("set_book", {"title": title}) == {"error": "bad_change"}
         updated = api.call("set_book", {"title": "סיפורי הנמל"})
         assert updated["title"] == updated["donation_title"] == "סיפורי הנמל"
-        assert api.library() == [{"id": session.store.folder.name, "title": "סיפורי הנמל"}]
+        entry, = api.library()
+        assert (entry["id"], entry["title"]) == (session.store.folder.name, "סיפורי הנמל")
     finally:
         session.close()

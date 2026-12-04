@@ -23,6 +23,10 @@ Use the page or word note button for an annotation. The Page done button saves t
 
 Readers shows how each reader did on the open page and offers retries. The cost cap applies to the current book. For whole-book reading, Stop reading the rest of the book leaves the current page and the nearby reading queue running. Under Service keys, the app clears the password field when you save and displays the result of the key check. Paste text from Gemini accepts pasted text or a Word `.docx` for one page or a whole book and lists the pages it matched.
 
+The library uses each book’s saved page, completion count and last-opened time.
+Older books start showing the opening time after you next open them. During import,
+the opening screen shows the number of pages already found.
+
 The first-launch donation question stays unanswered until you activate one of its two buttons. Close the desktop window to leave the question for next time. Open Settings to change your choice later. The language, transcription size and divider position are saved between launches.
 The transcription toolbar starts at 18 points. Its size menu offers 14–36 points,
 Fit to pane, Frank Ruhl Libre and Noto Serif Hebrew. Ctrl/Cmd+− and Ctrl/Cmd++

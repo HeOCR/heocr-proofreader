@@ -153,9 +153,6 @@ html[dir=rtl] .pane-bar { direction: rtl }
 #divider::after { content: ""; position: absolute; inset: 0 -16px }
 #divider:focus-visible { outline-offset: 0 }
 .spacer { flex: 1 }
-.welcome { margin: auto; text-align: center }
-.welcome h1 { font-size: 2rem; margin-bottom: 1rem }
-.welcome button { padding: .7rem 2rem; font-size: 1.2rem }
 @media (max-width: 1100px) {
   .book-start h1, #done-count, #readers span { display: none }
 }
@@ -286,27 +283,6 @@ dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
 .dialog-actions { justify-content: flex-end; margin-top: 1rem }
 #status:empty { display: none }
 #status { color: var(--muted); padding: .25rem 1rem; min-height: 1.85rem; background: var(--surface); border-top: 1px solid var(--line) }
-.welcome {
-  flex: 1;
-  min-height: 0;
-  max-width: 52rem;
-  width: calc(100% - 4rem);
-  margin: 0 auto;
-  padding: 2rem 0;
-  display: grid;
-  grid-template-columns: 1fr .85fr;
-  gap: 2rem;
-  align-content: start;
-  text-align: start;
-  overflow: auto;
-}
-#library-panel, #open-panel { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.5rem }
-#open-panel { display: grid; gap: .75rem; align-self: start; text-align: center }
-#open-panel button + button { font-size: 1rem; padding: .4rem }
-#open-panel.drag-over { outline: 3px solid var(--accent); outline-offset: 4px }
-#opening-book:empty { display: none }
-#books { margin: 0; padding: 0; list-style: none; display: grid; gap: .5rem }
-#books button { width: 100%; text-align: start; overflow-wrap: anywhere }
 #page-strip, #find-results { list-style: none; padding: 0; margin-block: 6px }
 #find-form { margin-block: .85rem }
 #find-results button { width: 100%; text-align: start; margin-block-end: .3rem }

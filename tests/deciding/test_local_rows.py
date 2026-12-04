@@ -80,6 +80,28 @@ def test_a_read_row_on_either_side_does_not_cover_unread_ink():
     assert [token.box for token in out.tokens() if required_review(token)] == [unread.box]
 
 
+def test_a_tall_box_does_not_clear_the_next_printed_baseline():
+    high = printed('זאת השורה הראשונה שבדף', .15, .88, .30)
+    high.box = (.15, .30, .88, .346)
+    unread = Line(box=(.24, .336, .88, .346))
+    low = printed('הסירה שכנה ליד הנהר', .18, .87, .356)
+    out = draft([high, unread, low], [high, low])
+    assert [token.box for token in out.tokens() if required_review(token)] == [unread.box]
+
+
+def test_the_second_local_reader_supplies_a_row_with_no_anchor_box():
+    high = printed('רוח טובה נשבה מן הים', .15, .88, .30)
+    mid = printed('בינתיים חלף הגשם מעל הכפר', .22, .88, .33)
+    low = printed('הסירה שכנה ליד הנהר עם דייגים חדשים', .18, .87, .36)
+    # Force the more verbose but incomplete reader to supply the page layout.
+    fragment = printed('הרוח הטובה נשבה מן הים עוד ועוד כל הזמן במשך כל הלילה הקר', .15, .88, .30)
+    out = draft([high, mid, low], [fragment, low])
+    assert len(out.lines) == 3
+    assert out.lines[1].text == mid.text
+    assert out.lines[1].box == mid.box
+    assert all(token.mark for token in out.lines[1].tokens)
+
+
 def test_nested_unread_boxes_make_one_stop_at_the_larger_box():
     small = Line(box=(.21, .08, .24, .10))
     large = Line(box=(.17, .08, .24, .106))

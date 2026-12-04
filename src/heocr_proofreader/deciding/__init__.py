@@ -261,6 +261,14 @@ def _same_place(a, b):
     return _same_row(a, b) and _overlap(a, b, 0) >= .55 * min(a[2]-a[0], b[2]-b[0])
 
 
+def _placed_row_overlap(a, b):
+    # Compare the baselines as well as the area. A tall OCR box can touch ink
+    # on the following row without reading it.
+    small = min(a[3] - a[1], b[3] - b[1])
+    return (_overlap(a, b, 1) >= .55 * small
+            and abs(a[1] + a[3] - b[1] - b[3]) <= 1.25 * small)
+
+
 def _row_letters(text):
     return ''.join(char for char in _letters(text) if char.isalnum())
 
@@ -420,6 +428,25 @@ def _draft_rows(anchor, local):
                     rows.append((other, reading.reader, True))
         if len(rows) == before:
             rows.append((line, anchor.reader, False))
+    # Sometimes the anchor misses the entire row, including its box. Keep a
+    # second local reader's measured row between its scan neighbours.
+    for reading in local:
+        if reading is anchor:
+            continue
+        for line in reading.lines:
+            if not line.box or line.kind not in ('text', 'verse', 'footnote') or len(line.words) < 2:
+                continue
+            neighbours = [(i, other.box) for i, (other, _, _) in enumerate(rows) if other.words and other.box
+                          and _overlap(other.box, line.box, 0) >= .55 * min(other.box[2]-other.box[0],
+                                                                            line.box[2]-line.box[0])]
+            if any(_placed_row_overlap(box, line.box) for _, box in neighbours):
+                continue
+            if covered_by_rows(line.box, [box for _, box in neighbours]):
+                continue
+            before = [i for i, box in neighbours if box[3] <= line.box[1]]
+            after = [i for i, box in neighbours if box[1] >= line.box[3]]
+            if before and after and max(before) < min(after):
+                rows.insert(min(after), (line, reading.reader, True))
     has_folio = any(line.kind == 'page_number' for line, _, _ in rows)
     if not has_folio or any(review for _, _, review in rows):
         # A folio seen by another local reader still has its own place.
@@ -445,8 +472,8 @@ def _draft_rows(anchor, local):
 _FOLIO = re.compile(r"""(?:\d{1,4}|[א-ת]['׳]|[א-ת]{1,3}["״][א-ת])""")
 
 
-def _line_guards(rows, reading, margins, local, expected_folio):
-    """A reserved scan line only aligns with a whole corresponding reader line."""
+def _line_guards(rows, reading, margins, restored_rows, local, expected_folio):
+    """Keep margins and recovered scan rows away from unrelated words."""
     partners = margin_partners(reading, margins, local, expected_folio)
     guards = {j: i for i, partner in partners.items()
               for j, line in enumerate(reading.lines) if line is partner}
@@ -465,6 +492,14 @@ def _line_guards(rows, reading, margins, local, expected_folio):
             exact = [j for j in candidates if (j < 2 if i < len(rows)/2 else j >= len(texts)-2)]
         if len(exact) == 1:
             guards[exact[0]] = i
+    for i in restored_rows:
+        line, _, _ = rows[i]
+        for j, candidate in enumerate(reading.lines):
+            if j not in guards and candidate.words and (
+                    candidate.box and _same_place(line.box, candidate.box)
+                    and _placed_row_overlap(line.box, candidate.box)
+                    or not candidate.box and texts[j] == _letters(line.text)):
+                guards[j] = i
     return guards
 
 
@@ -494,7 +529,8 @@ def _review_unread(text, local, rows):
     row_lines = [line for line, _, _ in rows if line.words]
     homes = {id(row): line for (row, _, _), line in zip(rows, text.lines)}
     candidates = [line for reading in local for line in reading.lines
-                  if not line.words and line.box and not any(covers(box, line.box) for box in found)
+                  if not line.words and line.box
+                  and not any(covers(box, line.box) and _placed_row_overlap(box, line.box) for box in found)
                   and not covered_by_rows(line.box, found)]
 
     def area(box):
@@ -612,7 +648,9 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     rows = _draft_rows(anchor, local) if anchor in local and len(local) > 1 else [
         (line, anchor.reader, False) for line in anchor.lines]
     margins = protected_margin_rows(rows) if anchor in local else {}
-    guarded = set(margins) | {i for i, (line, _, _) in enumerate(rows) if line.kind in RESERVED_KINDS}
+    restored_rows = {i for i, (line, reader, review) in enumerate(rows)
+                     if review and reader != anchor.reader and line.kind not in RESERVED_KINDS}
+    guarded = set(margins) | restored_rows | {i for i, (line, _, _) in enumerate(rows) if line.kind in RESERVED_KINDS}
     first_body = next((i for i, (line, _, _) in enumerate(rows) if i not in guarded and line.words), None)
     slots = []
     for li, (line, reader, _) in enumerate(rows):
@@ -628,7 +666,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         if reading.family != 'heocr':
             reading = split_cloud_margins(reading, margins, local, _letters, expected_folio)
             reading = reconcile_cloud_rows(reading, rows, _letters)
-        guards = _line_guards(rows, reading, margins, local, expected_folio)
+        guards = _line_guards(rows, reading, margins, restored_rows, local, expected_folio)
         indexed_words = []
         for li, line in enumerate(reading.lines):
             words = _line_words(line)
@@ -661,7 +699,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                     slot['local_boxes'].update(reading.lines[li].box for li, _ in indexed_words[c:d]
                                                if reading.lines[li].box)
             slots.append(slot)
-        if margins:
+        if guarded:
             # Insertions assigned past a guarded margin belong after it in reading order.
             slots.sort(key=lambda slot: slot['line'])
     text = PageText(page=page, readings=[r.reader for r in ordered])

@@ -66,7 +66,7 @@ jobs:
           briefcase create macOS -a heocr_proofreader --no-input
           briefcase build macOS -a heocr_proofreader --no-input
           python scripts/prune_desktop_bundle.py "build/heocr_proofreader/macos/app/HeOCR Proofreader.app/Contents/Resources/app_packages"
-          briefcase package macOS -a heocr_proofreader --adhoc-sign --no-input
+          python scripts/package_mac.py --adhoc-sign --no-input
           wc -c dist/*.dmg
       - name: Smoke-test the packaged app (the made-up book), arm64
         run: python scripts/smoke_app.py macos

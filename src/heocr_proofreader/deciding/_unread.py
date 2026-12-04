@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from heocr_proofreader.deciding._refresh import _covered
-from heocr_proofreader.model import TextLine
+from heocr_proofreader.model import Choice, TextLine
 
 RESERVED_KINDS = {'page_number', 'running_head'}
 
@@ -11,6 +11,60 @@ RESERVED_KINDS = {'page_number', 'running_head'}
 def _union(boxes):
     return (min(b[0] for b in boxes), min(b[1] for b in boxes),
             max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
+def inline_owner(box, lines):
+    """A small right-margin fragment on a row's baseline belongs to that row."""
+    a, b, c, d = box
+    owners = []
+    for line in lines:
+        if line.kind not in ('text', 'verse', 'footnote') or not line.box or len(line.words) < 3:
+            continue
+        _, top, right, bottom = line.box
+        height = bottom - top
+        # Stanza labels sit in smaller type. Footnote markers may include
+        # a parenthesis nearly as tall as the note itself.
+        limit = .9 if line.kind == 'footnote' else .45
+        if (0 <= a - right <= .55 * height and c - a <= 1.12 * height
+                and d - b <= limit * height
+                and min(d, bottom) - max(b, top) >= .85 * (d - b)):
+            owners.append(line)
+    return owners[0] if len(owners) == 1 else None
+
+
+def read_inline(word, pending):
+    """Match an independently measured word to an inline box."""
+    if not word.exact or not word.box:
+        return None
+    a, b, c, d = word.box
+    found = []
+    for box in pending:
+        x, y, u, v = box
+        # Exact word boxes can use the full height of their row even when
+        # the mark itself is superscript. The horizontal extent must agree.
+        if (min(c, u) - max(a, x) >= .65 * max(c - a, u - x)
+                and min(d, v) - max(b, y) >= .8 * (v - y)):
+            found.append(box)
+    return found[0] if len(found) == 1 else None
+
+
+def recover_inline(values, pending):
+    """Lift measured markers out of a slot that may also contain a body word."""
+    result = {}
+    for reader, (words, value) in values.items():
+        remaining = []
+        for word in words:
+            box = read_inline(word, pending)
+            if box is None:
+                remaining.append(word)
+                continue
+            fragment = pending.pop(box)
+            fragment.text = word.text
+            fragment.choices.insert(0, Choice(word.text, [reader]))
+        if remaining:
+            result[reader] = ((words, value) if len(remaining) == len(words)
+                              else (remaining, ' '.join(word.text for word in remaining)))
+    return result
 
 
 def _groups(boxes, local_boxes):

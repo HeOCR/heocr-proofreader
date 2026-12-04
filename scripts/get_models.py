@@ -61,28 +61,14 @@ def install_models(resources: Path, *, cache: Path | None = None, bundled: froze
         for part in ("notice", "license"):
             install(licenses / f"heocr-model-{key}-{part.upper()}.txt", pin[part])
 
-    selected = pins.get("neural_reader", "n2")
-    if selected not in ("n2", "o1"):
-        raise ValueError(f"Unknown neural reader pin: {selected}")
-    pin = pins[selected]
-    slot = models / "n2.onnx"
-    available = bool(pin["url"] and pin["sha256"])
-    if available:
-        install(slot, pin)
+    n2 = pins["n2"]
+    if n2["url"] and n2["sha256"]:
+        install(models / "n2.onnx", n2)
+        for part in ("notice", "license", "credits"):
+            install(licenses / f"heocr-model-n2-{part.upper()}.txt", n2[part])
     else:
-        slot.unlink(missing_ok=True)
-        print(f"heocr-{selected} is awaiting public release. The four print models can be used offline.")
-    other = "o1" if selected == "n2" else "n2"
-    for part in ("license", "notice", "credits"):
-        (licenses / f"heocr-model-{other}-{part.upper()}.txt").unlink(missing_ok=True)
-        target = licenses / f"heocr-model-{selected}-{part.upper()}.txt"
-        if available:
-            install(target, pin[part])
-        else:
-            target.unlink(missing_ok=True)
-    # Both models use the same application reader and offline resource slot.
-    manifest = {**pins, "n2": pin}
-    (models / "models.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        print("heocr-n2 is awaiting public release. The four print models can be used offline.")
+    (models / "models.json").write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

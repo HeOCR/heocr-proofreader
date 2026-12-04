@@ -25,7 +25,6 @@
   },
   "heocr_models": {
     "source": "HeOCR's released models (owner decision 2026-11-28: one app, automatic by default). Bundled with --models under heocr's model names (heocr_name), into the folder the app gives heocr as HEOCR_MODELS; the pins must equal heocr's own (heocr.models.MODELS).",
-    "neural_reader": "n2",
     "n2": {
       "repo": "HeOCR/heocr-lines-n2",
       "revision": "5b66854542f8f5561bd4212e465cffc0139741e5",
@@ -45,22 +44,6 @@
         "sha256": "40091b5951dd36ea94de2bf6a669cd58c2d8d5141e7c021f6576272b10354272"
       },
       "licence": "Apache-2.0"
-    },
-    "o1": {
-      "url": "https://huggingface.co/HeOCR/heocr-lines-print/resolve/fff7387710ff2c45430ea57da79cfcd9c22db113/heocr_lines_print.onnx",
-      "sha256": "6cfe4d23cc823aab4c2dee4de704555bbb4adbc3982cfe1793a8356ae4036ff8",
-      "license": {
-        "url": "https://huggingface.co/HeOCR/heocr-lines-print/resolve/fff7387710ff2c45430ea57da79cfcd9c22db113/LICENSE",
-        "sha256": "da0d7089f8a95029e024c7f09e7172220b7525244d9076dfea0b309be661fb62"
-      },
-      "notice": {
-        "url": "https://huggingface.co/HeOCR/heocr-lines-print/resolve/fff7387710ff2c45430ea57da79cfcd9c22db113/NOTICE",
-        "sha256": "6414cc53c659d8e1439694ee4230ea54b53863c121d9425d93bd2e6fb8e49b14"
-      },
-      "credits": {
-        "url": "https://huggingface.co/HeOCR/heocr-lines-print/resolve/fff7387710ff2c45430ea57da79cfcd9c22db113/CREDITS.heocr_lines_print.txt",
-        "sha256": "a8a1cdf60e46c48f7a244a4314993e6fa884c94c33326a8609bb6771d59b9152"
-      }
     },
     "files": {
       "modern": {

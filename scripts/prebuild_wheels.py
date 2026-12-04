@@ -32,9 +32,12 @@ def build_heocr(out: Path) -> None:
     for command in (
         ["git", "init", "-q"],
         ["git", "fetch", "-q", "--depth", "1", "https://github.com/HeOCR/heocr", PIN["commit"]],
-        ["git", "checkout", "-q", "FETCH_HEAD"],
+        ["git", "-c", "core.autocrlf=false", "checkout", "-q", "FETCH_HEAD"],
     ):
         subprocess.run(command, cwd=source, check=True)
+    # Read in universal-newline mode so the patch works from a Windows checkout.
+    patch = (ROOT / "tesseract" / "patches" / "heocr-n2-runtime.patch").read_text("utf-8")
+    subprocess.run(["git", "apply", "--unidiff-zero", "-"], cwd=source, input=patch.encode("utf-8"), check=True)
     project = source / "pyproject.toml"
     project.write_text(re.sub(r'(?m)^version = ".*"$', f'version = "{PIN["version"]}"', project.read_text("utf-8"), count=1), "utf-8")
     for command in (

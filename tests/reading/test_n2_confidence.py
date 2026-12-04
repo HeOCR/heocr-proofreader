@@ -46,3 +46,22 @@ def test_n2_requests_scores_only_when_extract_supports_them(monkeypatch):
     for extract, expected in [(legacy, 'legacy'), (modern, 'scored')]:
         monkeypatch.setattr(heocr, 'extract', extract)
         assert reading.HeocrN2()._extract(job, 'invented') == expected
+
+
+def test_n2_uses_the_cpu_budget_and_batches_only_equal_widths(monkeypatch):
+    import heocr
+
+    monkeypatch.setattr(reading.os, 'sched_getaffinity', lambda pid: set(range(16)), raising=False)
+    monkeypatch.delenv('HEOCR_PROOFREADER_CPU_THREADS', raising=False)
+    assert reading._n2_threads() == 15
+    monkeypatch.setenv('HEOCR_PROOFREADER_CPU_THREADS', '4')
+
+    def extract(source, *, crnn_threads, crnn_exact_widths, **options):
+        assert crnn_threads == 3
+        assert crnn_exact_widths
+        return 'read'
+
+    monkeypatch.setattr(heocr, 'extract', extract)
+    monkeypatch.setattr(reading, '_n2_model', lambda: (Path('model.onnx'), 'model digest'))
+    monkeypatch.setattr(reading, '_n2_runtime_available', lambda: True)
+    assert reading.HeocrN2()._extract(PageJob('p', Path('scan.png'), 'old'), 'invented') == 'read'

@@ -82,3 +82,7 @@ keeps its printed words and the part of the box that covers the letters.
 A rule can establish the start of a small-type commentary block even when
 the first OCR box overlaps the rule. Note continuation follows the same
 column. This keeps the first lines of the commentary with its footnotes.
+
+### Local CPU budget
+
+The bundled n2 session uses the CPUs available to the process, leaving one for the plain reader. The plain Tesseract binary is built without OpenMP. Set `HEOCR_PROOFREADER_CPU_THREADS=4` to measure or limit the two readers to a four-CPU budget. For a batch-capable n2 model, each batch contains only crops of equal tensor width, preserving each line’s original input and output order.

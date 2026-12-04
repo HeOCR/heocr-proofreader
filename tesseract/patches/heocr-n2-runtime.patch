@@ -1,0 +1,27 @@
+--- a/src/heocr/api.py
++++ b/src/heocr/api.py
+@@ -131,0 +132,2 @@
++    crnn_threads: int = 1,
++    crnn_exact_widths: bool = False,
+@@ -557 +559 @@
+-        doc._crnn = CrnnReader(crnn_model, crnn_sha256)
++        doc._crnn = CrnnReader(crnn_model, crnn_sha256, threads=crnn_threads, exact_widths=crnn_exact_widths)
+--- a/src/heocr/ocr/crnn.py
++++ b/src/heocr/ocr/crnn.py
+@@ -279 +279 @@
+-    def __init__(self, model, sha256: str):
++    def __init__(self, model, sha256: str, *, threads: int = 1, exact_widths: bool = False):
+@@ -294 +294,3 @@
+-        options.intra_op_num_threads = 1
++        if type(threads) is not int or threads < 1:
++            raise ValueError("CRNN threads must be a positive integer")
++        options.intra_op_num_threads = threads
+@@ -295,0 +298,2 @@
++        if threads > 1:
++            options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+@@ -325,0 +330 @@
++        self.exact_widths = exact_widths
+@@ -433 +438,2 @@
+-                            or tensors[i][0] > BATCH_SPREAD * tensors[current[0]][0]):
++                            or (tensors[i][0] != tensors[current[0]][0] if self.exact_widths
++                                else tensors[i][0] > BATCH_SPREAD * tensors[current[0]][0])):

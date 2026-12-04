@@ -42,7 +42,7 @@ def page_html(bridge: str = "") -> str:
         return (UI / name).read_text(encoding="utf-8")
 
     strings = json.dumps(_strings(), ensure_ascii=True).replace("<", "\\u003c")
-    script = f"{bridge}\nconst STRINGS = {strings};\n{read('reader-notice.js')}\n{read('proofreader.js')}"
+    script = f"{bridge}\nconst STRINGS = {strings};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('proofreader.js')}"
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
 
     def font_url(match: re.Match[str]) -> str:
@@ -448,6 +448,7 @@ class Api:
             "text_size": 0 if size == 22 else abs(size),
             "consent": consent,
             "scan_share": self._settings.scan_share,
+            "text_face": self._settings.text_face,
         }
 
     def preference(self, name: str, value: str | int) -> dict:
@@ -455,6 +456,7 @@ class Api:
             name == "consent" and value in ("yes", "no")
             or name == "language" and value in ("he", "en")
             or name == "text_size" and type(value) is int and (value == 0 or 11 <= value <= 44)
+            or name == "text_face" and value in ("frank", "noto")
             or name == "scan_share" and type(value) is int and 25 <= value <= 75
         )
         if not allowed:

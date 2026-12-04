@@ -24,9 +24,9 @@ INLINE_ICONS
     <span id="done-count" class="quiet"></span>
   </div>
   <div id="book-places" class="places" hidden>
-    <span id="marks"></span>
-    <button id="next" data-t="skip"></button>
-    <button id="confirm" data-t="confirmNext"></button>
+    <span id="marks" role="status"></span>
+    <button id="next"><span id="next-label"></span><kbd aria-hidden="true">↵</kbd></button>
+    <span id="place-track" aria-hidden="true"></span>
   </div>
   <div id="book-actions" class="book-actions" hidden>
     <button id="undo" type="button" class="icon-button" data-title="undo">
@@ -35,7 +35,7 @@ INLINE_ICONS
     <button id="note" type="button" class="quiet-button" data-title="pageNote">
       <span class="book-action-icon" aria-hidden="true"><svg class="ico" aria-hidden="true"><use href="#icon-note"/></svg></span><span class="book-action-label" data-t="pageNote"></span>
     </button>
-    <button id="done" data-t="done" aria-describedby="page-review-status"></button>
+    <button id="done" aria-describedby="page-review-status"><span data-t="done"></span><kbd aria-hidden="true" hidden>↵</kbd></button>
     <span id="page-review-status" class="visually-hidden" role="status" hidden></span>
     <details id="book-menu">
       <summary class="icon-button" data-title="bookMenu"><svg class="ico" aria-hidden="true"><use href="#icon-more"/></svg></summary>
@@ -72,6 +72,7 @@ INLINE_ICONS
   <div id="page-saved" class="quiet" hidden>
     <span id="page-saved-text" role="status"></span>
     <button id="back-to-saved" type="button" class="quiet-button" data-t="backToSaved"></button>
+    <button id="export-finished" type="button" class="primary" data-t="exportWord" hidden></button>
   </div>
   <div id="spread">
     <section id="scan-pane" class="pane" data-label="scan">
@@ -84,14 +85,22 @@ INLINE_ICONS
       </div>
       <div id="scan" tabindex="0" data-label="scan">
         <div id="image-frame" hidden>
-          <img id="image" draggable="false" data-alt="scan">
-          <span id="scan-mark" hidden></span>
+          <div id="scan-top" class="scan-part"><img id="image" draggable="false" data-alt="scan"></div>
+          <div id="scan-band" hidden>
+            <figure id="scan-loupe"><figcaption id="loupe-label"></figcaption>
+              <div id="scan-crop"><img id="crop-image" alt="" draggable="false"><span id="crop-mark" class="box"></span></div>
+            </figure>
+            <p id="loupe-missing" class="quiet" data-t="scanNoPlace" hidden></p>
+          </div>
+          <div id="scan-bottom" class="scan-part" hidden><img id="image-tail" draggable="false" alt=""></div>
+          <span id="scan-row" aria-hidden="true" hidden></span>
+          <span id="scan-mark" class="box" hidden></span>
         </div>
         <p id="scan-status" role="status"></p>
       </div>
     </section>
-    <div id="divider" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75"
-         aria-valuenow="50" aria-controls="scan-pane text-pane" data-label="divider"></div>
+    <div id="divider" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="28" aria-valuemax="72"
+         aria-valuenow="46" aria-controls="scan-pane text-pane" data-label="divider"></div>
     <section id="text-pane" class="pane" data-label="transcription">
       <div class="pane-bar">
         <button id="readers" class="quiet-button" data-title="readers"><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span data-t="readers"></span></button>
@@ -99,7 +108,19 @@ INLINE_ICONS
         <button id="review-page" type="button" data-t="reviewPage" hidden></button>
         <button id="select-lines" class="icon-button" type="button" aria-pressed="false" data-title="selectLines"><svg class="ico" aria-hidden="true"><use href="#icon-select-lines"/></svg></button>
         <button id="text-smaller" class="icon-button" type="button" data-title="smallerText" aria-controls="text"><span class="letter small" aria-hidden="true">א</span></button>
-        <button id="text-fit" type="button" data-t="fitShort" data-label="fitText" aria-controls="text" aria-pressed="true"></button>
+        <details id="size-menu">
+          <summary id="size-summary" class="icon-button" data-title="textSize"><span id="size-value"></span><span data-t="pointsUnit"></span><svg class="ico" aria-hidden="true"><use href="#icon-expand"/></svg></summary>
+          <div class="size-panel">
+            <h3 data-t="textSize"></h3>
+            <div id="text-steps"></div>
+            <button id="text-fit" type="button" data-t="fitPane" aria-controls="text" aria-pressed="true"></button>
+            <h3 data-t="textFont"></h3>
+            <div class="face-choices">
+              <button type="button" data-face="frank" data-t="frankFace"></button>
+              <button type="button" data-face="noto" data-t="notoFace"></button>
+            </div>
+          </div>
+        </details>
         <button id="text-larger" class="icon-button" type="button" data-title="largerText" aria-controls="text"><span class="letter large" aria-hidden="true">א</span></button>
       </div>
       <p id="reader-status" role="status" tabindex="0" hidden></p>
@@ -128,12 +149,14 @@ INLINE_ICONS
     <input id="find-text" type="search" dir="auto" required>
     <button type="submit" data-t="search"></button>
   </form>
-  <div id="page-strip" data-label="pages"><div id="page-items"></div></div>
+  <p id="nearby-pages-label" class="quiet" data-t="nearbyPages"></p>
+  <p id="page-summary" class="quiet"></p>
+  <ul id="page-strip" aria-labelledby="nearby-pages-label"></ul>
   <p id="find-report" role="status"></p>
   <ul id="find-results"></ul>
   <button id="close-find" data-t="close"></button>
 </dialog>
-<section id="editor" class="editor" role="dialog" aria-labelledby="editor-title" hidden>
+<section id="editor" class="editor" role="group" aria-labelledby="editor-title" hidden>
   <div class="editor-bar">
     <h2 id="editor-title"></h2>
     <p id="editor-reason" class="quiet"></p>
@@ -142,6 +165,7 @@ INLINE_ICONS
   </div>
   <div id="editor-content">
     <div id="choices"></div>
+    <details id="line-readings" hidden><summary data-t="lineReadings"></summary></details>
     <div id="line-options" hidden>
       <div id="line-kind-buttons" class="kind-buttons" role="group" data-label="lineKind"></div>
       <p class="quiet kind-hint" data-t="kindKeys"></p>
@@ -158,20 +182,31 @@ INLINE_ICONS
       <select id="split-after" dir="rtl"></select>
       <button id="split-line" type="button" data-t="splitLine"></button>
     </details>
-    <div class="editor-actions">
-      <button id="dismiss-unread" type="button" data-t="dismissUnread" aria-keyshortcuts="Alt+X" hidden></button>
-      <button id="word-note" data-t="wordNote"></button>
-      <button id="editor-confirm" data-t="confirmNext"></button>
-      <button id="editor-next" data-t="skip"></button>
-    </div>
     <ul id="notes"></ul>
   </div>
   <form id="editor-form">
     <label for="editor-input" id="editor-label"></label>
-    <input id="editor-input" dir="auto" autocomplete="off" spellcheck="false">
-    <button type="submit" class="primary" data-t="save"></button>
+    <textarea id="editor-input" rows="1" dir="auto" autocomplete="off" spellcheck="false"></textarea>
+    <div class="editor-footer">
+      <button id="editor-save" type="submit" class="primary"><span id="editor-save-label"></span><kbd aria-hidden="true">↵</kbd></button>
+      <button id="dismiss-unread" type="button" data-t="dismissUnread" aria-keyshortcuts="Alt+X" hidden></button>
+      <button id="word-note" type="button" class="quiet-button" data-t="wordNote"></button>
+      <button id="editor-next" type="button" class="quiet-button" data-t="skip"></button>
+    </div>
+    <span id="editor-shortcuts" class="quiet" data-t="bandKeys"></span>
   </form>
 </section>
+<dialog id="finish-dialog" role="alertdialog" aria-labelledby="finish-title">
+  <h2 id="finish-title" data-t="done"></h2>
+  <p id="finish-question"></p>
+  <p id="finish-remaining" class="quiet"></p>
+  <form method="dialog" class="dialog-actions">
+    <button value="cancel" class="primary" autofocus data-t="backToPage"></button>
+    <button value="soft" id="finish-soft" data-t="acceptSoft"></button>
+    <button value="finish" data-t="finishAnyway"></button>
+  </form>
+</dialog>
+<p id="live" class="visually-hidden" role="status"></p>
 <dialog id="book-dialog" aria-labelledby="book-dialog-title">
   <form id="book-form" class="fields">
     <h2 id="book-dialog-title" data-t="bookDetails"></h2>

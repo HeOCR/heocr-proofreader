@@ -35,9 +35,10 @@ class Settings:
     consent_version: int = 0  # of the words the person said yes to
     library: str = ""  # the folder with the books; "" = Documents/HeOCR Proofreader
     language: Literal["he", "en"] = "he"
-    text_size: int = 22  # points, of the text being proofread
+    text_size: int = 18  # points, of the text being proofread
     cap_usd: float = 5.0  # the cap a new book starts with
-    scan_share: int = 50  # percent of the window's width that the scan takes
+    text_face: Literal["frank", "noto"] = "frank"
+    scan_share: int = 46  # percent of the window's width that the scan takes
 
     @property
     def library_folder(self) -> Path:

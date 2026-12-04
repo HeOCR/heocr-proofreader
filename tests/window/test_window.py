@@ -90,13 +90,13 @@ def test_window_restores_layout_preferences(tmp_path, monkeypatch):
     monkeypatch.setenv("HEOCR_PROOFREADER_HOME", str(tmp_path))
     Settings(language="en", text_size=34).save()
     api = Api(Settings.read())
-    assert api.preferences()["scan_share"] == 50
+    assert api.preferences()["scan_share"] == 46
     assert api.preference("scan_share", 76) == {"error": "bad_change"}
     assert api.preference("scan_share", 63)["scan_share"] == 63
     assert api.preference("text_size", 36)["text_size"] == 36
     reopened = Api(Settings.read())
     assert reopened.preferences() == {
-        "language": "en", "text_size": 36, "consent": "unasked", "scan_share": 63,
+        "language": "en", "text_size": 36, "consent": "unasked", "scan_share": 63, "text_face": "frank",
     }
 
 

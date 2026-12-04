@@ -25,6 +25,7 @@ from heocr_proofreader.model import Box, Line, Reading, Word
 from heocr_proofreader.parts import PageJob, Reader
 from heocr_proofreader.reading._coverage import _components, recover
 from heocr_proofreader.reading._flow import order_columns
+from heocr_proofreader.reading._folio import find_folios
 from heocr_proofreader.reading._shared_calls import share_calls
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
@@ -171,6 +172,22 @@ def _framed_folio(line, gray):
                 and any(b[0] >= .63 * crop.width for b in rules))
 
 
+def _rule_line(line, gray, normal):
+    """Whether a row holds nothing but a printed horizontal line, such as the one below a running title."""
+    left, top, right, bottom = line.box
+    if right - left < .04 or bottom - top > .6 * normal or sum(char.isalnum() for char in line.text) > 4:
+        return False
+    width, height = gray.size
+    start = max(0, top - normal)
+    # Paper above and below tells the line from its background.
+    with _gray_crop(gray, (max(0, left - .005), start, min(1, right + .005), min(1, bottom + normal))) as crop:
+        parts = [box for box, _ in _components(crop)
+                 if (top - start) * height - 2 <= (box[1] + box[3]) / 2 <= (bottom - start) * height + 2]
+    flat = [b for b in parts if b[2]-b[0] >= max(8, 4 * (b[3]-b[1])) and b[3]-b[1] <= .4 * normal * height]
+    return (sum(b[2]-b[0] for b in flat) >= .45 * (right - left) * width
+            and not any(b[3]-b[1] >= .3 * normal * height for b in parts if b not in flat))
+
+
 def _ornament_line(line, gray, normal):
     # Short OCR guesses can cover either a whole flourish or a small piece of it.
     if sum(char.isalnum() for char in line.text) > 3:
@@ -310,6 +327,67 @@ def _split_folio(line, gray, recognize=None):
                     return [heading, Line([Word(words[0])], 'page_number', folio)]
                 return [Line(title_words, box=title),
                         Line([number], 'page_number', folio)]
+    return None
+
+
+def _without_folio(line, folio, title_read):
+    """The words of a running title, without the number or whatever the reader made of it."""
+    words = line.text.split()
+    if len(words) < 2 or line.box[0] >= folio.digits[2] or line.box[2] <= folio.digits[0]:
+        return words, ''
+    at_start = folio.digits[0] > folio.title[0]
+    edge, rest = (words[0], words[1:]) if at_start else (words[-1], words[:-1])
+    if found := re.fullmatch(r'[^0-9א-ת]*([0-9]{1,4})[^0-9א-ת]*', edge):
+        return rest, found[1]
+    joined = re.fullmatch(r'([0-9]{1,4})([א-ת].*)' if at_start else r'(.*[א-ת])([0-9]{1,4})', edge)
+    if joined:
+        number, word = joined.groups() if at_start else joined.groups()[::-1]
+        return [word, *rest] if at_start else [*rest, word], number
+    def like(parts):
+        return SequenceMatcher(None, title_read, ' '.join(parts)).ratio()
+    drop = not any(char.isalnum() for char in edge) or title_read and len(edge) <= 4 and like(rest) > like(words)
+    return (rest if drop else words), ''
+
+
+def _folio_row(lines, gray, normal, spacing, recognize):
+    """Put the page number that stands on the scan in a row of its own. Returns it and its running title."""
+    def inside(line, box, slack=.02):
+        left, top, right, bottom = line.box
+        return (box[0] - slack <= left and right <= box[2] + slack
+                and min(bottom, box[3]) - max(top, box[1]) >= .5 * min(bottom - top, box[3] - box[1]))
+
+    for folio in find_folios(gray, normal, spacing):
+        boxes = [folio.digits] + ([folio.title] if folio.title else [])
+        answers = _read_margin_crops(gray, recognize, boxes) if recognize else []
+        answers += [''] * (len(boxes) - len(answers))
+        number = answers[0].strip(' .,-–—־')
+        if not (re.fullmatch(r'[0-9]{1,4}', number) or folio.framed and _NUMBER.fullmatch(number)):
+            number = ''
+        own = [line for line in lines if line.box and inside(line, folio.place, .06 if folio.title is None else .02)]
+        for line in own:
+            found = re.findall(r'[0-9]+', line.text)
+            if not number and len(found) == 1 and len(found[0]) <= 4:
+                number = found[0]
+        titles = {}
+        if folio.title:
+            row = (min(folio.title[0], folio.digits[0]), folio.title[1], max(folio.title[2], folio.digits[2]), folio.title[3])
+            for line in lines:
+                if line.box and line.words and not any(line is other for other in own) and inside(line, row):
+                    titles[id(line)] = line, *_without_folio(line, folio, answers[1])
+            number = number or next((found for _, _, found in titles.values() if found), '')
+        unread = any(len(words) < len(line.text.split()) for line, words, _ in titles.values())
+        if not number and not folio.framed and not unread:
+            continue  # Nothing but the place speaks for a page number.
+        for line, words, _ in titles.values():
+            if line.box[0] < folio.digits[2] and line.box[2] > folio.digits[0]:
+                line.words, line.box = [Word(word) for word in words], folio.title
+        result = next((line for line in own if number and line.text == number),
+                      Line([Word(number)] if number else [], 'page_number', folio.place))
+        taken = {id(line) for line in own}
+        at = next((i for i, line in enumerate(lines) if id(line) in taken or id(line) in titles),
+                  0 if folio.digits[1] < .5 else len(lines))
+        lines[at:] = [result, *(line for line in lines[at:] if id(line) not in taken)]
+        return result, [line for line, _, _ in titles.values()]
     return None
 
 
@@ -460,7 +538,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     right_margin = max((line.box[2] for line in positioned if line.box[1] < .78), default=.9)
 
     with image.convert('L') as gray:
-        ornaments = {id(line) for line in lines if line.box and _ornament_line(line, gray, normal)}
+        ornaments = {id(line) for line in lines
+                     if line.box and (_rule_line(line, gray, normal) or _ornament_line(line, gray, normal))}
         if ornaments:
             lines[:] = [line for line in lines if id(line) not in ornaments]
             positioned = [line for line in positioned if id(line) not in ornaments]
@@ -477,7 +556,11 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
 
         folios, headers = set(), set()
         seen = set()
-        for edge in positioned:
+        printed = _folio_row(lines, gray, normal, spacing, recognize)
+        if printed:
+            folios.add(id(printed[0]))
+            headers.update(id(line) for line in printed[1])
+        for edge in positioned if not printed else ():
             y = edge.box[1]
             if id(edge) in seen or not (y < .15 or edge.box[3] > .90):
                 continue
@@ -505,7 +588,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                         folios.add(id(line))
                         headers.update(id(p) for p in titles)
 
-        if recognize is not None:
+        if recognize is not None and not printed:
             above = min(.15, positioned[0].box[1] - .1 * normal)
             below = max(.90, max(line.box[3] for line in positioned) + .1 * normal)
             for at_top, area in ((True, (.26, .015, .76, above)), (False, (.26, below, .76, .985))):
@@ -541,12 +624,13 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             column_gap = top - column_before.box[1] if column_before else float('inf')
             follows_note = (column_before and column_before.kind == 'footnote'
                             and column_gap <= 1.55 * spacing)
-            if id(line) in folios or edge and edge_gap > 1.35 * spacing and right - left < .10 and number:
+            if id(line) in folios or not printed and edge and edge_gap > 1.35 * spacing and right - left < .10 and number:
                 line.kind = 'page_number'
             elif id(line) in headers:
                 line.kind = 'running_head'
             elif top > .46 and column_before and not number and (
                 (small(line) and mark and column_gap > 1.55 * spacing)
+                or (small(line) and not column_after and column_gap > 1.3 * spacing and _rule_above(gray, box, normal))
                 or (small(line) and column_after and
                     ((small(column_after) or right-left >= .55 * (column_after.box[2]-column_after.box[0]))
                      and _rule_above(gray, box, normal)

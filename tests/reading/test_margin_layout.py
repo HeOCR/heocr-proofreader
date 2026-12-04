@@ -1,4 +1,4 @@
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from heocr_proofreader import reading
 from heocr_proofreader.model import Line, Word
@@ -396,3 +396,33 @@ def test_two_column_repair_keeps_a_third_newspaper_column_in_its_place():
     with Image.new('L', (700, 950), 'white') as scan:
         reading.layout(page, scan)
     assert page == expected
+
+
+def test_a_printed_line_is_neither_text_nor_an_unread_row():
+    head = printed('דרך הים', .05, left=.40, right=.60, height=.018)
+    rows = prose(.12)
+    note = printed('מן הספר הקודם', .30, height=.017)
+    rule, unread = printed("--_ ו", .083, height=.005), Line(box=(.62, .270, .87, .274))
+    dash = printed('— כן', .24, left=.70)
+    with Image.new('L', (1000, 1400), 236) as scan:
+        draw = ImageDraw.Draw(scan)
+        draw.rectangle((150, 118, 500, 121), fill=25)
+        draw.rectangle((504, 119, 870, 122), fill=25)  # A worn line has gaps.
+        draw.rectangle((620, 380, 868, 382), fill=25)
+        draw.rectangle((840, 350, 868, 352), fill=25)
+        draw.rectangle((720, 340, 735, 362), outline=25, width=4)
+        out = reading.layout([head, rule, *rows, dash, unread, note], scan)
+    assert not any(line is rule or line is unread for line in out)
+    assert any(line is dash for line in out) and len(out) == 6
+
+
+def test_a_note_of_one_row_below_a_printed_line():
+    rows = [*prose(.55), *prose(.64)]
+    rule, note = printed('--', .745, left=.62, height=.003), printed('מן הספר הקודם', .765, left=.5, height=.017)
+    with Image.new('L', (1000, 1400), 236) as scan:
+        ImageDraw.Draw(scan).rectangle((620, 1044, 868, 1046), fill=25)
+        out = reading.layout([*rows, rule, note], scan)
+        assert [line.kind for line in out] == ['text'] * 6 + ['footnote']
+    with Image.new('L', (1000, 1400), 236) as scan:
+        out = reading.layout([*rows, note], scan)
+        assert out[-1].kind == 'text'

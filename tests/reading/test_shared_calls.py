@@ -124,3 +124,31 @@ def test_other_commands_pass_through():
     seen = []
     shared._shared(lambda cmd, timeout: seen.append(cmd), lambda: 4, ['tesseract', '--version'], 5)
     assert seen == [['tesseract', '--version']] and not shared._calls
+
+
+def test_heocr_still_makes_its_calls_where_they_are_shared(tmp_path, monkeypatch):
+    """The sharing replaces a private function of heocr. A version that works otherwise must not pass unnoticed (heocr#409)."""
+    from heocr.ocr import tesseract
+    from PIL import Image
+
+    fake = Tesseract(tmp_path)
+    seen = []
+
+    def run(cmd, timeout):
+        seen.append(cmd)
+        source = Path(cmd[cmd.index('--tessdata-dir') - 2])
+        pages = source.read_text(encoding='utf-8').splitlines() if source.suffix == '.txt' else [source]
+        rows = [HEADER, *(f'1\t{i}\t0\t0\t0\t0\t0\t0\t90\t40\t-1\t' for i, _ in enumerate(pages, 1))]
+        Path(cmd[cmd.index('--tessdata-dir') - 1]).with_suffix('.tsv').write_text('\n'.join(rows) + '\n', encoding='utf-8')
+        return subprocess.CompletedProcess(cmd, 0, b'', b'')
+
+    monkeypatch.setattr(tesseract, '_run', run)
+    shared.share_calls(lambda: 1)
+    assert tesseract._run.shared
+    engine = tesseract.Tesseract(cmd=[str(fake.folder / 'program')], tessdata=fake.folder / 'tessdata', lang='heb', psm=3,
+                                 version='5', executable_sha256='', models={})
+    with Image.new('L', (90, 40), 255) as image:
+        for _ in range(2):
+            engine.recognize(image)
+            engine.recognize_batch([image, image], 300, psm=7)
+    assert len(seen) == 2 and all(cmd[-1] == 'tsv' for cmd in seen)

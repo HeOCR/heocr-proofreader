@@ -60,3 +60,15 @@ def test_following_folio_resolves_an_earlier_page(tmp_path, neighbour_first, mon
         assert ('>27</w:t>' in xml) == ('27' in shown)
     finally:
         session.close()
+
+
+def test_neighbours_four_apart_give_the_number_between_them(tmp_path):
+    """Only the odd sides are numbered, or only those were scanned: 17, then a doubtful one, then 21."""
+    store = create_book(SCANS, tmp_path)
+    session = Session(store, Settings(), parts=parts(services=False, reading=SimpleNamespace(local_readers=lambda: [])))
+    try:
+        for page, number in zip(store.book().pages, ('17', '10', '21')):
+            session._save(page, _page((number, 'page_number', (.48, .05, .52, .07))))
+        assert session._folio_hint(store.book().pages[1]) == {'expected_folio': 19}
+    finally:
+        session.close()

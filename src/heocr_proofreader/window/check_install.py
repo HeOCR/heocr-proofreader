@@ -113,7 +113,8 @@ def watch(window, target: Path, folder: Path) -> None:
                 step = f"reading page {index + 1}"
                 if index:
                     click("#next-page")
-                wait(f"state.page === state.book.pages[{index}].id && $('image').naturalWidth > 0 && "
+                wait(f"!state.busy && state.page === state.book.pages[{index}].id && state.view?.page.id === state.page && "
+                     "$('image').naturalWidth > 0 && "
                      "tokens().length > 5 && ['heocr', 'heocr-n2'].every(id => "
                      "state.view.readings.some(item => item.reader === id && item.status === 'ok'))", 210)
                 pages.append(json.loads(js("JSON.stringify({id: state.page, words: tokens().length, "

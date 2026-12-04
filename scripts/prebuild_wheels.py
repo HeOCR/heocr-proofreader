@@ -6,7 +6,7 @@
   built here from that commit, with the model files heocr's own release build puts in it. Its version says so
   (``0.4.1+g5441d1e``), in the pins and in pyproject.toml, so that pip can't take a published wheel in its place. With a PyPI
   pin (``url`` and ``sha256``) nothing is built, and the release builds pass ``--release``, which refuses
-  a commit pin: a release contains the published heocr and nothing else.
+  a commit pin unless --beta explicitly permits building the pinned source.
 """
 
 import json
@@ -50,7 +50,7 @@ if __name__ == "__main__":
     for old in out.glob("heocr-*.whl"):  # never an earlier build in place of PyPI's wheel
         old.unlink()
     if "commit" in PIN:
-        if "--release" in sys.argv:
+        if "--release" in sys.argv and "--beta" not in sys.argv:
             sys.exit(f"heocr {PIN['version']} is pinned by commit: pin the published wheel (url, sha256) in tesseract/pins.json first")
         build_heocr(out)
     subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "-w", str(out), *SDIST_ONLY], check=True)

@@ -116,17 +116,21 @@ def watch(window, report_path):
             click("#book-menu summary")
         click(selector)
 
+    def devtools(method, settings):
+        from System import Func, Object
+        from webview.platforms.winforms import BrowserView
+
+        control = BrowserView.instances[window.uid].webview
+        payload = json.dumps(settings)
+        task = control.Invoke(Func[Object](lambda: control.CoreWebView2.CallDevToolsProtocolMethodAsync(method, payload)))
+        assert task.Wait(10000), f"WebView2 did not complete {method}"
+
     def fit():
         if sys.platform == "win32":
-            from System import Func, Object
-            from webview.platforms.winforms import BrowserView
-
-            control = BrowserView.instances[window.uid].webview
-            settings = json.dumps({"width": width, "height": height, "deviceScaleFactor": scale,
-                                   "screenWidth": width, "screenHeight": height, "mobile": False})
-            task = control.Invoke(Func[Object](lambda: control.CoreWebView2.CallDevToolsProtocolMethodAsync(
-                "Emulation.setDeviceMetricsOverride", settings)))
-            assert task.Wait(10000), "WebView2 did not apply the target viewport"
+            devtools("Emulation.setDeviceMetricsOverride", {
+                "width": width, "height": height, "deviceScaleFactor": scale,
+                "screenWidth": width, "screenHeight": height, "mobile": False,
+            })
         else:
             for _ in range(3):
                 current_width, current_height = read("[innerWidth, innerHeight]")
@@ -138,6 +142,19 @@ def watch(window, report_path):
         if sys.platform == "win32" and viewport != [width, height, scale]:
             raise AssertionError(f"Unexpected WebView2 viewport: {viewport!r}")
         return viewport
+
+    def finish_choice():
+        selector = '#finish-dialog button[value="finish"]'
+        if sys.platform != "win32":
+            click(selector)
+            return
+        wait("!state.busy")
+        x, y = read(f"(() => {{const el = document.querySelector({json.dumps(selector)}); "
+                    "el.scrollIntoView({block: 'nearest'}); const r = el.getBoundingClientRect(); "
+                    "return [r.x + r.width / 2, r.y + r.height / 2];})()")
+        for kind, buttons in (("mousePressed", 1), ("mouseReleased", 0)):
+            devtools("Input.dispatchMouseEvent", {"type": kind, "button": "left", "buttons": buttons,
+                                                   "x": x, "y": y, "clickCount": 1})
 
     def page_reading():
         return {
@@ -281,7 +298,7 @@ def watch(window, report_path):
                     click("#done")
                     wait(f"$('finish-dialog').open || state.page !== {json.dumps(before)}")
                     if js("$('finish-dialog').open"):
-                        click('#finish-dialog button[value="finish"]')
+                        finish_choice()
                     wait(f"!state.busy && state.page !== {json.dumps(before)}")
                     record["first_page_done"] = True
                     record["step"] = "read next page"
@@ -322,7 +339,9 @@ def watch(window, report_path):
                     record["problem"] = str(exc)
                     record["window"] = read("({busy: state.busy, opening: state.importing, "
                                             "image: [$('image').complete, $('image').naturalWidth, $('image').src.length], "
-                                            "status: $('scan-status').textContent, trace: familyTrace.slice(-18)})")
+                                            "finish: [$('finish-dialog').open, $('finish-dialog').returnValue], "
+                                            "status: $('status').textContent, scan: $('scan-status').textContent, "
+                                            "trace: familyTrace.slice(-18)})")
                     if js("Boolean(state.view)"):
                         record["last_page"] = page_reading()
                 finally:

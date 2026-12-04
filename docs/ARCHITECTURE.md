@@ -72,7 +72,7 @@ With three families the majority decides, and the place is marked softly. The st
 
 ## Who does what when
 
-`workflow.Session` is one open book, with its own threads: one for heocr, three for the services, one for the donation.
+`workflow.Session` is one open book. Each local reader has its own worker and can deliver a draft while the other reader runs. Three workers serve the optional online readers. Donation and weight updates run on separate workers.
 
 1. `intake.create_book` copies the files and makes the pages. Nothing is read until a Session is open.
 2. `show(page)`: this page and the next 4 are read. `read_all()`: the rest too.

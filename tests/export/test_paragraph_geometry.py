@@ -15,7 +15,7 @@ def test_equal_margins_without_a_previous_type_measure_do_not_prove_a_full_line(
     assert not continues_page(previous, current)
 
 
-@pytest.mark.parametrize('opening', ['2. בחצר', 'ב) בחדר', '(3) בכניסה', '—שלום לך'])
+@pytest.mark.parametrize('opening', ['2. בחצר', 'ב) בחדר', '(3) בכניסה', '—שלום לך', '-- שלום לך'])
 def test_a_list_or_new_turn_of_dialogue_starts_its_own_paragraph(opening):
     previous = [prose('הלכנו בדרך אל הבית', .65), prose('בחוץ ירד הערב', .69)]
     current = [prose(opening, .11), prose('נעצרנו ליד השער', .15)]
@@ -50,3 +50,20 @@ def test_measure_the_column_that_reaches_the_boundary():
                prose('עצרנו להקשיב', .14, left=.55, right=.91),
                prose('בצד השני של העמוד', .10, left=.08, right=.42)]
     assert continues_page(previous, current)
+
+
+def test_frequent_stanza_gaps_prevent_automatic_joins_even_if_ocr_calls_them_text():
+    previous = [prose('שרו על פני המים', top)
+                for top in (.38, .41, .47, .50, .56, .59, .65, .68, .74)]
+    current = [prose('מתוך דממה ארוכה', .12), prose('יצא קול מן ההר', .15)]
+    assert not continues_page(previous, current)
+    current[0].starts = False
+    assert continues_page(previous, current)
+
+
+def test_a_paired_dash_is_different_from_a_dialogue_ending():
+    previous = [prose('סיפרנו זאת בחצר', .62), prose('והמכתב כתב על השולחן —', .66)]
+    current = [prose('תחת האור הצהוב — תשובה קצרה', .12), prose('והחזיר אותו לכיסו', .16)]
+    assert continues_page(previous, current)
+    previous[-1].tokens[0].text = 'כך נגמר הדבר. —'
+    assert not continues_page(previous, current)

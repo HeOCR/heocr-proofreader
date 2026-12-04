@@ -8,8 +8,10 @@ from heocr_proofreader.model import TextLine
 BODY_KINDS = ('text', 'verse')
 MARGIN_KINDS = ('page_number', 'running_head', 'footnote')
 _SENTENCE_END = ('.', '?', '!', '…')
-_DIALOGUE_END = re.compile(r'(?:^|\s)[-־]+$|[–—―−]+$|--+$')
-_LIST_START = re.compile(r'^\s*(?:[–—―−]|[-*•▪]\s|\(?\d{1,3}[.)]\s|\([א-ת]\)\s|[א-ת][.)]\s)')
+_DASH_END = re.compile(r'(?:^|\s)[-־]+$|[–—―−]+$|--+$')
+_INNER_DASH = re.compile(r'(?<=\s)(?:[–—―−]+|--+)(?=\s)')
+_CLOSING = '"\'”’״׳»)]}'
+_LIST_START = re.compile(r'^\s*(?:[–—―−]|--|[-*•▪]\s|\(?\d{1,3}[.)]\s|\([א-ת]\)\s|[א-ת][.)]\s)')
 
 
 def printed_body(lines: list[TextLine]) -> list[TextLine]:
@@ -60,6 +62,30 @@ def _indent_votes(rows, left, right):
     return flush, indented
 
 
+def _stanza_spacing(rows):
+    """Short groups of printed rows separated by a recurring wide gap."""
+    tops = sorted(line.box[1] for line in rows)
+    gaps = [after-before for before, after in zip(tops, tops[1:]) if after-before > .01]
+    if len(gaps) < 4:
+        return False
+    normal = median(sorted(gaps)[:len(gaps)//2])
+    wide = [i for i, gap in enumerate(gaps) if gap >= 1.45 * normal]
+    return (len(wide) * 2 >= len(gaps) - 1
+            and any(2 <= b-a <= 3 for a, b in zip(wide, wide[1:])))
+
+
+def _ends_dialogue(last_text, last_words, opening):
+    dash = _DASH_END.search(last_words)
+    if not dash:
+        return False
+    before_dash = last_words[:dash.start()].rstrip()
+    if last_text != last_words or before_dash.endswith(_SENTENCE_END + tuple(_CLOSING) + (':',)):
+        return True
+    # A second dash early in a flush opening can close an interruption
+    # which began at the end of the previous page.
+    return not _INNER_DASH.search(' '.join(opening.split()[:8]))
+
+
 def continues_page(previous: list[TextLine], current: list[TextLine]) -> bool:
     """The Word decision and the initial state of the window's checkbox."""
     if not previous or not current:
@@ -72,20 +98,24 @@ def continues_page(previous: list[TextLine], current: list[TextLine]) -> bool:
     if first.kind != 'text' or not last.box or not first.box or _LIST_START.match(first.text):
         return False
 
-    last_words = last.text.rstrip().rstrip('"\'”’״׳»)]}').rstrip()
-    if not last_words or last_words.endswith(':') or _DIALOGUE_END.search(last_words):
+    last_text = last.text.rstrip()
+    last_words = last_text.rstrip(_CLOSING).rstrip()
+    if not last_words or last_words.endswith(':') or _ends_dialogue(last_text, last_words, first.text):
         return False
     earlier = _column_rows(previous[:-1], last.box)
     later = _column_rows(current[1:], first.box)
     if not earlier or not later:
         return False
-    previous_left, previous_right = _edges(earlier[-8:])
-    current_left, current_right = _edges(later[:8])
+    tail, opening = earlier[-8:], later[:8]
+    if _stanza_spacing(tail) or _stanza_spacing(opening):
+        return False
+    previous_left, previous_right = _edges(tail)
+    current_left, current_right = _edges(opening)
     previous_width = previous_right - previous_left
     current_width = current_right - current_left
     if (last.box[0] > previous_left + _tolerance(previous_width)
-            or last.box[2] - last.box[0] < .80 * previous_width
-            or abs(current_right - first.box[2]) > _tolerance(current_width)):
+            or last.box[2] - last.box[0] < .75 * previous_width
+            or not -.045 <= current_right - first.box[2] <= _tolerance(current_width)):
         return False
     if not last_words.endswith(_SENTENCE_END):
         return True

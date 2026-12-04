@@ -75,3 +75,22 @@ def test_local_draft_reads_across_kept_boxes_with_or_without_a_peer():
         draft = decide('made-up', readers, 'pointed', Weights())
         assert [row.text for row in draft.lines] == [strings[i] for i in printed]
         assert [row.box for row in draft.lines] == [lines[i].box for i in printed]
+
+
+def test_a_column_of_stanza_numbers_stays_beside_its_verse():
+    tops = (.19, .37, .59, .78)
+    verses = [[line(.30, .74, top+offset) for offset in (0, .04, .08)] for top in tops]
+    labels = [replace(line(.81, .835, top+.003, height=.015), words=[Word(text)])
+              for top, text in zip(tops, ('ל״א', 'לו', 'מא', 'מו'))]
+    folio = replace(line(.92, .94, .025, kind='page_number'), words=[Word('יח')])
+    source = [folio, *labels, *(row for stanza in verses for row in stanza)]
+    assert order_boxed_verse(source) == [folio, *(row for label, stanza in zip(labels, verses)
+                                                   for row in (label, *stanza))]
+
+
+def test_short_side_text_without_a_number_run_is_left_in_reading_order():
+    tops = (.19, .37, .59)
+    notes = [replace(line(.81, .84, top+.004, height=.014), words=[Word(text)])
+             for top, text in zip(tops, ('כו', 'לז', 'נד'))]
+    source = [*notes, *(line(.30, .75, top) for top in tops)]
+    assert order_boxed_verse(source) == source

@@ -287,7 +287,9 @@ def _complete_rows(bands, lines, regions):
     def beside(a, b):
         y = min(a[3], b[3]) - max(a[1], b[1])
         x = min(a[2], b[2]) - max(a[0], b[0])
-        return y >= .42 * min(a[3]-a[1], b[3]-b[1]) and x >= .55 * min(a[2]-a[0], b[2]-b[0])
+        height = min(a[3]-a[1], b[3]-b[1])
+        return (y >= .42 * height and abs(_centre(a)-_centre(b)) <= .63 * height
+                and x >= .55 * min(a[2]-a[0], b[2]-b[0]))
 
     read = [line.box for line in lines if line.box and line.words]
     for box in bands:
@@ -317,7 +319,13 @@ def recover(image, lines, recognize, cancel, *, pointed=False):
         # All ink in a rebuilt row was already sent to the line reader together.
         regions = list(_regions(preview, lines, components, strips + [_scaled(box, w, h) for box in repaired]))
         gutter = None
-        if len(lines) >= 16 and not strips and not bands:
+        if bands and not repaired:
+            seen = sorted(_centre(line.box) for line in lines if line.box and line.words)
+            in_print = [box for box in bands if box[2]-box[0] >= .11
+                        and any(0 < _centre(box)-y <= .07 for y in seen)
+                        and any(0 < y-_centre(box) <= .07 for y in seen)]
+            regions = _complete_rows(in_print, lines, regions)
+        elif len(lines) >= 16 and not strips and not bands:
             gutter, columns = column_bands(preview)
             regions = _complete_rows(columns, lines, regions)
     if measured and regions and not cancel.is_set():

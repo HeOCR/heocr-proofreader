@@ -117,6 +117,25 @@ def test_a_lost_newspaper_column_leaves_a_place_even_when_the_ink_touches():
                    for box in (t.box for t in page.tokens() if t.why == 'unread_line'))
 
 
+def test_an_unread_row_in_a_narrow_poem_gets_its_own_place():
+    with Image.new('L', (650, 750), 242) as scan:
+        draw = ImageDraw.Draw(scan)
+        lines = []
+        for i in range(16):
+            y = 102 + 30*i
+            left = 190 + i % 9
+            for x in range(left, 478, 11):
+                draw.rectangle((x, y, x + 7, y + 11), fill=65)
+            if i == 6:
+                draw.line((left, y + 5, 480, y + 5), fill=70)
+            else:
+                lines.append(Line([Word('שִׁיר קָטָן')], box=(left/650, y/750, 487/650, (y+12)/750)))
+        recover(scan, lines, lambda crops: [''] * len(crops), Event(), pointed=True)
+    page = deciding.decide('p1', {'heocr': Reading('heocr', 'heocr', lines=lines)}, 'pointed', Weights())
+    marks = [t.box for t in page.tokens() if t.why == 'unread_line']
+    assert len(marks) == 1 and marks[0][1] < 287/750 < marks[0][3]
+
+
 def test_n2_passes_line_images_to_the_loaded_crnn():
     from types import SimpleNamespace
     from heocr_proofreader.reading import HeocrN2

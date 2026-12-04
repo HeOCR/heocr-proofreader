@@ -46,7 +46,7 @@ def scan_bands(gray):
         xs = np.flatnonzero(columns >= max(2, .08 * (bottom-top)))
         if len(xs):
             packed.append(((int(xs[0])+left, top, int(xs[-1])+left+1, bottom), columns))
-    wide = [cols for box, cols in packed if box[2]-box[0] >= .55 * width]
+    wide = [cols for box, cols in packed if box[2]-box[0] >= .39 * width]
     if len(wide) < 8:
         return []
     inner = np.asarray(wide)[:, round(.32 * width)-left:round(.68 * width)-left]

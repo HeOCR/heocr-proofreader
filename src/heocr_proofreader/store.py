@@ -98,12 +98,12 @@ class Store:
         with self._lock:
             return json.loads(path.read_text("utf-8"))
 
-    def _write(self, path: Path, value: Any) -> None:
+    def _write(self, path: Path, value: Any, *, indent: int | None = 1) -> None:
         with self._lock:
             path.parent.mkdir(parents=True, exist_ok=True)
             new = path.with_name(path.name + ".new")
             with open(new, "w", encoding="utf-8") as f:
-                json.dump(dump(value), f, ensure_ascii=False, indent=1)
+                f.write(json.dumps(dump(value), ensure_ascii=False, indent=indent))
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(new, path)
@@ -167,6 +167,11 @@ class Store:
         path = self.page_folder(page) / "text.json"
         return load(PageText, self._read(path)) if path.is_file() else None
 
+    def repeat_answers(self, page: str) -> dict[str, str]:
+        """Read the draft's repeat decisions without loading its lines and choices."""
+        path = self.page_folder(page) / "text.json"
+        return self._read(path).get("repeat_answers", {}) if path.is_file() else {}
+
     @contextmanager
     def _text_writer(self):
         """Serialize revision checks and writes even across app processes."""
@@ -190,7 +195,7 @@ class Store:
                 if text.revision != (current.revision if current else 0):
                     raise StaleText
             text.revision += 1
-            self._write(self.page_folder(text.page) / "text.json", text)
+            self._write(self.page_folder(text.page) / "text.json", text, indent=None)
             if change is not None:
                 self._append(self.page_folder(text.page) / "log.jsonl", change)
             return text

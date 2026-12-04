@@ -217,3 +217,15 @@ def test_an_empty_leaf_requires_confirmation_and_remains_undoable(session):
     assert finished['page']['state'] == 'done'
     assert not finished['blank'] and not store.done_text(page).lines
     assert session.edit(page, {'do': 'undo'})['blank']
+
+
+def test_compact_visits_keep_review_state_and_include_the_full_page_on_a_conflict(session):
+    before = session.page_view('p1')['text']['revision']
+    visit = session.looked('p1', ['first'], before, True)
+    assert visit == {
+        'review': session.page_view('p1')['review'],
+        'looked_revision': before + 1,
+    }
+    stale = session.looked('p1', ['second'], before, True)
+    assert stale['looked_revision'] is None
+    assert stale['text'] == session.page_view('p1')['text']

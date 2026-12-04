@@ -21,6 +21,11 @@ const problems = new Set([
 const services = ["gemini", "claude"];
 const pageStateMark = {new: "○", reading: "…", ready: "●", open: "◐", done: "✓"};
 let lookedSave = Promise.resolve();
+let tokenRows, pageTokens;
+let tokensById = new Map();
+const wordNodes = new Map(), lineNodes = new Map();
+let selectedNode, focusableWord, wordBadge;
+let trackShape = "", trackActive = null;
 
 function t(key, values = {}) {
   const value = STRINGS[state.language][key] ?? STRINGS[state.language].bug;
@@ -121,19 +126,30 @@ function lines() {
 }
 
 function tokens() {
-  return lines().flatMap(line => line.tokens).filter(token => !settledEmpty(token));
+  const rows = state.view?.text?.lines;
+  if (rows !== tokenRows || !pageTokens) {
+    tokenRows = rows;
+    pageTokens = (rows ?? []).flatMap(line => line.tokens).filter(token => !settledEmpty(token));
+    tokensById = new Map(pageTokens.map(token => [token.id, token]));
+  }
+  return pageTokens;
+}
+
+function tokenById(id) {
+  tokens();
+  return tokensById.get(id);
 }
 
 function currentToken() {
-  return tokens().find(token => token.id === state.selected);
+  return tokenById(state.selected);
 }
 
 function wordNode(id) {
-  return Array.from($("lines").querySelectorAll(".word")).find(node => node.dataset.token === id);
+  return wordNodes.get(id);
 }
 
 function lineNode(id) {
-  return Array.from($("lines").querySelectorAll(".line-number")).find(node => node.dataset.line === id);
+  return lineNodes.get(id);
 }
 
 function drawPage(view) {
@@ -142,7 +158,6 @@ function drawPage(view) {
   const focusedLine = active.dataset.line;
   const focusedContinuation = active.dataset.continuation;
   state.view = view;
-  const all = tokens();
   const strong = view.review_groups?.strong.length ?? 0;
   const soft = view.review_groups?.soft.length ?? 0;
   const families = view.reader_family_count;
@@ -165,6 +180,8 @@ function drawPage(view) {
     list.some(line => line.kind === "verse" && line.tokens.some(token => /[ְ-ּׁׂ]/.test(token.text))));
   const columns = columnStarts(list);
   $("first-line").hidden = !view.line_edits || list.length > 0;
+  wordNodes.clear();
+  lineNodes.clear();
   renderRows(list.map((line, index) => {
     const row = el("div", "", `line line-${line.kind}`);
     row.dataset.row = line.id;
@@ -176,6 +193,7 @@ function drawPage(view) {
       else act(() => openLine(line.id, event.detail === 0));
     }, "line-number");
     number.dataset.line = line.id;
+    lineNodes.set(line.id, number);
     if (!["text", "verse"].includes(line.kind)) {
       number.dataset.kindLabel = t(line.kind);
     }
@@ -191,6 +209,8 @@ function drawPage(view) {
       if (token.settled_by === "word" && token.choices?.[0]?.text !== token.text) word.classList.add("chosen");
       if (view.text?.notes.some(note => note.token === token.id)) word.classList.add("has-note");
       word.dataset.token = token.id;
+      word.tabIndex = -1;
+      wordNodes.set(token.id, word);
       word.append(el("bdi", unread ? label : token.text || "□"));
       word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
       if (token.mark && token.why) word.title = t(token.why);
@@ -238,22 +258,24 @@ function drawReviewStatus() {
 
 function paintSelection() {
   const chosen = wordNode(state.selected);
-  const first = chosen ?? $("lines").querySelector(".word");
-  for (const word of $("lines").querySelectorAll(".word")) {
-    word.classList.toggle("selected", word === chosen);
-    word.tabIndex = word === first ? 0 : -1;
-  }
+  const first = chosen ?? wordNodes.values().next().value;
+  selectedNode?.classList.remove("selected");
+  if (focusableWord !== first && focusableWord) focusableWord.tabIndex = -1;
+  chosen?.classList.add("selected");
+  if (first) first.tabIndex = 0;
+  selectedNode = chosen;
+  focusableWord = first;
   const token = currentToken();
   const hint = $("reading-hint");
   hint.hidden = !state.view?.text;
   hint.textContent = hint.hidden ? "" : t(isUnread(token) ? "unreadLineHint" : token?.mark ? "markedWordHint"
-    : $("lines").querySelector(".word.soft, .word.strong") ? "startCheckingHint" : "editWordHint");
-  for (const badge of $("lines").querySelectorAll(".word .word-box")) badge.remove();
+    : state.view.review.places.length ? "startCheckingHint" : "editWordHint");
+  wordBadge?.remove();
   if (chosen && state.editor) {
-    const box = el("span", "", "word-box box");
-    box.setAttribute("aria-hidden", "true");
-    paintBox(box, reviewTag());
-    chosen.append(box);
+    wordBadge = el("span", "", "word-box box");
+    wordBadge.setAttribute("aria-hidden", "true");
+    paintBox(wordBadge, reviewTag());
+    chosen.append(wordBadge);
   }
   drawPrimary();
   markScan();
@@ -312,9 +334,16 @@ function drawPrimary() {
   const track = $("place-track");
   track.hidden = finished || waiting || !places.length;
   track.classList.toggle("many", places.length > 30);
-  track.replaceChildren(...places.map((place, i) => el("i", "", [
-    place.kind === "soft" ? "" : "strong", place.done ? "checked" : "", i === index && band ? "current" : "",
-  ].join(" "))));
+  const shape = places.map(place => (place.kind === "soft" ? 0 : 1) + (place.done ? 2 : 0)).join("");
+  if (shape !== trackShape) {
+    trackShape = shape;
+    track.replaceChildren(...places.map(place => el("i", "", [
+      place.kind === "soft" ? "" : "strong", place.done ? "checked" : "",
+    ].join(" "))));
+  }
+  trackActive?.classList.remove("current");
+  trackActive = band ? track.children[index] : null;
+  trackActive?.classList.add("current");
   $("next").hidden = !starting;
   $("next-label").textContent = t(state.reviewAll ? "nextWord" : "firstShort");
   $("next").classList.toggle("primary", starting);
@@ -393,17 +422,20 @@ async function showPage(page, selected = null, showChoices = true) {
   $("image-frame").hidden = true;
   $("scan-status").hidden = false;
   $("scan-status").textContent = t("pendingScan");
-  drawPage(await call("show", page));
+  const draft = call("show", page);
+  const scan = request("scan", page).then(src => ({src}), error => ({error}));
+  drawPage(await draft);
   revealPage(state.book.pages.findIndex(item => item.id === page));
   if (currentToken()) selectWord(selected, showChoices);
-  else await rememberPosition();
-  try {
-    $("image").src = await request("scan", page);
+  else rememberPosition();
+  const {src, error} = await scan;
+  if (error) {
+    $("scan-status").textContent = t(error.message);
+  } else {
+    $("image").src = src;
     $("image-frame").hidden = false;
     $("scan-status").hidden = true;
     $("scan").scrollTop = imageRestingScroll();
-  } catch (error) {
-    $("scan-status").textContent = t(error.message);
   }
 }
 
@@ -1056,7 +1088,7 @@ function settledEmpty(token) {
 }
 
 function selectWord(id, showEditor = true) {
-  const token = tokens().find(word => word.id === id);
+  const token = tokenById(id);
   if (!token) return;
   closeEditor(false);
   state.selected = id;
@@ -1091,7 +1123,7 @@ function reportLooked(token) {
   lookedSave = lookedSave.then(async () => {
     const view = state.view;
     if (page !== state.page || !view.review?.places.some(place => place.token === token && !place.looked)) return;
-    const seen = await call("looked", page, [token], view.text.revision);
+    const seen = await call("looked", page, [token], view.text.revision, true);
     if (page === state.page && view === state.view) {
       if (seen.looked_revision === null) {
         drawPage(seen);
@@ -1321,7 +1353,7 @@ function closeEditor(focus = true) {
 }
 
 function restoreWord(id) {
-  const token = tokens().find(item => item.id === id);
+  const token = tokenById(id);
   const word = wordNode(id);
   if (!word || !token) return;
   word.querySelector("bdi").textContent = token.text || "□";
@@ -1513,22 +1545,18 @@ function scheduleFit() {
     if (!rows.length) return;
     for (const row of rows) row.classList.remove("long");
     applyTextSize(18);
-    const printed = rows.filter(row => {
-      const words = row.querySelector(".words");
-      const fits = words.scrollWidth <= words.clientWidth;
-      row.classList.toggle("long", !fits);
-      return fits;
-    });
+    const fits = words => words.scrollWidth <= words.clientWidth;
+    const words = rows.map(row => row.querySelector(".words"));
+    const printed = words.filter(fits);
+    const fitting = new Set(printed);
+    rows.forEach((row, index) => row.classList.toggle("long", !fitting.has(words[index])));
     let size = 18;
-    for (let point = 24; printed.length && point > 18; point--) {
-      applyTextSize(point);
-      if (printed.every(row => {
-        const words = row.querySelector(".words");
-        return words.scrollWidth <= words.clientWidth;
-      })) {
-        size = point;
-        break;
-      }
+    let upper = printed.length ? 24 : 18;
+    while (size < upper) {
+      const probe = Math.ceil((size + upper) / 2);
+      applyTextSize(probe);
+      if (printed.every(fits)) size = probe;
+      else upper = probe - 1;
     }
     applyTextSize(size);
     positionEditor(true);

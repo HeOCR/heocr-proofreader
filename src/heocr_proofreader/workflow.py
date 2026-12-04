@@ -162,7 +162,7 @@ class Session:
         return {"line": current[0].id, "joins": continues_page(before, current),
                 "enabled": bool(before and before[-1].kind == current[0].kind)}
 
-    def looked(self, page: str, tokens: list[str], revision: int | None = None) -> dict:
+    def looked(self, page: str, tokens: list[str], revision: int | None = None, compact: bool = False) -> dict:
         """Remember places seen on screen without settling them or adding an undo step."""
         if not isinstance(tokens, list) or not all(isinstance(token, str) for token in tokens):
             raise PartError("bad_change")
@@ -179,6 +179,10 @@ class Session:
                         self._save_with_undo_revision(text)
                     except StaleText:
                         accepted = False
+            if accepted and compact:
+                if self.store.page(page).state != "done":
+                    editing.apply_repeats(text, self._repeat_answers(page))
+                return {"review": editing.page_review(text), "looked_revision": text.revision}
             return {**self.page_view(page), "looked_revision": text.revision if accepted else None}
 
     def scan(self, page: str) -> Path:
@@ -444,8 +448,8 @@ class Session:
     def _repeat_answers(self, page: str) -> dict[str, tuple[str, str]]:
         if self._repeat_sources is None:
             self._repeat_sources = {
-                p: text.repeat_answers for p in self.store.book().pages
-                if (text := self.store.text(p)) is not None and text.repeat_answers
+                p: answers for p in self.store.book().pages
+                if (answers := self.store.repeat_answers(p))
             }
         answers = {}
         conflicts = set()

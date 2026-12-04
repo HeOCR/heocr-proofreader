@@ -1,63 +1,27 @@
 --- a/src/heocr/api.py
 +++ b/src/heocr/api.py
-@@ -129,6 +129,8 @@
-     force_ocr: bool = False,
-     crnn_model: str | os.PathLike[str] | None = None,
-     crnn_sha256: str | None = None,
+@@ -131,0 +132,2 @@
 +    crnn_threads: int = 1,
 +    crnn_exact_widths: bool = False,
-     crnn_word_confidence: bool = False,
-     handwriting: HandwritingConfig | None = None,
-     check_numbers: str | bool | None = None,
-@@ -554,7 +556,7 @@
-     if crnn_model is not None:
-         from heocr.ocr.crnn import CrnnReader
-
+@@ -557 +559 @@
 -        doc._crnn = CrnnReader(crnn_model, crnn_sha256)
 +        doc._crnn = CrnnReader(crnn_model, crnn_sha256, threads=crnn_threads, exact_widths=crnn_exact_widths)
-         doc.options["crnn"] = {"engine": "crnn", "model_sha256": doc._crnn.sha256}
-         if crnn_word_confidence:
-             doc.options["crnn"]["word_confidence"] = True
 --- a/src/heocr/ocr/crnn.py
 +++ b/src/heocr/ocr/crnn.py
-@@ -276,7 +276,7 @@
- class CrnnReader:
-     """A local SHA-256-pinned CRNN model with a dynamic-width, batch-one interface."""
-
+@@ -279 +279 @@
 -    def __init__(self, model, sha256: str):
 +    def __init__(self, model, sha256: str, *, threads: int = 1, exact_widths: bool = False):
-         expected = pin_sha256(sha256)
-         if expected is None:
-             raise ValueError("CRNN needs a 64-character model SHA-256")
-@@ -291,8 +291,12 @@
-             raise ValueError("CRNN needs the optional heocr[crnn] dependencies") from exc
-
-         options = ort.SessionOptions()
+@@ -294 +294,3 @@
 -        options.intra_op_num_threads = 1
 +        if type(threads) is not int or threads < 1:
 +            raise ValueError("CRNN threads must be a positive integer")
 +        options.intra_op_num_threads = threads
-         options.inter_op_num_threads = 1
+@@ -295,0 +298,2 @@
 +        if threads > 1:
 +            options.add_session_config_entry("session.intra_op.allow_spinning", "0")
-         try:
-             self._session = ort.InferenceSession(data, sess_options=options, providers=["CPUExecutionProvider"])
-         except Exception as exc:
-@@ -323,6 +327,7 @@
-             raise ValueError("CRNN ONNX model metadata height differs from its input height")
-         self.height = image.shape[2]
-         self.batchable = dynamic
+@@ -325,0 +330 @@
 +        self.exact_widths = exact_widths
-         # A model may declare the lowest mean confidence at which it trusts a line: the optional metadata
-         # ``heocr.crnn.min_confidence``, a number in (0, 1]. Without it nothing is gated.
-         gate = metadata.get("heocr.crnn.min_confidence")
-@@ -430,7 +435,8 @@
-         groups, current = [], []
-         for i in order:
-             if current and (len(current) >= (BATCH_LINES if self.batchable else 1)
+@@ -433 +438,2 @@
 -                            or tensors[i][0] > BATCH_SPREAD * tensors[current[0]][0]):
 +                            or (tensors[i][0] != tensors[current[0]][0] if self.exact_widths
 +                                else tensors[i][0] > BATCH_SPREAD * tensors[current[0]][0])):
-                 groups.append(current)
-                 current = []
-             current.append(i)

@@ -302,7 +302,7 @@ class Session:
         if first:
             kind, readings = self._print(page), self._good(page)
             previous = self.store.weights()
-            shadow = Weights(previous.letters, previous.points)
+            shadow = previous.learned_vote()
             check = None
             if shadow != Weights() and readings:
                 priors = self.parts.deciding.decide(page, readings, kind, Weights())
@@ -320,7 +320,7 @@ class Session:
         """Undo subtracts this page's contribution while preserving other pages' counts."""
         previous = self.store.weights()
         weights = deepcopy(previous)
-        for counts, delta in ((weights.letters, learning.letters), (weights.points, learning.points)):
+        for counts, delta in ((weights.letters, learning.letters), (weights.point_evidence, learning.point_evidence)):
             for kind, readers in delta.items():
                 totals = counts.setdefault(kind, {})
                 for reader, (right, asked) in readers.items():
@@ -330,6 +330,12 @@ class Session:
                         del totals[reader]
                 if not totals:
                     del counts[kind]
+        for pair, pages in learning.point_pairs.items():
+            count = weights.point_pairs.get(pair, 0) + direction * pages
+            if count:
+                weights.point_pairs[pair] = count
+            else:
+                weights.point_pairs.pop(pair, None)
         if direction < 0:
             weights.checks.pop(page, None)
         elif check is not None:

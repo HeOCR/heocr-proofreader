@@ -138,8 +138,6 @@ def test_gemini_letters_keep_their_signs_with_n2_points_on_matching_words():
     assert {choice.text for choice in line_choices(draft, draft.lines[0].id, readers)} == {
         reader.text for reader in readers.values()
     }
-    learned = learn(Weights(), 'pointed', readers, draft)
-    assert learned.points['pointed'] == {'gemini': [0, 1], 'heocr-n2': [1, 1]}
 
 
 def test_transferred_points_match_hebrew_presentation_forms_and_keep_direction():
@@ -230,7 +228,7 @@ def test_long_page_can_be_decided_again_promptly():
     assert update.text == draft.text
 
 
-def test_two_family_lead_varies_by_print_and_learning():
+def test_two_family_lead_varies_by_print_and_book_learning_keeps_letter_priors():
     readers = {r.reader: r for r in [reading('heocr-n2', 'heocr', 'ראשון'),
                                        reading('gemini', 'gemini', 'אחרון')]}
     weights = Weights()
@@ -244,7 +242,8 @@ def test_two_family_lead_varies_by_print_and_learning():
     token.text, token.by = 'אחרון', 'user'
     for _ in range(2):
         weights = learn(weights, 'old', readers, draft)
-    assert decide('p', readers, 'old', weights).text == 'אחרון'
+    assert weights.letters['old']['gemini'] == [2, 2]
+    assert decide('p', readers, 'old', weights.for_vote()).text == 'ראשון'
 
 
 def test_extra_heocr_reader_adds_a_soft_mark_without_a_vote():

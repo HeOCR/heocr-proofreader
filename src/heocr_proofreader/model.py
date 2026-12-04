@@ -225,12 +225,18 @@ class Weights:
     points: dict[str, dict[str, list[int]]] = field(default_factory=dict)
     schema: int = SCHEMA
     checks: dict[str, list[int]] = field(default_factory=dict)  # finish order: page -> [prior errors, learned errors]
+    point_evidence: dict[str, dict[str, list[int]]] = field(default_factory=dict)  # qualified checked point slots
+    point_pairs: dict[str, int] = field(default_factory=dict)  # reader:reader -> pages supporting that comparison
+
+    def learned_vote(self) -> Weights:
+        """The learned part of a book vote comes from qualified point evidence only."""
+        return Weights(point_evidence=self.point_evidence, point_pairs=self.point_pairs)
 
     def for_vote(self) -> Weights:
         recent = list(self.checks.values())[-3:]
         if sum(learned - prior for prior, learned in recent) > 0:
             return Weights()
-        return Weights(self.letters, self.points)
+        return self.learned_vote()
 
 
 # -- JSON ---------------------------------------------------------------------------------------------------------------------

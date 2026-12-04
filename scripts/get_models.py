@@ -64,6 +64,8 @@ def install_models(resources: Path, *, cache: Path | None = None, bundled: froze
     n2 = pins["n2"]
     if n2["url"] and n2["sha256"]:
         install(models / "n2.onnx", n2)
+        for part in ("notice", "license", "credits"):
+            install(licenses / f"heocr-model-n2-{part.upper()}.txt", n2[part])
     else:
         print("heocr-n2 is awaiting public release. The four print models can be used offline.")
     (models / "models.json").write_text(json.dumps(pins, indent=2) + "\n", encoding="utf-8")

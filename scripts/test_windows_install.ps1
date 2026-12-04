@@ -31,12 +31,22 @@ if ($AsUser) {
         $env:HEOCR_PROOFREADER_HOME = Join-Path $fixture "preferences"
         $env:HEOCR_PROOFREADER_WINDOW_CHECK = Join-Path $output "walk.json"
         $env:HEOCR_PROOFREADER_INSTALL_TEST = $fixture
-        $programs = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "Programs"
+        $localData = Join-Path $profile "AppData/Local"
+        $programs = Join-Path $localData "Programs"
         Invoke-Msi "/i" (Join-Path $output "install.log")
         try {
             $exe = @(Get-ChildItem -LiteralPath $programs -Filter "HeOCR Proofreader.exe" -File -Recurse)
             if ($exe.Count -ne 1) { throw "Expected one executable in the user's Programs folder" }
-            $app = Start-Process $exe[0].FullName -PassThru
+            $temporary = Join-Path $fixture "temporary"
+            New-Item -ItemType Directory -Path $temporary | Out-Null
+            $appEnvironment = @{
+                USERPROFILE = $profile
+                LOCALAPPDATA = $localData
+                APPDATA = Join-Path $profile "AppData/Roaming"
+                TEMP = $temporary
+                TMP = $temporary
+            }
+            $app = Start-Process $exe[0].FullName -Environment $appEnvironment -PassThru
             if (!$app.WaitForExit(900000)) {
                 Stop-Process -Id $app.Id
                 throw "The installed app walk timed out"

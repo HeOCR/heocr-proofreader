@@ -41,6 +41,12 @@ def stay_behind() -> None:
 
 def watch(window, target: Path) -> None:
     """In a thread of its own: wait for the page, write down what it shows, and end the app."""
+    if folder := os.environ.get("HEOCR_PROOFREADER_INSTALL_TEST"):
+        from . import check_install
+
+        check_install.watch(window, target, Path(folder))
+        return
+
     def look() -> None:
         found, problem, until = {}, "the page did not load", time.monotonic() + SECONDS
         while time.monotonic() < until:

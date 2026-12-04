@@ -23,13 +23,14 @@ IDENTITY="${HEOCR_SIGN_IDENTITY:-Developer ID Application: Shay Palachy Affek (8
 PROFILE="${HEOCR_NOTARY_PROFILE:-heocr-notary}"
 # Set PYTHON to the interpreter that has the pinned Briefcase installed.
 PY="${PYTHON:-python3}"
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
+VERSION=$("$PY" -c 'import runpy; print(runpy.run_path("src/heocr_proofreader/__init__.py")["__version__"])')
+BUNDLE_VERSION=$("$PY" -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["tool"]["briefcase"]["version"])')
 APP="build/heocr_proofreader/macos/app/HeOCR Proofreader.app"
 [ ! -e build/heocr_proofreader/macos ] || { echo "build/heocr_proofreader/macos exists; move it to the Trash first"; exit 1; }
 mkdir -p build/heocr_proofreader/macos
 tar -xzf "$TGZ" -C build/heocr_proofreader/macos
 PLIST_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
-[ "$PLIST_VERSION" = "$VERSION" ] || { echo "the app says $PLIST_VERSION, this checkout says $VERSION: check out the commit CI built"; exit 1; }
+[ "$PLIST_VERSION" = "$BUNDLE_VERSION" ] || { echo "the app says $PLIST_VERSION, this checkout says $BUNDLE_VERSION: check out the commit CI built"; exit 1; }
 
 "$PY" scripts/package_mac.py --identity "$IDENTITY" --no-notarize --no-input
 codesign --verify --deep --strict --verbose=2 "$APP"
@@ -45,7 +46,6 @@ grep -q "status: Accepted" "$WORK/app-notary.txt" || { echo "app notarization no
 xcrun stapler staple "$APP"
 xcrun stapler validate "$APP"
 hdiutil convert "$BUILT" -format UDRW -o "$WORK/rw.dmg" -quiet
-hdiutil resize -size 400m "$WORK/rw.dmg" -quiet
 MNT="$WORK/mnt"; mkdir -p "$MNT"
 hdiutil attach "$WORK/rw.dmg" -nobrowse -noautoopen -mountpoint "$MNT" -quiet
 rm -rf "$MNT/HeOCR Proofreader.app"

@@ -2,7 +2,7 @@ HeOCR Proofreader
 Copyright the HeOCR maintainers. Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 The app bundles heocr (Apache License 2.0), whose own NOTICE ships with it inside the app,
-Tesseract OCR (Apache License 2.0) built from source, the tessdata_fast heb and eng models
+Tesseract OCR (Apache License 2.0) built from source, the tessdata_best heb and tessdata_fast eng models
 (Apache License 2.0), Python, pywebview and the libraries listed in THIRD_PARTY_LICENSES.md,
 each under its own permissive licence. It bundles no copyleft component.
 

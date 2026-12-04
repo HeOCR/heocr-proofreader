@@ -82,3 +82,9 @@ Five repetitions on an Apple silicon Mac in Chromium at 900 × 600 gave these me
 | Search again with the same book open | — | 44 ms |
 
 For the redesign, five headless Chromium runs at 900 × 600 opened a 400-page invented book and jumped to page 375. With the Mac shared and the test process running at low priority, the median was 5,151 ms to open, 424 ms to jump, 4,197 ms for the first search and 266 ms for a second search in the open book. The nearby list rendered 11 cards. Resolving model type hints once per class removed the repeated reflection that made the original 400-page run exceed its 30-second timeout.
+
+## Licences and credits
+
+The last row in Settings opens the offline credits. Search covers names, attributions and licences. Choose a licence tag to read its summary, bundled text and related notices. The return button goes back to the tag. In the search field, Escape clears the query first. The next Escape goes back to Settings and focuses the credits row. External links open in the system browser when chosen.
+
+The credits use the app's packaged notices, model inventory, font licences and third-party audit. The training groups come from the model notices and n2's source list. A checkout without installed model notices still shows the app, fonts and available software inventory.

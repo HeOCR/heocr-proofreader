@@ -406,7 +406,7 @@ INLINE_ICONS
     </fieldset>
   </section>
   <section class="settings-section">
-    <button id="credits-entry" disabled>
+    <button id="credits-entry" type="button" aria-haspopup="dialog">
       <svg class="ico" aria-hidden="true"><use href="#icon-licence"/></svg>
       <span><b data-t="creditsTitle"></b><small data-t="creditsEntryHint"></small></span>
       <svg class="ico flip" aria-hidden="true"><use href="#icon-forward"/></svg>
@@ -415,6 +415,33 @@ INLINE_ICONS
   </section>
   <p class="dialog-status quiet" role="status"></p>
   <div class="dialog-actions"><button id="close-settings-footer" data-t="close"></button></div>
+</dialog>
+<dialog id="credits-dialog" aria-labelledby="credits-title">
+  <div class="dialog-heading">
+    <button id="credits-back" class="quiet-button" type="button">
+      <svg class="ico flip" aria-hidden="true"><use href="#icon-back"/></svg><span data-t="settings"></span>
+    </button>
+    <h2 id="credits-title" data-t="creditsTitle"></h2>
+    <button id="close-credits" class="icon-button" data-title="close" type="button">
+      <svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg>
+    </button>
+  </div>
+  <div id="credits-scroll">
+    <div id="credits-top">
+      <p class="quiet" data-t="creditsLede"></p>
+      <div class="credit-tools">
+        <nav id="credits-nav" data-label="creditsTitle"></nav>
+        <div class="credit-find">
+          <svg class="ico" aria-hidden="true"><use href="#icon-search"/></svg>
+          <input id="credits-query" type="search" data-label="crFilter" dir="auto" autocomplete="off">
+          <span id="credits-count" role="status"></span>
+        </div>
+      </div>
+      <p class="dialog-status quiet" role="status"></p>
+    </div>
+    <div id="credits-body"></div>
+    <p id="credits-empty" hidden></p>
+  </div>
 </dialog>
 <dialog id="keyboard-dialog" aria-labelledby="keyboard-title">
   <div class="dialog-heading">

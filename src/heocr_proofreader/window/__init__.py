@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import sys
+import webbrowser
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock
@@ -20,6 +21,7 @@ from heocr_proofreader.settings import CONSENT_VERSION, Settings, app_folder
 from heocr_proofreader.store import Store, now
 from heocr_proofreader.workflow import UNDO, Session, set_consent
 
+from .credits import catalog
 from .search import BookSearch
 from .word import read_word
 
@@ -44,7 +46,7 @@ def page_html(bridge: str = "") -> str:
         return (UI / name).read_text(encoding="utf-8")
 
     strings = json.dumps(_strings(), ensure_ascii=True).replace("<", "\\u003c")
-    script = f"{bridge}\nconst STRINGS = {strings};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('proofreader.js')}"
+    script = f"{bridge}\nconst STRINGS = {strings};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('proofreader.js')}\n{read('credits.js')}"
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
 
     def font_url(match: re.Match[str]) -> str:
@@ -52,7 +54,7 @@ def page_html(bridge: str = "") -> str:
         return f'url("data:font/woff2;base64,{encoded}")'
 
     fonts = re.sub(r"url\((fonts/[a-z0-9-]+\.woff2)\)", font_url, read("fonts.css"))
-    style = f"{fonts}\n{read('style.css')}\n{read('way-in.css')}\n{read('readers.css')}\n{read('messages.css')}"
+    style = f"{fonts}\n{read('style.css')}\n{read('way-in.css')}\n{read('readers.css')}\n{read('messages.css')}\n{read('credits.css')}"
     # pywebview's native DOM drop registration uses evaluate_js (which wraps eval).
     return (read("index.html").replace("SCRIPT_HASH", digest)
             .replace("DOM_EVAL", "" if bridge else " 'unsafe-eval'")
@@ -77,6 +79,7 @@ class Api:
         self._book_id: str | None = None
         self._opened_at = ""
         self._last_export: Path | None = None
+        self._credits: tuple[dict, tuple[str, ...]] | None = None
         self._shown_page: str | None = None
         self._page_ids: tuple[str, ...] = ()
         self._search = BookSearch()
@@ -566,6 +569,25 @@ class Api:
             except OSError:
                 return {"error": "unreadable"}
 
+
+    def credits(self) -> dict:
+        with self._lock:
+            if self._credits is None:
+                self._credits = catalog()
+            return self._credits[0]
+
+    def open_credit_link(self, index: int) -> None | dict:
+        with self._lock:
+            if (self._closing.is_set() or self._credits is None or type(index) is not int
+                    or not 0 <= index < len(self._credits[1])):
+                return {"error": "bad_change"}
+            url = self._credits[1][index]
+        try:
+            if webbrowser.open(url, new=2):
+                return None
+        except (OSError, webbrowser.Error):
+            pass
+        return {"error": "creditLinkFailed"}
 
     def reveal_export(self) -> None | dict:
         """Reveal the last successful export, with no path argument from the page."""

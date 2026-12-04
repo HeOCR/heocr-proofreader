@@ -128,6 +128,20 @@ def _pointed_word(winner, letters, forms, weights):
     return _with_points(winner, pointed) if _letters(pointed) == letters else winner
 
 
+_DETACHED_PUNCTUATION = re.compile(r'(\S+)[ \t]+([.,:;!?…]+)')
+
+
+def _boxed_punctuation(shown, values):
+    """Prefer the observed boxed spelling when only a punctuation space differs."""
+    match = _DETACHED_PUNCTUATION.fullmatch(shown)
+    if match is None or not any('א' <= char <= 'ת' for char in match[1]):
+        return shown
+    attached = unicodedata.normalize('NFD', match[1] + match[2])
+    return next((word for words, word in values.values()
+                 if len(words) == 1 and words[0].box
+                 and unicodedata.normalize('NFD', word) == attached), shown)
+
+
 def _align(a, b):
     """Pin equal words, then align changes between them."""
     return _align_keys([_letters(word) for word in a], [_letters(word) for word in b])
@@ -718,6 +732,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                      and read(r.reader)]
             winner = _pointed_word(winner, letters, forms, weights)
             winner = vote_niqqud(winner, forms, weights)
+            if not paste_conflict:
+                winner = _boxed_punctuation(winner, vals)
         choices.sort(key=lambda c: c.text != winner)
         readings_by_family = [value for value, _ in votes.values()]
         why = 'paste_disagrees' if paste_conflict else _disagreement(readings_by_family)

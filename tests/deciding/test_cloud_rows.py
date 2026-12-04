@@ -1,3 +1,5 @@
+import pytest
+
 from heocr_proofreader.deciding import decide
 from heocr_proofreader.model import Line, Reading, Weights, Word, reading_from_text
 
@@ -38,9 +40,11 @@ def test_cloud_columns_match_the_boxed_order_including_a_row_spanning_the_gutter
     assert len(cloud.lines) == 8
 
 
-def test_repeat_is_removed_only_when_the_cloud_maps_to_a_unique_printed_row():
-    one = 'כוכבים קטנים זרחו בשמים מעל הגבעה'
-    two = 'מעבר לעמק נראו חלונות מוארים רבים'
+@pytest.mark.parametrize(('one', 'two'), [
+    ('כוכבים קטנים זרחו בשמים מעל הגבעה', 'מעבר לעמק נראו חלונות מוארים רבים'),
+    ('גשר קטן מואר', 'מפרש כחול רחוק'),
+])
+def test_repeat_is_removed_only_when_the_cloud_maps_to_a_unique_printed_row(one, two):
     local = [boxed(one, .18, .88, .2), boxed(two, .23, .88, .25)]
     before = reading_from_text(f'{one}\n{one}\n{two} {two}', 'gemini', 'gemini')
     result = compare(local, before)

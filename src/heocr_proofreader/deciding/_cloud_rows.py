@@ -112,17 +112,14 @@ def reconcile_cloud_rows(reading, rows, letters):
         half = len(words) // 2
         if given is None and half and words[:half] == words[half:]:
             given = locate(words[:half])
-            if given and given[1] in entries:
+            if given:
                 lines[i] = replace(line, words=line.words[:half])
                 words = words[:half]
                 source_words[i] = words
-            else:
-                given = None
         if given:
             score, interval = given
             placed[i] = interval[0] + interval[2] / len(parts[interval[0]])
-            if interval in entries:
-                matches[interval].append((score, i, ''.join(words)))
+            matches[interval].append((score, i, ''.join(words)))
 
     # A local reader can put two printed rows in one text line. Locate the
     # two cloud rows together and keep their own order within that place.

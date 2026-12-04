@@ -3,7 +3,7 @@ name: Test-6 native Windows walk
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize, edited]
+    types: [opened, reopened, edited]
 
 permissions:
   actions: read

@@ -5,7 +5,7 @@ import sys
 import urllib.request
 from pathlib import Path
 
-REVISION = "6c35d7bb5fc6a719a47ab31ef4f9ee148851e6a8"
+REVISION = "99c49202c71d1b943b34c0827fb1d533cdd73f29"
 BASE = f"https://raw.githubusercontent.com/HeOCR/heocr.github.io/{REVISION}/assets/proofreader"
 BLOBS = {
     "01-bayamim-hahem.pdf": "9e6a87506488c844dde5fde3ed722e1addb1a1aa",
@@ -13,9 +13,9 @@ BLOBS = {
     "03-hadibuk.pdf": "3f06eed8178fe4f7039f4cf38d3d29fd1b631367",
     "04-shirei-yeshurun.pdf": "010b7e845a4b609b6d555f6540b9569a78cfe577",
     "05-hadaat-vehamavet.pdf": "50eab5151b722601cfc021631556e9f361ceef68",
-    "06-perahim.pdf": "506a13d625946579988f8e15dc0b82cdcc7bc1d5",
-    "07-hamevaser.pdf": "65a62081a3f1755f587cf3c6899e2e9cf5770b9e",
-    "08-hapodeh-umatsil.pdf": "f14da37869535bf49c0f64be8b4feb0469bcbfe4",
+    "06-perahim.pdf": "e34480fd667f70fe8b47327f01615ce305ed3ced",
+    "07-hamevaser.pdf": "4bba408bae0c5d5524f923d23112050b0d0179d8",
+    "08-hapodeh-umatsil.pdf": "92ca1152ae94e8208b7dc97ffbe11d819e568e27",
 }
 
 
@@ -36,5 +36,4 @@ for case in samples:
     if hashlib.sha1(header + data, usedforsecurity=False).hexdigest() != BLOBS[file]:
         raise ValueError(f"Approved Git blob mismatch for {file}")
     out.joinpath(file).write_bytes(data)
-    case["print"] = "pointed" if file[:2] in {"04", "05", "06"} else "old"
 out.joinpath("samples.json").write_text(json.dumps(samples, ensure_ascii=False, indent=2), encoding="utf-8")

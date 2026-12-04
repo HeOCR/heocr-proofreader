@@ -245,8 +245,11 @@ class Weights:
 
 def dump(value: Any) -> Any:
     """A model object as JSON data. Boxes are rounded to 1/100,000 of the page."""
+    kind = type(value)
+    if kind in (str, int, bool, type(None)):
+        return value
     if dataclasses.is_dataclass(value):
-        return {f.name: dump(getattr(value, f.name)) for f in dataclasses.fields(value)}
+        return {name: dump(getattr(value, name)) for name in _field_names(kind)}
     if isinstance(value, (list, tuple)):
         return [dump(v) for v in value]
     if isinstance(value, dict):
@@ -255,27 +258,39 @@ def dump(value: Any) -> Any:
 
 
 @cache
-def _field_types(cls: type) -> tuple[tuple[str, Any], ...]:
-    hints = typing.get_type_hints(cls)
-    return tuple((field.name, hints[field.name]) for field in dataclasses.fields(cls))
+def _field_names(cls: type) -> tuple[str, ...]:
+    return tuple(field.name for field in dataclasses.fields(cls))
+
+
+def _unchanged(data):
+    return data
+
+
+@cache
+def _loader(cls: Any):
+    if dataclasses.is_dataclass(cls):
+        hints = typing.get_type_hints(cls)
+        # Resolve nested model loaders when called, so recursive models still work.
+        fields = [(name, hints[name]) for name in _field_names(cls)]
+        return lambda data: cls(**{name: _loader(kind)(data[name]) for name, kind in fields if name in data})
+    origin, args = typing.get_origin(cls), typing.get_args(cls)
+    if origin in (typing.Union, types.UnionType):
+        member = _loader(next(arg for arg in args if arg is not type(None)))
+        return lambda data: member(data) if data is not None else None
+    if origin is list:
+        item = _loader(args[0])
+        return lambda data: [item(value) for value in data] if data is not None else None
+    if origin is tuple:
+        return lambda data: tuple(data) if data is not None else None
+    if origin is dict:
+        item = _loader(args[1])
+        return lambda data: {key: item(value) for key, value in data.items()} if data is not None else None
+    return _unchanged
 
 
 def load(cls: Any, data: Any) -> Any:
     """``dump`` the other way round. Unknown names are ignored, missing ones get their default."""
-    if dataclasses.is_dataclass(cls):
-        return cls(**{name: load(kind, data[name]) for name, kind in _field_types(cls) if name in data})
-    origin, args = typing.get_origin(cls), typing.get_args(cls)
-    if data is None:
-        return None
-    if origin in (typing.Union, types.UnionType):
-        return load(next(a for a in args if a is not type(None)), data)
-    if origin is list:
-        return [load(args[0], v) for v in data]
-    if origin is tuple:
-        return tuple(data)
-    if origin is dict:
-        return {k: load(args[1], v) for k, v in data.items()}
-    return data
+    return _loader(cls)(data)
 
 
 def renumber(lines: list[TextLine]) -> None:

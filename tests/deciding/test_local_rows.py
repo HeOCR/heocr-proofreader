@@ -298,16 +298,17 @@ def test_printed_page_label_beats_the_issue_number_at_the_same_edge():
     from heocr_proofreader.model import reading_from_text
 
     issue = printed('גליון 11', .08, .22, .05)
+    masthead = printed('קול הגבעה', .42, .58, .05)
     mistaken = printed('11', .10, .15, .05)
     mistaken.kind = 'page_number'
     labelled = printed('עמוד 6', .74, .91, .05)
     body = printed('הרוח עברה בשדה ירוק', .24, .91, .16)
-    cloud = reading_from_text('עמוד 6\nגליון 11\n' + body.text, 'gemini', 'gemini')
+    cloud = reading_from_text('עמוד 6\nקול הגבעה\nגליון 11\n' + body.text, 'gemini', 'gemini')
     out = decide('p', {
-        'heocr': Reading('heocr', 'heocr', lines=[labelled, issue, body]),
-        'heocr-n2': Reading('heocr-n2', 'heocr', lines=[mistaken, body]),
+        'heocr': Reading('heocr', 'heocr', lines=[labelled, masthead, issue, body]),
+        'heocr-n2': Reading('heocr-n2', 'heocr', lines=[mistaken, masthead, body]),
         'gemini': cloud,
-    }, 'old', Weights(), expected_folio=6)
+    }, 'old', Weights())
     assert [(line.kind, line.text) for line in out.lines if line.kind != 'running_head'] == [
         ('page_number', '6'), ('text', body.text),
     ]

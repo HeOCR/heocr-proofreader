@@ -36,16 +36,27 @@ def _at_edge(line):
     return line.box and (line.box[1] < .15 or line.box[3] > .90)
 
 
+def _same_baseline(a, b):
+    return _overlap(a, b, 1) >= .65 * min(a[3]-a[1], b[3]-b[1])
+
+
+def _masthead(line):
+    left, _, right, _ = line.box
+    return (line.kind == 'text' and len(line.words) <= 5 and right - left <= .30
+            and abs((left + right) / 2 - .5) <= .18)
+
+
 def _folio_candidate(line, lines):
     if (not _at_edge(line) or (value := folio_value(line.text)) is None
             or line.box[2] - line.box[0] > .24):
         return None
     a = line.box
+    labelled = _label_number(line.text, _PAGE_WORDS)
     peers = [other for other in lines if other is not line and other.box and other.words
-             and _overlap(a, other.box, 1) >= .65 * min(a[3]-a[1], other.box[3]-other.box[1])]
+             and _same_baseline(a, other.box)]
     if any(_overlap(a, other.box, 0) > 0 or (
             other.kind not in MARGIN_KINDS and not _label_number(other.text, _ISSUE_WORDS)
-            and not _label_number(other.text, _PAGE_WORDS))
+            and not _label_number(other.text, _PAGE_WORDS) and not (labelled and _masthead(other)))
            for other in peers):
         return None
     return value
@@ -133,6 +144,10 @@ def local_folios(readings, expected):
             label = _label_number(line.text, _PAGE_WORDS)
             words = [word for word in line.words if word.text.rstrip(':') not in _PAGE_WORDS] if label else line.words
             return replace(line, words=words, kind='page_number')
+        if _masthead(line) and any(_label_number(candidate.text, _PAGE_WORDS)
+                                  and _same_baseline(line.box, candidate.box)
+                                  and _overlap(line.box, candidate.box, 0) <= 0 for candidate in selected):
+            return replace(line, kind='running_head')
         if line.kind == 'page_number' and value:
             if ambiguous:
                 return replace(line, kind='text')

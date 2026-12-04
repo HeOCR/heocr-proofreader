@@ -8,12 +8,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import sys
 import threading
 import time
 import traceback
 import unicodedata
 import zipfile
+from importlib.metadata import version
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -104,6 +106,11 @@ def watch(window, report_path):
         js(f"$({json.dumps(element)}).value = {json.dumps(value)}; "
            f"$({json.dumps(element)}).dispatchEvent(new Event('input', {{bubbles: true}}));")
 
+    def book_action(selector):
+        if not js("$('book-menu').open"):
+            click("#book-menu summary")
+        click(selector)
+
     def fit():
         if sys.platform == "win32":
             from System import Func, Object
@@ -127,18 +134,41 @@ def watch(window, report_path):
             raise AssertionError(f"Unexpected WebView2 viewport: {viewport!r}")
         return viewport
 
+    def page_reading():
+        return {
+            "readers": read("state.view.readings.map(({reader,status,reason,seconds}) => ({reader,status,reason,seconds}))"),
+            "busy_readers": read("state.view.busy"),
+            "lines": read("(state.view.text?.lines ?? []).reduce((a,line) => (a[line.kind]=(a[line.kind]||0)+1,a),{})"),
+            "places": read("state.view.review?.places?.length ?? 0"),
+            "required": read("state.view.review?.required ?? 0"),
+        }
+
+    def ready_page():
+        try:
+            wait("!state.busy && state.view && $('image').naturalWidth > 0 && "
+                 "['heocr','heocr-n2'].every(id => state.view.readings.some(r => r.reader === id))", 135)
+        except TimeoutError:
+            if not js("state.view?.text?.lines?.length && $('image').naturalWidth > 0"):
+                raise
+        return page_reading()
+
     def visible(selector):
-        return js(f"(() => {{const r = document.querySelector({json.dumps(selector)}).getBoundingClientRect(); "
-                  "return r.top >= 0 && r.bottom <= innerHeight && r.width > 0 && r.height > 0;})()")
+        return js(f"(() => {{const r = document.querySelector({json.dumps(selector)})?.getBoundingClientRect(); "
+                  "return Boolean(r && r.top >= 0 && r.bottom <= innerHeight && r.width > 0 && r.height > 0);})()")
 
     def walk():
-        result = {"host": sys.platform, "target": [width, height, scale], "cases": []}
+        result = {"host": sys.platform, "system": platform.platform(),
+                  "target": [width, height, scale], "cases": []}
         marker = "מִלַּתבְּדִיקָה"
         try:
             assert window.events.loaded.wait(90), "Native window did not load"
             wait("$('consent-dialog').open")
             result["viewport"] = fit()
             result["engine"] = js("navigator.userAgent")
+            result["version"] = js("APP_VERSION")
+            result["ocr_version"] = version("heocr")
+            result["language"] = js("document.documentElement.lang")
+            assert result["language"] == "he", "The first launch did not open in Hebrew"
             click("#consent-no")
             wait("state.consent === 'no' && !$('consent-dialog').open")
             for index, case in enumerate(cases, 1):
@@ -155,57 +185,104 @@ def watch(window, report_path):
                     record["pages"] = js("state.book.pages.length")
                     fill("book-title-input", case["he"]["title"])
                     click('input[name="public_domain"][value="yes"]')
-                    click(f'input[name="print"][value="{case.get("print", "old")}"]')
+                    if case.get("source"):
+                        fill("scan-from", case["source"])
+                    if args.invented_scans:
+                        click('input[name="print"][value="old"]')
+                    record["print"] = js("document.querySelector('input[name=print]:checked').value")
                     click("#save-book")
                     wait("!state.busy && !$('book-dialog').open")
                     record["step"] = "read"
-                    wait("!state.busy && state.view?.text && $('image').naturalWidth > 0 && "
-                         "['heocr','heocr-n2'].every(id => state.view.readings.some(r => r.reader === id))", 135)
+                    if js("!$('reading-page').hidden") and not visible("#text-status"):
+                        record["friction"].append("The first-page reading message is outside the window")
+                    wait("!state.busy && state.view && $('image').naturalWidth > 0 && "
+                         "(state.view.text?.lines?.length || state.view.blank || "
+                         "['heocr','heocr-n2'].every(id => state.view.readings.some(r => r.reader === id)))", 135)
                     record["draft_seconds"] = round(time.monotonic() - started, 2)
-                    record["readers"] = read("state.view.readings.map(({reader,status,reason,seconds}) => ({reader,status,reason,seconds}))")
-                    record["lines"] = read("state.view.text.lines.map(line => line.kind).reduce((a,k) => (a[k]=(a[k]||0)+1,a),{})")
+                    record.update(ready_page())
+                    record["both_readers_seconds"] = round(time.monotonic() - started, 2)
                     if record["draft_seconds"] > 25:
                         record["friction"].append("Initial wait exceeded 25 seconds")
-                    if any(reader["status"] != "ok" for reader in record["readers"]):
+                    if record["busy_readers"]:
+                        record["friction"].append("A reader was still busy after the first-page wait")
+                    if not js("state.view.blank") and any(reader["status"] != "ok" for reader in record["readers"]):
                         record["friction"].append("An OCR reader returned no successful reading")
+                    if js("state.view.blank"):
+                        record["step"] = "confirm blank opening scan"
+                        before = js("state.page")
+                        click("#confirm-blank")
+                        wait(f"!state.busy && state.page !== {json.dumps(before)}")
+                        record["blank_opening"] = True
+                        record["first_text_page"] = ready_page()
                     record["step"] = "correct"
                     body = "#lines :is(.line-text, .line-verse) .word:not(.unread)"
                     marked = f"{body}:is(.strong, .soft)"
-                    click(marked if js(f"Boolean(document.querySelector({json.dumps(marked)}))") else body)
+                    fallback = "#lines :is(.line-heading, .line-caption, .line-footnote) .word:not(.unread)"
+                    for selector in (marked, body, fallback):
+                        if js(f"Boolean(document.querySelector({json.dumps(selector)}))"):
+                            click(selector)
+                            break
+                    else:
+                        raise AssertionError("The first text page has no selectable word that can appear in Word")
                     wait("state.editor?.mode === 'word'")
                     if not visible("#editor-input") or not visible("#editor-save"):
                         record["friction"].append("The correction or Save button opens below the visible window")
+                    record["reading_choices"] = js("$('choices').childElementCount")
+                    if js("""[...$('choices').children].some(card => {
+                        const shortcut = card.querySelector('kbd').getBoundingClientRect();
+                        const name = card.querySelector('.reader-names').getBoundingClientRect();
+                        return name.width > 0 && shortcut.left < name.right && shortcut.right > name.left &&
+                            shortcut.top < name.bottom && shortcut.bottom > name.top;
+                    })"""):
+                        record["friction"].append("A reading shortcut overlaps the reader's name")
                     fill("editor-input", marker)
                     click("#editor-save")
                     wait(f"!state.busy && tokens().some(w => w.text === {json.dumps(marker)})")
                     record["step"] = "finish page"
                     before = js("state.page")
-                    required = js("state.view.review.required")
-                    if required:
-                        record["friction"].append(f"{required} places require an individual ink decision before Finish")
-                    else:
+                    record["ink_decisions"] = js("state.view.review.required")
+                    for remaining in range(record["ink_decisions"], 0, -1):
                         click("#done")
-                        wait(f"$('finish-dialog').open || state.page !== {json.dumps(before)}")
-                        if js("$('finish-dialog').open"):
-                            click('#finish-dialog button[value="finish"]')
-                        wait(f"!state.busy && state.page !== {json.dumps(before)}")
-                        record["first_page_done"] = True
+                        wait("!state.busy && state.view.review.places.some(place => place.required && "
+                             "place.token === state.selected) && !$(\"editor\").hidden")
+                        if not visible("#editor-input") or not visible("#editor-save"):
+                            record["friction"].append("An unread place opened with the editor or Save below the window")
+                        # Exercise typing on unread ink. The literal QA text remains in the temporary book.
+                        fill("editor-input", "שׁוּרַתבְּדִיקָה")
+                        click("#editor-save")
+                        wait(f"!state.busy && state.view.review.required < {remaining}")
+                    click("#done")
+                    wait(f"$('finish-dialog').open || state.page !== {json.dumps(before)}")
+                    if js("$('finish-dialog').open"):
+                        click('#finish-dialog button[value="finish"]')
+                    wait(f"!state.busy && state.page !== {json.dumps(before)}")
+                    record["first_page_done"] = True
+                    record["step"] = "read next page"
+                    second_started = time.monotonic()
+                    record["second_page"] = ready_page()
+                    record["second_wait_seconds"] = round(time.monotonic() - second_started, 2)
+                    if record["second_page"]["busy_readers"]:
+                        record["friction"].append("A reader was still busy after the second-page wait")
+                    if any(reader["status"] != "ok" for reader in record["second_page"]["readers"]):
+                        record["friction"].append("An OCR reader returned no successful reading on the second page")
+                    if record["second_page"]["places"] >= 100:
+                        record["friction"].append("The second page has at least 100 places to review")
                     record["step"] = "export Word"
-                    click("#book-menu summary")
-                    click("#export")
+                    book_action("#export")
                     wait("$('export-dialog').open")
                     click("#save-export")
                     wait("!$('export-path').hidden && $('export-path').textContent.endsWith('.docx')", 90)
                     with zipfile.ZipFile(target) as docx:
-                        document = ElementTree.fromstring(docx.read("word/document.xml"))
-                        contents = unicodedata.normalize("NFC", "".join(document.itertext()))
+                        contents = " ".join("".join(ElementTree.fromstring(docx.read(part)).itertext())
+                                            for part in ("word/document.xml", "word/footnotes.xml")
+                                            if part in docx.namelist())
+                        contents = unicodedata.normalize("NFC", contents)
                         assert unicodedata.normalize("NFC", marker) in contents, "Saved correction is absent from Word"
                         record["word"] = True
                     click("#close-export")
                     record["step"] = "reopen"
                     resume = js("state.page")
-                    click("#book-menu summary")
-                    click("#library")
+                    book_action("#library")
                     wait("!state.book && !state.busy")
                     title = json.dumps(case["he"]["title"])
                     assert js(f"(() => {{const item = [...document.querySelectorAll('.library-title')]"
@@ -216,13 +293,14 @@ def watch(window, report_path):
                     record.pop("step")
                 except Exception as exc:
                     record["problem"] = str(exc)
+                    if js("Boolean(state.view)"):
+                        record["last_page"] = page_reading()
                 finally:
                     # Always close only the test book. The user's desktop and files are outside this profile.
                     if js("Boolean(state.book)"):
                         js("document.querySelector('dialog[open]')?.close()")
                         wait("!state.busy")
-                        click("#book-menu summary")
-                        click("#library")
+                        book_action("#library")
                         wait("!state.book && !state.busy")
         except Exception:
             result["problem"] = traceback.format_exc()

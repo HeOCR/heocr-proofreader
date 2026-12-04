@@ -1,9 +1,9 @@
-# This QA-only branch exercises the exact test-6 MSI. It neither builds nor publishes it.
+# This QA branch exercises the selected CI or release MSI.
 name: Test-6 native Windows walk
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize]
+    types: [opened, reopened, synchronize, edited]
 
 permissions:
   actions: read
@@ -11,7 +11,10 @@ permissions:
 
 jobs:
   family-windows:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/test-6-native-walk'
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'codex/test-6-native-walk' &&
+      (github.event.action != 'edited' || github.event.changes.title.from != '')
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -24,19 +27,21 @@ jobs:
         env:
           QA_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          if ($env:QA_TITLE -notmatch '(family|rehearsal) run ([0-9]+), sha256 ([a-fA-F0-9]{64})\)$') {
-            throw "Set the exact test-6 run ID and MSI SHA-256 in the pull request title"
+          if ($env:QA_TITLE -notmatch '(family-ci|family|rehearsal) run ([0-9]+), sha256 ([a-fA-F0-9]{64})\)$') {
+            throw "Set the exact build run ID and MSI SHA-256 in the pull request title"
           }
           "mode=$($Matches[1])" >> $env:GITHUB_OUTPUT
           "run-id=$($Matches[2])" >> $env:GITHUB_OUTPUT
           "sha256=$($Matches[3])" >> $env:GITHUB_OUTPUT
+          $artifact = if ($Matches[1] -eq 'family-ci') { 'proofreader-windows-msi-unsigned' } else { 'proofreader-windows-release' }
+          "artifact=$artifact" >> $env:GITHUB_OUTPUT
       - uses: actions/download-artifact@v4
         with:
-          name: proofreader-windows-release
+          name: ${{ steps.candidate.outputs.artifact }}
           path: ${{ runner.temp }}/test6-msi
           run-id: ${{ steps.candidate.outputs.run-id }}
           github-token: ${{ github.token }}
-      - name: Verify and install test-6, then run the sample walk in hidden WebView2
+      - name: Verify and install the MSI, then run the sample walk in hidden WebView2
         shell: pwsh
         env:
           CANDIDATE_SHA256: ${{ steps.candidate.outputs.sha256 }}
@@ -60,7 +65,7 @@ jobs:
             $app = $roots[0].Parent
             $packages = Join-Path $app.Parent.FullName "app_packages"
             if (!(Test-Path (Join-Path $packages "webview"))) { throw "Could not locate the installed WebView package" }
-            if ($env:WALK_MODE -eq "family") {
+            if ($env:WALK_MODE -ne "rehearsal") {
               $manifest = Join-Path $stage "samples.json"
               python -S tests/window/stage_public_samples.py $stage
               if ($LASTEXITCODE -ne 0) { throw "Approved samples could not be staged" }

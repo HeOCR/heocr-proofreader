@@ -269,7 +269,8 @@
     "finishQuestion": "נשארו בעמוד {count} סימונים חזקים. אפשר לחזור אליהם עכשיו או לסיים את העמוד.",
     "unread_places": "יש להחליט בשורות או במקומות שלא נקראו לפני סיום העמוד.",
     "stale_page": "התמלול השתנה. עיינו בעמוד לפני שתסיימו אותו.",
-    "lineReadings": "קריאות השורה"
+    "lineReadings": "קריאות השורה",
+    "stale_choice": "קורא נוסף סיים. הקריאות השתנו. בחרו שוב או שמרו את מה שהקלדתם."
   },
   "en": {
     "addLine": "Add a line",
@@ -541,6 +542,7 @@
     "finishQuestion": "There are {count} strong marks left. You can review them or finish the page.",
     "unread_places": "Decide what belongs in unread lines or places before finishing the page.",
     "stale_page": "The transcription changed. Review the page before finishing it.",
-    "lineReadings": "Line readings"
+    "lineReadings": "Line readings",
+    "stale_choice": "Another reader finished and the readings changed. Choose again or save what you typed."
   }
 }

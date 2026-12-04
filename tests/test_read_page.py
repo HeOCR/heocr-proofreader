@@ -155,3 +155,19 @@ def test_undo_does_not_subtract_learning_that_failed_to_save(session, monkeypatc
     assert session.store.weights() == Weights()
     assert session.store.done_text('p1') is None
     assert donation.waiting() == 0
+
+
+def test_choice_keeps_the_displayed_word_across_a_reader_refresh(session):
+    displayed = session.page_view('p1')['text']['lines'][0]['tokens'][0]['choices'][1]
+    updated = session.store.text('p1')
+    token = next(updated.tokens())
+    token.choices = [*reversed(token.choices), Choice('בזק', ['claude'])]
+    session.store.save_reading('p1', Reading('claude', 'claude'))
+    session.store.save_text(updated)
+    assert token.choices[1].text != displayed['text']
+    with pytest.raises(PartError, match='stale_choice'):
+        session.edit('p1', {'do': 'choose', 'token': 'first', 'choice_text': 'נעלם'})
+    assert next(session.store.text('p1').tokens()).mark == 'strong'
+    result = session.edit('p1', {'do': 'choose', 'token': 'first', 'choice_text': displayed['text']})
+    chosen = result['text']['lines'][0]['tokens'][0]
+    assert chosen['text'] == 'פרק' and chosen['by'] == 'user'

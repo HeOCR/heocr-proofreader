@@ -95,6 +95,7 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 | Change | What it does |
 |---|---|
 | `{"do": "choose", "token", "choice"}` | take the choice with this number |
+| `{"do": "choose", "token", "choice_text"}` | take the displayed text after a reader refresh, or return `stale_choice` if it has disappeared |
 | `{"do": "type", "token", "text"}` | type it (several words are fine) |
 | `{"do": "read_page"}` | settle the displayed page and finish it in one undo step |
 | `{"do": "confirm", "token"}` | it's right as it stands |

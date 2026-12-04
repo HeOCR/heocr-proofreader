@@ -1125,7 +1125,21 @@ async function chooseEditor(index) {
     await saveEditor(chosen.text);
     return;
   }
-  await changeText({do: "choose", token: id, choice: index});
+  try {
+    await changeText({do: "choose", token: id, choice_text: chosen.text});
+  } catch (error) {
+    if (error.message !== "stale_choice") throw error;
+    drawPage(await call("page_view", state.page));
+    if (state.editor?.id === id) {
+      const word = currentToken();
+      state.editor.choices = (word?.choices ?? []).slice(0, 4);
+      drawChoices(state.editor.choices);
+      $("editor-input").focus({preventScroll: true});
+      updateEditorInput();
+    }
+    status("stale_choice");
+    return;
+  }
   closeEditor();
   await moveNext(false);
 }
@@ -1140,13 +1154,13 @@ async function saveEditor(text) {
   }
   if (["note", "unread_line"].includes(mode) && !text.trim()) return;
   const marked = mode === "word" && Boolean(currentToken()?.mark);
-  if (marked && text.trim() === editor.text) {
-    await moveNext(true);
-    return;
-  }
   const index = editor.choices?.findIndex(choice => choice.text === text.trim()) ?? -1;
   if (marked && index >= 0) {
     await chooseEditor(index);
+    return;
+  }
+  if (marked && text.trim() === editor.text && currentToken()?.text === editor.text) {
+    await moveNext(true);
     return;
   }
   const change = mode === "line" || mode === "unread_line" ? {do: "line", line: id, text}

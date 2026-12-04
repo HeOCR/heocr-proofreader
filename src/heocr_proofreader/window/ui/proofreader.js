@@ -796,15 +796,20 @@ function openLine(id) {
   });
 }
 
+function firstParagraphLine(list) {
+  return list.find(line => !["page_number", "running_head", "footnote"].includes(line.kind)
+    && line.tokens.some(token => token.text.trim()));
+}
+
 function paintParagraph() {
   const list = lines();
   const index = list.findIndex(line => line.id === state.editor.id);
   if (index < 0) return;
   const line = list[index];
   const field = $("paragraph");
-  $("paragraph-label").textContent = t(index === 0 ? "continuesPreviousPage" : "paragraph");
-  field.indeterminate = index === 0 && line.starts == null;
-  field.checked = index === 0 ? line.starts === false : line.paragraph !== list[index - 1].paragraph;
+  const first = firstParagraphLine(list) === line;
+  $("paragraph-label").textContent = t(first ? "continuesPreviousPage" : "paragraph");
+  field.checked = first ? line.starts === false : index > 0 && line.paragraph !== list[index - 1].paragraph;
 }
 
 function insertLine(line, where) {
@@ -1391,7 +1396,7 @@ $("select-lines").onclick = () => {
 };
 $("paragraph").onchange = event => act(() => {
   const line = state.editor.id;
-  const first = lines()[0]?.id === line;
+  const first = firstParagraphLine(lines())?.id === line;
   return changeText({do: "paragraph", line, start: first ? !event.target.checked : event.target.checked});
 });
 $("first-line").onclick = () => insertLine(null, "below");

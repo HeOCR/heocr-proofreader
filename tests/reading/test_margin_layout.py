@@ -84,6 +84,48 @@ def test_large_wide_centred_verse_does_not_become_heading():
     assert kinds([title, *verses, *prose(.46)])[:4] == ['heading', 'verse', 'verse', 'verse']
 
 
+def test_repeated_verse_indent_keeps_an_oversized_ocr_row_in_the_stanza(tmp_path):
+    from zipfile import ZipFile
+    from xml.etree import ElementTree
+
+    from heocr_proofreader import deciding, export
+    from heocr_proofreader.model import Page, Reading, Weights
+    from heocr_proofreader.store import Store
+
+    title = printed('שיר על הרוח', .15, left=.31, right=.69, height=.05)
+    subtitle = printed('פתיחה', .273, left=.47, right=.54, height=.010)
+    words = (
+        'רוח ערב נשבה מעל הגן', 'סירה קטנה חזרה אל החוף', 'ענן הוריד גשם',
+        'אור חלון ריצד על המים', 'הציפורים ירדו ממעל', 'צל ירד על הגבעה',
+        'נשמע קול רחוק מן העמק', 'ירד הערפל בדרך הצרה', 'איש לא פתח את שער הבית',
+        'כוכב הראה לנו את הדרך', 'שב השקט אל הרציף',
+    )
+    tops = (.31, .343, .376, .409, .442, .475, .527, .579, .612, .645, .678)
+    lefts = (.34, .42, .30, .29, .35, .31, .14, .39, .26, .32, .31)
+    rows = [printed(text, top, left=left, right=.72 if i in (2, 5, 7, 10) else .84,
+                    height=.052 if i == 6 else .028)
+            for i, (text, top, left) in enumerate(zip(words, tops, lefts))]
+    unread = Line(box=(.46, .519, .54, .535))
+    with Image.new('L', (600, 800), 'white') as scan:
+        lines = reading.layout([title, subtitle, *rows[:6], unread, *rows[6:]], scan)
+    assert title.kind == 'heading'
+    assert {line.kind for line in rows} == {'verse'}
+    assert len({line.paragraph for line in rows}) == 1
+
+    local = Reading('heocr', 'heocr', lines=lines)
+    draft = deciding.decide('p1', {local.reader: local}, 'pointed', Weights())
+    store = Store.create(tmp_path, 'ספר מומצא')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1'))
+    store.save_text(draft)
+    target = tmp_path / 'verse.docx'
+    export.export_docx(store, target)
+    with ZipFile(target) as doc:
+        xml = ElementTree.fromstring(doc.read('word/document.xml'))
+    verse = next(p for p in xml.findall('.//{*}p')
+                 if words[6] in ''.join(t.text for t in p.findall('.//{*}t')))
+    assert len(verse.findall('.//{*}br')) == len(rows) - 1
+
 def test_footnote_block_can_start_above_bottom_fifth_after_a_rule():
     from PIL import ImageDraw
 

@@ -44,3 +44,31 @@ def test_installer_adds_neural_model_only_with_a_public_pin(tmp_path, monkeypatc
     for part in ('NOTICE', 'LICENSE', 'CREDITS'):
         assert (tmp_path / 'licenses' / f'heocr-model-n2-{part}.txt').is_file() == n2_public
     assert ('awaiting public release' in capsys.readouterr().out) == (not n2_public)
+
+
+def test_neural_selector_uses_one_verified_slot_and_shows_the_selected_credits(tmp_path, monkeypatch):
+    def pin(name):
+        return {'url': f'https://example.invalid/{name}', 'sha256': hashlib.sha256(name.encode()).hexdigest()}
+
+    parts = ('credits', 'license', 'notice')
+    n2 = {**pin('n2'), **{part: pin(f'n2-{part}') for part in parts}}
+    o1 = {**pin('o1'), **{part: pin(f'o1-{part}') for part in parts}}
+    pins = {'files': {}, 'neural_reader': 'o1', 'n2': n2, 'o1': o1}
+    monkeypatch.setitem(installer.PINS, 'heocr_models', pins)
+    monkeypatch.setattr(installer.urllib.request, 'urlopen', lambda url, **kw: io.BytesIO(url.rsplit('/', 1)[-1].encode()))
+    installer.install_models(tmp_path)
+    slot = tmp_path / 'models' / 'n2.onnx'
+    manifest = slot.with_name('models.json')
+    assert slot.read_bytes() == b'o1'
+    assert json.loads(manifest.read_text())['n2'] == o1
+    assert {p.name: p.read_text() for p in (tmp_path / 'licenses').iterdir()} == {
+        f'heocr-model-o1-{part.upper()}.txt': f'o1-{part}' for part in parts
+    }
+
+    pins['neural_reader'] = 'n2'
+    installer.install_models(tmp_path)
+    assert slot.read_bytes() == b'n2'
+    assert json.loads(manifest.read_text())['n2'] == n2
+    assert {p.name: p.read_text() for p in (tmp_path / 'licenses').iterdir()} == {
+        f'heocr-model-n2-{part.upper()}.txt': f'n2-{part}' for part in parts
+    }

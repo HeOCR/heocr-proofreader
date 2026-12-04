@@ -63,6 +63,14 @@ def test_parallel_columns_keep_the_source_order_without_joined_peer_rows():
     assert [line.text for line in draft(columns, columns).lines] == [line.text for line in columns]
 
 
+def test_joined_peer_boxes_cannot_interleave_sustained_prose_columns():
+    right = [printed('הרוח הטובה נשבה מן ההרים עד הכפר', .51, .93, .15+i*.029) for i in range(12)]
+    left = [printed('הגשם ירד על הסירה ליד רציף האבן', .08, .49, .15+i*.029) for i in range(12)]
+    joined = [printed(f'{a.text} {b.text}', .08, .93, a.box[1]) for a, b in zip(right[::4], left[::4])]
+    result = draft(joined, right+left)
+    assert [line.box for line in result.lines] == [line.box for line in right+left]
+
+
 def test_two_read_rows_cover_one_tall_unread_region():
     a = printed('רוח טובה נשבה מן הים', .15, .88, .30)
     b = printed('הסירה שכנה ליד הנהר', .18, .87, .329)

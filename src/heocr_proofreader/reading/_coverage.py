@@ -166,6 +166,10 @@ def _extend(line, words, gaps):
 def _merge_unread(additions, lines, x_scale, y_scale, gutter=None):
     """Combine nearby unread ink while keeping intervening text separate."""
     marks = [line.box for line in additions if not line.words]
+    if gutter is not None:
+        marks = [part for x0, y0, x1, y1 in marks
+                 for part in (((x0, y0, gutter, y1), (gutter, y0, x1, y1)) if x0 < gutter < x1
+                              else ((x0, y0, x1, y1),))]
     text = [line for line in [*lines, *additions] if line.words and line.box]
 
     def close(a, b):

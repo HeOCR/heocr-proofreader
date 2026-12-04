@@ -9,6 +9,7 @@ from collections import Counter, defaultdict
 from dataclasses import replace
 from functools import cache
 from itertools import groupby
+from statistics import median
 
 from heocr_proofreader.deciding._cloud_rows import reconcile_cloud_rows
 from heocr_proofreader.deciding._doubt import SOFT_CONFIDENCE, doubt, n2_margin, prefer_known, weakest, word_evidence
@@ -338,6 +339,21 @@ def _restore_fragment_order(lines, peer_rows):
                 bands[-1].append(line)
             else:
                 bands.append([line])
+        pairs = []
+        for band in bands:
+            prose = sorted((line.box for line in band if line.kind == 'text' and line.words
+                            and line.box[2]-line.box[0] >= .17), key=lambda box: box[2])
+            if len(prose) == 2 and -.012 <= prose[1][0]-prose[0][2] <= .12:
+                pairs.append(prose)
+        if len(pairs) >= 8:
+            left = median(a[2] for a, _ in pairs)
+            right = median(b[2] for _, b in pairs)
+            steady = [a[1] for a, b in pairs if abs(a[2]-left) <= .023 and abs(b[2]-right) <= .023]
+            if len(steady) >= 8 and max(steady)-min(steady) >= .18:
+                # Repeated right edges support two prose columns. A peer can
+                # misread words across their gutter as one line.
+                result.extend(section)
+                continue
         joined = 0
         for band in bands:
             band.sort(key=lambda line: -line.box[2])

@@ -273,6 +273,19 @@ def test_split_flourish_is_not_a_digit_or_a_word_in_the_draft_or_word(tmp_path):
     assert '>4<' not in xml and '>גר<' not in xml
     assert 'גשם' in xml and '[7]' in xml
 
+
+def test_a_box_of_several_unread_rows_is_not_a_title_ornament():
+    from PIL import ImageDraw
+
+    unread = Line(box=(.25, .28, .68, .51))
+    with Image.new('L', (600, 800), 238) as scan:
+        draw = ImageDraw.Draw(scan)
+        for y in range(228, 406, 23):
+            for x in (151, 220, 275, 357):
+                draw.rectangle((x, y, x+45, y+9), fill=35)
+        lines = reading.layout([*prose(.12), unread, *prose(.55)], scan)
+    assert unread in lines
+
 def test_combined_margin_can_recover_misread_number_across_a_scan_gap():
     from PIL import ImageDraw
 

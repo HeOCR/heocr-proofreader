@@ -610,6 +610,27 @@ def _verse_page(lines, normal, spacing):
             line.kind = 'verse'
 
 
+def _margin_tilt(lines):
+    """How far the edges of the text move sideways from the top of the page to its foot."""
+    rows = [line.box for line in lines if line.box and line.kind == 'text' and line.box[2] - line.box[0] > .55]
+    far = [((b[0] - a[0]) / (b[1] - a[1]), (b[2] - a[2]) / (b[1] - a[1]))
+           for i, a in enumerate(rows) for b in rows[i+1:] if b[1] - a[1] > .2]
+    if len(rows) < 8 or len(far) < 10:
+        return 0
+    left, right = (statistics.median(values) for values in zip(*far))
+    # The gutter can cut one side of a tilted page.
+    return right if left * right > 0 and .3 < left / right < 3 and abs(right) > .02 else 0
+
+
+def _margins(boxes, tilt):
+    if len(boxes) < 2:
+        return (0, 1)
+    rights = sorted(box[2] - tilt * box[1] for box in boxes)
+    # One row may reach too far, into dirt beside the text.
+    right = next((b for a, b in zip(rights[-2::-1], rights[::-1]) if b - a <= .015), rights[-1])
+    return statistics.quantiles((box[0] - tilt * box[1] for box in boxes), n=5)[0], right
+
+
 def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginText, ...] = (),
            recognize=None) -> list[Line]:
     """Only call a line a heading or margin role when its geometry supports it."""
@@ -622,7 +643,6 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     spacing = statistics.median(
         [gap for gap in (increments[1:-1] or increments) if gap >= .8 * normal] or [1.2 * normal]
     )
-    right_margin = max((line.box[2] for line in positioned if line.box[1] < .78), default=.9)
 
     with image.convert('L') as gray:
         ornaments = {id(line) for line in lines
@@ -764,19 +784,26 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     order_columns(lines)
     paragraph = 0
     previous = None
-    left_margins = {kind: statistics.quantiles(ends, n=5)[0] for kind in ('text', 'footnote') if len(
-        ends := [line.box[0] for line in lines if line.kind == kind and line.box and line.words]) >= 2}
-    note_margin = max((line.box[2] for line in lines if line.kind == 'footnote' and line.box and line.words), default=1)
+    tilt = _margin_tilt(lines)
+    margins = {}
+    for kind in ('text', 'footnote'):
+        own = [line.box for line in lines if line.kind == kind and line.box and line.words]
+        if kind == 'text' and len(own) < 6:  # A few titles have no margin of their own.
+            own += [line.box for line in lines if line.kind == 'verse' and line.box and line.words]
+        margins[kind] = _margins(own, tilt)
     for line in lines:
         if not line.words:
             line.paragraph = paragraph
             continue
         if previous and line.box and previous.box:
             gap = line.box[1] - previous.box[1]
-            margin = {'text': right_margin, 'footnote': note_margin}.get(line.kind)
-            # The row before an indent is full, or it is the short end of a paragraph of one row.
-            indent = (margin and line.kind == previous.kind and line.box[2] < margin - .025
-                      and (previous.box[2] >= margin - .025 or previous.box[0] > left_margins.get(line.kind, 1) + .06))
+            indent = False
+            if line.kind == previous.kind and line.kind in margins:
+                left, right = margins[line.kind]
+                shift, before = tilt * line.box[1], tilt * previous.box[1]
+                # The row before an indent is full, or it is the short end of a paragraph of one row.
+                indent = line.box[2] - shift < right - .025 and (
+                    previous.box[2] - before >= right - .025 or previous.box[0] - before > left + .06)
             if line.kind == previous.kind == 'verse':
                 stanza_gap = gap > 1.65 * spacing and line.box[1] - previous.box[3] > .65 * spacing
                 if id(line) in labels or stanza_gap and id(previous) not in labels:

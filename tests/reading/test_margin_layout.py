@@ -507,3 +507,18 @@ def test_dirt_and_small_drawings_are_no_rows_but_letters_and_signs_stay():
         out = reading.layout([chapter, *rows, stop, asterisk, *junk], scan)
     assert not any(line is bad for line in out for bad in junk)
     assert all(any(line is good for line in out) for good in (chapter, stop, asterisk, *rows))
+
+
+def test_paragraphs_of_a_tilted_page_and_of_one_with_dirt_at_the_side():
+    def page(tilt, far=.87):
+        rows = [row for i in range(8) for row in prose(.15 + .09 * i)]
+        for i, row in enumerate(rows):
+            left, top, right, bottom = row.box
+            shift = tilt * top
+            indent = .04 if i in (5, 14) else 0
+            row.box = (left + shift, top, (far if i == 9 else right) + shift - indent, bottom)
+        with Image.new('L', (500, 700), 'white') as scan:
+            out = reading.layout(rows, scan)
+        return [i for i in range(1, 24) if out[i].paragraph != out[i-1].paragraph]
+
+    assert page(0) == page(-.14) == page(.12) == page(0, far=.93) == [5, 14]

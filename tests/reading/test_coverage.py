@@ -111,16 +111,17 @@ def test_the_rule_under_a_title_does_not_hide_its_printed_row():
     assert bands[0][1] <= 50/750 < bands[0][3] < 64/750
 
 
-def test_a_lost_newspaper_column_leaves_a_place_even_when_the_ink_touches():
+@pytest.mark.parametrize('columns', [((85, 354), (419, 688)), ((58, 237), (291, 469), (525, 707))])
+def test_a_lost_newspaper_column_leaves_a_place_even_when_the_ink_touches(columns):
     with Image.new('L', (780, 1000), 245) as scan:
         draw = ImageDraw.Draw(scan)
         lines = []
         for i in range(24):
             y = 140 + 24*i
-            for left, right in ((85, 354), (419, 688)):
+            for left, right in columns:
                 for x in range(left + i % 9, right, 11):
                     draw.rectangle((x, y, x + 7, y + 9), fill=40)
-                if left == 85 and 4 <= i < 10:
+                if left == columns[0][0] and 4 <= i < 10:
                     # Blotches connect the small type. No separate letters in
                     # this row are available to the component-based fallback.
                     draw.line((left, y + 4, right + 4, y + 4), fill=45)
@@ -130,7 +131,7 @@ def test_a_lost_newspaper_column_leaves_a_place_even_when_the_ink_touches():
     page = deciding.decide('p1', {'heocr': Reading('heocr', 'heocr', lines=lines)}, 'old', Weights())
     for i in range(4, 10):
         y = (145 + 24*i)/1000
-        assert any(box and box[0] < .18 and box[2] < .51 and box[1] <= y <= box[3]
+        assert any(box and box[0] < .18 and box[2] < columns[1][0]/780 and box[1] <= y <= box[3]
                    for box in (t.box for t in page.tokens() if t.why == 'unread_line'))
 
 

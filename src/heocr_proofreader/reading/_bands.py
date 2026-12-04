@@ -64,25 +64,34 @@ def scan_bands(gray):
 
 
 def column_bands(gray):
-    """Find rows on both sides of a persistent narrow gutter in small print."""
+    """Find rows between persistent narrow gutters in small print."""
     import numpy as np
 
     width, height = gray.size
-    a, b = round(.38 * width), round(.62 * width)
-    if b - a < 10:
-        return None, []
+    if width < 80:
+        return (), []
     ink = (np.asarray(gray)[round(.12*height):round(.87*height)] < 145).sum(axis=0)
     density = np.convolve(ink, (1, 1, 1), mode='same')
-    cut = a + int(density[a:b].argmin())
     rim = max(4, round(.02 * width))
-    if density[cut] > .20 * min(density[cut-2*rim:cut-rim].mean(), density[cut+rim:cut+2*rim].mean()):
-        return None, []
-    columns = []
-    for left, right in ((0, cut), (cut, width)):
-        with gray.crop((left, 0, right, height)) as side:
-            rows = scan_bands(side)
-        if len(rows) < 16 or median(d-b for _, b, _, d in rows) > .020:
-            return None, []
-        columns.extend(((left+a*(right-left))/width, b, (left+c*(right-left))/width, d)
-                       for a, b, c, d in rows if c-a >= .25)
-    return cut/width, columns
+
+    def gap(start, stop):
+        a, b = round(start * width), round(stop * width)
+        cut = a + int(density[a:b].argmin())
+        sides = min(density[cut-2*rim:cut-rim].mean(), density[cut+rim:cut+2*rim].mean())
+        return cut if density[cut] <= .20 * sides else None
+
+    for gutters in ((gap(.27, .43), gap(.58, .74)), (gap(.38, .62),)):
+        if None in gutters:
+            continue
+        columns = []
+        edges = (0, *gutters, width)
+        for left, right in zip(edges, edges[1:]):
+            with gray.crop((left, 0, right, height)) as side:
+                rows = scan_bands(side)
+            if len(rows) < 16 or median(d-b for _, b, _, d in rows) > .020:
+                break
+            columns.extend(((left+a*(right-left))/width, b, (left+c*(right-left))/width, d)
+                           for a, b, c, d in rows if c-a >= .25)
+        else:
+            return tuple(cut/width for cut in gutters), columns
+    return (), []

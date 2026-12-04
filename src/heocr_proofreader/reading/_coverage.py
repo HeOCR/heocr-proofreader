@@ -163,17 +163,19 @@ def _extend(line, words, gaps):
     return [box for box in gaps if box not in accounted]
 
 
-def _merge_unread(additions, lines, x_scale, y_scale, gutter=None):
+def _merge_unread(additions, lines, x_scale, y_scale, gutters=()):
     """Combine nearby unread ink while keeping intervening text separate."""
     marks = [line.box for line in additions if not line.words]
-    if gutter is not None:
-        marks = [part for x0, y0, x1, y1 in marks
-                 for part in (((x0, y0, gutter, y1), (gutter, y0, x1, y1)) if x0 < gutter < x1
-                              else ((x0, y0, x1, y1),))]
+    if gutters:
+        split = []
+        for x0, y0, x1, y1 in marks:
+            edges = (x0, *(cut for cut in gutters if x0 < cut < x1), x1)
+            split.extend((a, y0, b, y1) for a, b in zip(edges, edges[1:]))
+        marks = split
     text = [line for line in [*lines, *additions] if line.words and line.box]
 
     def close(a, b):
-        if gutter is not None and (a[0] >= gutter and b[2] <= gutter or b[0] >= gutter and a[2] <= gutter):
+        if any(a[0] >= cut >= b[2] or b[0] >= cut >= a[2] for cut in gutters):
             return False
         x0, y0, x1, y1 = max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])
         if y1-y0 >= .5 * min(a[3]-a[1], b[3]-b[1]) and x0-x1 <= x_scale:
@@ -336,11 +338,11 @@ def recover(image, lines, recognize, cancel, *, pointed=False):
         repaired = _rebuild_bands(image, lines, bands, recognize, cancel)
         # All ink in a rebuilt row was already sent to the line reader together.
         regions = list(_regions(preview, lines, components, strips + [_scaled(box, w, h) for box in repaired]))
-        gutter = None
+        gutters = ()
         if bands and not repaired:
             regions = _complete_rows(_printed_run(bands), lines, regions)
         elif len(lines) >= 16 and not strips and not bands:
-            gutter, columns = column_bands(preview)
+            gutters, columns = column_bands(preview)
             regions = _complete_rows(columns, lines, regions)
     if measured and regions and not cancel.is_set():
         # Clear strip pixels from every retry, including padded crops below them.
@@ -350,7 +352,7 @@ def recover(image, lines, recognize, cancel, *, pointed=False):
                 cleaned.paste('white', box)
             _recover_regions(cleaned, lines, regions, recognize, cancel, pointed)
     else:
-        _recover_regions(image, lines, regions, recognize, cancel, pointed, gutter)
+        _recover_regions(image, lines, regions, recognize, cancel, pointed, gutters)
         # A page can gain its fragments during the component-based retry.
         if not strips and not repaired and len(lines) >= 14 and not cancel.is_set():
             if not bands:
@@ -360,7 +362,7 @@ def recover(image, lines, recognize, cancel, *, pointed=False):
             _rebuild_bands(image, lines, bands, recognize, cancel)
 
 
-def _recover_regions(image, lines, regions, recognize, cancel, pointed, gutter=None):
+def _recover_regions(image, lines, regions, recognize, cancel, pointed, gutters=()):
     if not regions or cancel.is_set():
         return
     jobs, extensions = [], {}
@@ -404,7 +406,7 @@ def _recover_regions(image, lines, regions, recognize, cancel, pointed, gutter=N
                 additions.extend(Line(box=gap) for gap in gaps)
 
     typical = _line_height(lines, height)
-    additions = _merge_unread(additions, lines, 1.25 * typical / width, .85 * typical / height, gutter)
+    additions = _merge_unread(additions, lines, 1.25 * typical / width, .85 * typical / height, gutters)
     # Keep the original reading order. On a shared row the right half comes first.
     for line in sorted(additions, key=lambda l: (_centre(l.box), -l.box[2])):
         box = line.box

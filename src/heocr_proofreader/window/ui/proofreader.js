@@ -1000,7 +1000,7 @@ function showKeyboardHelp() {
     ["Enter", "helpEnter"], ["Tab / Shift+Tab", "helpTab"], ["1–4", "helpChoice"],
     [t("helpTypeKey"), "helpType"], ["F2", "helpFocus"], ["← / →", "helpArrows"], ["↑ / ↓", "helpPages"], ["Esc", "helpEscape"],
     ["⌘/Ctrl+Z", "helpUndo"], ["⌘/Ctrl+− / +", "helpSize"], ["⌘/Ctrl+F", "helpFind"],
-    ["F4 / Alt+L", "helpLine"], ["Alt+1–7", "helpKind"], ["Alt+X", "helpUnread"],
+    ["⌘/Ctrl+Enter", "helpFinish"], ["F4 / Alt+L", "helpLine"], ["Alt+1–7", "helpKind"], ["Alt+X", "helpUnread"],
     ["Alt+↑ / ↓", "helpInsert"], ["Alt+Enter", "helpSplit"], ["Alt+J", "helpJoin"],
     ["Shift+Enter", "helpNewline"], ["Home / End", "helpHome"],
   ];
@@ -1668,6 +1668,12 @@ function keyboard(event) {
       && ($("text-pane").contains(node) || $("editor").contains(node))) {
     event.preventDefault();
     changeSize(event.key === "-" ? -2 : 2);
+    return;
+  }
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key === "Enter"
+      && !$("done").disabled && !$("done").hidden && node !== $("editor-input")) {
+    event.preventDefault();
+    act(finishPage);
     return;
   }
   if (node === $("editor-input") && editor && event.key === "Enter" && !event.altKey &&

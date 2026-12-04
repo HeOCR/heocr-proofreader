@@ -171,6 +171,22 @@ def _framed_folio(line, gray):
                 and any(b[0] >= .63 * crop.width for b in rules))
 
 
+def _rule_line(line, gray, normal):
+    """Whether a row holds nothing but a printed horizontal line, such as the one below a running title."""
+    left, top, right, bottom = line.box
+    if right - left < .04 or bottom - top > .6 * normal or sum(char.isalnum() for char in line.text) > 4:
+        return False
+    width, height = gray.size
+    start = max(0, top - normal)
+    # Paper above and below tells the line from its background.
+    with _gray_crop(gray, (max(0, left - .005), start, min(1, right + .005), min(1, bottom + normal))) as crop:
+        parts = [box for box, _ in _components(crop)
+                 if (top - start) * height - 2 <= (box[1] + box[3]) / 2 <= (bottom - start) * height + 2]
+    flat = [b for b in parts if b[2]-b[0] >= max(8, 4 * (b[3]-b[1])) and b[3]-b[1] <= .4 * normal * height]
+    return (sum(b[2]-b[0] for b in flat) >= .45 * (right - left) * width
+            and not any(b[3]-b[1] >= .3 * normal * height for b in parts if b not in flat))
+
+
 def _ornament_line(line, gray, normal):
     # Short OCR guesses can cover either a whole flourish or a small piece of it.
     if sum(char.isalnum() for char in line.text) > 3:
@@ -521,7 +537,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     right_margin = max((line.box[2] for line in positioned if line.box[1] < .78), default=.9)
 
     with image.convert('L') as gray:
-        ornaments = {id(line) for line in lines if line.box and _ornament_line(line, gray, normal)}
+        ornaments = {id(line) for line in lines
+                     if line.box and (_rule_line(line, gray, normal) or _ornament_line(line, gray, normal))}
         if ornaments:
             lines[:] = [line for line in lines if id(line) not in ornaments]
             positioned = [line for line in positioned if id(line) not in ornaments]
@@ -612,6 +629,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 line.kind = 'running_head'
             elif top > .46 and column_before and not number and (
                 (small(line) and mark and column_gap > 1.55 * spacing)
+                or (small(line) and not column_after and column_gap > 1.3 * spacing and _rule_above(gray, box, normal))
                 or (small(line) and column_after and
                     ((small(column_after) or right-left >= .55 * (column_after.box[2]-column_after.box[0]))
                      and _rule_above(gray, box, normal)

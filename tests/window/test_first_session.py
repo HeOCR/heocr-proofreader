@@ -1,10 +1,10 @@
 from heocr_proofreader.window import page_html
 
 
-def test_book_import_has_a_live_status_in_the_open_panel():
+def test_book_import_has_a_live_status_in_the_library():
     html = page_html()
-    panel = html.split('id="open-panel"', 1)[1].split("</section>", 1)[0]
-    assert '<p id="opening-book" class="quiet" role="status"></p>' in panel
+    library = html.split('id="welcome"', 1)[1].split("</main>", 1)[0]
+    assert '<p id="opening-book" class="quiet" role="status"></p>' in library
 
 
 def test_first_session_hints_are_attached_to_the_controls_they_describe():

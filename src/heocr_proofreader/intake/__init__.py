@@ -1,6 +1,8 @@
 """Turn supported sources into lazily rendered pages."""
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import io
 import os
 from contextlib import closing, ExitStack
@@ -150,7 +152,8 @@ def _gutter(image: Image.Image) -> float | None:
     return None
 
 
-def create_book(paths: list[Path], library: Path, title: str | None = None) -> Store:
+def create_book(paths: list[Path], library: Path, title: str | None = None,
+                on_pages: Callable[[int], None] | None = None) -> Store:
     paths = [Path(p) for p in paths]
     if not paths:
         raise PartError('not_supported')
@@ -213,6 +216,8 @@ def create_book(paths: list[Path], library: Path, title: str | None = None) -> S
                 for page in made:
                     store.save_page(page)
                     pages.append(page.id)
+                if on_pages:
+                    on_pages(len(pages))
         store.change_book(pages=pages)
         return store
     except PartError:

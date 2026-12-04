@@ -6,11 +6,11 @@ const api = () => window.pywebview.api;
 const state = {
   language: "he", size: 18, textSize: 0, consent: "unasked", book: null, page: null, view: null, selected: null,
   editor: null, zoom: 1, share: 46, busy: false, epoch: 0, refresh: false,
-  bookRefresh: false, updatedAt: 0, dropped: false, stripIndex: 0,
+  bookRefresh: false, importing: false, updatedAt: 0, dropped: false, stripIndex: 0,
   overCap: new Map(),
   stripPages: [], dirtyCards: new Set(),
   reviewAll: false,
-  savedPage: null, finishRevision: null, track: new Map(),
+  savedPage: null, finishRevision: null, track: new Map(), libraryBooks: [],
   selectingLines: false, kindLines: new Set(),
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
@@ -28,6 +28,18 @@ function el(tag, text = "", className = "") {
   node.textContent = text;
   node.className = className;
   return node;
+}
+
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const symbol = document.createElementNS(ns, "svg");
+  symbol.classList.add("ico");
+  if (["back", "forward", "undo"].includes(name)) symbol.classList.add("flip");
+  symbol.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS(ns, "use");
+  use.setAttribute("href", "#icon-" + name);
+  symbol.append(use);
+  return symbol;
 }
 
 function button(text, handler, className = "") {
@@ -121,8 +133,7 @@ function drawPage(view) {
   $("review-page").hidden = !oneReader;
   $("review-page").disabled = !all.length;
   if (!oneReader) state.reviewAll = false;
-  $("text-status").hidden = Boolean(view.text);
-  $("text-status").textContent = t("pendingText");
+  drawWaiting(view);
   $("undo").disabled = !view.undo;
   $("note").disabled = $("next").disabled = !view.text;
   $("done").disabled = !view.text || view.page.state === "done";
@@ -402,12 +413,16 @@ async function openBook(book, fresh = false) {
 
 function chooseFile(source = "files", fresh = true) {
   return act(async () => {
+    state.importing = true;
     const progress = $("opening-book");
+    $("library-opening").hidden = false;
     progress.textContent = t("openingBook");
     try {
       const book = await request("new_book", source);
       if (book) await openBook(book, fresh);
     } finally {
+      state.importing = false;
+      $("library-opening").hidden = true;
       progress.textContent = "";
     }
   });
@@ -422,28 +437,61 @@ async function showLibrary() {
   $("welcome").hidden = false;
   state.book = state.view = state.page = null;
   state.refresh = state.bookRefresh = false;
-  const books = await request("library");
-  $("no-books").hidden = books.length !== 0;
+  drawLibrary(await request("library"));
+}
+
+function drawLibrary(books) {
+  state.libraryBooks = books;
+  const empty = !books.length;
+  $("welcome").classList.toggle("empty-library", empty);
+  $("no-books").hidden = !empty;
+  $("welcome-open").classList.toggle("primary", empty);
+  const continueBook = books.find(book => book.started && book.done < book.total);
+  const date = new Intl.DateTimeFormat(state.language === "he" ? "he-IL" : "en", {dateStyle: "medium"});
   $("books").replaceChildren(...books.map(book => {
-    const row = el("li");
-    const open = button("", () => act(async () => openBook(await request("open_book", book.id))));
-    open.append(el("bdi", book.title));
-    row.append(open);
+    const row = el("li", "", "library-book");
+    const group = el("div");
+    const completed = book.total > 0 && book.done === book.total;
+    const open = () => act(async () => openBook(await request("open_book", book.id)));
+    const title = button("", open, "library-title quiet-button");
+    title.append(el("bdi", book.title));
+    const meta = el("div", "", "book-meta");
+    const key = completed ? "bookComplete" : book.started ? "bookProgress" : "bookNew";
+    const summary = el("span", t(key, {n: book.page, t: book.total, d: book.done}));
+    if (completed) {
+      summary.prepend(icon("check"));
+      summary.classList.add("book-complete");
+    }
+    meta.append(summary);
+    const opened = Date.parse(book.opened);
+    if (Number.isFinite(opened)) meta.append(el("span", t("lastOpened", {when: date.format(opened)})));
+    group.append(title, meta);
+    const action = button(t(completed ? "openBook" : book.started ? "continueBook" : "startBook",
+      {n: book.page}), open, book === continueBook ? "primary" : "");
+    const progress = el("div", "", "library-progress");
+    const bar = el("i");
+    bar.style.width = `${book.total ? book.done / book.total * 100 : 0}%`;
+    progress.setAttribute("aria-hidden", "true");
+    progress.append(bar);
+    row.append(group, action, progress);
     return row;
   }));
-  ($("books").querySelector("button") ?? $("welcome-open")).focus();
+  ($("books").querySelector(".primary") ?? $("books").querySelector(".library-title") ?? $("welcome-open")).focus();
 }
 
 function showBookDetails(first = false) {
   closeEditor(false);
   const book = state.book;
+  const form = $("book-form");
   const title = $("book-title-input");
   title.value = book.donation_title;
+  title.placeholder = book.donation_title ? "" : book.title;
   title.required = Boolean(book.donation_title);
   $("book-title-label").textContent = t(title.required ? "bookTitle" : "bookTitleOptional");
-  $("public-domain").value = book.public_domain;
+  $("book-dialog-title").textContent = t(first ? "detailsTitle" : "bookDetails");
+  form.elements.public_domain.value = book.public_domain;
   $("scan-from").value = book.scan_from;
-  $("book-print").value = book.print;
+  form.elements.print.value = book.print;
   $("instructions").value = book.instructions;
   $("save-book").textContent = t(first ? "continueToPage" : "save");
   $("book-dialog").showModal();
@@ -577,6 +625,26 @@ function costLabel(amount) {
   return new Intl.NumberFormat(state.language, {style: "currency", currency: "USD", maximumFractionDigits: 4}).format(amount);
 }
 
+function drawWaiting(view) {
+  const box = $("reading-page");
+  box.hidden = Boolean(view.text);
+  $("text").classList.toggle("waiting", !view.text);
+  if (box.hidden) return;
+  const rows = new Map(state.book.readers.map(reader => [reader.id, reader]));
+  for (const service of services) {
+    if (!rows.has(service)) rows.set(service, {id: service, family: service, paid: true, ready: "readerUnavailable"});
+  }
+  const results = new Map(view.readings.map(reading => [reading.reader, reading]));
+  $("waiting-readers").replaceChildren(...[...rows.values()].map(reader => {
+    const result = results.get(reader.id);
+    const reading = view.busy.includes(reader.id);
+    const mark = result?.status === "ok" ? "check" : reading ? "spinner" : "info";
+    const row = el("li");
+    row.append(icon(mark), el("bdi", t(reader.id)), el("span", readerMessage(reader, result, reading), "quiet"));
+    return row;
+  }));
+}
+
 function drawReaderStatus() {
   const view = state.view;
   const result = readerNotice(state.book, view, state.overCap.get(state.page));
@@ -591,7 +659,7 @@ function drawReaderStatus() {
   const line = $("reader-status");
   if (line.textContent !== message) line.textContent = message;
   line.title = message;
-  line.hidden = !message;
+  line.hidden = !message || !view?.text;
 }
 
 function readerMessage(reader, reading, busy) {
@@ -1329,7 +1397,10 @@ function showConsent() {
   closeEditor(false);
   const dialog = $("consent-dialog");
   dialog.querySelector(".dialog-status").textContent = "";
-  $("close-consent").hidden = state.consent === "unasked";
+  const first = state.consent === "unasked";
+  $("consent-foot").hidden = $("consent-lockup").hidden = !first;
+  $("close-consent").hidden = first;
+  dialog.classList.toggle("first-start", first);
   consentSummary();
   dialog.showModal();
   $("consent-title").focus();
@@ -1528,8 +1599,8 @@ $("book-form").onsubmit = event => {
   event.preventDefault();
   act(async () => {
     const changes = {
-      public_domain: $("public-domain").value, scan_from: $("scan-from").value,
-      print: $("book-print").value, instructions: $("instructions").value,
+      public_domain: event.target.elements.public_domain.value, scan_from: $("scan-from").value,
+      print: event.target.elements.print.value, instructions: $("instructions").value,
     };
     const title = $("book-title-input").value.trim();
     if (title && title !== state.book.donation_title) changes.title = title;
@@ -1612,7 +1683,7 @@ $("language").onclick = $("book-language").onclick = () => act(async () => {
   if (state.view) {
     drawPage(state.view);
     revealPage(state.stripIndex);
-  }
+  } else drawLibrary(state.libraryBooks);
 });
 $("undo").onclick = () => act(() => changeText({do: "undo"}));
 $("note").onclick = () => openNote();
@@ -1732,7 +1803,11 @@ frame.onpointercancel = () => {
 
 async function poll() {
   try {
-    if (!state.busy) {
+    if (state.importing) {
+      const updates = await request("updates");
+      const progress = updates.find(event => event.name === "import_progress");
+      if (state.importing && progress) $("opening-book").textContent = t("openingFile", {pages: progress.count});
+    } else if (!state.busy) {
       const epoch = state.epoch;
       const bookId = state.book?.id;
       const page = state.page;

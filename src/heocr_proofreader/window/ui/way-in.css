@@ -1,0 +1,69 @@
+/* Library, opening a scan, book details and first start. */
+.welcome { flex: 1; min-height: 0; overflow: auto; background: var(--bg) }
+.library-inner { width: min(100% - 64px, 820px); margin-inline: auto; padding-block: 44px 32px }
+.library-inner h1 { font-size: 26px; font-weight: 700; margin: 0 0 22px }
+#books { list-style: none; padding: 0; margin: 0 0 24px }
+#books:empty { display: none }
+.library-book { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 8px 18px; padding-block: 13px; border-block-end: 1px solid var(--line) }
+.library-book:first-child { border-block-start: 1px solid var(--line) }
+.library-title { padding-inline: 0; text-align: start; font-size: 17px; font-weight: 700;
+  max-width: 100%; overflow-wrap: anywhere; white-space: normal; justify-content: start }
+.book-meta { display: flex; flex-wrap: wrap; gap: 4px 15px; font-size: 13px; color: var(--muted) }
+.book-meta span { display: inline-flex; gap: 5px; align-items: center }
+.book-meta .ico { width: 16px; height: 16px }
+.book-meta .book-complete { color: var(--ok) }
+.library-progress, .opening-line { height: 3px; background: var(--line); position: relative; overflow: hidden }
+.library-progress { grid-column: 1 / -1 }
+.library-progress i, .opening-line i { display: block; height: 100%; background: var(--accent) }
+.opening { background: var(--surface); border: 1px solid var(--line); margin-block-end: 14px; padding: 12px }
+.opening-line { margin-top: 7px }
+.opening-line i { width: 28%; animation: opening-line 1.8s linear infinite }
+@keyframes opening-line { from { transform: translateX(-30%) } to { transform: translateX(360%) } }
+#open-panel { padding-block: 6px; display: grid; gap: 10px }
+#open-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center }
+#open-actions button { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding-inline: 16px }
+.empty-library #open-panel { padding: 24px; background: var(--surface); border: 1px dashed var(--control-line) }
+.empty-library #open-panel h2 { font-size: 17px }
+.empty-library #book-file-types { grid-row: 2 }
+#open-panel.drag-over { outline: 2px solid var(--accent); outline-offset: 2px }
+
+#book-dialog { width: min(544px, 100vw - 32px); padding: 18px 22px }
+#book-form { gap: 5px }
+#book-form h2 { margin: 0; font-size: 17px }
+#book-form > label, #book-form legend { color: var(--muted); font-size: 12.5px }
+#book-form > label { margin-block-start: 7px }
+#book-form input:not([type=radio]), #book-form textarea { min-height: 40px; font-size: 14.5px; padding-inline: 10px }
+#book-form fieldset { min-width: 0; border: 0; padding: 0; margin: 8px 0 0 }
+#book-form legend { margin-block-end: 4px }
+#domain-hint { margin-block-start: 5px }
+.segmented { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--control-line); border-radius: var(--radius) }
+.segmented label { position: relative; margin: 0 !important; font-size: 13.5px }
+.segmented label + label { border-inline-start: 1px solid var(--control-line) }
+.segmented input { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0 }
+.segmented span { min-height: 32px; display: inline-flex; padding-inline: 11px; align-items: center; cursor: pointer }
+.segmented input:checked + span { background: var(--text); color: var(--bg); font-weight: 700 }
+.segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px }
+.segmented label:hover input:not(:checked) + span { background: var(--accent-soft) }
+
+#reading-page { direction: inherit; min-height: 180px; }
+[dir=ltr] #reading-page { direction: ltr }
+#text.waiting #lines { padding-bottom: 0 }
+#reading-page h2 { font-size: 17px }
+#reading-page > .quiet { margin-block: 5px 15px }
+#waiting-readers { list-style: none; margin: 0; padding: 0 }
+#waiting-readers li { display: flex; gap: 7px; align-items: center; min-height: 40px;
+  border-block-end: 1px solid var(--line); font-size: 13.5px }
+#waiting-readers .ico { width: 17px; height: 17px; color: var(--muted) }
+
+#consent-dialog.first-start { width: min(524px, 100vw - 36px); padding: 28px; border-color: var(--line-strong) }
+#consent-dialog.first-start::backdrop { background: var(--surface) }
+#consent-lockup { margin-block-end: 20px }
+.first-start #consent-title { font: 700 21px/1.35 var(--ui) }
+.first-start .consent-copy { font-size: 15px; line-height: 1.6; margin-block: 14px 18px }
+#consent-foot { display: flex; align-items: center; gap: 6px; margin-block-start: 16px }
+#consent-foot .ico { width: 16px; height: 16px }
+
+@media (prefers-reduced-motion: reduce) {
+  .opening-line i { animation: none }
+}

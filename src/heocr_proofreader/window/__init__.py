@@ -15,7 +15,7 @@ from threading import Event, Lock
 from heocr_proofreader import intake, services
 from heocr_proofreader.parts import Notify, PartError
 from heocr_proofreader.settings import CONSENT_VERSION, Settings, app_folder
-from heocr_proofreader.store import Store
+from heocr_proofreader.store import Store, now
 from heocr_proofreader.workflow import UNDO, Session, set_consent
 
 from .search import BookSearch
@@ -50,7 +50,7 @@ def page_html(bridge: str = "") -> str:
         return f'url("data:font/woff2;base64,{encoded}")'
 
     fonts = re.sub(r"url\((fonts/[a-z0-9-]+\.woff2)\)", font_url, read("fonts.css"))
-    style = f"{fonts}\n{read('style.css')}"
+    style = f"{fonts}\n{read('style.css')}\n{read('way-in.css')}"
     # pywebview's native DOM drop registration uses evaluate_js (which wraps eval).
     return (read("index.html").replace("SCRIPT_HASH", digest)
             .replace("DOM_EVAL", "" if bridge else " 'unsafe-eval'")
@@ -73,6 +73,7 @@ class Api:
         self._pending: dict[tuple, dict] = {}
         self._position_file = position_file or app_folder() / "window-positions.json"
         self._book_id: str | None = None
+        self._opened_at = ""
         self._shown_page: str | None = None
         self._page_ids: tuple[str, ...] = ()
         self._search = BookSearch()
@@ -111,12 +112,13 @@ class Api:
         self._session = self._make_session(store, lambda name, data: self._event(generation, name, data))
         book = self._session.book_view()
         self._book_id = book["id"]
+        self._opened_at = now()
         self._page_ids = tuple(page["id"] for page in book["pages"])
         saved = self._positions.get(self._book_id)
         pages = book["pages"]
         if (isinstance(saved, dict) and any(page["id"] == saved.get("page") for page in pages)
                 and (saved.get("token") is None or isinstance(saved["token"], str))):
-            book["position"] = saved
+            book["position"] = {"page": saved["page"], "token": saved.get("token")}
         else:
             page = next((page for page in pages if page["state"] != "done"), pages[0] if pages else None)
             book["position"] = {"page": page["id"], "token": None} if page else None
@@ -139,7 +141,7 @@ class Api:
         with self._lock:
             if (book, page) != (self._book_id, self._shown_page):
                 return None  # a delayed click from a page that has been left
-            position = {"page": page, "token": token}
+            position = {"page": page, "token": token, "opened": self._opened_at}
             if self._positions.get(book) == position:
                 return None
             saved = {**self._positions, book: position}
@@ -218,14 +220,32 @@ class Api:
         try:
             books = []
             for path in Store.books(self._settings.library_folder):
+                entry = {"id": path.name, "title": path.stem, "total": 0, "done": 0,
+                         "page": 1, "started": False, "opened": ""}
                 try:
-                    title = Store(path).book().title
+                    store = Store(path)
+                    book = store.book()
+                    saved = self._positions.get(book.id, {})
+                    if not isinstance(saved, dict):
+                        saved = {}
+                    states = [store.page(page).state for page in book.pages]
+                    first = next((i for i, state in enumerate(states) if state != "done"), 0)
+                    saved_page = saved.get("page")
+                    position = book.pages.index(saved_page) if saved_page in book.pages else first
+                    entry.update(title=book.title, total=len(states), done=states.count("done"),
+                                 page=position + 1, started=bool(saved_page or {"open", "done"}.intersection(states)),
+                                 opened=str(saved.get("opened") or ""))
                 except (OSError, ValueError):
-                    title = path.stem
-                books.append({"id": path.name, "title": title})
-            return books
+                    pass  # keep a title available so a damaged book can report its error when opened
+                books.append(entry)
+            return sorted(books, key=lambda book: book["opened"], reverse=True)
         except OSError:
             return {"error": "unreadable"}
+
+    def _import_progress(self, count: int) -> None:
+        with self._event_lock:
+            if not self._closing.is_set():
+                self._pending["import_progress", None, None] = {"name": "import_progress", "count": count}
 
     def open_book(self, name: str) -> dict:
         with self._lock:
@@ -257,7 +277,8 @@ class Api:
                 if self._closing.is_set():
                     return None
                 try:
-                    return self._open(intake.create_book([Path(p) for p in chosen], self._settings.library_folder))
+                    return self._open(intake.create_book([Path(p) for p in chosen], self._settings.library_folder,
+                                                        on_pages=self._import_progress))
                 except PartError as error:
                     return {"error": error.code}
                 except (OSError, ValueError):

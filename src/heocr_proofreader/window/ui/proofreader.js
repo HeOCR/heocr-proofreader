@@ -1316,15 +1316,17 @@ function goToReviewWord(word, remember = true) {
 async function advanceAfterWord(change) {
   const word = currentToken();
   const editor = state.editor;
-  const input = $("editor-input").value;
-  const wasTyping = document.activeElement === $("editor-input");
+  const field = $("editor-input");
+  const input = field.value;
+  const wasTyping = document.activeElement === field;
   const repeating = word.choices?.some(choice => choice.text === (change.choice_text ?? word.text));
   const peers = repeating && state.view.repeated_places?.find(group => group.includes(word.id));
   const preview = nextWordAfter(word, new Set(peers || []));
   advancing = true;
-  const saving = changeWord(change);
-  if (preview) goToReviewWord(preview, false);
+  field.readOnly = true;
   try {
+    const saving = changeWord(change);
+    if (preview) goToReviewWord(preview, false);
     await saving;
     const target = nextWordAfter(word);
     if (preview && target?.id === state.selected) rememberPosition();
@@ -1334,12 +1336,13 @@ async function advanceAfterWord(change) {
       takeVisits();
       selectWord(word.id, false, false);
       openEditor(editor);
-      $("editor-input").value = input;
+      field.value = input;
       updateEditorInput();
-      if (wasTyping) $("editor-input").focus({preventScroll: true});
+      if (wasTyping) field.focus({preventScroll: true});
     }
     throw error;
   } finally {
+    field.readOnly = false;
     advancing = false;
     scheduleVisits();
   }

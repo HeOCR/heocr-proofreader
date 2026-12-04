@@ -6,10 +6,10 @@ It works on a copy and returns it, so the workflow can keep the old text for und
 from __future__ import annotations
 
 import copy
-from dataclasses import replace
 import json
 import secrets
 import unicodedata
+from dataclasses import replace
 
 from heocr_proofreader.model import Box, LineKind, Note, PageText, TextLine, Token, renumber
 from heocr_proofreader.parts import PartError
@@ -119,6 +119,15 @@ def apply_repeats(text: PageText, answers: dict[str, tuple[str, str]]) -> PageTe
     return text
 
 
+def repeated_places(text: PageText) -> list[list[str]]:
+    """Visible marks a shared reading may settle together, in transcript order."""
+    groups: dict[str, list[str]] = {}
+    for token in text.tokens():
+        if token.mark and token.by != "user" and (key := repeat_key(token)):
+            groups.setdefault(key, []).append(token.id)
+    return [group for group in groups.values() if len(group) > 1]
+
+
 def review_groups(text: PageText) -> dict[str, list[list[str]]]:
     """Review actions, with all member token IDs available for inspection."""
     groups: dict[str, dict[tuple, list[str]]] = {"strong": {}, "soft": {}}
@@ -214,9 +223,11 @@ def _join_line(text: PageText, at: int) -> None:
     line.box = _around([line.box, second.box])
 
 
-def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | None = None) -> PageText:
+def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | None = None,
+          *, copy_page: bool = True) -> PageText:
     """The text after one change. Raises PartError("no_such_place") when the place is gone, PartError("bad_change") otherwise."""
-    text = copy.deepcopy(text)
+    if copy_page:
+        text = copy.deepcopy(text)
     answers = answers or {}
     do = change.get("do")
     if do in ("choose", "type", "confirm", "remove"):

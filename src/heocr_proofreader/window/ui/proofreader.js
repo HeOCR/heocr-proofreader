@@ -23,6 +23,7 @@ const pageStateMark = {new: "○", reading: "…", ready: "●", open: "◐", do
 let lookedSave = Promise.resolve();
 let queuedVisits = null;
 let visitTimer;
+let advancing = false;
 let tokenRows, pageTokens;
 let tokensById = new Map();
 let tokenLines = new Map();
@@ -424,8 +425,45 @@ function rememberPosition() {
   return positionSave;
 }
 
+let preparedPage = null;
+
+async function prepareNextPage(page, book) {
+  const index = book.pages.findIndex(item => item.id === page);
+  const next = book.pages[index + 1];
+  if (state.book !== book || state.page !== page || !next || !["ready", "open", "done"].includes(next.state)) return;
+  try {
+    const result = await call("peek", next.id);
+    if (!result || state.book !== book || state.page !== page) return;
+    const {scan, ...view} = result;
+    const image = new Image();
+    image.src = scan;
+    await image.decode();
+    if (state.book === book && state.page === page) preparedPage = {book, view, image};
+  } catch {
+    // Opening the page can still prepare the scan if this read was interrupted.
+  }
+}
+
+function presentScan(prepared) {
+  if (prepared) {
+    const previous = $("image");
+    for (const name of previous.getAttributeNames()) {
+      if (name !== "src") prepared.setAttribute(name, previous.getAttribute(name));
+    }
+    previous.replaceWith(prepared);
+  }
+  $("image-frame").hidden = false;
+  $("scan-status").hidden = true;
+  paintWordsOnScan();
+  if (!state.editor && !currentToken()) $("scan").scrollTop = imageRestingScroll();
+}
+
 async function showPage(page, selected = null, showChoices = true) {
   const visits = takeVisits();
+  const warm = preparedPage?.book === state.book && preparedPage?.view.page.id === page ? preparedPage : null;
+  preparedPage = null;
+  const previous = {page: state.page, view: state.view, selected: state.selected,
+    image: $("image"), textScroll: $("text").scrollTop, scanScroll: $("scan").scrollTop};
   closeEditor(false);
   state.page = page;
   state.track.clear();
@@ -435,26 +473,51 @@ async function showPage(page, selected = null, showChoices = true) {
   state.selectingLines = false;
   state.kindLines.clear();
   $("text").scrollTop = 0;
-  $("scan").scrollTo(0, imageRestingScroll());
   $("image-frame").hidden = true;
   $("scan-status").hidden = false;
   $("scan-status").textContent = t("pendingScan");
-  const draft = call("show", page, true);
-  const scan = request("scan", page).then(src => ({src}), error => ({error}));
-  drawPage(await draft);
+  const opened = call("show", page, true, true, Boolean(warm));
+  if (warm) {
+    drawPage(warm.view);
+    presentScan(warm.image);
+  }
+  try {
+    const result = await opened;
+    if (!result.unchanged) {
+      const {scan: prepared, ...view} = result;
+      const image = $("image");
+      const scan = (prepared ? Promise.resolve(prepared) : request("scan", page)).then(src => {
+        image.src = src;
+        return image.decode().then(() => null, () => "unreadable");
+      }, error => error.message);
+      drawPage(view);
+      const scanError = await scan;
+      if (scanError) {
+        $("image-frame").hidden = true;
+        $("scan-status").hidden = false;
+        $("scan-status").textContent = t(scanError);
+      } else {
+        presentScan();
+      }
+    }
+  } catch (error) {
+    if (warm && previous.view) {
+      state.page = previous.page;
+      state.selected = previous.selected;
+      state.track.clear();
+      drawPage(previous.view);
+      presentScan(previous.image);
+      $("text").scrollTop = previous.textScroll;
+      $("scan").scrollTop = previous.scanScroll;
+    }
+    throw error;
+  }
   revealPage(state.book.pages.findIndex(item => item.id === page));
   if (currentToken()) selectWord(selected, showChoices);
   else rememberPosition();
-  const {src, error} = await scan;
-  if (error) {
-    $("scan-status").textContent = t(error.message);
-  } else {
-    $("image").src = src;
-    $("image-frame").hidden = false;
-    $("scan-status").hidden = true;
-    $("scan").scrollTop = imageRestingScroll();
-  }
   saveVisits(visits);
+  const book = state.book;
+  setTimeout(() => prepareNextPage(page, book), 0);
 }
 
 function showBookTitle(title) {
@@ -465,6 +528,7 @@ function showBookTitle(title) {
 }
 
 async function openBook(book, fresh = false) {
+  preparedPage = null;
   state.book = book;
   state.savedPage = state.savedMoment = null;
   state.overCap.clear();
@@ -505,6 +569,7 @@ function chooseFile(source = "files", fresh = true) {
 }
 
 async function showLibrary() {
+  preparedPage = null;
   await saveVisits(takeVisits());
   closeEditor(false);
   $("book").hidden = true;
@@ -699,6 +764,7 @@ async function showSplit() {
 }
 
 async function setCut(at, rotate = false) {
+  preparedPage = null;
   const page = state.view.page;
   const rotation = rotate ? (page.rotation + 90) % 360 : page.rotation;
   const ids = await call("set_split", page.source_index, at, rotation);
@@ -1106,7 +1172,7 @@ function settledEmpty(token) {
     (token.why === "unread_line" || token.settled_by === "page");
 }
 
-function selectWord(id, showEditor = true) {
+function selectWord(id, showEditor = true, remember = true) {
   const token = tokenById(id);
   if (!token) return;
   closeEditor(false);
@@ -1123,10 +1189,13 @@ function selectWord(id, showEditor = true) {
   } else if (showEditor) {
     openEditor({mode: "word", id, choices: token.choices, text: token.text, reason: token.mark && token.why});
   }
-  rememberPosition();
+  if (remember) rememberPosition();
 }
 
 async function changeText(change) {
+  if (state.editor?.mode === "word" && ["choose", "type"].includes(change.do)) {
+    return changeWord(change);
+  }
   await saveVisits(takeVisits());
   try {
     drawPage(await call("edit", state.page, change));
@@ -1171,8 +1240,12 @@ function reportLooked(token) {
   }
   queuedVisits ??= {page, revision: view.text.revision, tokens: new Set()};
   queuedVisits.tokens.add(token);
+  scheduleVisits();
+}
+
+function scheduleVisits() {
   clearTimeout(visitTimer);
-  visitTimer = setTimeout(() => saveVisits(takeVisits()), 250);
+  if (!advancing && queuedVisits) visitTimer = setTimeout(() => saveVisits(takeVisits()), 650);
 }
 
 function drawConfirmation(result) {
@@ -1201,46 +1274,89 @@ function drawConfirmation(result) {
   if (changedText) scheduleFit();
 }
 
-async function confirmWord(token) {
-  await lookedSave;
+async function changeWord(change) {
   const batch = takeVisits();
+  const linesBefore = state.view.text.lines;
+  await lookedSave;
+  if (state.view.text.lines !== linesBefore) throw new Error("stale_choice");
   const revision = state.view.text.revision;
   try {
-    const result = await call("edit", state.page, {do: "confirm", token: token.id, revision,
-      visits: batch?.revision === revision ? [...batch.tokens] : []}, true);
+    const result = await call("edit", state.page, {...change, revision,
+      visits: batch?.page === state.page ? [...batch.tokens] : []}, true);
     drawConfirmation(result);
-    return true;
-  } catch (error) {
-    if (error.message !== "stale_choice") {
-      saveVisits(batch);
-      throw error;
+    if (queuedVisits?.page === state.page && queuedVisits.revision === revision) {
+      queuedVisits.revision = result.patch.revision;
     }
-    drawPage(await call("page_view", state.page, true));
-    status("stale_choice");
-    return false;
+  } catch (error) {
+    if (error.reason === "stale_page") throw new Error("stale_choice");
+    if (error.message !== "stale_choice") saveVisits(batch);
+    throw error;
+  }
+}
+
+function nextWordAfter(token, skip = new Set()) {
+  const order = tokens();
+  const current = order.findIndex(word => word.id === token?.id);
+  if (state.reviewAll) return order[current + 1];
+  const pending = new Set(state.view.review.places.map(place => place.token));
+  const remains = word => pending.has(word.id) && word.id !== token?.id && !skip.has(word.id);
+  return order.slice(current + 1).find(remains) ?? order.find(remains);
+}
+
+function goToReviewWord(word, remember = true) {
+  if (word) selectWord(word.id, !state.reviewAll || isUnread(word), remember);
+  else if (state.reviewAll) status("reviewEnd");
+  else {
+    closeEditor(false);
+    status("noMore");
+    $("done").focus();
+  }
+}
+
+async function advanceAfterWord(change) {
+  const word = currentToken();
+  const editor = state.editor;
+  const input = $("editor-input").value;
+  const wasTyping = document.activeElement === $("editor-input");
+  const repeating = word.choices?.some(choice => choice.text === (change.choice_text ?? word.text));
+  const peers = repeating && state.view.repeated_places?.find(group => group.includes(word.id));
+  const preview = nextWordAfter(word, new Set(peers || []));
+  advancing = true;
+  const saving = changeWord(change);
+  if (preview) goToReviewWord(preview, false);
+  try {
+    await saving;
+    const target = nextWordAfter(word);
+    if (preview && target?.id === state.selected) rememberPosition();
+    else goToReviewWord(target);
+  } catch (error) {
+    if (preview) {
+      takeVisits();
+      selectWord(word.id, false, false);
+      openEditor(editor);
+      $("editor-input").value = input;
+      updateEditorInput();
+      if (wasTyping) $("editor-input").focus({preventScroll: true});
+    }
+    throw error;
+  } finally {
+    advancing = false;
+    scheduleVisits();
   }
 }
 
 async function moveNext(confirm) {
   const token = currentToken();
-  if (confirm && token?.mark && !isUnread(token) && !await confirmWord(token)) return;
-  if (state.reviewAll) {
-    const words = tokens();
-    const next = words[words.findIndex(word => word.id === token?.id) + 1];
-    if (next) selectWord(next.id, isUnread(next));
-    else status("reviewEnd");
-    return;
-  }
-  const pending = state.view.review?.places ?? [];
-  const order = tokens().map(item => item.id);
-  const current = order.indexOf(token?.id);
-  const target = pending.find(place => order.indexOf(place.token) > current) ?? pending.find(place => place.token !== token?.id);
-  closeEditor(false);
-  if (!target) {
-    status("noMore");
-    $("done").focus();
+  if (confirm && token?.mark && !isUnread(token)) {
+    try {
+      await advanceAfterWord({do: "confirm", token: token.id});
+    } catch (error) {
+      if (error.message !== "stale_choice") throw error;
+      drawPage(await call("page_view", state.page, true));
+      status("stale_choice");
+    }
   } else {
-    selectWord(target.token);
+    goToReviewWord(nextWordAfter(token));
   }
 }
 
@@ -1473,7 +1589,7 @@ async function chooseEditor(index) {
     return;
   }
   try {
-    await changeText({do: "choose", token: id, choice_text: chosen.text});
+    await advanceAfterWord({do: "choose", token: id, choice_text: chosen.text});
   } catch (error) {
     if (error.message !== "stale_choice") throw error;
     drawPage(await call("page_view", state.page));
@@ -1487,8 +1603,6 @@ async function chooseEditor(index) {
     status("stale_choice");
     return;
   }
-  closeEditor();
-  await moveNext(false);
 }
 
 async function saveEditor(text) {
@@ -2063,7 +2177,7 @@ $("finish-dialog").onclose = event => {
 $("export-finished").onclick = () => act(showExport);
 $("lines").addEventListener("click", event => {
   const word = event.target.closest(".word");
-  if (word && !window.getSelection()?.toString()) selectWord(word.dataset.token);
+  if (!state.busy && word && !window.getSelection()?.toString()) selectWord(word.dataset.token);
 });
 $("editor-input").addEventListener("input", updateEditorInput);
 $("back-to-saved").onclick = () => act(async () => {
@@ -2105,10 +2219,6 @@ new ResizeObserver(() => { if (state.editor) drawScanBand(); }).observe($("edito
 $("zoom-out").onclick = () => zoom(.8);
 $("zoom-in").onclick = () => zoom(1.25);
 $("zoom-fit").onclick = () => zoom(0);
-$("image").onload = () => {
-  paintWordsOnScan();
-  if (!state.editor && !currentToken()) $("scan").scrollTop = imageRestingScroll();
-};
 
 const divider = $("divider");
 const moveDivider = event => setShare(100 * (event.clientX - $("spread").getBoundingClientRect().left) / $("spread").clientWidth);
@@ -2153,7 +2263,7 @@ frame.onpointermove = event => {
   }
 };
 frame.onpointerup = event => {
-  if (drag && !drag.moved) scanWord(event.clientX, event.clientY);
+  if (!state.busy && drag && !drag.moved) scanWord(event.clientX, event.clientY);
   drag = null;
   frame.classList.remove("dragging");
 };
@@ -2180,7 +2290,10 @@ async function poll() {
       }
       if (bookId && state.book?.id === bookId) {
         for (const event of events) {
-          if (event.name === "page") state.dirtyCards.add(event.page);
+          if (event.name === "page") {
+            state.dirtyCards.add(event.page);
+            if (preparedPage?.view.page.id === event.page) preparedPage = null;
+          }
           if (event.name === "over_cap") {
             if (!state.overCap.has(event.page)) state.overCap.set(event.page, new Set());
             state.overCap.get(event.page).add(event.reader);

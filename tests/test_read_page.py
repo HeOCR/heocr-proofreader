@@ -229,3 +229,48 @@ def test_compact_visits_keep_review_state_and_include_the_full_page_on_a_conflic
     stale = session.looked('p1', ['second'], before, True)
     assert stale['looked_revision'] is None
     assert stale['text'] == session.page_view('p1')['text']
+
+
+@pytest.mark.parametrize('change', [{'do': 'confirm'}, {'do': 'choose', 'choice_text': 'ברק'}])
+def test_confirmation_saves_visits_and_sends_only_changed_words(session, tmp_path, change):
+    text = session.store.text('p1')
+    words = text.lines[0].tokens
+    words[1].text = 'פרק'
+    words[1].choices = words[0].choices
+    session.store.save_text(text)
+
+    api = Api(session.settings, position_file=tmp_path / 'position.json')
+    api._session = session
+    view = api.call('show', 'p1', True)
+    assert 'looked' not in view['text']['lines'][0]['tokens'][0]
+    revision = view['text']['revision']
+    delta = api.call('edit', 'p1', {**change, 'token': 'first',
+                                    'visits': ['first', 'second'], 'revision': revision}, True)
+    assert delta['patch']['revision'] == revision + 1
+    assert 'text' not in delta
+    assert [(word['id'], word['text'], word['mark']) for word in delta['patch']['words']] == [
+        ('first', 'ברק', ''), ('second', 'ברק', ''),
+    ]
+    assert delta['review']['places'] == []
+    saved = Store(session.store.folder).text('p1')
+    assert [word.looked for word in saved.tokens()] == [True, True, False]
+
+    stale = api.call('edit', 'p1', {'do': 'confirm', 'token': 'second', 'revision': revision}, True)
+    assert stale == {'error': 'stale_choice'}
+    assert session.store.text('p1').revision == revision + 1
+    undone = api.call('edit', 'p1', {'do': 'undo'})
+    assert [place['looked'] for place in undone['review']['places']] == [True, True]
+
+
+def test_prepared_page_is_reused_only_if_the_draft_and_scan_match(session, tmp_path):
+    api = Api(session.settings, position_file=tmp_path / 'position.json')
+    api._session = session
+    prepared = api.call('peek', 'p2')
+    assert prepared['scan'].startswith('data:image/jpeg;base64,')
+    assert api.call('show', 'p2', True, True, True) == {'unchanged': True}
+
+    api.call('peek', 'p1')
+    session.edit('p1', {'do': 'type', 'token': 'first', 'text': 'עננים'})
+    changed = api.call('show', 'p1', True, True, True)
+    assert changed['text']['lines'][0]['tokens'][0]['text'] == 'עננים'
+    assert changed['scan'].startswith('data:image/jpeg;base64,')

@@ -27,7 +27,7 @@ from .word import read_word
 
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
-    "book_view", "page_view", "show", "edit", "done", "next_place", "line_choices", "looked",
+    "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "looked",
     "set_book", "set_split", "read_all", "read_again", "paste", "completion",
 }
 BOOK_FIELDS = {"title", "public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}
@@ -81,6 +81,7 @@ class Api:
         self._last_export: Path | None = None
         self._credits: tuple[dict, tuple[str, ...]] | None = None
         self._shown_page: str | None = None
+        self._preview: dict | None = None
         self._page_ids: tuple[str, ...] = ()
         self._search = BookSearch()
         self._undo_groups: dict[str, list[int]] = {}
@@ -101,6 +102,7 @@ class Api:
 
     def _stop(self) -> None:
         self._book_id = self._shown_page = self._last_export = None
+        self._preview = None
         self._page_ids = ()
         self._search = BookSearch()
         self._undo_groups.clear()
@@ -387,6 +389,29 @@ class Api:
             self._record_undo(page, changed)
         return self._page_with_undo(page, view)
 
+    def _scan_in_view(self, page: str, view: dict) -> None:
+        try:
+            scan = self._session.cached_scan(page)
+        except OSError:
+            scan = None
+        if scan is not None:
+            view["scan"] = "data:image/jpeg;base64," + base64.b64encode(scan).decode("ascii")
+
+    def _peek(self, page: str) -> dict | None:
+        view = self._page_with_undo(page, self._session.page_view(page, True))
+        self._scan_in_view(page, view)
+        self._preview = view if view["text"] is not None and "scan" in view else None
+        return self._preview
+
+    def _show(self, page: str, compact: bool = False, include_scan: bool = False, reuse: bool = False) -> dict:
+        view = self._session.show(page, True) if compact else self._session.show(page)
+        self._shown_page = page
+        view = self._page_with_undo(page, view)
+        if include_scan:
+            self._scan_in_view(page, view)
+        previous, self._preview = self._preview, None
+        return {"unchanged": True} if reuse and view == previous else view
+
     def call(self, name: str, *args) -> object:
         """The page-facing subset of Session's commands."""
         with self._lock:
@@ -397,10 +422,9 @@ class Api:
                     changes, = args
                     return self._set_book(changes)
                 if name == "show":
-                    page = args[0]
-                    view = self._session.show(*args)
-                    self._shown_page = page
-                    return self._page_with_undo(page, view)
+                    return self._show(*args)
+                if name == "peek":
+                    return self._peek(*args)
                 if name in ("page_view", "looked"):
                     return self._page_with_undo(args[0], getattr(self._session, name)(*args))
                 if name == "book_view":

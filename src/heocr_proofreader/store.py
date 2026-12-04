@@ -190,12 +190,13 @@ class Store:
     def save_text(self, text: PageText, change: dict | None = None, *, check_revision: bool = False) -> PageText:
         """Save a page's text and record a proofreader's change when supplied."""
         with self._lock, self._text_writer():
+            path = self.page_folder(text.page) / "text.json"
             if check_revision:
-                current = self.text(text.page)
-                if text.revision != (current.revision if current else 0):
+                revision = self._read(path).get("revision", 0) if path.is_file() else 0
+                if text.revision != revision:
                     raise StaleText
             text.revision += 1
-            self._write(self.page_folder(text.page) / "text.json", text, indent=None)
+            self._write(path, text, indent=None)
             if change is not None:
                 self._append(self.page_folder(text.page) / "log.jsonl", change)
             return text

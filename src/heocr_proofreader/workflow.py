@@ -61,6 +61,10 @@ def set_consent(settings: Settings, consent: str, parts: Parts | None = None) ->
             (parts or Parts()).donation.forget()
 
 
+def _copy_word(token: Token, selected: str) -> Token:
+    return replace(token) if token.mark or token.id == selected else token
+
+
 def _window_word(token: Token) -> dict:
     # The transcript needs display fields. Its review metadata is sent separately.
     word = {"id": token.id, "text": token.text, "mark": token.mark}
@@ -169,6 +173,7 @@ class Session:
                 "reader_family_count": text.reader_family_count if text else 0,
                 "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
                 "review": editing.page_review(text), "continuation": self._continuation(page, text),
+                "repeated_places": editing.repeated_places(text) if text else [],
                 "readings": readings, "busy": busy, "undo": bool(self._undo.get(page)), "line_edits": True}
 
     def _review_text(self, text: PageText | None, record: Page) -> PageText | None:
@@ -224,6 +229,14 @@ class Session:
     def scan(self, page: str) -> Path:
         with self._scans:
             return self.parts.intake.prepare_scan(self.store, page)
+
+    def cached_scan(self, page: str) -> bytes | None:
+        """Read a prepared scan without opening its source document."""
+        with self._scans:
+            try:
+                return self.store.scan(page).read_bytes()
+            except FileNotFoundError:
+                return None
 
     def line_choices(self, page: str, line: str) -> list[dict]:
         text = self._text(page)
@@ -298,13 +311,17 @@ class Session:
                 self._clear_undo(page)
                 if action == "undo":
                     raise PartError("undo_changed")
-            patch_confirmation = compact and action == "confirm"
-            if patch_confirmation:
+            word_patch = compact and action in ("confirm", "choose", "type")
+            if word_patch:
                 if change.get("revision") != text.revision:
                     raise PartError("stale_choice")
                 visits = change.get("visits", [])
                 if not isinstance(visits, list) or not all(isinstance(token, str) for token in visits):
                     raise PartError("bad_change")
+                ids = set(visits)
+                for token in text.tokens():
+                    if token.id in ids:
+                        token.looked = True
                 before = self._repeat_answers(page)
             if action == "read_page":
                 self._read_page(page, text, change)
@@ -320,18 +337,21 @@ class Session:
                 for token in new.tokens():
                     if (token.id, token.text, token.why) in looked:
                         token.looked = True
+            elif word_patch:
+                # The saved draft is private to this call. Only marked words and the
+                # selected word can change as the confirmation and its repeats are shown.
+                rows = [replace(line, tokens=[_copy_word(token, change["token"]) for token in line.tokens])
+                        for line in text.lines]
+                working = replace(text, lines=rows, repeat_answers=text.repeat_answers.copy())
+                new = editing.apply(working, change, before, copy_page=False)
             else:
                 read = any(line.id == change.get("line") and line.text for line in text.lines)
                 new = (self.parts.deciding.replace_line(text, change["line"], change["text"]) if action == "line" and read
                        else editing.apply(text, change, self._repeat_answers(page)
                                           if action in ("confirm", "confirm_rest") else None))
-            if patch_confirmation:
-                ids = set(visits)
-                for token in new.tokens():
-                    if token.id in ids:
-                        token.looked = True
-            recorded = {key: value for key, value in change.items() if key not in ("revision", "visits")} if patch_confirmation else change
-            self._save_edit(new, recorded)
+            if word_patch:
+                change = {key: value for key, value in change.items() if key not in ("revision", "visits")}
+            self._save_edit(new, change)
             if action != "undo":
                 self._remember(page, text, new.revision)
             if self._repeat_sources is not None:
@@ -355,7 +375,7 @@ class Session:
                 if not self._undo[page]:
                     self._clear_undo(page)
             record = self.store.page(page)
-            if patch_confirmation:
+            if word_patch:
                 prior = {token.id: editing.with_repeated_choice(token, before) for token in text.tokens()}
                 reviewed = self._review_text(new, record)
                 updated = [_window_word(token) for token in reviewed.tokens()

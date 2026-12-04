@@ -46,7 +46,14 @@ def main() -> None:
     from heocr_proofreader import window
 
     check = os.environ.get("HEOCR_PROOFREADER_WINDOW_CHECK")
-    window.run(Settings.read(), Path(check) if check else None)
+    settings = Settings.read()
+    if check and (test := os.environ.get("HEOCR_PROOFREADER_INSTALL_TEST")):
+        from heocr_proofreader import services
+        from heocr_proofreader.services.keys import Memory
+
+        services._keys = Memory()
+        settings = Settings(library=str(Path(test) / "books"))
+    window.run(settings, Path(check) if check else None)
 
 
 if __name__ == "__main__":

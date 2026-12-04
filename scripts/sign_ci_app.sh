@@ -22,13 +22,14 @@ mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 IDENTITY="${HEOCR_SIGN_IDENTITY:-Developer ID Application: Shay Palachy Affek (8X657D2YAU)}"
 PROFILE="${HEOCR_NOTARY_PROFILE:-heocr-notary}"
 BRIEFCASE="${BRIEFCASE:-briefcase}"
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
+VERSION=$("${PYTHON:-python3}" -c 'import runpy; print(runpy.run_path("src/heocr_proofreader/__init__.py")["__version__"])')
+BUNDLE_VERSION=$("${PYTHON:-python3}" -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["tool"]["briefcase"]["version"])')
 APP="build/heocr_proofreader/macos/app/HeOCR Proofreader.app"
 [ ! -e build/heocr_proofreader/macos ] || { echo "build/heocr_proofreader/macos exists; move it to the Trash first"; exit 1; }
 mkdir -p build/heocr_proofreader/macos
 tar -xzf "$TGZ" -C build/heocr_proofreader/macos
 PLIST_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
-[ "$PLIST_VERSION" = "$VERSION" ] || { echo "the app says $PLIST_VERSION, this checkout says $VERSION: check out the commit CI built"; exit 1; }
+[ "$PLIST_VERSION" = "$BUNDLE_VERSION" ] || { echo "the app says $PLIST_VERSION, this checkout says $BUNDLE_VERSION: check out the commit CI built"; exit 1; }
 
 "$BRIEFCASE" package macOS -a heocr_proofreader --identity "$IDENTITY" --no-notarize --no-input
 codesign --verify --deep --strict --verbose=2 "$APP"

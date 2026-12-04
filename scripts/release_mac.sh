@@ -25,7 +25,8 @@ PY="${PYTHON:-python3}"
 "$PY" scripts/assemble_resources.py --models "$1" "$2"
 
 APP="build/heocr_proofreader/macos/app/HeOCR Proofreader.app"
-VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
+VERSION=$("$PY" -c 'import runpy; print(runpy.run_path("src/heocr_proofreader/__init__.py")["__version__"])')
+BUNDLE_VERSION=$("$PY" -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["tool"]["briefcase"]["version"])')
 # Always a fresh app: `briefcase update` keeps the Info.plist written at create time, so a
 # version bump would not reach CFBundleShortVersionString. The old build goes to the Trash.
 if [ -d build/heocr_proofreader/macos ]; then
@@ -35,7 +36,7 @@ briefcase create macOS -a heocr_proofreader --no-input
 briefcase build macOS -a heocr_proofreader --no-input
 "$PY" scripts/prune_desktop_bundle.py "$APP/Contents/Resources/app_packages"
 PLIST_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Contents/Info.plist")
-[ "$PLIST_VERSION" = "$VERSION" ] || { echo "Info.plist says $PLIST_VERSION, pyproject.toml says $VERSION"; exit 1; }
+[ "$PLIST_VERSION" = "$BUNDLE_VERSION" ] || { echo "Info.plist says $PLIST_VERSION, pyproject.toml says $BUNDLE_VERSION"; exit 1; }
 
 # Sign the app bundle (Briefcase signs nested binaries inside-out, with --options runtime).
 briefcase package macOS -a heocr_proofreader --identity "$IDENTITY" --no-notarize --no-input

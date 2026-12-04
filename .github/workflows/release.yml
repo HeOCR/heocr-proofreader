@@ -1,60 +1,84 @@
-# Release builds: run by hand (workflow_dispatch) or by a maintainer pushing a v* tag.
-# Builds the Windows MSI from the tagged source, smoke-tests it, submits it to SignPath for
-# signing when SignPath is configured (each request is approved by hand there), and attaches it
-# to a DRAFT GitHub release. A maintainer publishes the draft; nothing here publishes anything.
-# The macOS DMG is signed and notarized on the maintainer's Mac (scripts/release_mac.sh) and
-# uploaded to the same draft.
+# Build both installers. Only a maintainer can publish the resulting draft.
 name: Release
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      draft:
+        description: Create an unpublished rehearsal draft
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
-  tesseract:
-    uses: ./.github/workflows/tesseract.yml
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      draft_tag: ${{ steps.release.outputs.draft_tag }}
+      wheel_option: ${{ steps.release.outputs.wheel_option }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: release
+        env:
+          REHEARSAL: ${{ inputs.draft }}
+        run: |
+          version=$(python3 -c 'import runpy; print(runpy.run_path("src/heocr_proofreader/__init__.py")["__version__"])')
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
+            echo "Invalid app release version: $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+            echo "draft_tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          elif [[ "$REHEARSAL" == true ]]; then
+            echo "draft_tag=v$version-rehearsal-$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$version" == *-beta.* ]]; then
+            echo "wheel_option=--beta" >> "$GITHUB_OUTPUT"
+          fi
 
   windows:
-    needs: tesseract
+    needs: plan
     runs-on: windows-latest
     permissions:
-      contents: write   # the draft release
-      actions: read     # SignPath reads the artifact
+      contents: read
+      actions: read   # SignPath reads the artifact
       id-token: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      WHEEL_OPTION: ${{ needs.plan.outputs.wheel_option }}
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - uses: actions/download-artifact@v4
+      - uses: ./.github/actions/tesseract
         with:
-          name: tesseract-windows-x64
-          path: build/tess/windows-x64
-      - run: |
+          target: windows-x64
+      - name: Build Windows installer
+        shell: bash
+        run: |
           python -m pip install briefcase==0.4.7
-          python scripts/prebuild_wheels.py --release
+          python scripts/prebuild_wheels.py --release $WHEEL_OPTION
           python scripts/assemble_resources.py --models build/tess/windows-x64
           briefcase create windows -a heocr_proofreader --no-input
           briefcase build windows -a heocr_proofreader --no-input
           python scripts/prune_desktop_bundle.py build/heocr_proofreader/windows/app/src/app_packages
-          python scripts/smoke_app.py windows
           briefcase package windows -a heocr_proofreader --adhoc-sign --no-input
       - id: unsigned
         uses: actions/upload-artifact@v4
         with:
           name: proofreader-windows-msi-unsigned
           path: dist/*.msi
-
-      # --- Code signing slot (SignPath Foundation) ------------------------------------------
-      # Enabled once the SignPath project exists: set the repository variables
-      # SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG and SIGNPATH_SIGNING_POLICY_SLUG,
-      # and the secret SIGNPATH_API_TOKEN. The signing policy requires manual approval.
       - name: Sign with SignPath
-        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        if: github.ref_type == 'tag' && vars.SIGNPATH_ORGANIZATION_ID != ''
         uses: signpath/github-action-submit-signing-request@v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -64,27 +88,115 @@ jobs:
           github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
           wait-for-completion: true
           output-artifact-directory: dist/signed
-      - name: Pick the MSI to release
-        shell: bash
+      - name: Choose and test the installer
+        shell: pwsh
         run: |
-          mkdir -p release
-          if ls dist/signed/*.msi >/dev/null 2>&1; then cp dist/signed/*.msi release/; else cp dist/*.msi release/; fi
-          cd release && for f in *.msi; do mv "$f" "HeOCR-Proofreader-${GITHUB_REF_NAME#v}-windows-x64.msi" 2>/dev/null || true; done; ls -la
-          sha256sum *.msi > SHA256SUMS-windows.txt
-      - name: Draft release (not published)
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
+          $msi = Get-ChildItem dist/signed/*.msi -ErrorAction SilentlyContinue
+          if (!$msi) { $msi = Get-ChildItem dist/*.msi }
+          if (@($msi).Count -ne 1) { throw "Expected one MSI" }
+          New-Item -ItemType Directory stage | Out-Null
+          $staged = "stage/HeOCR-Proofreader-$env:VERSION-windows-x64.msi"
+          Copy-Item $msi.FullName $staged
+          Get-AuthenticodeSignature $staged | Select-Object Status,StatusMessage
+          & scripts/test_windows_install.ps1 $staged
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: proofreader-windows-install-report
+          path: build/windows-install-test/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proofreader-windows-release
+          path: stage/*.msi
+          if-no-files-found: error
+
+  macos:
+    needs: plan
+    runs-on: macos-15
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      WHEEL_OPTION: ${{ needs.plan.outputs.wheel_option }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/tesseract
+        with:
+          target: macos-arm64
+      - uses: ./.github/actions/tesseract
+        with:
+          target: macos-x86_64
+      - name: Build universal app and ad-hoc disk image
         run: |
-          # Only ever into a draft. A published release (the macOS-only v0.1.0, say) is never touched:
-          # the MSI stays in this run's artifacts, and a maintainer adds it to a release by hand.
-          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft 2>/dev/null); then
-            if [ "$draft" != "true" ]; then
-              echo "::error::Release $GITHUB_REF_NAME is already published; not uploading to it. The MSI is in this run's artifacts."
-              exit 1
-            fi
+          chmod +x build/tess/*/tesseract
+          python -m pip install briefcase==0.4.7
+          python scripts/prebuild_wheels.py --release $WHEEL_OPTION
+          python scripts/assemble_resources.py --models build/tess/macos-arm64 build/tess/macos-x86_64
+          briefcase create macOS -a heocr_proofreader --no-input
+          briefcase build macOS -a heocr_proofreader --no-input
+          python scripts/prune_desktop_bundle.py "build/heocr_proofreader/macos/app/HeOCR Proofreader.app/Contents/Resources/app_packages"
+          if [ -f scripts/package_mac.py ]; then
+            python scripts/package_mac.py --adhoc-sign --no-notarize --no-input
           else
-            gh release create "$GITHUB_REF_NAME" --draft --prerelease --title "HeOCR Proofreader $GITHUB_REF_NAME" --notes "Draft. Built by the Release workflow from $GITHUB_SHA."
+            briefcase package macOS -a heocr_proofreader --adhoc-sign --no-notarize --no-input
           fi
-          gh release upload "$GITHUB_REF_NAME" release/* --clobber
+      - name: Test both architectures and save build for maintainer signing
+        run: |
+          python scripts/smoke_app.py macos
+          softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
+          python scripts/smoke_app.py macos-x86_64
+          mkdir stage signing
+          cp dist/*.dmg "stage/HeOCR-Proofreader-$VERSION-macos-universal-adhoc.dmg"
+          tar -czf signing/proofreader-macos-app.tgz -C build/heocr_proofreader/macos app
+          (cd signing && shasum -a 256 proofreader-macos-app.tgz > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proofreader-macos-signing
+          path: |
+            signing/*
+            build/smoke-report-macos*.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proofreader-macos-rehearsal
+          path: stage/*.dmg
+          if-no-files-found: error
+
+  draft:
+    needs: [plan, windows, macos]
+    if: needs.plan.outputs.draft_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      DRAFT_TAG: ${{ needs.plan.outputs.draft_tag }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: proofreader-windows-release
+          path: stage
+      - uses: actions/download-artifact@v4
+        if: github.ref_type != 'tag'
+        with:
+          name: proofreader-macos-rehearsal
+          path: stage
+      - name: Attach checked assets to draft
+        run: |
+          (cd stage && sha256sum HeOCR-Proofreader-* > SHA256SUMS.txt)
+          if draft=$(gh release view "$DRAFT_TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            test "$draft" = true
+          else
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              gh release create "$DRAFT_TAG" --draft --prerelease --verify-tag \
+                --title "HeOCR Proofreader $VERSION" \
+                --notes "Built from $GITHUB_SHA. Attach the signed, notarized Mac installer and update SHA256SUMS.txt before publishing."
+            else
+              gh release create "$DRAFT_TAG" --draft --prerelease --target "$GITHUB_SHA" \
+                --title "HeOCR Proofreader $VERSION rehearsal" \
+                --notes "Unpublished rehearsal from $GITHUB_SHA. The Mac installer is ad-hoc signed. Do not publish this draft."
+            fi
+          fi
+          gh release upload "$DRAFT_TAG" stage/* --clobber

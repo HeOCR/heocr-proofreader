@@ -135,6 +135,7 @@ def export_docx(store: Store, target: Path) -> dict:
     bodies = [printed_body(lines) for lines, _, _ in layouts]
     continued = [False] + [continues_page(before, after) for before, after in zip(bodies, bodies[1:])]
     previous_line = None
+    open_parts = None  # the paragraph of the body that may go on
     for page_index, (page, text, layout) in enumerate(zip(book.pages, pages, layouts)):
         if store.page(page).state != "done":
             undone.append(page)
@@ -161,6 +162,7 @@ def export_docx(store: Store, target: Path) -> dict:
         before_body = True
         after_body = False
         page_last = None
+        note_line, note_parts = None, None
         for line_index, line in enumerate(lines):
             if line_index in printed_notes:
                 if ident := printed_notes[line_index]:
@@ -168,6 +170,17 @@ def export_docx(store: Store, target: Path) -> dict:
                     # order, even if a printed folio follows this note.
                     page_last.append(f'<w:bookmarkStart w:id="{2 * ident}" w:name="ProofreaderNote_{ident}"/>'
                                      f'<w:bookmarkEnd w:id="{2 * ident}"/>')
+                continue
+            if (line.kind == 'footnote' and after_body and open_parts is not None
+                    and page_index + 1 < len(continued) and continued[page_index + 1]):
+                # The paragraph above goes on overleaf. Its notes follow the whole of it.
+                if note_line is not None and _same_paragraph(note_line, line):
+                    note_parts.append(run(' '))
+                else:
+                    note_parts = []
+                    paragraphs.append((line.kind, note_parts))
+                note_parts.extend(_line_runs(line, text, comments, anchored, references={}, cue=0))
+                note_line, page_last = line, note_parts
                 continue
             following = lines[line_index + 1] if line_index + 1 < len(lines) else None
             after_following = lines[line_index + 2] if line_index + 2 < len(lines) else None
@@ -184,8 +197,9 @@ def export_docx(store: Store, target: Path) -> dict:
                     kind = 'text'
                 elif kind == 'heading' and following and (following.kind == 'verse' or _verse_subtitle(line, following, after_following)):
                     kind = 'poem_title'
-                paragraphs.append((kind, []))
-            parts = paragraphs[-1][1]
+                open_parts = []
+                paragraphs.append((kind, open_parts))
+            parts = open_parts
             if same and parts:
                 line_break = (margin or previous_line.kind in MARGIN_KINDS
                               or line.kind == 'verse' or after_cue)

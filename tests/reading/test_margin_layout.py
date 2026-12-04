@@ -373,3 +373,13 @@ def test_unread_box_across_a_newspaper_gutter_does_not_mix_the_columns():
         reading.layout(mixed, scan)
     assert [line for line in mixed if line.words] == right + left
     assert unread in mixed
+
+
+def test_two_column_repair_keeps_a_third_newspaper_column_in_its_place():
+    columns = [[printed('הגשם ירד על הבתים בכפר', .10+i*.035, left=a, right=b)
+                for i in range(13)] for a, b in ((.68, .95), (.36, .64), (.05, .33))]
+    expected = [line for column in columns for line in column]
+    page = expected.copy()
+    with Image.new('L', (700, 950), 'white') as scan:
+        reading.layout(page, scan)
+    assert page == expected

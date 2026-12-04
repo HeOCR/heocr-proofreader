@@ -1,5 +1,6 @@
 """Preserve the traversal of two sustained columns of Hebrew prose."""
 
+from itertools import combinations
 from statistics import median
 
 
@@ -18,6 +19,20 @@ def _steady_right(lines):
     return sum(abs(line.box[2] - edge) <= .016 for line in lines) * 2 >= len(lines)
 
 
+def _three_columns(lines):
+    groups = []
+    for line in sorted(lines, key=lambda line: line.box[2]):
+        if not groups or line.box[2] - groups[-1][0].box[2] > .025:
+            groups.append([])
+        groups[-1].append(line)
+    bounds = [(median(l.box[0] for l in group), min(l.box[1] for l in group),
+               median(l.box[2] for l in group), max(l.box[3] for l in group))
+              for group in groups if len(group) >= 8]
+    return any(a[2] <= b[0] + .01 and b[2] <= c[0] + .01
+               and min(a[3], b[3], c[3]) - max(a[1], b[1], c[1]) >= .20
+               for a, b, c in combinations(bounds, 3))
+
+
 def _column_sections(lines, cut, top, bottom):
     section = []
     for line in sorted(lines, key=lambda line: (line.box[1] + line.box[3], -line.box[2])):
@@ -31,11 +46,16 @@ def _column_sections(lines, cut, top, bottom):
     yield section
 
 
+def _jumps(lines, cut):
+    sides = [side for line in lines if line.words and (side := _side(line, cut))]
+    return sum(a != b for a, b in zip(sides, sides[1:]))
+
+
 def order_columns(lines):
     """Repair a clear column jump without changing words or paired verse rows."""
     support = [line for line in lines if line.box and line.kind == 'text'
                and line.box[2] - line.box[0] >= .16 and len(line.words) >= 4]
-    if len(support) < 16:
+    if len(support) < 16 or _three_columns(support):
         return
     cuts = {x for line in support for x in (line.box[0] - .003, line.box[2] + .003)
             if .28 <= x <= .72}
@@ -60,5 +80,6 @@ def order_columns(lines):
             if {-1, 1} <= sides:
                 section.sort(key=lambda line: (-_side(line, cut), line.box[1]))
             result.extend(section)
-        lines[:] = result
-        return
+        if _jumps(result, cut) <= _jumps(lines, cut):
+            lines[:] = result
+            return

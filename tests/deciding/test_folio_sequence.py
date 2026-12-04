@@ -1,9 +1,13 @@
+from types import SimpleNamespace
 from zipfile import ZipFile
 
 import pytest
 
+from heocr_proofreader.intake import create_book
 from heocr_proofreader.model import Line, Reading, Word
-from support import PAGES, open_madeup
+from heocr_proofreader.settings import Settings
+from heocr_proofreader.workflow import Session
+from support import SCANS, parts
 
 
 def _page(*top):
@@ -14,10 +18,12 @@ def _page(*top):
 
 
 @pytest.mark.parametrize('neighbour_first', [False, True])
-def test_following_folio_resolves_an_earlier_page(tmp_path, neighbour_first):
-    session = open_madeup(tmp_path, services=False)
+def test_following_folio_resolves_an_earlier_page(tmp_path, neighbour_first, monkeypatch):
+    store = create_book(SCANS, tmp_path)
+    offline = SimpleNamespace(local_readers=lambda: [])
+    session = Session(store, Settings(), parts=parts(services=False, reading=offline))
     try:
-        previous, disputed, following = PAGES
+        previous, disputed, following = store.book().pages
         # The first page offers conflicting numbers and is weak evidence.
         session._save(previous, _page(('31', 'page_number', (.12, .05, .16, .07)),
                                       ('5', 'page_number', (.80, .05, .84, .07))))
@@ -32,6 +38,19 @@ def test_following_folio_resolves_an_earlier_page(tmp_path, neighbour_first):
             session._save(following, following_reading)
         assert [line.text for line in session.store.text(disputed).lines if line.kind == 'page_number'] == ['6']
         assert session.store.readings(disputed)['heocr'].lines[2].kind == 'text'
+        calls = []
+        decide = session.parts.deciding.decide
+
+        def record(*args, **kwargs):
+            calls.append(kwargs.get('expected_folio'))
+            return decide(*args, **kwargs)
+
+        monkeypatch.setattr(session.parts.deciding, 'decide', record)
+        with session._wake:
+            session._revotes[disputed] = None
+            view = session.show(disputed)
+        assert calls == [6]
+        assert [line['kind'] for line in view['text']['lines']].count('page_number') == 1
         target = tmp_path / 'out.docx'
         session.export(target)
         with ZipFile(target) as doc:

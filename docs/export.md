@@ -8,4 +8,4 @@ Each printed line of verse has a line break within its stanza. Each stanza is a 
 
 A printed page number appears in brackets at the start of its page. Running heads are omitted from the document text. Notes without a word anchor, including notes on running heads, page numbers and footnotes, appear at the end of the page. Footnotes under prose or verse are Word footnotes. Unmatched notes are attached to the end of the page. Proofreader notes are Word comments.
 
-At a page boundary, a paragraph of prose goes on when its last line is a full one that doesn't end a sentence, and the next page's first line isn't indented. A stanza ends with its page. The proofreader's choice on the first line counts before all this.
+A full prose line can continue onto the next page when the opening is flush and the last line is unfinished. A colon, dialogue dash, heading, verse or list starts a new paragraph. After a sentence ends, a full line continues only when the other paragraphs show that this book indents its openings and the next line is flush. The checkbox on the first body line shows the decision. Changing it saves an explicit join or break.

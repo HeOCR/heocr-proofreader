@@ -167,7 +167,7 @@ class TextLine:
     """Who said what kind of line this is. When the draft is made again, only a kind with "user" is kept; the others come from the readings."""
     starts: bool | None = None
     """The proofreader's word on paragraphs: True, a new one (a stanza) starts here; False, it goes on from the line before. None: as the
-    readings have it. On a page's first line it is about the page before. ``renumber`` turns it into ``paragraph``."""
+    readings have it. On a page's opening body line it is about the page before. ``renumber`` turns it into ``paragraph``."""
 
     @property
     def text(self) -> str:

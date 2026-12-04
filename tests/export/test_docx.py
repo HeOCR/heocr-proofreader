@@ -104,8 +104,12 @@ def test_open_file_keeps_old_document(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(('ending', 'left_edge', 'right_edge', 'kind', 'starts', 'joins'), [
-    ('והנה', .10, .90, 'text', None, True),  # a full line in the middle of a sentence, and no indentation after it
+    ('והנה', .10, .90, 'text', None, True),  # a full unfinished line and a flush opening
     ('והנה', .65, .90, 'text', None, False),  # #20: short closing line, flush next opening
+    ('והנה', .122, .90, 'text', None, False),  # a closing line just short of the body margin
+    ('והנה:', .10, .90, 'text', None, False),
+    ('והנה —״', .10, .90, 'text', None, False),
+    ('וה', .10, .90, 'verse', None, False),
     ('והנה', None, .90, 'text', None, False),
     ('והנה', .10, .88, 'text', None, False),
     ('והנה', .10, None, 'text', None, False),

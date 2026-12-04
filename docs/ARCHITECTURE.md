@@ -163,7 +163,7 @@ A part that needs another code asks for it in its PR.
 
 ## Paragraphs over two pages
 
-When Word is written, a paragraph goes on over the page's end if the next page's first line has `starts=False`, and doesn't if it has `True`. With `None`, prose goes on only when the last printed line is a full one that doesn't end a sentence and the next page's first line isn't indented. A stanza doesn't.
+Word and `page_view.continuation` use the same decision on the printed body rows. An explicit `starts=False` continues a matching prose paragraph or stanza and `starts=True` starts a new one. With `None`, only prose can continue. The last line must fill its column, the opening must be flush, and a colon or dialogue dash ends the paragraph at the boundary. After sentence punctuation, continuation also needs evidence of indented paragraph openings on the adjacent pages. The window presents the decision on the first body line and saves an override when the proofreader changes it.
 
 ## Testing
 

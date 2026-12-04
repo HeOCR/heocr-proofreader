@@ -271,7 +271,7 @@ def test_split_flourish_is_not_a_digit_or_a_word_in_the_draft_or_word(tmp_path):
     with ZipFile(target) as doc:
         xml = doc.read('word/document.xml').decode('utf-8')
     assert '>4<' not in xml and '>גר<' not in xml
-    assert 'גשם' in xml and '[7]' in xml
+    assert 'גשם' in xml and '>7</w:t>' in xml
 
 def test_combined_margin_can_recover_misread_number_across_a_scan_gap():
     from PIL import ImageDraw

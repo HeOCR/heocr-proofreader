@@ -34,13 +34,13 @@ def _union(boxes):
 
 
 def inline_owner(box, lines):
-    """A small right-margin fragment on a row's baseline belongs to that row."""
+    """Find the row for a measured fragment beside its first or last word."""
     a, b, c, d = box
     owners = []
     for line in lines:
         if line.kind not in ('text', 'verse', 'footnote') or not line.box or len(line.words) < 3:
             continue
-        _, top, right, bottom = line.box
+        left, top, right, bottom = line.box
         height = bottom - top
         # Stanza labels sit in smaller type. Footnote markers may include
         # a parenthesis nearly as tall as the note itself.
@@ -48,7 +48,12 @@ def inline_owner(box, lines):
         if (0 <= a - right <= .55 * height and c - a <= 1.12 * height
                 and d - b <= limit * height
                 and min(d, bottom) - max(b, top) >= .85 * (d - b)):
-            owners.append(line)
+            owners.append((line, True))
+        elif (line.kind == 'verse' and 0 <= left - c <= .85 * height
+              and c - a <= min(5 * height, .42 * (right - left))
+              and .40 * height <= d - b <= 1.55 * height
+              and min(d, bottom) - max(b, top) >= .76 * min(d - b, height)):
+            owners.append((line, False))
     return owners[0] if len(owners) == 1 else None
 
 

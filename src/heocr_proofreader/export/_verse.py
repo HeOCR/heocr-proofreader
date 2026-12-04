@@ -3,6 +3,7 @@ from dataclasses import replace
 import re
 from statistics import median
 
+from heocr_proofreader.layout_stanzas import poem_groups
 from heocr_proofreader.model import TextLine
 
 
@@ -18,6 +19,14 @@ def _same_row(a: TextLine, b: TextLine, *, gap: float = .015) -> bool:
     overlap = min(ab, bb) - max(ay, by)
     return (overlap >= .5 * min(ab - ay, bb - by)
             and max(ax - br, bx - ar) >= gap)
+
+
+def _small_inside(parent: TextLine, line: TextLine) -> bool:
+    if not parent.box or not line.box or parent.paragraph != line.paragraph:
+        return False
+    a, b = parent.box, line.box
+    return (b[3] - b[1] <= .45 * (a[3] - a[1])
+            and a[0] <= b[0] < b[2] <= a[2] and a[1] <= b[1] < b[3] <= a[3])
 
 
 def _split_at(line: TextLine) -> int | None:
@@ -48,7 +57,8 @@ def _marker(line: TextLine, following: TextLine | None) -> bool:
     if line.kind == 'verse':
         return True
     if (line.kind not in ('text', 'heading') or line.by == 'user'
-            or not line.box or not following or following.kind != 'verse' or not following.box):
+            or not line.box or not following or following.kind != 'verse' or not following.box
+            or _MARKER.fullmatch(following.text.strip())):
         return False
     left, top, right, bottom = line.box
     return right - left < .075 and (0 <= following.box[1] - top <= 3 * (bottom - top)
@@ -57,6 +67,9 @@ def _marker(line: TextLine, following: TextLine | None) -> bool:
 
 def printed_rows(lines: list[TextLine]) -> tuple[list[TextLine], dict[str, int], set[str]]:
     """Preserve each verse row, including labels and the gap between halves."""
+    stanzas = {id(line): -i for i, group in enumerate(poem_groups(lines), 1) for line in group}
+    lines = [replace(line, kind='verse', paragraph=stanzas[id(line)])
+             if id(line) in stanzas and line.by != 'user' and line.starts is None else line for line in lines]
     rows = []
     splits = {}
     markers = set()
@@ -77,18 +90,19 @@ def printed_rows(lines: list[TextLine]) -> tuple[list[TextLine], dict[str, int],
         if line.kind == 'verse':
             previous = rows[-1] if rows else None
             after_label = previous and all(token.id in markers for token in previous.tokens)
-            if (previous and previous.kind == 'verse' and previous.id not in splits
-                    and line.starts is not True and _same_row(previous, line, gap=-.004 if after_label else .015)):
-                right, left = sorted((previous, line), key=lambda part: part.box[2], reverse=True)
-                tokens = right.tokens + left.tokens
-                lx, ly, _, lb = left.box
-                _, ry, rx, rb = right.box
-                rows[-1] = replace(previous, tokens=tokens, box=(lx, min(ly, ry), rx, max(lb, rb)))
-                right_count = sum(bool(token.text.strip()) for token in right.tokens)
-                if not all(token.id in markers for token in right.tokens):
-                    splits[previous.id] = right_count
-                elif (index := _split_at(left)) is not None:
-                    splits[previous.id] = right_count + index
+            contained = previous and _small_inside(previous, line)
+            if (previous and previous.kind == 'verse' and line.starts is not True
+                    and (contained or previous.id not in splits
+                         and _same_row(previous, line, gap=-.004 if after_label else .015))):
+                a, b = previous.box, line.box
+                tokens = previous.tokens + line.tokens
+                rows[-1] = replace(previous, tokens=tokens,
+                                   box=(min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])))
+                count = sum(bool(token.text.strip()) for token in previous.tokens)
+                if not contained and not after_label:
+                    splits[previous.id] = count
+                elif after_label and (index := _split_at(line)) is not None:
+                    splits[previous.id] = count + index
                 continue
             if (index := _split_at(line)) is not None:
                 splits[line.id] = index

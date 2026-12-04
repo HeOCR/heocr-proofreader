@@ -2185,9 +2185,15 @@ $("review-page").onclick = reviewFromStart;
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
 $("confirm-blank").onclick = () => act(() => finishPage(false, true));
 $("done").onclick = () => act(finishPage);
-$("finish-dialog").onclose = event => {
-  if (event.target.returnValue === "finish") act(() => finishPage(true));
-  else if (event.target.returnValue === "soft") act(() => changeText({do: "confirm_rest"}));
+const finishDialog = $("finish-dialog");
+finishDialog.querySelector("form").onsubmit = event => {
+  const answer = event.submitter?.value;
+  if (answer !== "finish" && answer !== "soft") return;
+  event.preventDefault();
+  if (state.busy) return;
+  finishDialog.close(answer);
+  if (answer === "finish") act(() => finishPage(true));
+  else act(() => changeText({do: "confirm_rest"}));
 };
 $("export-finished").onclick = () => act(showExport);
 $("lines").addEventListener("click", event => {

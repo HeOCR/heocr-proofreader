@@ -24,7 +24,7 @@ from heocr_proofreader.layout_stanzas import poem_groups
 from heocr_proofreader.model import Box, Line, Reading, Word
 from heocr_proofreader.parts import PageJob, Reader
 from heocr_proofreader.reading._coverage import _components, recover
-from heocr_proofreader.reading._flow import order_columns
+from heocr_proofreader.reading._flow import order_columns, split_rows
 from heocr_proofreader.reading._folio import find_folios
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
@@ -438,7 +438,9 @@ def _printed_rules(gray):
 
 def _rule_above(rules, box, normal):
     left, top, right, _ = box
+    # A short line in the middle of a column closes a heading or a part, and the notes don't begin there.
     return any(rule[0] < right + .09 and rule[2] > left - .09
+               and (rule[2] > right - .06 or rule[2] - rule[0] >= .6 * (right - left))
                and top - 1.8 * normal <= rule[1] <= top + .33 * normal for rule in rules)
 
 
@@ -711,6 +713,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                     lines.insert(0 if at_top else len(lines), folio)
                     folios.add(id(folio))
 
+        if recognize is not None:
+            split_rows(lines, gray, lambda boxes: _read_margin_crops(gray, recognize, boxes))
         positioned = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])
         below_rule = _below_note_rule([line for line in positioned if id(line) not in folios | headers], rules)
         for i, line in enumerate(positioned):

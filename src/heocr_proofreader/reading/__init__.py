@@ -25,6 +25,7 @@ from heocr_proofreader.model import Box, Line, Reading, Word
 from heocr_proofreader.parts import PageJob, Reader
 from heocr_proofreader.reading._coverage import _components, recover
 from heocr_proofreader.reading._flow import order_columns
+from heocr_proofreader.reading._shared_calls import share_calls
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
 os.environ['HEOCR_MODELS'] = str(RESOURCES / 'models')
@@ -625,6 +626,39 @@ def _side_by_side(document) -> bool:
     return len(lines) >= 6 and paired > .5 * len(lines)
 
 
+def _white_strip(document, scan: Path) -> bool:
+    """Whether a white strip could run through the long lines of the page, as between columns that were read together.
+
+    In ordinary prose the gaps between words never stand below each other in seven rows of eight."""
+    import numpy as np
+
+    with Image.open(scan) as image, image.convert('L') as gray:
+        page = np.asarray(gray)
+    height, width = page.shape
+    sizes = {item.index: (item.width, item.height) for item in document.pages}
+    cells, rows = np.arange(0, width, max(1, width // 200)), []
+    for block in document.blocks:
+        w, h = sizes.get(block.page or 0, (1, 1))
+        for line in block.lines or []:
+            x0, y0, x1, y1 = line.bbox
+            if (x1 - x0) / w < .4:
+                continue
+            margin = .1 * (y1 - y0)
+            band = page[max(0, int((y0 + margin) / h * height)):max(1, int((y1 - margin) / h * height))]
+            if not band.size:
+                continue
+            ink = (band < np.percentile(band, 80) - 45).any(axis=0)
+            white = np.add.reduceat(ink.astype(int), cells) == 0
+            white[:int(x0 / w * len(white)) + 1] = False
+            white[int(x1 / w * len(white)):] = False
+            rows.append((y0, white[int(.15 * len(white)):int(.85 * len(white))]))
+    if len(rows) < 5:
+        return True  # Too few to say.
+    rows = np.array([white for _, white in sorted(rows, key=lambda row: row[0])])
+    size = min(8, len(rows))
+    return any(rows[i:i + size].mean(axis=0).max() > .8 for i in range(len(rows) - size + 1))
+
+
 class Heocr:
     id, family, paid = 'heocr', 'heocr', False
 
@@ -658,16 +692,18 @@ class Heocr:
                                  repairs=False, ocr_model=model, **more)
 
         doc = read()
-        if any('ocr_photo_pieces' in page.flags for page in doc.pages):
+        if any('ocr_photo_pieces' in page.flags for page in doc.pages) and (
+                _side_by_side(doc) or _white_strip(doc, job.scan)):
             # heocr takes old paper for a photo. Its photo reader reads the letters better, but it runs narrow columns
             # together and takes verse in two halves apart (heocr 0.4.0 and 0.4.1). When the ordinary reading sees the
-            # page otherwise, the ordinary one is right about it.
+            # page otherwise, the ordinary one is right about it. A page of plain prose needs no second reading.
             ordinary = read(ocr_photo_pieces=False)
             if _side_by_side(ordinary) != _side_by_side(doc):
                 return ordinary
         return doc
 
     def _read_document(self, job: PageJob, cancel: threading.Event):
+        share_calls(_processors)
         models = self._models(job)
         for model in models:
             if cancel.is_set():
@@ -845,8 +881,7 @@ def _n2_runtime_available() -> bool:
     )
 
 
-def _n2_threads() -> int:
-    """The processors n2 may use: all but one, which stays for the ordinary reader."""
+def _processors() -> int:
     try:
         cores = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
@@ -854,7 +889,12 @@ def _n2_threads() -> int:
     limit = os.environ.get('HEOCR_PROOFREADER_CPU_THREADS', '')
     if limit.isascii() and limit.isdecimal() and int(limit):
         cores = min(cores, int(limit))
-    return max(1, cores - 1)
+    return cores
+
+
+def _n2_threads() -> int:
+    """The processors n2 may use: all but one, which stays for the ordinary reader."""
+    return max(1, _processors() - 1)
 
 
 _n2_sessions: dict[str, object] = {}

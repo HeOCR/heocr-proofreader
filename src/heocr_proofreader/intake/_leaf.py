@@ -5,6 +5,14 @@ from statistics import median
 from PIL import Image, ImageDraw
 
 
+def _rows_with_ink(at, columns, rows):
+    sample = rows[::3]
+    paper = 3 * len(sample) // 4
+    cutoffs = {x: sorted(at(x, y) for y in sample)[paper] - 30 for x in columns}
+    minimum = max(2, .09 * len(columns))
+    return [sum(at(x, y) < cutoffs[x] for x in columns) >= minimum for y in rows]
+
+
 def _seam(gray, flip):
     width, height = gray.size
     pixels = gray.load()
@@ -16,10 +24,11 @@ def _seam(gray, flip):
     candidates = range(round(.018 * width), round(.10 * width))
     step = height // 9
     rows = []
+    shaded = 0
     for start in range(step // 2, height - step, step):
         band = range(start, start + step)
         medians = {x: median(at(x, y) for y in band)
-                   for x in range(candidates.start - radius, candidates.stop + radius)}
+                   for x in range(max(0, candidates.start - 3 * radius), candidates.stop + radius)}
 
         def contrast(x):
             return min(medians[x - radius], medians[x + radius]) - medians[x]
@@ -28,17 +37,27 @@ def _seam(gray, flip):
         if contrast(x) < 29:
             return None
         rows.append((x, start + step // 2))
-    if len(rows) < 7 or any(abs(a[0] - b[0]) > .014 * width for a, b in zip(rows, rows[1:])):
+        # A binding falls into shadow before its darkest seam. A printed
+        # rule can have the same dark centre and light paper on both sides.
+        if x >= 3 * radius:
+            far = median(medians[i] for i in range(x - 3 * radius, x - 2 * radius + 1))
+            near = median(medians[i] for i in range(x - radius - 1, x - radius + 2))
+            shaded += far - near >= 8
+    if (len(rows) < 7 or shaded < .75 * len(rows)
+            or any(abs(a[0] - b[0]) > .014 * width for a, b in zip(rows, rows[1:]))):
         return None
 
-    # A frame at the edge of a page can also run the length of the image.
-    # Require ink in the narrow external strip, distinct from the seam.
+    # The far side must contain print at different heights. A narrow
+    # numbered column aligned with table or ledger rows belongs to this page.
     outer = range(2, round(.65 * min(x for x, _ in rows)))
-    if not outer:
+    inner_start = max(round(.085 * width), max(x for x, _ in rows) + 2 * radius)
+    scan_rows = range(step, height - step)
+    outside = _rows_with_ink(at, outer, scan_rows)
+    if sum(outside) < .16 * len(scan_rows):
         return None
-    paper = median(at(x, y) for x in outer for y in range(step, height - step, 3))
-    outside = sum(any(at(x, y) < paper - 32 for x in outer) for y in range(step, height - step))
-    if outside < .16 * (height - 2 * step):
+    inside = _rows_with_ink(at, range(inner_start, inner_start + round(.12 * width)), scan_rows)
+    aligned = sum(on and any(inside[max(0, i - 3):i + 4]) for i, on in enumerate(outside))
+    if sum(inside) < .16 * len(scan_rows) or aligned >= .92 * sum(outside):
         return None
     return [(rows[0][0], 0), *rows, (rows[-1][0], height)]
 

@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from heocr_proofreader import editing
+from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.model import Page, PageText, Reading, Weights, dump, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Reader
 from heocr_proofreader.settings import CONSENT_VERSION, Settings
@@ -182,7 +183,8 @@ class Session:
                 if page in self._revotes:
                     current, readings = self._vote_inputs(page)
                     if current is not None and readings:
-                        draft = self.parts.deciding.decide(page, readings, self._print(page), self._visible_weights)
+                        draft = self.parts.deciding.decide(page, readings, self._print(page), self._visible_weights,
+                                                          **self._folio_hint(page))
                         self._keep_vote(page, current, draft)
                     self._revotes.pop(page, None)
                 self._visible = page
@@ -305,8 +307,9 @@ class Session:
             shadow = previous.learned_vote()
             check = None
             if shadow != Weights() and readings:
-                priors = self.parts.deciding.decide(page, readings, kind, Weights())
-                learned = self.parts.deciding.decide(page, readings, kind, shadow)
+                hint = self._folio_hint(page)
+                priors = self.parts.deciding.decide(page, readings, kind, Weights(), **hint)
+                learned = self.parts.deciding.decide(page, readings, kind, shadow, **hint)
                 check = self.parts.deciding.check_weights(text, priors, learned)
             learning = self.parts.deciding.learn(Weights(), kind, readings, text)
             self._adjust_learning(page, learning, 1, check)
@@ -440,9 +443,10 @@ class Session:
                     continue
                 generation, cut = self._weight_generation, self._cut.get(page, 0)
                 kind, weights = self._print(page), self.store.weights().for_vote()
+                hint = self._folio_hint(page)
                 self._voting = page
             try:
-                draft = self.parts.deciding.decide(page, readings, kind, weights)
+                draft = self.parts.deciding.decide(page, readings, kind, weights, **hint)
                 with self._wake:
                     if (self._closing.is_set() or page == self._visible or page not in self._revotes
                             or generation != self._weight_generation or cut != self._cut.get(page, 0)):
@@ -586,29 +590,64 @@ class Session:
         reading = replace(reading, seconds=round(time.monotonic() - started, 1), created=reading.created or now())
         self._save(page, reading, cut)
 
+    def _read_folio(self, page: str) -> int | None:
+        if self.store.page(page).state == "done" and (text := self.store.text(page)):
+            values = {int(value) for line in text.lines if line.kind == "page_number"
+                      and (value := folio_value(line.text)) is not None}
+            return next(iter(values)) if len(values) == 1 else None
+        return observed_folio(self._good(page).values())
+
+    def _folio_hint(self, page: str) -> dict[str, int]:
+        pages = self.store.book().pages
+        index = pages.index(page)
+        before = self._read_folio(pages[index-1]) if index else None
+        after = self._read_folio(pages[index+1]) if index+1 < len(pages) else None
+        neighbours = {value for value in (None if before is None else before+1,
+                                          None if after is None else after-1)
+                      if value is not None and value > 0}
+        return {"expected_folio": neighbours.pop()} if len(neighbours) == 1 else {}
+
+    def _draft(self, page: str) -> bool:
+        good = self._good(page)
+        state = self.store.page(page).state
+        if not good or state == "done":
+            return False
+        current = self.store.text(page)
+        weights = self._visible_weights if page == self._visible else self.store.weights().for_vote()
+        draft = self.parts.deciding.decide(page, good, self._print(page), weights, current, **self._folio_hint(page))
+        draft.readings = sorted(good)
+        if page != self._visible:
+            self._revotes.pop(page, None)
+        if current and replace(draft, revision=current.revision) == current:
+            return False
+        self.store.save_text(draft)
+        self._undo.pop(page, None)  # the steps before belong to a draft that is gone
+        self._undo_votes.pop(page, None)
+        if state in ("new", "reading"):
+            self.store.change_page(page, state="ready")
+        return True
+
     def _save(self, page: str, reading: Reading, cut: int | None = None) -> None:
         """Keep a reading, and make the page's draft again."""
+        changed = [page]
         with self._lock:
-            if page not in self.store.book().pages or cut is not None and cut != self._cut.get(page, 0):
+            pages = self.store.book().pages
+            if page not in pages or cut is not None and cut != self._cut.get(page, 0):
                 return  # the spread was cut elsewhere while this was read
-            reading = replace(reading, page=page)
-            self.store.save_reading(page, reading)
+            index = pages.index(page)
+            local = reading.family == "heocr"
+            old_folio = self._read_folio(page) if local else None
+            self.store.save_reading(page, replace(reading, page=page))
             if reading.status != "ok":
                 self._tried.add((page, reading.reader))
-            state = self.store.page(page).state
-            good = self._good(page)
-            if good and state != "done":
-                weights = self._visible_weights if page == self._visible else self.store.weights().for_vote()
-                draft = self.parts.deciding.decide(page, good, self._print(page), weights, self.store.text(page))
-                draft.readings = sorted(good)
-                self.store.save_text(draft)
-                self._undo.pop(page, None)  # the steps before belong to a draft that is gone
-                self._undo_votes.pop(page, None)
-                if page != self._visible:
-                    self._revotes.pop(page, None)
-                if state in ("new", "reading"):
-                    self.store.change_page(page, state="ready")
-        self._notify("page", {"page": page})
+
+            self._draft(page)
+            if local and self._read_folio(page) != old_folio:
+                for i in (index-1, index+1):
+                    if 0 <= i < len(pages) and self.store.page(pages[i]).state == "ready" and self._draft(pages[i]):
+                        changed.append(pages[i])
+        for updated in changed:
+            self._notify("page", {"page": updated})
 
     def _donate(self) -> None:
         while not self._closing.is_set():

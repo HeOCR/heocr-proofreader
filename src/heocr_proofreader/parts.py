@@ -102,12 +102,14 @@ class Pasted:
 
 
 class Deciding(Protocol):
-    def decide(self, page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:
+    def decide(self, page: str, readings: dict[str, Reading], print: Print, weights: Weights,
+               current: PageText | None = None, *, expected_folio: int | None = None) -> PageText:
         """The page's text from its readings (those with status "ok"; the others are ignored).
 
         With ``current``: make it again after another reader answered. Tokens with ``by == "user"``, all notes, the kind of lines with
         ``by == "user"`` and every ``starts`` stay, with their ids; call ``model.renumber`` after copying ``starts``. Everything else comes
-        from the readings, so the result is the same in whatever order they arrived."""
+        from the readings, so the result is the same in whatever order they arrived. The adjacent pages may supply an expected
+        printed folio. It supports a reader's choice for a folio located on the scan."""
 
     def line_choices(self, text: PageText, line: str, readings: dict[str, Reading]) -> list[Choice]:
         """This whole line as each reader has it, equal ones together, the likeliest first."""

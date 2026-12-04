@@ -13,7 +13,9 @@ from itertools import groupby
 from heocr_proofreader.deciding._cloud_rows import reconcile_cloud_rows
 from heocr_proofreader.deciding._doubt import SOFT_CONFIDENCE, doubt, n2_margin, prefer_known, weakest, word_evidence
 from heocr_proofreader.deciding._footnotes import keep_note_references
-from heocr_proofreader.deciding._margin import folio_value, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins
+from heocr_proofreader.deciding._margin import (
+    folio_value, local_folios, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins,
+)
 from heocr_proofreader.deciding._niqqud import BIDI_CONTROLS, checked_point_counts, vote_niqqud
 from heocr_proofreader.deciding._review import format_cause, set_review_priorities
 from heocr_proofreader.deciding._refresh import _covered, matched_slots, merge_current, refresh_weights
@@ -410,14 +412,17 @@ def _draft_rows(anchor, local):
                    and not any(old.words and _same_place(old.box, other.box) for old in anchor.lines)
                    and not any(placed.words and _same_place(placed.box, other.box) for placed, _, _ in rows)]
         rows.extend(matches or [(line, anchor.reader, False)])
-    if any(review for _, _, review in rows):
-        # A margin label above a filled first row has its own place.
+    has_folio = any(line.kind == 'page_number' for line, _, _ in rows)
+    if not has_folio or any(review for _, _, review in rows):
+        # A folio seen by another local reader still has its own place.
         for reading in local:
             if reading is anchor:
                 continue
             for line in reading.lines:
                 if (line.kind not in ('page_number', 'running_head') or not line.words or not line.box
-                        or any(_same_place(old.box, line.box) for old, _, _ in rows)):
+                        or any(_same_place(old.box, line.box) for old, _, _ in rows)
+                        or not has_folio and line.kind != 'page_number' and not any(
+                            other.kind == 'page_number' and _same_row(other.box, line.box) for other in reading.lines)):
                     continue
                 key = (line.box[1], -line.box[2])
                 index = next((i for i, (old, _, _) in enumerate(rows)
@@ -432,9 +437,9 @@ def _draft_rows(anchor, local):
 _FOLIO = re.compile(r"""(?:\d{1,4}|[א-ת]['׳]|[א-ת]{1,3}["״][א-ת])""")
 
 
-def _line_guards(rows, reading, margins, local):
+def _line_guards(rows, reading, margins, local, expected_folio):
     """A reserved scan line only aligns with a whole corresponding reader line."""
-    partners = margin_partners(reading, margins, local)
+    partners = margin_partners(reading, margins, local, expected_folio)
     guards = {j: i for i, partner in partners.items()
               for j, line in enumerate(reading.lines) if line is partner}
     texts = [_letters(line.text) for line in reading.lines]
@@ -555,11 +560,13 @@ def _without_metre(reading):
     return replace(reading, lines=lines)
 
 
-def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights, current: PageText | None = None) -> PageText:
+def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights,
+           current: PageText | None = None, *, expected_folio: int | None = None) -> PageText:
     readings = {key: _without_metre(reading) for key, reading in readings.items()}
     ordered = _lead({k: r for k, r in readings.items() if r.status == 'ok' and any(l.words or (r.family == 'heocr' and l.box) for l in r.lines)})
     if not ordered:
         return merge_current(PageText(page), current) if current is not None else PageText(page)
+    ordered = local_folios(ordered, expected_folio)
     local = [r for r in ordered if r.family == 'heocr']
     cloud_rows = [_row_letters(line.text) for r in ordered if r.family != 'heocr' for line in r.lines
                   if print == 'pointed' or line.kind == 'verse']
@@ -599,9 +606,9 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         if reading is anchor:
             continue
         if reading.family != 'heocr':
-            reading = split_cloud_margins(reading, margins, local, _letters)
+            reading = split_cloud_margins(reading, margins, local, _letters, expected_folio)
             reading = reconcile_cloud_rows(reading, rows, _letters)
-        guards = _line_guards(rows, reading, margins, local)
+        guards = _line_guards(rows, reading, margins, local, expected_folio)
         indexed_words = []
         for li, line in enumerate(reading.lines):
             words = _line_words(line)
@@ -730,6 +737,10 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             winner = prefer_known(winner, deciding_votes, accuracy)
         if line.kind == 'page_number' and not paste_conflict:
             confirmed = _corroborated(readers, read, folio_value)
+            if expected_folio is not None:
+                confirmed = next((value for r in readers
+                                  if (value := folio_value(read(r.reader))) is not None
+                                  and int(value) == expected_folio), confirmed)
             if confirmed is not None:
                 preferred = max((r for r in readers if folio_value(read(r.reader)) == confirmed),
                                 key=lambda r: (r.family == 'heocr', accuracy[r.reader]))
@@ -779,12 +790,17 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                              'confidence' if confidence is not None and confidence < SOFT_CONFIDENCE else 'vocabulary')
         if review_row and winner:
             mark, why = 'strong', why or 'missing'
+        if line.kind == 'page_number' and expected_folio is not None and (value := folio_value(winner)):
+            if int(value) != expected_folio:
+                mark, why, cause = mark or 'soft', why or 'letters', cause or 'confidence'
         source_words = vals.get(row_reader, ([], ''))[0]
         if cloud_readers is not None:
             source_words = [w for r in local for w in vals.get(r.reader, ([], ''))[0] if w.box]
             if line.box is None and not source_words:
                 why, mark = why or 'extra', mark or 'soft'
         box = source_words[0].box if source_words else None
+        if line.kind == 'page_number' and box is None:
+            box = line.box
         exact = bool(source_words and source_words[0].exact)
         if not winner and box and exact and line.kind not in RESERVED_KINDS:
             # A measured word is a reading of this ink, even when another

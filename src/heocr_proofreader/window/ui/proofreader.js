@@ -298,7 +298,8 @@ function drawPrimary() {
   const marks = $("marks");
   const name = waiting ? "readingTitle" : finished ? "pageIsDone" :
     band && index >= 0 ? "placeOf" : pending.length === 1 ? "placeLeft1" :
-      pending.length ? "placesLeft" : places.length ? "allChecked" : "noPlaces";
+      pending.length ? "placesLeft" : places.length ? "allChecked" :
+        view?.reader_family_count === 1 ? "oneReaderShort" : "noPlaces";
   marks.textContent = t(name, {count: pending.length || places.length, number: index + 1, total: places.length});
   if (state.savedMoment || finished || name === "allChecked") {
     marks.prepend(icon("check"));
@@ -616,12 +617,19 @@ async function drawSpread() {
     image.style.height = `${(y1 - y0) * 100}%`;
     return {image, aspect: image.naturalWidth / (x1 - x0) / (image.naturalHeight / (y1 - y0))};
   }));
-  const aspect = tiles[0].aspect;
+  source.dataset.aspect = tiles[0].aspect;
+  fitSpread();
+  source.append(...tiles.map(tile => tile.image));
+}
+
+function fitSpread() {
+  const source = $("source-scan");
   const preview = $("split-preview");
+  const aspect = Number(source.dataset.aspect);
+  if (!aspect || !preview.clientHeight) return;
   const width = Math.min(preview.clientWidth, preview.clientHeight * aspect);
   source.style.width = `${width}px`;
   source.style.height = `${width / aspect}px`;
-  source.append(...tiles.map(tile => tile.image));
 }
 
 async function showSplit() {
@@ -653,8 +661,8 @@ function drawWaiting(view) {
   $("text").classList.toggle("waiting", !view.text);
   if (box.hidden) return;
   const noDraft = !view.busy.length && (view.readings.length > 0 || view.page.state !== "reading");
-  $("reading-empty").textContent = t("noDraft");
-  $("reading-empty").hidden = !noDraft;
+  $("text-status").textContent = t(noDraft ? "noDraft" : "readingTitle");
+  $("reading-pending").hidden = noDraft;
   const rows = new Map(state.book.readers.map(reader => [reader.id, reader]));
   for (const service of services) {
     if (!rows.has(service)) rows.set(service, {id: service, family: service, paid: true, ready: "readerUnavailable"});
@@ -2076,6 +2084,7 @@ document.addEventListener("dragover", event => {
 });
 document.addEventListener("drop", event => event.preventDefault());
 new ResizeObserver(scheduleFit).observe($("text"));
+new ResizeObserver(fitSpread).observe($("split-preview"));
 document.fonts.addEventListener("loadingdone", scheduleFit);  // the Hebrew font loads only when the first page is drawn
 window.addEventListener("resize", () => {
   paintWordsOnScan();

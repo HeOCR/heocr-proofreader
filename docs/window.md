@@ -40,7 +40,7 @@ Undo restores the prior draft and completion state.
 
 Save as Word shows the number of unfinished pages and remaining strong marks before you pick a destination. The same dialog reports the counts from the saved file. In the preview the Word file is saved beside the temporary fixture book.
 
-Open **Keyboard** in the book menu for the shortcuts and the number associated with each line kind. When all pages are done, the book completion dialog shows the completed pages and the donations recorded on this computer. After saving a Word document, **Show in folder** reveals the file.
+Open **Keyboard shortcuts** in the book menu for the shortcuts and the number associated with each line kind. When all pages are done, the book completion dialog shows the completed pages and the donations recorded on this computer. After saving a Word document, **Show in folder** reveals the file.
 
 ## Editing lines
 
@@ -80,3 +80,5 @@ Five repetitions on an Apple silicon Mac in Chromium at 900 × 600 gave these me
 | Scroll the strip to page 250 | 17 ms, 9 cards rendered | 1 ms, 7 cards rendered |
 | Search the whole book, first query | — | 1,170 ms |
 | Search again with the same book open | — | 44 ms |
+
+For the redesign, five headless Chromium runs at 900 × 600 opened a 400-page invented book and jumped to page 375. With the Mac shared and the test process running at low priority, the median was 5,151 ms to open, 424 ms to jump, 4,197 ms for the first search and 266 ms for a second search in the open book. The nearby list rendered 11 cards. Resolving model type hints once per class removed the repeated reflection that made the original 400-page run exceed its 30-second timeout.

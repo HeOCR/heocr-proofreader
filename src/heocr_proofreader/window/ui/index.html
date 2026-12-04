@@ -145,9 +145,8 @@ INLINE_ICONS
         <div id="lines" dir="rtl"></div>
         <div id="reading-page" hidden>
           <h2 id="text-status" data-t="readingTitle"></h2>
-          <p class="quiet" data-t="pendingText"></p>
+          <p id="reading-pending" class="quiet" data-t="pendingText"></p>
           <ul id="waiting-readers"></ul>
-          <p id="reading-empty" class="quiet" hidden></p>
         </div>
         <button id="first-line" type="button" data-t="addLine" hidden></button>
       </div>
@@ -422,12 +421,14 @@ INLINE_ICONS
     <h2 id="keyboard-title" data-t="keyHelp"></h2>
     <button id="close-key-help" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
   </div>
-  <dl id="shortcuts"></dl>
-  <section class="shortcut-kinds">
-    <h3 data-t="lineKind"></h3>
-    <p class="quiet" data-t="kindKeys"></p>
-    <ul id="kind-shortcuts"></ul>
-  </section>
+  <div class="keyboard-body">
+    <dl id="shortcuts"></dl>
+    <section class="shortcut-kinds">
+      <h3 data-t="lineKind"></h3>
+      <p class="quiet" data-t="kindKeys"></p>
+      <ul id="kind-shortcuts"></ul>
+    </section>
+  </div>
   <div class="dialog-actions"><button id="close-key-help-footer" class="primary" data-t="close"></button></div>
 </dialog>
 <dialog id="book-complete-dialog" aria-labelledby="book-complete-title">

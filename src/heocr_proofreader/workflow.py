@@ -71,6 +71,7 @@ class Session:
         self._visible: str | None = None
         self._visible_weights = Weights()
         self._weight_generation = 0
+        self._voting: str | None = None
         self._revotes = dict.fromkeys(store.book().pages) if (store.folder / 'weights.json').is_file() else {}
         self._all = False  # "read the whole book"
         self._busy: set[tuple[str, str]] = set()  # (page, reader) being read now
@@ -176,6 +177,7 @@ class Session:
         with self._wake:
             self._current = self.store.book().pages.index(page)
             if page != self._visible:
+                self._wake.wait_for(lambda: self._voting != page)
                 self._visible_weights = self.store.weights().for_vote()
                 if page in self._revotes:
                     current, readings = self._vote_inputs(page)
@@ -432,6 +434,7 @@ class Session:
                     continue
                 generation, cut = self._weight_generation, self._cut.get(page, 0)
                 kind, weights = self._print(page), self.store.weights().for_vote()
+                self._voting = page
             try:
                 draft = self.parts.deciding.decide(page, readings, kind, weights)
                 with self._wake:
@@ -445,13 +448,18 @@ class Session:
                         continue  # another edit or reading changed the draft while the vote ran
                     changed = self._keep_vote(page, current, draft)
                     self._revotes.pop(page)
-                if changed:
-                    self._notify('page', {'page': page})
             except Exception:  # noqa: BLE001 - leave the saved draft usable if a vote fails
                 traceback.print_exc()
                 with self._wake:
                     if generation == self._weight_generation:
                         self._revotes.pop(page, None)
+                continue
+            finally:
+                with self._wake:
+                    self._voting = None
+                    self._wake.notify_all()
+            if changed:
+                self._notify('page', {'page': page})
 
     # -- the readers at work -----------------------------------------------------------------------
 

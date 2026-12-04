@@ -1,4 +1,4 @@
-from heocr_proofreader.deciding import learn
+from heocr_proofreader.deciding import check_weights, learn
 from heocr_proofreader.model import Choice, PageText, TextLine, Token, Weights, reading_from_text
 
 
@@ -18,3 +18,11 @@ def test_learning_ignores_the_same_point_encoding_differences_as_voting():
     readings = {reader: reading_from_text(text, reader, reader) for reader, text in texts.items()}
     token = Token('a', texts['heocr'], [Choice(text, [reader]) for reader, text in texts.items()])
     assert learn(Weights(), 'pointed', readings, PageText('p', [TextLine('l', [token])])) == Weights()
+
+
+def test_checked_page_compares_splits_without_requiring_one_token_per_word():
+    def page(words, by='draft'):
+        return PageText('p', [TextLine('l', [Token(str(i), word, by=by) for i, word in enumerate(words)])])
+
+    final = page(['על', 'הגבעה'], by='user')
+    assert check_weights(final, page(['על', 'הגבעה']), page(['עלהגבעה'])) == [0, 1]

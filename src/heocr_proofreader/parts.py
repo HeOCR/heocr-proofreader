@@ -126,7 +126,7 @@ class Deciding(Protocol):
         """Update only untouched votes, keeping the current slots and layout."""
 
     def check_weights(self, final: PageText, prior: PageText, learned: PageText) -> list[int] | None:
-        """Errors in the two votes wherever they differed on checked words."""
+        """Errors in differing predictions, measured against the words that were checked."""
 
 
 class KeyStore(Protocol):

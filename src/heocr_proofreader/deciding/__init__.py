@@ -954,6 +954,28 @@ def split_pasted(text: str, pages: list[tuple[str, Reading]]) -> Pasted:
 
 def check_weights(final: PageText, prior: PageText, learned: PageText) -> list[int] | None:
     """Score competing votes on checked words before that page teaches either vote."""
+    if _form(prior.text) == _form(learned.text):
+        return None
+    if all(token.by == 'user' for token in final.tokens()):
+        # A whole-page check also tells us which splits and omissions were
+        # wrong, including lines the proofreader had to supply by hand.
+        expected = final.text.split()
+        keys = [_row_letters(word) for word in expected]
+
+        def errors(draft):
+            tokens = list(draft.tokens())
+            observed = [token.text or next((choice.text for choice in token.choices if choice.text), '')
+                        for token in tokens]
+            wrong = 0
+            for a, b, c, d in _align_keys(keys, [_row_letters(word) for word in observed]):
+                wanted = ' '.join(expected[a:b])
+                actual = ' '.join(token.text for token in tokens[c:d] if token.text)
+                if (_row_letters(wanted) or _row_letters(actual)) and _form(wanted) != _form(actual):
+                    wrong += 1
+            return wrong
+
+        return [errors(prior), errors(learned)]
+
     earlier = {token.id: _form(vote.text) for token, vote in matched_slots(final, prior) if token.by == 'user'}
     errors = [0, 0]
     for token, vote in matched_slots(final, learned):

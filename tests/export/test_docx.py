@@ -31,7 +31,7 @@ def test_madeup_book(tmp_path):
     target = tmp_path / 'book.docx'
     assert export.export_docx(store, target) == {'pages': 3, 'undone': [], 'strong': 0}
     doc = read(target, 'document')
-    body = ''.join(e.text or '' for e in doc.iter(W + 't'))
+    body = ''.join(e.text or '' for e in doc.iter(W + 't') if e.text != '\u200b')
     foot = ''.join('*' if e.tag == W + 'footnoteRef' else e.text or ''
                    for e in read(target, 'footnotes').iter() if e.tag in (W + 'footnoteRef', W + 't'))
     for page, lines in truth().items():
@@ -41,7 +41,8 @@ def test_madeup_book(tmp_path):
                 for word in line.words:
                     assert word.text in haystack
     shown = [word.text for lines in truth().values() for line in lines if line.kind != 'footnote' for word in line.words]
-    serialized = ' '.join(''.join((node.text or '') if node.tag == W + 't' else ' ' if node.tag == W + 'br' else ''
+    serialized = ' '.join(''.join((node.text or '') if node.tag == W + 't' and node.text != '\u200b'
+                                 else ' ' if node.tag == W + 'br' else ''
                                  for node in para.iter()) for para in doc.iter(W + 'p'))
     assert serialized.split() == shown
     assert doc.find('.//' + W + 'pStyle').get(W + 'val') == 'Heading1'
@@ -51,7 +52,8 @@ def test_madeup_book(tmp_path):
     assert len(refs) == 1
     reference, mark = refs[0]
     assert reference.get(W + 'customMarkFollows') == '1'
-    assert mark.tag == W + 't' and mark.text == '*'
+    assert mark.tag == W + 't' and mark.text == '\u200b'
+    assert [node.text for link in doc.iter(W + 'hyperlink') for node in link.iter(W + 't')] == ['*']
     assert foot.startswith('* ')
     assert doc.find('.//' + W + 'sectPr').find(W + 'bidi') is not None
     assert 'במפות' in foot
@@ -190,7 +192,7 @@ def test_verse_rows_stanzas_title_and_footnote(tmp_path, subtitle, subtitle_kind
     assert styles.find(f'.//{W}style[@{W}styleId="Heading2"]//{W}outlineLvl').get(W + 'val') == '1'
 
     def verse_text(para):
-        return ''.join(node.text or '' if node.tag == W + 't' else '\n' if node.tag == W + 'br'
+        return ''.join(node.text or '' if node.tag == W + 't' and node.text != '\u200b' else '\n' if node.tag == W + 'br'
                        else '\t' if node.tag == W + 'tab' and W + 'pos' not in node.attrib else '' for node in para.iter())
 
     assert verse_text(stanza) == '\tא׳\nיָשַׁב צִפּוֹר*\tעַל הַגָּדֵר\nוּבַגַּן פֶּרַח-\tצָהֹב\nטוֹב .\nגָּדוֹל וְקָרוֹב'
@@ -345,7 +347,7 @@ def test_a_year_at_the_start_of_a_continuation_is_not_a_note(tmp_path):
     assert len(list(doc.iter(W + 'footnoteReference'))) == len(feet) == 1
     assert [n.text for n in feet.iter(W + 't')] == ['1) הנה הסיפור כולו', '1796, ואז חזר.']
     runs = [n.text for n in doc.iter(W + 't')]
-    assert runs == ['הלך בשנת 1820', '¹', ') ושב אל ביתו.', '12']
+    assert runs == ['הלך בשנת 1820', '\u200b', '¹', ') ושב אל ביתו.', '12']
 
 
 def test_unmatched_rows_do_not_leave_their_place(tmp_path):

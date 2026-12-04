@@ -11,24 +11,23 @@ from zipfile import ZipFile
 import pytest
 
 from heocr_proofreader import deciding
-from heocr_proofreader.model import Page, PageText, Weights
+from heocr_proofreader.model import Page, PageText, TextLine, Token, Weights
 from heocr_proofreader.settings import Settings
 from heocr_proofreader.store import Store
 from heocr_proofreader.workflow import Session
 from support import parts, truth
-from heocr_proofreader.model import TextLine, Token
 
 
 W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 NOTE_BOOKMARK = 'ProofreaderNote_'
 
 
-def _words(element, notes=None, mark='', at=None):
+def _words(element, notes=None, mark='', at=None, controls=()):
     # Word separates paragraphs, explicit line breaks and printed halves.
     # Text runs within a word (including a custom mark) do not add spaces.
     out = []
     for node in element.iter():
-        if node.tag == W + 't':
+        if node.tag == W + 't' and node not in controls:
             out.append(node.text or '')
         elif node.tag in (W + 'br', W + 'p') or node.tag == W + 'tab' and W + 'pos' not in node.attrib:
             out.append(' ')
@@ -49,12 +48,17 @@ def word_file(path, *, legacy=False):
         footnotes = ET.fromstring(z.read('word/footnotes.xml'))
 
     anchors = {}
+    controls = set()
     automatic = 0
     for run in document.iter(W + 'r'):
         if (ref := run.find(W + 'footnoteReference')) is not None:
             ident = ref.get(W + 'id')
             if ref.get(W + 'customMarkFollows') == '1':
-                mark = run.findtext(W + 't')
+                label = run.find(W + 't')
+                mark = label.text
+                if mark == '\u200b':
+                    controls.add(label)
+                    mark = ''
             else:
                 automatic += 1
                 mark = str(automatic)
@@ -63,7 +67,7 @@ def word_file(path, *, legacy=False):
     assert {node.get(W + 'id') for node in footnotes} == anchors.keys()
     notes = {node.get(W + 'id'): _words(node, mark=anchors[node.get(W + 'id')])
              for node in footnotes}
-    written = _words(document, notes, at=anchors)
+    written = _words(document, notes, at=anchors, controls=controls)
     if legacy:
         # Old files lacked a print position for the note. Per-page export
         # places the Word footnote story after that page's main story.

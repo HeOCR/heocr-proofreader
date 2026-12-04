@@ -24,6 +24,7 @@ XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 RPR = '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/><w:rtl/><w:lang w:bidi="he-IL"/></w:rPr>'
 LINE_BREAK = f'<w:r>{RPR}<w:br/></w:r>'
 TAB = f'<w:r>{RPR}<w:tab/></w:r>'
+NOTE_LABEL_CONTROL = '\u200b'
 
 
 def run(text: str) -> str:
@@ -31,8 +32,12 @@ def run(text: str) -> str:
 
 
 def footnote_reference(ident: int, mark: str) -> str:
+    # Word uses one label at both ends of a note, even when the printed
+    # superscript and the label at the foot use different signs. Reserve
+    # the native label for layout and render each printed mark once.
     return (f'<w:r>{RPR}<w:footnoteReference w:id="{ident}" w:customMarkFollows="1"/>'
-            f'<w:t>{escape(mark)}</w:t></w:r>')
+            f'<w:t>{NOTE_LABEL_CONTROL}</w:t></w:r>'
+            f'<w:hyperlink w:anchor="ProofreaderFootnote_{ident}">{run(mark)}</w:hyperlink>')
 
 
 def paragraph(content: str, kind: str = "text") -> str:
@@ -143,8 +148,10 @@ def export_docx(store: Store, target: Path) -> dict:
         for (row, col, start, stop), place, group in paired_notes(lines):
             ident = len(footnotes) + 1
             references.setdefault(row, {}).setdefault(col, []).append((start, stop, ident))
+            label = (f'<w:bookmarkStart w:id="{2 * ident - 1}" w:name="ProofreaderFootnote_{ident}"/>'
+                     f'<w:bookmarkEnd w:id="{2 * ident - 1}"/>')
             content = LINE_BREAK.join(''.join(_line_runs(line, text, comments, anchored)) for line in group)
-            footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(content)}</w:footnote>')
+            footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(label + content)}</w:footnote>')
             printed_notes.update(dict.fromkeys(range(place, place + len(group))))
             printed_notes[place] = ident
         speakers = standalone(lines)
@@ -159,8 +166,8 @@ def export_docx(store: Store, target: Path) -> dict:
                 if ident := printed_notes[line_index]:
                     # Preserve the original location in the draft's reading
                     # order, even if a printed folio follows this note.
-                    page_last.append(f'<w:bookmarkStart w:id="{ident}" w:name="ProofreaderNote_{ident}"/>'
-                                     f'<w:bookmarkEnd w:id="{ident}"/>')
+                    page_last.append(f'<w:bookmarkStart w:id="{2 * ident}" w:name="ProofreaderNote_{ident}"/>'
+                                     f'<w:bookmarkEnd w:id="{2 * ident}"/>')
                 previous_line = None
                 continue
             following = lines[line_index + 1] if line_index + 1 < len(lines) else None

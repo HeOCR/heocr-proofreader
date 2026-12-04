@@ -1,0 +1,83 @@
+# This QA-only branch exercises the exact test-6 MSI. It neither builds nor publishes it.
+name: Test-6 native Windows walk
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  family-windows:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'codex/test-6-native-walk'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - id: candidate
+        shell: pwsh
+        env:
+          QA_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if ($env:QA_TITLE -notmatch '(family|rehearsal) run ([0-9]+), sha256 ([a-fA-F0-9]{64})\)$') {
+            throw "Set the exact test-6 run ID and MSI SHA-256 in the pull request title"
+          }
+          "mode=$($Matches[1])" >> $env:GITHUB_OUTPUT
+          "run-id=$($Matches[2])" >> $env:GITHUB_OUTPUT
+          "sha256=$($Matches[3])" >> $env:GITHUB_OUTPUT
+      - uses: actions/download-artifact@v4
+        with:
+          name: proofreader-windows-release
+          path: ${{ runner.temp }}/test6-msi
+          run-id: ${{ steps.candidate.outputs.run-id }}
+          github-token: ${{ github.token }}
+      - name: Verify and install test-6, then run the sample walk in hidden WebView2
+        shell: pwsh
+        env:
+          CANDIDATE_SHA256: ${{ steps.candidate.outputs.sha256 }}
+          WALK_MODE: ${{ steps.candidate.outputs.mode }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = Join-Path $env:RUNNER_TEMP "test6-native"
+          New-Item -ItemType Directory $stage | Out-Null
+          $installers = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP 'test6-msi') -Filter '*.msi' -Recurse -File)
+          if ($installers.Count -ne 1) { throw "Expected one test-6 MSI" }
+          $installer = $installers[0].FullName
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash -ne $env:CANDIDATE_SHA256) {
+            throw "Test-6 installer SHA-256 did not match the release worker's hash"
+          }
+          $process = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$installer`" /qn /norestart"
+          if ($process.ExitCode -ne 0) { throw "Test-6 MSI install failed, exit $($process.ExitCode)" }
+          try {
+            $roots = @(Get-ChildItem (Join-Path $env:LOCALAPPDATA 'Programs') -Recurse -Directory -Filter heocr_proofreader |
+              Where-Object { Test-Path (Join-Path $_.FullName 'app.py') })
+            if ($roots.Count -ne 1) { throw "Expected one installed Proofreader module" }
+            $app = $roots[0].Parent
+            $packages = Join-Path $app.Parent.FullName "app_packages"
+            if (!(Test-Path (Join-Path $packages "webview"))) { throw "Could not locate the installed WebView package" }
+            if ($env:WALK_MODE -eq "family") {
+              $manifest = Join-Path $stage "samples.json"
+              python -S tests/window/stage_public_samples.py $stage
+              if ($LASTEXITCODE -ne 0) { throw "Approved samples could not be staged" }
+              $fixtures = @("--cases", $manifest)
+            } else {
+              $fixtures = @("--invented-scans", (Resolve-Path "tests/madeup/scans").Path)
+            }
+            python -S tests/window/native_family_walk.py --app $app.FullName --packages $packages @fixtures --work (Join-Path $stage "audit")
+            $walk = $LASTEXITCODE
+            Get-Content -LiteralPath (Join-Path $stage "audit/walk.json") -ErrorAction SilentlyContinue
+            if ($walk -ne 0) { throw "The native walk reported problems" }
+          } finally {
+            $uninstall = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x `"$installer`" /qn /norestart"
+            if ($uninstall.ExitCode -ne 0) { throw "Test-6 MSI uninstall failed, exit $($uninstall.ExitCode)" }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-windows-family-report
+          path: ${{ runner.temp }}/test6-native/audit/walk.json

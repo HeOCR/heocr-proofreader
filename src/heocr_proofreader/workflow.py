@@ -16,6 +16,8 @@ from pathlib import Path
 
 from heocr_proofreader import editing
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
+from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
+from heocr_proofreader.export._verse import printed_rows
 from heocr_proofreader.model import Page, PageText, Reading, Weights, dump, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Reader
 from heocr_proofreader.settings import CONSENT_VERSION, Settings
@@ -125,7 +127,21 @@ class Session:
                     "reader_family_count": text.reader_family_count if text else 0,
                     "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
                     "review": editing.page_review(text),
+                    "continuation": self._continuation(page, text),
                     "readings": readings, "busy": busy, "undo": undo, "line_edits": True}
+
+    def _continuation(self, page: str, text: PageText | None) -> dict | None:
+        current, _, _ = printed_rows(printed_body(text.lines if text else []))
+        if not current or current[0].kind not in BODY_KINDS:
+            return None
+        pages = self.store.book().pages
+        index = pages.index(page)
+        if not index:
+            return None
+        previous = self._reviewed(pages[index-1])
+        before, _, _ = printed_rows(printed_body(previous.lines if previous else []))
+        return {"line": current[0].id, "joins": continues_page(before, current),
+                "enabled": bool(before and before[-1].kind == current[0].kind)}
 
     def looked(self, page: str, tokens: list[str], revision: int | None = None) -> dict:
         """Remember places seen on screen without settling them or adding an undo step."""

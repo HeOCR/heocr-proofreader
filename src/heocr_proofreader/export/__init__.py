@@ -13,6 +13,7 @@ from heocr_proofreader.model import TextLine, Token
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import Store
 
+from ._paragraphs import BODY_KINDS, continues_page, printed_body
 from ._verse import printed_rows
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -57,15 +58,9 @@ def _heading(level: int, size: int) -> str:
             f'<w:rPr><w:b/><w:bCs/><w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr></w:style>')
 
 
-_BODY_KINDS = ('text', 'verse')
-
-
-def _same_paragraph(before: TextLine | None, after: TextLine, *, across_page: bool = False) -> bool:
-    if before is None or before.kind != after.kind or after.kind not in _BODY_KINDS or after.starts is True:
-        return False
-    if across_page:
-        return after.starts is False
-    return before.paragraph == after.paragraph
+def _same_paragraph(before: TextLine | None, after: TextLine) -> bool:
+    return (before is not None and before.kind == after.kind and after.kind in BODY_KINDS
+            and after.starts is not True and before.paragraph == after.paragraph)
 
 
 def _verse_subtitle(title: TextLine, line: TextLine | None, following: TextLine | None) -> bool:
@@ -124,16 +119,15 @@ def export_docx(store: Store, target: Path) -> dict:
     comments: list[str] = []
     pages = [store.text(page) for page in book.pages]
     printed_lines = [[line for line in text.lines if line.text.strip()] if text else [] for text in pages]
-    layouts = [
-        printed_rows([line for line in lines if line.kind not in ('running_head', 'page_number', 'footnote')])
-        for lines in printed_lines
-    ]
+    bodies = [printed_body(text.lines) if text else [] for text in pages]
+    layouts = [printed_rows(lines) for lines in bodies]
     body_lines = [lines for lines, _, _ in layouts]
+    continued = [False] + [continues_page(before, after) for before, after in zip(body_lines, body_lines[1:])]
     # Intact words in the book supply local evidence. Unresolved readings
     # and line-ending fragments cannot establish that a word is known.
     known_words = {
         word
-        for lines in body_lines for line in lines if line.kind in _BODY_KINDS
+        for lines in body_lines for line in lines if line.kind in BODY_KINDS
         for token in line.tokens if token.by == 'user' or not token.mark
         for raw in token.text.split() if (word := _word(raw))
     }
@@ -178,7 +172,7 @@ def export_docx(store: Store, target: Path) -> dict:
         next_page = body_lines[page_index + 1] if page_index + 1 < len(body_lines) else []
         for line_index, line in enumerate(lines):
             following = lines[line_index + 1] if line_index + 1 < len(lines) else (next_page[0] if next_page else None)
-            same = _same_paragraph(previous_line, line, across_page=first and page_index > 0)
+            same = continued[page_index] if first else _same_paragraph(previous_line, line)
             if not same:
                 kind = line.kind
                 after_following = lines[line_index + 2] if line_index + 2 < len(lines) else None
@@ -202,8 +196,11 @@ def export_docx(store: Store, target: Path) -> dict:
                 parts.append(TAB)
             joined_next = review_end = False
             if line.kind == 'text' and nonempty:
-                if following is not None and not _same_paragraph(line, following, across_page=line_index + 1 == len(lines)):
-                    following = None
+                if following is not None:
+                    same_next = (continued[page_index + 1] if line_index + 1 == len(lines)
+                                 else _same_paragraph(line, following))
+                    if not same_next:
+                        following = None
                 joined_next, review_end = _hyphen_action(nonempty[-1], following, known_words)
             for index, token in enumerate(nonempty):
                 if index:

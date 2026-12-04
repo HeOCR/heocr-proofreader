@@ -82,6 +82,12 @@ With three families the majority decides, and the place is marked softly. The st
 
 **Later readings and the lines.** A new answer makes the draft again, with the readings' lines. Once the proofreader has inserted, split, joined or filled a line, the page is `PageText.shaped`: its lines stay as they are, and the new answer brings only its words, its choices and its marks, and lines that nobody had (`deciding/_refresh.py`).
 
+**Weights after a finished page.** The book re-votes saved unfinished drafts in the background, beginning with the next page. It updates matched, untouched slots and keeps the layout, visits, notes and undo. An open page keeps the weights it was opened with until the proofreader leaves it. If navigation reaches a draft before its background vote, `show` finishes the vote before returning it. No reader is called again.
+
+The book uses the starting weights for letters and punctuation. It learns niqqud from checked words in pointed print. A reader pair has to pass a two-sided exact sign test, with one comparison outcome per word and a 5% threshold across the pairs on the page. The book then counts the supported readers' disputed point votes. A new point vote uses the learned evidence only when every opposing pair in that contest has been checked this way. Earlier letter and pointing totals can still be read from the book file.
+
+Before teaching a new finished page, the book compares differing starting and learned drafts against the checked text, including splits and omissions on whole-page checks. If the learned vote makes more errors across the last three such page checks, drafts use the starting weights. The book still collects its counts and tests the learned vote on later checked pages. Undoing a finish removes its counts and its check.
+
 A paid reader estimates the maximum cost of its initial request. The Session skips the request if it would pass the book's cap and tells the window (`over_cap`). A Gemini reader that hits its output limit reports the first charge and asks the Session to reserve both parts before sending either.
 
 ### Changes (`Session.edit`)

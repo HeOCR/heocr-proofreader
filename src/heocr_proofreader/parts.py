@@ -122,6 +122,12 @@ class Deciding(Protocol):
     def learn(self, weights: Weights, print: Print, readings: dict[str, Reading], final: PageText) -> Weights:
         """Count who was right on a finished page. Returns new weights; the same page is never given twice."""
 
+    def refresh_weights(self, draft: PageText, current: PageText) -> PageText:
+        """Update only untouched votes, keeping the current slots and layout."""
+
+    def check_weights(self, final: PageText, prior: PageText, learned: PageText) -> list[int] | None:
+        """Errors in differing predictions, measured against the words that were checked."""
+
 
 class KeyStore(Protocol):
     """The person's keys, in the system's keychain. Nothing else in the app ever holds one."""

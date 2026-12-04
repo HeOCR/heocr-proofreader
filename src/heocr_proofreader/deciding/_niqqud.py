@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import combinations
+from math import comb
 import unicodedata
 
 from heocr_proofreader.model import Weights
@@ -158,6 +160,49 @@ def contests(shown, voices):
     return result
 
 
+def checked_point_counts(tokens, readers):
+    """Count disputed point votes supported by a clear page-wide reader comparison."""
+    observations = []
+    outcomes = defaultdict(list)
+    for token in tokens:
+        if token.by != 'user':
+            continue
+        expected = PointWord.parse(token.text)
+        voices = {name: PointWord.parse(choice.text) for choice in token.choices
+                  for name in choice.readers if name in readers}
+        if 'gemini' in voices:
+            voices.pop('gemini-pasted', None)
+        by_word = defaultdict(int)
+        for contest in contests(expected, voices):
+            right = expected.values(contest.sites)
+            comparisons = [(a, b) for a, b in combinations(sorted(contest.votes), 2)
+                           if contest.votes[a] != contest.votes[b]]
+            correct = {name: value == right for name, value in contest.votes.items()}
+            for a, b in comparisons:
+                by_word[a, b] += correct[a] - correct[b]
+            observations.append((comparisons, correct))
+        for pair, lead in by_word.items():
+            if lead:
+                outcomes[pair].append(lead > 0)
+
+    def reliable(winners):
+        words = len(winners)
+        wins = sum(winners)
+        # Exact two-sided sign test, at 5% across the tested pairs. Multiple
+        # disputed marks in one word give at most one outcome for this test.
+        tail = sum(comb(words, k) for k in range(min(wins, words - wins) + 1))
+        return 40 * len(outcomes) * tail <= 2**words
+
+    supported = {pair for pair, winners in outcomes.items() if reliable(winners)}
+    counts = {}
+    for comparisons, correct in observations:
+        for name in {name for pair in comparisons if pair in supported for name in pair}:
+            count = counts.setdefault(name, [0, 0])
+            count[0] += correct[name]
+            count[1] += 1
+    return counts, {':'.join(pair) for pair in supported}
+
+
 def mark_weight(reader: str, contest: Contest, weights: Weights) -> float:
     rates = MARK_PRIORS.get(contest.kind)
     priors = POOLED_PRIORS if rates is None else rates[contest.agreement == 'letters differ']
@@ -182,7 +227,7 @@ def weighted_pointing(shown: PointWord, disputed: list[Contest], weight) -> str:
     return shown.write(changes)
 
 
-def vote_niqqud(shown: str, forms: list[tuple[str, str]], weights: Weights) -> str:
+def vote_niqqud(shown: str, forms: list[tuple[str, str]], weights: Weights, pairs=None) -> str:
     if len(forms) < 2:
         return shown
     # API and pasted Gemini are one voice. The caller handles disagreement.
@@ -191,5 +236,11 @@ def vote_niqqud(shown: str, forms: list[tuple[str, str]], weights: Weights) -> s
         available.pop('gemini-pasted', None)
     word = PointWord.parse(shown)
     voices = {reader: PointWord.parse(text) for reader, text in available.items()}
-    return weighted_pointing(word, contests(word, voices),
+    disputed = contests(word, voices)
+    if pairs is not None:
+        # A win over one reader does not establish a lead over another.
+        disputed = [contest for contest in disputed
+                    if all(contest.votes[a] == contest.votes[b] or f'{a}:{b}' in pairs
+                           for a, b in combinations(sorted(contest.votes), 2))]
+    return weighted_pointing(word, disputed,
                              lambda reader, contest: mark_weight(reader, contest, weights))

@@ -10,6 +10,7 @@ from __future__ import annotations
 import threading
 import time
 import traceback
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -67,17 +68,24 @@ class Session:
         self._local: list[Reader] = list(self.parts.reading.local_readers())
         self._services: list[Reader] = list(self.parts.services.service_readers())
         self._current = 0  # index of the page the proofreader looks at
+        self._visible: str | None = None
+        self._visible_weights = Weights()
+        self._weight_generation = 0
+        self._voting: str | None = None
+        self._revotes = dict.fromkeys(store.book().pages) if (store.folder / 'weights.json').is_file() else {}
         self._all = False  # "read the whole book"
         self._busy: set[tuple[str, str]] = set()  # (page, reader) being read now
         self._held = 0.0  # dollars of the paid readings being made now
         self._tried: set[tuple[str, str]] = set()  # failed in this session: asked again only by read_again
         self._undo: dict[str, list[tuple[PageText, _FinishUndo | None]]] = {}
+        self._undo_votes: dict[str, PageText] = {}
         self._repeat_sources: dict[str, dict[str, str]] | None = None
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
         self._scans = threading.RLock()  # scans are made, and pages cut, one at a time
         self._ready: dict[str, tuple[float, str]] = {}
         self._threads = [threading.Thread(target=self._work, args=(False,), daemon=True)]
         self._threads += [threading.Thread(target=self._work, args=(True,), daemon=True) for _ in range(PAID_AT_ONCE)]
+        self._threads.append(threading.Thread(target=self._refresh_votes, daemon=True))
         self._threads.append(threading.Thread(target=self._donate, daemon=True))
         for thread in self._threads:
             thread.start()
@@ -168,6 +176,16 @@ class Session:
         """The proofreader looks at this page: it and the next ones are read first."""
         with self._wake:
             self._current = self.store.book().pages.index(page)
+            if page != self._visible:
+                self._wake.wait_for(lambda: self._voting != page)
+                self._visible_weights = self.store.weights().for_vote()
+                if page in self._revotes:
+                    current, readings = self._vote_inputs(page)
+                    if current is not None and readings:
+                        draft = self.parts.deciding.decide(page, readings, self._print(page), self._visible_weights)
+                        self._keep_vote(page, current, draft)
+                    self._revotes.pop(page, None)
+                self._visible = page
             self._wake.notify_all()
         return self.page_view(page)
 
@@ -196,6 +214,8 @@ class Session:
                 if not self._undo.get(page):
                     return self.page_view(page)
                 previous, finish = self._undo[page][-1]
+                if page in self._undo_votes:
+                    previous = self.parts.deciding.refresh_weights(self._undo_votes[page], previous)
                 new = replace(previous, revision=text.revision)
                 looked = {(token.id, token.text, token.why) for token in text.tokens() if token.looked}
                 for token in new.tokens():
@@ -219,7 +239,7 @@ class Session:
             if finish:
                 self.store.restore_done(page, finish.snapshot)
                 if finish.learning is not None:
-                    self._adjust_learning(finish.learning, -1)
+                    self._adjust_learning(page, finish.learning, -1)
                     finish.learning = None
                 self.store.change_page(page, state=finish.page.state)
                 self._wake.notify_all()
@@ -228,6 +248,8 @@ class Session:
                 self.store.change_page(page, state="open")
             if action == "undo":
                 self._undo[page].pop()
+                if not self._undo[page]:
+                    self._undo_votes.pop(page, None)
             return self.page_view(page)
 
     def _remember(self, page: str, text: PageText, finish: _FinishUndo | None = None) -> None:
@@ -279,20 +301,26 @@ class Session:
         self.store.change_page(page, state="done")
         if first:
             kind, readings = self._print(page), self._good(page)
-            if finish is None:
-                self.store.save_weights(self.parts.deciding.learn(self.store.weights(), kind, readings, text))
-            else:
-                learning = self.parts.deciding.learn(Weights(), kind, readings, text)
-                self._adjust_learning(learning, 1)
+            previous = self.store.weights()
+            shadow = previous.learned_vote()
+            check = None
+            if shadow != Weights() and readings:
+                priors = self.parts.deciding.decide(page, readings, kind, Weights())
+                learned = self.parts.deciding.decide(page, readings, kind, shadow)
+                check = self.parts.deciding.check_weights(text, priors, learned)
+            learning = self.parts.deciding.learn(Weights(), kind, readings, text)
+            self._adjust_learning(page, learning, 1, check)
+            if finish is not None:
                 finish.learning = learning
         if before != "done":
             self.parts.donation.page_done(self.store, page, self.settings)
         self._wake.notify_all()
 
-    def _adjust_learning(self, learning: Weights, direction: int) -> None:
+    def _adjust_learning(self, page: str, learning: Weights, direction: int, check: list[int] | None = None) -> None:
         """Undo subtracts this page's contribution while preserving other pages' counts."""
-        weights = self.store.weights()
-        for counts, delta in ((weights.letters, learning.letters), (weights.points, learning.points)):
+        previous = self.store.weights()
+        weights = deepcopy(previous)
+        for counts, delta in ((weights.letters, learning.letters), (weights.point_evidence, learning.point_evidence)):
             for kind, readers in delta.items():
                 totals = counts.setdefault(kind, {})
                 for reader, (right, asked) in readers.items():
@@ -302,7 +330,23 @@ class Session:
                         del totals[reader]
                 if not totals:
                     del counts[kind]
-        self.store.save_weights(weights)
+        for pair, pages in learning.point_pairs.items():
+            count = weights.point_pairs.get(pair, 0) + direction * pages
+            if count:
+                weights.point_pairs[pair] = count
+            else:
+                weights.point_pairs.pop(pair, None)
+        if direction < 0:
+            weights.checks.pop(page, None)
+        elif check is not None:
+            weights.checks[page] = check
+        if weights != previous:
+            self.store.save_weights(weights)
+        if weights.for_vote() != previous.for_vote():
+            pages = self.store.book().pages
+            at = pages.index(page) + 1
+            self._revotes = dict.fromkeys(pages[at:] + pages[:at])
+            self._weight_generation += 1
 
     def set_split(self, source_index: int, at: float | None, rotation: int | None = None) -> list[str]:
         """Cut a source page again. Readings of the old cut that are being made now are thrown away when they come."""
@@ -313,6 +357,8 @@ class Session:
             for page in {*old, *pages}:
                 self._cut[page] = self._cut.get(page, 0) + 1
                 self._undo.pop(page, None)
+                self._undo_votes.pop(page, None)
+                self._revotes.pop(page, None)
                 self._tried = {t for t in self._tried if t[0] != page}
             self._wake.notify_all()
             return pages
@@ -363,6 +409,63 @@ class Session:
     def _heocr(self, page: str) -> list[Reading]:
         good = [r for r in self._good(page).values() if r.family == "heocr"]
         return good[:1]
+
+    def _vote_inputs(self, page: str) -> tuple[PageText | None, dict[str, Reading]]:
+        if self.store.page(page).state == 'done':
+            return None, {}
+        current = self.store.text(page)
+        return current, self._good(page) if current is not None else {}
+
+    def _keep_vote(self, page: str, current: PageText, draft: PageText) -> bool:
+        updated = self.parts.deciding.refresh_weights(draft, current)
+        if self._undo.get(page):
+            self._undo_votes[page] = draft
+        if updated != current:
+            self.store.save_text(updated)
+            return True
+        return False
+
+    def _refresh_votes(self) -> None:
+        while True:
+            with self._wake:
+                if self._closing.is_set():
+                    return
+                page = next((p for p in self._revotes if p != self._visible), None)
+                if page is None:
+                    self._wake.wait()
+                    continue
+                current, readings = self._vote_inputs(page)
+                if current is None or not readings:
+                    self._revotes.pop(page)
+                    continue
+                generation, cut = self._weight_generation, self._cut.get(page, 0)
+                kind, weights = self._print(page), self.store.weights().for_vote()
+                self._voting = page
+            try:
+                draft = self.parts.deciding.decide(page, readings, kind, weights)
+                with self._wake:
+                    if (self._closing.is_set() or page == self._visible or page not in self._revotes
+                            or generation != self._weight_generation or cut != self._cut.get(page, 0)):
+                        continue
+                    if self.store.page(page).state == 'done':
+                        self._revotes.pop(page)
+                        continue
+                    if self.store.text(page) != current:
+                        continue  # another edit or reading changed the draft while the vote ran
+                    changed = self._keep_vote(page, current, draft)
+                    self._revotes.pop(page)
+            except Exception:  # noqa: BLE001 - leave the saved draft usable if a vote fails
+                traceback.print_exc()
+                with self._wake:
+                    if generation == self._weight_generation:
+                        self._revotes.pop(page, None)
+                continue
+            finally:
+                with self._wake:
+                    self._voting = None
+                    self._wake.notify_all()
+            if changed:
+                self._notify('page', {'page': page})
 
     # -- the readers at work -----------------------------------------------------------------------
 
@@ -495,10 +598,14 @@ class Session:
             state = self.store.page(page).state
             good = self._good(page)
             if good and state != "done":
-                draft = self.parts.deciding.decide(page, good, self._print(page), self.store.weights(), self.store.text(page))
+                weights = self._visible_weights if page == self._visible else self.store.weights().for_vote()
+                draft = self.parts.deciding.decide(page, good, self._print(page), weights, self.store.text(page))
                 draft.readings = sorted(good)
                 self.store.save_text(draft)
                 self._undo.pop(page, None)  # the steps before belong to a draft that is gone
+                self._undo_votes.pop(page, None)
+                if page != self._visible:
+                    self._revotes.pop(page, None)
                 if state in ("new", "reading"):
                     self.store.change_page(page, state="ready")
         self._notify("page", {"page": page})

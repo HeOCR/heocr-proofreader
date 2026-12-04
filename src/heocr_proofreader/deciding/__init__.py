@@ -14,9 +14,9 @@ from heocr_proofreader.deciding._cloud_rows import reconcile_cloud_rows
 from heocr_proofreader.deciding._doubt import SOFT_CONFIDENCE, doubt, n2_margin, prefer_known, weakest, word_evidence
 from heocr_proofreader.deciding._footnotes import keep_note_references
 from heocr_proofreader.deciding._margin import folio_value, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins
-from heocr_proofreader.deciding._niqqud import BIDI_CONTROLS, vote_niqqud
+from heocr_proofreader.deciding._niqqud import BIDI_CONTROLS, checked_point_counts, vote_niqqud
 from heocr_proofreader.deciding._review import format_cause, set_review_priorities
-from heocr_proofreader.deciding._refresh import _covered, merge_current
+from heocr_proofreader.deciding._refresh import _covered, matched_slots, merge_current, refresh_weights
 from heocr_proofreader.deciding._unread import (
     RESERVED_KINDS, box_cloud_words, covers_word_line, inline_owner, place_cloud_lines, recover_inline,
 )
@@ -140,6 +140,22 @@ def _boxed_punctuation(shown, values):
     return next((word for words, word in values.values()
                  if len(words) == 1 and words[0].box
                  and unicodedata.normalize('NFD', word) == attached), shown)
+
+
+def _apply_checked_points(text, weights):
+    # The prior draft has already resolved punctuation, spacing and note marks.
+    points = Weights(points=weights.point_evidence)
+    for token in text.tokens():
+        if not token.text or token.why == 'paste_disagrees':
+            continue
+        forms = [(choice.text, reader) for choice in token.choices for reader in choice.readers if choice.text]
+        word = vote_niqqud(token.text, forms, points, weights.point_pairs)
+        if word != token.text:
+            token.text = word
+            if all(choice.text != word for choice in token.choices):
+                token.choices.insert(0, Choice(word))
+            else:
+                token.choices.sort(key=lambda choice: choice.text != word)
 
 
 def _align(a, b):
@@ -825,6 +841,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 token.box = left or right
     if print == 'pointed':
         keep_note_references(text.lines, _form)
+        if weights.point_evidence:
+            _apply_checked_points(text, weights)
     if current is not None:
         text = merge_current(text, current)
     set_review_priorities(text)
@@ -952,29 +970,62 @@ def split_pasted(text: str, pages: list[tuple[str, Reading]]) -> Pasted:
     return result
 
 
+def check_weights(final: PageText, prior: PageText, learned: PageText) -> list[int] | None:
+    """Score competing votes on checked words before that page teaches either vote."""
+    if _form(prior.text) == _form(learned.text):
+        return None
+    if all(token.by == 'user' for token in final.tokens()):
+        # A whole-page check also tells us which splits and omissions were
+        # wrong, including lines the proofreader had to supply by hand.
+        expected = final.text.split()
+        keys = [_row_letters(word) for word in expected]
+
+        def errors(draft):
+            tokens = list(draft.tokens())
+            observed = [token.text or next((choice.text for choice in token.choices if choice.text), '')
+                        for token in tokens]
+            wrong = 0
+            for a, b, c, d in _align_keys(keys, [_row_letters(word) for word in observed]):
+                wanted = ' '.join(expected[a:b])
+                actual = ' '.join(token.text for token in tokens[c:d] if token.text)
+                if (_row_letters(wanted) or _row_letters(actual)) and _form(wanted) != _form(actual):
+                    wrong += 1
+            return wrong
+
+        return [errors(prior), errors(learned)]
+
+    earlier = {token.id: _form(vote.text) for token, vote in matched_slots(final, prior) if token.by == 'user'}
+    errors = [0, 0]
+    for token, vote in matched_slots(final, learned):
+        old, new = earlier.get(token.id), _form(vote.text)
+        if old is not None and old != new:
+            expected = _form(token.text)
+            errors[0] += old != expected
+            errors[1] += new != expected
+    return errors if any(errors) else None
+
+
 def learn(weights: Weights, print: Print, readings: dict[str, Reading], final: PageText) -> Weights:
     weights = copy.deepcopy(weights)
+    readers = {reader for reader, reading in readings.items() if reading.status == 'ok'}
+    # Keep the historical letter counts in the book for existing callers and
+    # readback. The Session only votes with evidence from checked point slots.
     for token in final.tokens():
         choices = [c for c in token.choices if c.readers]
         letters = {_letters(c.text) for c in choices}
         if len(letters) > 1:
             for choice in choices:
                 for reader in choice.readers:
-                    if reader in readings and readings[reader].status == 'ok':
+                    if reader in readers:
                         count = weights.letters.setdefault(print, {}).setdefault(reader, [0, 0])
                         count[0] += _letters(choice.text) == _letters(token.text)
                         count[1] += 1
-        # Count point accuracy only among readings with the final letters, and
-        # only where at least two different pointings were actually offered.
-        same = [c for c in choices if _letters(c.text) == _letters(token.text)]
-        forms = {_form(c.text) for c in same}
-        if len(forms) > 1:
-            final_form = _form(token.text)
-            for choice in same:
-                form = _form(choice.text)
-                for reader in choice.readers:
-                    if reader in readings and readings[reader].status == 'ok':
-                        count = weights.points.setdefault(print, {}).setdefault(reader, [0, 0])
-                        count[0] += form == final_form
-                        count[1] += 1
+    if print == 'pointed':
+        counts, pairs = checked_point_counts(final.tokens(), readers)
+        for reader, (right, asked) in counts.items():
+            count = weights.point_evidence.setdefault(print, {}).setdefault(reader, [0, 0])
+            count[0] += right
+            count[1] += asked
+        for pair in sorted(pairs):
+            weights.point_pairs[pair] = weights.point_pairs.get(pair, 0) + 1
     return weights

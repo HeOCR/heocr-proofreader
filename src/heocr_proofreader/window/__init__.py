@@ -12,7 +12,7 @@ from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock
 
-from heocr_proofreader import intake, services
+from heocr_proofreader import __version__, intake, services
 from heocr_proofreader.parts import Notify, PartError
 from heocr_proofreader.settings import CONSENT_VERSION, Settings, app_folder
 from heocr_proofreader.store import Store, now
@@ -42,7 +42,7 @@ def page_html(bridge: str = "") -> str:
         return (UI / name).read_text(encoding="utf-8")
 
     strings = json.dumps(_strings(), ensure_ascii=True).replace("<", "\\u003c")
-    script = f"{bridge}\nconst STRINGS = {strings};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('proofreader.js')}"
+    script = f"{bridge}\nconst STRINGS = {strings};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('proofreader.js')}"
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
 
     def font_url(match: re.Match[str]) -> str:
@@ -50,7 +50,7 @@ def page_html(bridge: str = "") -> str:
         return f'url("data:font/woff2;base64,{encoded}")'
 
     fonts = re.sub(r"url\((fonts/[a-z0-9-]+\.woff2)\)", font_url, read("fonts.css"))
-    style = f"{fonts}\n{read('style.css')}\n{read('way-in.css')}"
+    style = f"{fonts}\n{read('style.css')}\n{read('way-in.css')}\n{read('readers.css')}"
     # pywebview's native DOM drop registration uses evaluate_js (which wraps eval).
     return (read("index.html").replace("SCRIPT_HASH", digest)
             .replace("DOM_EVAL", "" if bridge else " 'unsafe-eval'")

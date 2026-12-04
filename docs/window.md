@@ -27,7 +27,7 @@ The library uses each book’s saved page, completion count and last-opened time
 Older books start showing the opening time after you next open them. During import,
 the opening screen shows the number of pages already found.
 
-The first-launch donation question stays unanswered until you activate one of its two buttons. Close the desktop window to leave the question for next time. Open Settings to change your choice later. The language, transcription size and divider position are saved between launches.
+The first-launch donation question stays unanswered until you activate one of its two buttons. Close the desktop window to leave the question for next time. Open Settings to change your choice later. Settings also holds the transcription face, size and interface language. The language, transcription size and divider position are saved between launches.
 The transcription toolbar starts at 18 points. Its size menu offers 14–36 points,
 Fit to pane, Frank Ruhl Libre and Noto Serif Hebrew. Ctrl/Cmd+− and Ctrl/Cmd++
 change the transcription size. Fit chooses 18–24 points and lets lines that cannot

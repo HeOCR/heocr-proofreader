@@ -1,0 +1,72 @@
+/* Readers, cost, service keys, imports and settings. */
+#readers-dialog, #paste-dialog { width: min(760px, 100vw - 32px) }
+#settings-dialog { width: min(560px, 100vw - 32px) }
+#readers-dialog, #paste-dialog, #settings-dialog { padding: 18px 22px }
+.dialog-heading { display: flex; align-items: center; justify-content: space-between;
+  border-block-end: 1px solid var(--line); padding-block-end: 10px; margin-block-end: 12px }
+.dialog-heading h2 { font-size: 17px; margin: 0 }
+#readers-page { font-size: 14px; margin-block: 16px 5px }
+#reader-results { margin: 0 }
+.reader-row { grid-template-columns: minmax(125px, 1.1fr) minmax(0, 1.6fr) 78px;
+  gap: 6px 14px; padding-block: 9px }
+.reader-name { display: grid; gap: 2px }
+.reader-name strong { font-size: 14.5px }
+.reader-name .quiet { font-size: 12px }
+.reader-summary, .reader-actions button, #paste-word, #settings-choice { display: flex; align-items: center; gap: 7px }
+.reader-summary .ico { width: 18px; height: 18px }
+.reader-buttons { justify-content: flex-end; flex-wrap: nowrap }
+.reader-toggle { position: relative; width: 34px; min-height: 32px; display: flex; align-items: center; cursor: pointer }
+.reader-toggle input { position: absolute; opacity: 0; width: 1px; height: 1px }
+.switch-rail { position: relative; width: 34px; height: 20px; border: 1.5px solid var(--control-line); border-radius: var(--radius); background: var(--bg) }
+.switch-rail::after { content: ""; position: absolute; top: 2px; inset-inline-start: 2px; width: 13px; height: 13px; background: var(--control-line) }
+.reader-toggle input:checked + .switch-rail { background: var(--text); border-color: var(--text) }
+.reader-toggle input:checked + .switch-rail::after { inset-inline-start: 16px; background: var(--bg) }
+.reader-toggle input:focus-visible + .switch-rail { outline: 2px solid var(--accent); outline-offset: 2px }
+.reader-toggle input:disabled + .switch-rail { opacity: .48; cursor: default }
+.success { color: var(--ok) }
+.problem-text { color: var(--bad) }
+.working-reader .ico { animation: turn-reader 1.6s linear infinite }
+@keyframes turn-reader { to { transform: rotate(360deg) } }
+.reader-section, .settings-section { margin-block-start: 16px; padding-block-start: 12px; border-block-start: 1px solid var(--line) }
+.reader-section h3, .settings-section h3 { margin: 0 0 8px; font-size: 14px }
+#cap-form { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 8px 12px }
+.cost-field, .cost-meter { display: grid; gap: 4px }
+.cost-field label, .cost-meter .quiet { color: var(--muted); font-size: 12.5px }
+#cap { width: 9rem; min-height: 40px; padding-inline: 10px; font-family: var(--mono) }
+.cost-meter { flex: 1; min-width: 12rem }
+.cost-label { display: flex; justify-content: space-between; align-items: baseline; gap: 8px }
+#cap-label { font: 500 11.5px/1 var(--mono) }
+.reading-meter { height: 6px; background: var(--line) }
+.reading-meter > i { display: block; height: 100%; background: var(--accent) }
+#whole-book-progress { display: grid; gap: 6px }
+#key-panel { margin: 0; padding: 0; border: 0 }
+#key-panel > summary { display: flex; align-items: center; gap: 8px; list-style: none; min-height: 32px }
+#key-panel > summary::-webkit-details-marker { display: none }
+.key-chevron { margin-inline-start: auto }
+#key-panel[open] .key-chevron { transform: rotate(180deg) }
+.key-form { padding-block-start: 9px; border-block-start: 1px solid var(--line) }
+.key-form label { color: var(--muted); font-size: 12.5px }
+.key-form .inline-form { flex-wrap: wrap; margin-top: 3px }
+.key-form input { min-height: 40px; font-family: var(--mono) }
+.key-form p { display: flex; align-items: center; gap: 5px }
+.key-form .ico, #paste-report .ico { width: 16px; height: 16px }
+#paste-scope, #settings-dialog fieldset { border: 0; min-width: 0; padding: 0; margin: 0 0 8px }
+#paste-scope legend, #settings-dialog legend { padding: 0; color: var(--muted); margin-block-end: 4px; font-size: 12.5px }
+#pasted-text { font: 400 18px/1.5 var(--serif) }
+#paste-report { background: var(--surface); border-color: var(--line); display: grid; gap: 7px }
+#paste-report p, #paste-report summary { display: flex; gap: 6px; align-items: center; margin: 0 }
+#paste-report summary { cursor: pointer }
+#paste-report summary .ico { color: var(--bad) }
+.settings-section:first-of-type { border: 0; margin-top: 0; padding-top: 0 }
+.settings-section > .quiet, #settings-choice { margin-block: 8px }
+#settings-choice .ico { width: 18px; height: 18px }
+#settings-donate[aria-pressed=true], #settings-decline[aria-pressed=true] { background: var(--tag); border-color: var(--text) }
+#settings-face [data-face=frank] { font-family: "Frank Ruhl Libre", serif; font-size: 15px }
+#settings-face [data-face=noto] { font-family: "Noto Serif Hebrew", serif; font-size: 15px }
+#settings-size label:not(:first-child) span { font-family: var(--mono) }
+#credits-entry { display: flex; gap: 10px; align-items: center; min-height: 48px; width: 100%;
+  color: var(--muted); border-color: var(--line); text-align: start }
+#credits-entry > span { flex: 1; display: grid; gap: 3px }
+#credits-entry small { font-size: 12px }
+#app-version { margin-block: 8px }
+@media (prefers-reduced-motion: reduce) { .working-reader .ico { animation: none } }

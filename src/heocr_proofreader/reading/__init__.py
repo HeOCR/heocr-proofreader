@@ -357,6 +357,24 @@ def _ragged(ends, width):
     return all(last - first > tolerance for first, last in zip(ends, ends[majority - 1:]))
 
 
+def _repeated_indent(lines, edge):
+    """Two recurring alignments, with the inset lines on a regular cadence."""
+    anchors = [(i, line.box[edge]) for i, line in enumerate(lines) if line.kind != 'heading']
+    if len(anchors) < 7:
+        return False
+    ordered = sorted(value for _, value in anchors)
+    for left, right in zip(ordered[2:-3], ordered[3:-2]):
+        if not .035 <= right - left <= .15 or left - ordered[0] > .026 or ordered[-1] - right > .026:
+            continue
+        groups = ([i for i, value in anchors if value <= left],
+                  [i for i, value in anchors if value >= right])
+        inset = min(groups, key=len)
+        gaps = [after - before for before, after in zip(inset, inset[1:])]
+        if min(gaps) >= 2 and max(gaps) - min(gaps) <= 1:
+            return True
+    return False
+
+
 def _verse_stanza(rows):
     # A wrapped list or a succession of speaker cues can be short and ragged, too.
     lines = [line for row in rows for line in row]
@@ -384,14 +402,25 @@ def _verse_stanza(rows):
     centres = [(left + right) / 2 for left, right in zip(lefts, rights)]
     return ((max(rights) - min(rights) <= .025 and _ragged(lefts, width))
             or (max(lefts) - min(lefts) <= .025 and _ragged(rights, width))
-            or (max(centres) - min(centres) <= .025 and _ragged(widths, width)))
+            or (max(centres) - min(centres) <= .025 and _ragged(widths, width))
+            or (_repeated_indent(lines, 2) and _ragged(lefts, width))
+            or (_repeated_indent(lines, 0) and _ragged(rights, width)))
 
 
 def _verse_runs(lines, spacing):
-    candidates = sorted((line for line in lines if line.kind == 'text' and line.box and line.words),
+    candidates = sorted((line for line in lines if line.kind in ('text', 'heading') and line.box and line.words),
                         key=lambda line: line.box[1])
     rows = []
-    for line in candidates:
+    for i, line in enumerate(candidates):
+        if (len(line.words) <= 2 and line.box[2] - line.box[0] < .16
+                and line.box[3] - line.box[1] < .5 * spacing):
+            continue  # a small subtitle or label supplies no evidence for a verse run
+        if line.kind == 'heading' and not (
+                2 <= i < len(candidates) - 2 and len(line.words) >= 3
+                and candidates[i-1].kind == candidates[i+1].kind == 'text'
+                and line.box[1] - candidates[i-1].box[1] <= 1.65 * spacing
+                and candidates[i+1].box[1] - line.box[1] <= 1.65 * spacing):
+            continue
         if not rows or line.box[1] - rows[-1][0].box[1] > .4 * spacing:
             rows.append([])
         rows[-1].append(line)
@@ -545,10 +574,17 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     paragraph = 0
     previous = None
     for line in lines:
+        if not line.words:
+            line.paragraph = paragraph
+            continue
         if previous and line.box and previous.box:
             gap = line.box[1] - previous.box[1]
             indent = line.kind == 'text' and previous.kind == 'text' and line.box[2] < right_margin - .025 and previous.box[2] >= right_margin - .025
-            if line.kind != previous.kind or gap > normal * 1.8 or indent:
+            if line.kind == previous.kind == 'verse':
+                stanza_gap = gap > 1.65 * spacing and line.box[1] - previous.box[3] > .65 * spacing
+                if stanza_gap:
+                    paragraph += 1
+            elif line.kind != previous.kind or gap > normal * 1.8 or indent:
                 paragraph += 1
         line.paragraph = paragraph
         previous = line

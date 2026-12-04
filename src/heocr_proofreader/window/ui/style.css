@@ -89,6 +89,9 @@ html[dir=rtl] .pane-bar { direction: rtl }
 .line { display: grid; grid-template-columns: 1.55rem minmax(0, 1fr); gap: .32rem; align-items: baseline }
 .text-fit .line:not(.long) .words { white-space: nowrap }
 .line + .paragraph { margin-block-start: .28em }
+.page-continuation { grid-column: 2; display: flex; gap: .45rem; align-items: center; width: fit-content; color: var(--quiet);
+  font: .85rem noto-sans-hebrew, system-ui, sans-serif; margin-block: .2rem }
+.page-continuation input { margin: 0 }
 .line-number { font: .8rem noto-sans-hebrew, system-ui, sans-serif; padding: 0; min-height: 24px; color: var(--quiet) }
 .line-number[aria-pressed="true"] { border: 2px solid var(--ink); font-weight: 700 }
 .kind-panel { margin: .25rem .7rem }

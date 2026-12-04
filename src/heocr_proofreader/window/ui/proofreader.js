@@ -112,6 +112,7 @@ function drawPage(view) {
   const active = document.activeElement;
   const focusedWord = active.dataset.token;
   const focusedLine = active.dataset.line;
+  const focusedContinuation = active.dataset.continuation;
   state.view = view;
   const all = tokens();
   const strong = all.filter(word => word.mark === "strong").length;
@@ -166,13 +167,26 @@ function drawPage(view) {
       if (token.mark && token.why) word.title = t(token.why);
       words.append(word, " ");
     }
+    if (view.line_edits && view.continuation?.line === line.id) {
+      const label = el("label", "", "page-continuation");
+      const control = el("input");
+      control.type = "checkbox";
+      control.dataset.continuation = line.id;
+      control.checked = view.continuation.joins;
+      control.disabled = !view.continuation.enabled;
+      control.onchange = () => act(() => changeText({do: "paragraph", line: line.id, start: !control.checked}));
+      label.append(control, el("span", t("continuesPreviousPage")));
+      row.append(label);
+    }
     row.append(number, words);
     return row;
   }));
   if (state.selected && !currentToken()) state.selected = null;
   drawKindSelection();
   paintSelection();
-  if (focusedWord || focusedLine) {
+  if (focusedContinuation) {
+    ($("lines").querySelector(".page-continuation input") ?? $("text")).focus({preventScroll: true});
+  } else if (focusedWord || focusedLine) {
     (wordNode(focusedWord) ?? lineNode(focusedLine) ?? $("text")).focus({preventScroll: true});
   }
   if (state.editor?.mode === "line") paintParagraph();
@@ -802,9 +816,8 @@ function paintParagraph() {
   if (index < 0) return;
   const line = list[index];
   const field = $("paragraph");
-  $("paragraph-label").textContent = t(index === 0 ? "continuesPreviousPage" : "paragraph");
-  field.indeterminate = index === 0 && line.starts == null;
-  field.checked = index === 0 ? line.starts === false : line.paragraph !== list[index - 1].paragraph;
+  field.closest("label").hidden = state.view.continuation?.line === line.id;
+  field.checked = index > 0 && line.paragraph !== list[index - 1].paragraph;
 }
 
 function insertLine(line, where) {
@@ -1391,8 +1404,7 @@ $("select-lines").onclick = () => {
 };
 $("paragraph").onchange = event => act(() => {
   const line = state.editor.id;
-  const first = lines()[0]?.id === line;
-  return changeText({do: "paragraph", line, start: first ? !event.target.checked : event.target.checked});
+  return changeText({do: "paragraph", line, start: event.target.checked});
 });
 $("first-line").onclick = () => insertLine(null, "below");
 $("insert-above").onclick = () => insertLine(state.editor.id, "above");
@@ -1478,7 +1490,9 @@ async function poll() {
             state.overCap.get(event.page).add(event.reader);
           }
         }
-        state.refresh ||= events.some(event => event.name === "page" && event.page === state.page);
+        const index = state.book.pages.findIndex(item => item.id === state.page);
+        const previous = state.book.pages[index - 1]?.id;
+        state.refresh ||= events.some(event => event.name === "page" && (event.page === state.page || event.page === previous));
         state.bookRefresh ||= events.some(event => event.name === "page");
       }
       if (state.refresh && state.epoch === epoch) {

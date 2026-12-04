@@ -46,3 +46,44 @@ def test_n2_requests_scores_only_when_extract_supports_them(monkeypatch):
     for extract, expected in [(legacy, 'legacy'), (modern, 'scored')]:
         monkeypatch.setattr(heocr, 'extract', extract)
         assert reading.HeocrN2()._extract(job, 'invented') == expected
+
+
+def test_n2_stays_loaded_with_several_processors_and_other_models_are_left_alone(tmp_path, monkeypatch):
+    import onnxruntime
+    from heocr.ocr import crnn
+
+    loads, sessions = [], []
+
+    class Original:
+        def __init__(self, model, sha256):
+            loads.append(sha256)
+            self.alphabet, self._session = ('א',), 'one processor'
+
+    class Session:
+        def __init__(self, data, *, sess_options, providers):
+            assert data == b'invented weights' and providers == ['CPUExecutionProvider']
+            sessions.append(sess_options.intra_op_num_threads)
+
+    weights = tmp_path / 'n2.onnx'
+    weights.write_bytes(b'invented weights')
+    monkeypatch.setattr(crnn, 'CrnnReader', Original)
+    monkeypatch.setattr(onnxruntime, 'InferenceSession', Session)
+    monkeypatch.setattr(reading, '_n2_sessions', {})
+    monkeypatch.setattr(reading, '_n2_threads', lambda: 3)
+
+    reading._share_n2_session('n2')
+    reading._share_n2_session('n2')
+    first, second, other = crnn.CrnnReader(weights, 'n2'), crnn.CrnnReader(weights, 'n2'), crnn.CrnnReader(weights, 'other')
+    assert loads == ['n2', 'other'] and sessions == [3]
+    assert first._session is second._session and isinstance(first._session, Session)
+    assert first.alphabet == ('א',) and other._session == 'one processor'
+
+    reading._share_n2_session('another n2')
+    assert crnn.CrnnReader.original is Original
+
+
+def test_n2_leaves_a_processor_to_the_ordinary_reader(monkeypatch):
+    monkeypatch.setattr(reading.os, 'sched_getaffinity', lambda pid: set(range(8)), raising=False)
+    for limit, threads in [('', 7), ('4', 3), ('1', 1), ('0', 7), ('many', 7), ('99', 7)]:
+        monkeypatch.setenv('HEOCR_PROOFREADER_CPU_THREADS', limit)
+        assert reading._n2_threads() == threads

@@ -115,6 +115,11 @@ class Session:
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
 
+    def completion(self) -> dict:
+        """Completion figures for the open book."""
+        donated = getattr(self.parts.donation, "donated_pages", None)
+        return {"pages": len(self.store.book().pages), "donated": donated(self.store) if donated else 0}
+
     def page_view(self, page: str) -> dict:
         """One page: its text with all choices and marks, and how each reader did."""
         with self._lock:
@@ -149,14 +154,15 @@ class Session:
             raise PartError("bad_change")
         with self._lock:
             text = self.store.text(page)
-            if text is not None and (revision is None or revision == text.revision):
+            accepted = text is not None and (revision is None or revision == text.revision)
+            if accepted:
                 ids = set(tokens)
                 seen = [token for token in text.tokens() if token.id in ids and not token.looked]
                 if seen:
                     for token in seen:
                         token.looked = True
                     self.store.save_text(text)
-            return self.page_view(page)
+            return {**self.page_view(page), "looked_revision": text.revision if accepted else None}
 
     def scan(self, page: str) -> Path:
         with self._scans:

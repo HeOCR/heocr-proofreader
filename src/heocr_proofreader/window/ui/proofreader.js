@@ -14,6 +14,10 @@ const state = {
   selectingLines: false, kindLines: new Set(),
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
+const problems = new Set([
+  "bad_change", "bad_key", "bug", "docx_extension", "encrypted", "key_access", "file_missing", "file_open", "no_pages", "no_such_place",
+  "not_read_yet", "not_supported", "page_open", "read_first", "stale_choice", "stale_page", "unreadable", "unread_places",
+]);
 const services = ["gemini", "claude"];
 const pageStateMark = {new: "○", reading: "…", ready: "●", open: "◐", done: "✓"};
 let lookedSave = Promise.resolve();
@@ -74,7 +78,17 @@ function translate() {
 
 function status(key, values) {
   const target = document.querySelector("dialog[open] .dialog-status") ?? $("status");
-  target.textContent = key ? t(key, values) : "";
+  showMessage(target, key, values);
+}
+
+function showMessage(target, key, values, sign = problems.has(key) ? "warning" : null) {
+  const text = key ? t(key, values) : "";
+  const warning = sign === "warning";
+  target.classList.toggle("problem", warning);
+  target.setAttribute("role", warning ? "alert" : "status");
+  target.replaceChildren();
+  if (sign) target.append(icon(sign));
+  if (text) target.append(el("span", text));
 }
 
 async function request(name, ...args) {
@@ -130,8 +144,6 @@ function drawPage(view) {
   const soft = view.review_groups?.soft.length ?? 0;
   const families = view.reader_family_count;
   const oneReader = Boolean(view.text) && families === 1;
-  $("review-page").hidden = !oneReader;
-  $("review-page").disabled = !all.length;
   if (!oneReader) state.reviewAll = false;
   drawWaiting(view);
   $("undo").disabled = !view.undo;
@@ -207,6 +219,7 @@ function drawPage(view) {
   if (state.editor?.mode === "word") updateEditorInput();
   positionEditor();
   drawReaderStatus();
+  drawReaderButton();
   scheduleFit();
   if ($("readers-dialog").open) drawReaders();
 }
@@ -285,9 +298,14 @@ function drawPrimary() {
   const marks = $("marks");
   const name = waiting ? "readingTitle" : finished ? "pageIsDone" :
     band && index >= 0 ? "placeOf" : pending.length === 1 ? "placeLeft1" :
-      pending.length ? "placesLeft" : places.length ? "allChecked" : "noPlaces";
+      pending.length ? "placesLeft" : places.length ? "allChecked" :
+        view?.reader_family_count === 1 ? "oneReaderShort" : "noPlaces";
   marks.textContent = t(name, {count: pending.length || places.length, number: index + 1, total: places.length});
-  marks.classList.toggle("review-complete", Boolean(finished || !waiting && !pending.length && places.length));
+  if (state.savedMoment || finished || name === "allChecked") {
+    marks.prepend(icon("check"));
+    if (state.savedMoment) marks.lastChild.textContent = t("savedMoment", state.savedMoment);
+  }
+  marks.classList.toggle("review-complete", Boolean(state.savedMoment || finished || !waiting && !pending.length && places.length));
   const track = $("place-track");
   track.hidden = finished || waiting || !places.length;
   track.classList.toggle("many", places.length > 30);
@@ -394,7 +412,7 @@ function showBookTitle(title) {
 
 async function openBook(book, fresh = false) {
   state.book = book;
-  state.savedPage = null;
+  state.savedPage = state.savedMoment = null;
   state.overCap.clear();
   state.dirtyCards.clear();
   state.stripIndex = 0;
@@ -414,12 +432,16 @@ async function openBook(book, fresh = false) {
 function chooseFile(source = "files", fresh = true) {
   return act(async () => {
     state.importing = true;
+    $("import-problem").hidden = true;
     const progress = $("opening-book");
     $("library-opening").hidden = false;
     progress.textContent = t("openingBook");
     try {
       const book = await request("new_book", source);
       if (book) await openBook(book, fresh);
+    } catch (error) {
+      showMessage($("import-problem"), error.message, {}, "warning");
+      $("import-problem").hidden = false;
     } finally {
       state.importing = false;
       $("library-opening").hidden = true;
@@ -440,7 +462,7 @@ async function showLibrary() {
   drawLibrary(await request("library"));
 }
 
-function drawLibrary(books) {
+function drawLibrary(books, focus = true) {
   state.libraryBooks = books;
   const empty = !books.length;
   $("welcome").classList.toggle("empty-library", empty);
@@ -476,7 +498,7 @@ function drawLibrary(books) {
     row.append(group, action, progress);
     return row;
   }));
-  ($("books").querySelector(".primary") ?? $("books").querySelector(".library-title") ?? $("welcome-open")).focus();
+  if (focus) ($("books").querySelector(".primary") ?? $("books").querySelector(".library-title") ?? $("welcome-open")).focus();
 }
 
 function showBookDetails(first = false) {
@@ -595,17 +617,25 @@ async function drawSpread() {
     image.style.height = `${(y1 - y0) * 100}%`;
     return {image, aspect: image.naturalWidth / (x1 - x0) / (image.naturalHeight / (y1 - y0))};
   }));
-  const aspect = tiles[0].aspect;
+  source.dataset.aspect = tiles[0].aspect;
+  fitSpread();
+  source.append(...tiles.map(tile => tile.image));
+}
+
+function fitSpread() {
+  const source = $("source-scan");
   const preview = $("split-preview");
+  const aspect = Number(source.dataset.aspect);
+  if (!aspect || !preview.clientHeight) return;
   const width = Math.min(preview.clientWidth, preview.clientHeight * aspect);
   source.style.width = `${width}px`;
   source.style.height = `${width / aspect}px`;
-  source.append(...tiles.map(tile => tile.image));
 }
 
 async function showSplit() {
   closeEditor(false);
   $("split-status").textContent = "";
+  $("split-book-name").textContent = state.book.title;
   $("split-dialog").showModal();
   await drawSpread();
   $("cut-slider").focus();
@@ -630,6 +660,9 @@ function drawWaiting(view) {
   box.hidden = Boolean(view.text);
   $("text").classList.toggle("waiting", !view.text);
   if (box.hidden) return;
+  const noDraft = !view.busy.length && (view.readings.length > 0 || view.page.state !== "reading");
+  $("text-status").textContent = t(noDraft ? "noDraft" : "readingTitle");
+  $("reading-pending").hidden = noDraft;
   const rows = new Map(state.book.readers.map(reader => [reader.id, reader]));
   for (const service of services) {
     if (!rows.has(service)) rows.set(service, {id: service, family: service, paid: true, ready: "readerUnavailable"});
@@ -648,18 +681,24 @@ function drawWaiting(view) {
 function drawReaderStatus() {
   const view = state.view;
   const result = readerNotice(state.book, view, state.overCap.get(state.page));
-  let message = "";
-  if (result) {
-    const reader = result.reader ? `\u2068${t(result.reader)}\u2069` : "";
-    message = t(result.key, {reader});
-  } else if (view?.text && view.reader_family_count === 1) {
-    const count = tokens().filter(token => token.mark).length;
-    message = t(count ? "oneReaderMarks" : "oneReaderNoMarks", {count});
-  }
   const line = $("reader-status");
-  if (line.textContent !== message) line.textContent = message;
-  line.title = message;
-  line.hidden = !message || !view?.text;
+  const action = $("notice-action");
+  const notice = $("notice-message");
+  const count = tokens().filter(token => token.mark).length;
+  const single = view?.text && view.reader_family_count === 1;
+  const key = result?.key ?? (single ? count ? "oneReaderMarks" : "oneReaderNoMarks" : null);
+  const reader = result?.reader ? `\u2068${t(result.reader)}\u2069` : "";
+  const text = key ? t(key, {count, reader}) : "";
+  const busy = key === "noticeReading";
+  const problem = result && !busy;
+  if (notice.textContent !== text) notice.replaceChildren(icon(busy ? "spinner" : problem ? "warning" : "info"), el("span", text));
+  notice.classList.toggle("warning", Boolean(problem));
+  line.title = text;
+  line.hidden = !text || !view?.text;
+  $("review-page").hidden = !single || !problem || !tokens().length;
+  action.hidden = !problem && (!single || !tokens().length);
+  action.textContent = t(problem ? "readers" : "reviewPage");
+  action.onclick = problem ? () => act(showReaders) : reviewFromStart;
 }
 
 function readerMessage(reader, reading, busy) {
@@ -676,6 +715,23 @@ function readerMessage(reader, reading, busy) {
   return t(reader.ready || "readerWaiting");
 }
 
+function drawReaderButton() {
+  if (!state.book || !state.view) return;
+  const active = state.book.readers.filter(reader => !reader.ready &&
+    (!reader.paid || state.book.families.includes(reader.family)));
+  const reading = state.view.busy.length > 0;
+  const good = state.view.readings.filter(result => result.status === "ok").length;
+  const key = reading ? "readersSome" : state.view.reader_family_count === 1 ? "oneReaderShort" :
+    good ? "readersAll" : "readers";
+  const label = t(key, {a: good, n: reading ? Math.max(good, active.length) : good});
+  const button = $("readers");
+  button.querySelector("use").setAttribute("href", reading ? "#icon-spinner" : "#icon-readers");
+  button.classList.toggle("working-reader", reading);
+  $("reader-button-label").textContent = label;
+  button.title = t("readers") === label ? label : `${t("readers")} · ${label}`;
+  button.setAttribute("aria-label", button.title);
+}
+
 function drawReaders() {
   const {view, book} = state;
   if (!view || !book) return;
@@ -688,6 +744,9 @@ function drawReaders() {
   for (const [id, reading] of perReader) {
     if (!rows.has(id)) rows.set(id, {id, family: reading.family, paid: false});
   }
+  $("readers-page").textContent = `${t("onThisPage")} · ${t("pageShort", {
+    number: book.pages.findIndex(page => page.id === state.page) + 1,
+  })}`;
   $("reader-results").replaceChildren(...Array.from(rows.values(), reader => {
     const id = reader.id;
     const title = t(id);
@@ -695,19 +754,23 @@ function drawReaders() {
     const busy = view.busy.includes(id);
     const enabled = !reader.paid || book.families.includes(reader.family);
     const row = el("div", "", "reader-row");
-    const about = el("div");
-    const name = el("strong");
-    name.append(el("bdi", title));
-    about.append(name, el("p", readerMessage(reader, reading, busy), "reader-summary"));
-    row.append(about);
+    const about = el("div", "", "reader-name");
+    about.append(el("strong", title), el("span", t(reader.paid ? "cloud" : "local"), "quiet"));
+    const success = reading?.status === "ok";
+    const problem = !busy && (reading ? ["failed", "refused"].includes(reading.status) :
+      enabled && Boolean(reader.ready || state.overCap.get(state.page)?.has(id)));
+    const label = el("p", "", `reader-summary${success ? " success" : problem ? " problem-text" : ""}`);
+    label.append(icon(busy ? "spinner" : success ? "check" : problem ? "warning" : "info"),
+      el("span", readerMessage(reader, reading, busy)));
     const controls = el("div", "", "reader-buttons");
-    if (reader.paid) {
-      const label = el("label");
+    if (id !== "gemini-pasted") {
+      const toggle = el("label", "", "reader-toggle");
       const input = el("input");
       input.type = "checkbox";
+      input.setAttribute("role", "switch");
       input.checked = enabled;
       input.dataset.readerControl = `enable-${id}`;
-      input.disabled = reader.ready === "readerUnavailable";
+      input.disabled = !reader.paid || reader.ready === "readerUnavailable";
       input.setAttribute("aria-label", t("readerEnabled", {reader: title}));
       input.onchange = () => act(async () => {
         const families = new Set(state.book.families);
@@ -717,27 +780,47 @@ function drawReaders() {
         await setReaderBook({families: Array.from(families)});
         if (turnedOff && $("readers-dialog").open) status("noticeOff", {reader: title});
       });
-      label.append(input, " ", t("readerOn"));
-      controls.append(label);
+      const rail = el("span", "", "switch-rail");
+      rail.setAttribute("aria-hidden", "true");
+      toggle.append(input, rail);
+      controls.append(toggle);
     }
     if (id !== "gemini-pasted" && enabled && !reader.ready && !busy && view.page.state !== "done") {
-      const retry = button(t("readerRetry"), () => act(async () => {
+      const retry = button("", () => act(async () => {
         state.overCap.get(state.page)?.delete(id);
         await call("read_again", state.page, id);
         drawPage(await call("page_view", state.page));
         status("readerQueued");
-      }));
-      retry.setAttribute("aria-label", t("readerRetryNamed", {reader: title}));
+      }), "icon-button");
+      retry.append(icon("retry"));
+      retry.title = t("readerRetryNamed", {reader: title});
+      retry.setAttribute("aria-label", retry.title);
       retry.dataset.readerControl = `retry-${id}`;
       controls.append(retry);
     }
-    row.append(controls);
+    row.append(about, label, controls);
     return row;
   }));
   $("spent").textContent = t("spent", {cost: costLabel(book.spent_usd)});
-  $("read-all").textContent = t(book.reading_all ? "stopAll" : "readAll");
+  $("cap-label").textContent = costLabel(book.cap_usd);
+  const meter = $("spent-meter");
+  meter.setAttribute("aria-valuemax", String(Math.max(book.cap_usd, .01)));
+  meter.setAttribute("aria-valuenow", String(Math.min(book.spent_usd, book.cap_usd)));
+  meter.setAttribute("aria-valuetext", $("spent").textContent);
+  meter.firstElementChild.style.width = `${book.cap_usd ? Math.min(100, book.spent_usd / book.cap_usd * 100) : 0}%`;
+
+  const whole = $("whole-book-progress");
+  whole.hidden = !book.reading_all;
+  if (!whole.hidden) {
+    const read = book.pages.filter(page => ["ready", "open", "done"].includes(page.state)).length;
+    $("whole-book-label").textContent = t("wholeBookRunning", {n: read, t: book.pages.length});
+    whole.querySelector("i").style.width = `${read / book.pages.length * 100}%`;
+  }
+  $("read-all").replaceChildren(icon(book.reading_all ? "stop" : "play"),
+    document.createTextNode(t(book.reading_all ? "stopAll" : "readAll")));
+  drawReaderButton();
   if (current) {
-    ($("reader-results").querySelector(`[data-reader-control="${current}"]`) ?? $("read-all")).focus({preventScroll: true});
+    ($("reader-results").querySelector(`[data-reader-control="${current}"]:not(:disabled)`) ?? $("read-all")).focus({preventScroll: true});
   }
 }
 
@@ -770,7 +853,12 @@ function keyForm(service) {
 
   function display(result) {
     check.disabled = forget.disabled = !result.stored;
-    output.textContent = t(result.result || (result.stored ? "keyStored" : "no_key"));
+    check.hidden = forget.hidden = !result.stored;
+    input.placeholder = result.stored ? "••••••••••••••••" : "";
+    const code = result.result || (result.stored ? "keyStored" : "no_key");
+    const safe = ["keyStored", "keyValid"].includes(code);
+    output.replaceChildren(icon(safe ? "private" : "info"), document.createTextNode(t(code)));
+    output.classList.toggle("success", safe);
   }
   function changeKey(action) {
     return act(async () => {
@@ -796,7 +884,7 @@ function keyForm(service) {
 async function showReaders() {
   closeEditor(false);
   state.book = await call("book_view");
-  $("cap").value = state.book.cap_usd;
+  $("cap").value = Number(state.book.cap_usd).toFixed(2);
   $("gemini-with-paste").checked = state.book.api_despite_paste;
   $("readers-dialog").querySelector(".dialog-status").textContent = "";
   $("key-panel").open = false;
@@ -817,8 +905,14 @@ function pasteReport(report) {
   const pageNames = ids => ids.map(id => state.book.pages.findIndex(page => page.id === id) + 1).filter(Boolean).join(", ");
   const matched = report.pages.length ? t("pasteMatched", {count: report.pages.length, pages: pageNames(report.pages)}) : t("pasteNoMatch");
   const box = $("paste-report");
-  box.replaceChildren(el("p", matched));
-  if (report.unsure.length) box.append(el("p", t("pasteUnsure", {pages: pageNames(report.unsure)})));
+  const result = el("p", "", report.pages.length ? "success" : "");
+  result.append(icon(report.pages.length ? "check" : "info"), document.createTextNode(matched));
+  box.replaceChildren(result);
+  if (report.unsure.length) {
+    const line = el("p");
+    line.append(icon("info"), document.createTextNode(t("pasteUnsure", {pages: pageNames(report.unsure)})));
+    box.append(line);
+  }
   if (report.left.length) {
     const details = el("details");
     const list = el("ul");
@@ -827,14 +921,16 @@ function pasteReport(report) {
       item.dir = "auto";
       list.append(item);
     }
-    details.append(el("summary", t("pasteLeft", {count: report.left.length})), list);
+    const label = el("summary");
+    label.append(icon("warning"), document.createTextNode(t("pasteLeft", {count: report.left.length})));
+    details.append(label, list);
     box.append(details);
   }
   box.hidden = false;
 }
 
 function pasteTarget() {
-  return $("paste-scope").value === "page" ? state.page : null;
+  return $("paste-form").elements.scope.value === "page" ? state.page : null;
 }
 
 function showFind() {
@@ -880,9 +976,45 @@ async function showPasteReport(report) {
   pasteReport(report);
 }
 
+function figure(count, label) {
+  const item = el("li");
+  item.append(el("strong", count), el("span", t(label)));
+  return item;
+}
+
 function exportCounts(undone, strong) {
-  $("export-counts").replaceChildren(el("li", t("exportUndone", {count: undone})),
-                                   el("li", t("exportStrong", {count: strong})));
+  $("export-counts").replaceChildren(figure(undone, "unfinishedFigure"), figure(strong, "strongFigure"));
+}
+
+async function showBookComplete() {
+  const {pages, donated} = await call("completion");
+  $("complete-counts").replaceChildren(figure(pages, "pages"), figure(donated, "donatedFigure"));
+  $("book-complete-summary").textContent = t("bookDoneBody", {pages, title: `\u2068${state.book.title}\u2069`});
+  $("book-complete-dialog").showModal();
+  $("finished-word").focus();
+}
+
+function showKeyboardHelp() {
+  const shortcuts = [
+    ["Enter", "helpEnter"], ["Tab / Shift+Tab", "helpTab"], ["1–4", "helpChoice"],
+    [t("helpTypeKey"), "helpType"], ["F2", "helpFocus"], ["← / →", "helpArrows"], ["↑ / ↓", "helpPages"], ["Esc", "helpEscape"],
+    ["⌘/Ctrl+Z", "helpUndo"], ["⌘/Ctrl+− / +", "helpSize"], ["⌘/Ctrl+F", "helpFind"],
+    ["F4 / Alt+L", "helpLine"], ["Alt+1–7", "helpKind"], ["Alt+X", "helpUnread"],
+    ["Alt+↑ / ↓", "helpInsert"], ["Alt+Enter", "helpSplit"], ["Alt+J", "helpJoin"],
+    ["Shift+Enter", "helpNewline"], ["Home / End", "helpHome"],
+  ];
+  $("shortcuts").replaceChildren(...shortcuts.flatMap(([keys, label]) => {
+    const term = el("dt");
+    term.append(el("kbd", keys));
+    return [term, el("dd", t(label))];
+  }));
+  $("kind-shortcuts").replaceChildren(...kinds.map((kind, index) => {
+    const item = el("li");
+    item.append(el("kbd", `Alt+${index + 1}`), el("span", t(kind)));
+    return item;
+  }));
+  $("keyboard-dialog").showModal();
+  $("close-key-help").focus();
 }
 
 async function showExport() {
@@ -892,6 +1024,11 @@ async function showExport() {
   exportCounts(pages.filter(page => page.state !== "done").length,
                pages.reduce((sum, page) => sum + page.strong, 0));
   $("export-result").textContent = "";
+  $("export-counts").hidden = false;
+  $("export-ready").hidden = pages.some(page => page.state !== "done");
+  showMessage($("export-ready"), "saveWordReady", {}, "check");
+  $("close-export").classList.remove("primary");
+  $("export-path").hidden = $("reveal-export").hidden = true;
   $("export-dialog").querySelector(".dialog-status").textContent = "";
   $("save-export").hidden = false;
   $("export-dialog").showModal();
@@ -937,8 +1074,12 @@ function reportLooked(token) {
     if (page !== state.page || !view.review?.places.some(place => place.token === token && !place.looked)) return;
     const seen = await call("looked", page, [token], view.text.revision);
     if (page === state.page && view === state.view) {
-      state.view = {...view, review: seen.review};
-      drawReviewStatus();
+      if (seen.looked_revision === null) {
+        drawPage(seen);
+      } else {
+        state.view = {...view, text: {...view.text, revision: seen.looked_revision}, review: seen.review};
+        drawReviewStatus();
+      }
     }
   }).catch(error => status(error.message));
 }
@@ -1299,11 +1440,19 @@ async function finishPage(confirmed = false) {
   const index = pages.findIndex(page => page.id === state.page);
   const next = pages.slice(index + 1).find(page => page.state !== "done") ?? pages.find(page => page.state !== "done");
   if (next) {
+    const moment = {number: index + 1, done: pages.filter(page => page.state === "done").length, total: pages.length};
+    state.savedMoment = moment;
+    setTimeout(() => {
+      if (state.savedMoment !== moment) return;
+      state.savedMoment = null;
+      if (state.view) drawPrimary();
+    }, 2600);
     await showPage(next.id);
     $("text").focus();
   } else {
     drawSavedPage();
     $("export-finished").focus();
+    await showBookComplete();
   }
 }
 
@@ -1379,7 +1528,10 @@ function setFace(face) {
 }
 
 function saveSize(size) {
-  return act(async () => setSize((await request("preference", "text_size", size)).text_size));
+  return act(async () => {
+    setSize((await request("preference", "text_size", size)).text_size);
+    drawSettings();
+  });
 }
 
 function changeSize(amount) {
@@ -1411,8 +1563,51 @@ function chooseConsent(choice) {
     const first = state.consent === "unasked";
     state.consent = (await request("preference", "consent", choice)).consent;
     consentSummary();
+    drawSettings();
     if (first) $("consent-dialog").close();
   });
+}
+
+function drawSettings() {
+  const yes = state.consent === "yes";
+  $("settings-choice").replaceChildren(icon(yes ? "donate" : "info"),
+    el("strong", t(yes ? "consentCurrentYes" : "consentCurrentNo")));
+  $("settings-donate").setAttribute("aria-pressed", String(yes));
+  $("settings-decline").setAttribute("aria-pressed", String(state.consent === "no"));
+  $("app-version").textContent = `${t("app")} ${APP_VERSION}`;
+  const custom = $("settings-custom");
+  const field = custom.querySelector("input");
+  custom.hidden = [0, 18, 20, 24, 28].includes(state.textSize);
+  field.value = custom.hidden ? "" : String(state.textSize);
+  custom.querySelector("span").textContent = field.value;
+  for (const [id, value] of [["settings-face", root.dataset.face], ["settings-size", String(state.textSize)],
+    ["settings-language", state.language]]) {
+    for (const radio of $(id).querySelectorAll("input")) radio.checked = radio.value === value;
+  }
+}
+
+let settingsOpener;
+
+function showSettings() {
+  settingsOpener = document.activeElement;
+  closeEditor(false);
+  drawSettings();
+  $("settings-dialog").showModal();
+}
+
+async function changeLanguage(language) {
+  closeEditor(false);
+  state.language = (await request("preference", "language", language)).language;
+  translate();
+  if (state.view) {
+    drawPage(state.view);
+    revealPage(state.stripIndex);
+  } else if (!$("settings-dialog").open) {
+    drawLibrary(state.libraryBooks);
+  } else {
+    drawLibrary(state.libraryBooks, false);
+  }
+  drawSettings();
 }
 
 function scanWord(x, y) {
@@ -1552,19 +1747,35 @@ $("welcome-open").onclick = () => chooseFile();
 $("open-folder").onclick = () => chooseFile("folder");
 $("library").onclick = () => act(showLibrary);
 $("book-details").onclick = () => showBookDetails();
-$("readers").onclick = () => act(showReaders);
+$("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
+$("key-help").onclick = showKeyboardHelp;
+$("close-key-help").onclick = $("close-key-help-footer").onclick = () => $("keyboard-dialog").close();
+$("close-book-complete").onclick = () => $("book-complete-dialog").close();
+$("finished-library").onclick = () => {
+  $("book-complete-dialog").close();
+  act(showLibrary);
+};
+$("finished-word").onclick = () => {
+  $("book-complete-dialog").close();
+  act(showExport);
+};
+$("reveal-export").onclick = () => act(() => request("reveal_export"));
 $("export").onclick = () => act(showExport);
-$("close-export").onclick = () => $("export-dialog").close();
+$("close-export").onclick = $("dismiss-export").onclick = () => $("export-dialog").close();
 $("save-export").onclick = () => act(async () => {
   const result = await request("export_word");
   if (result) {
     exportCounts(result.undone.length, result.strong);
-    $("export-result").textContent = t("exportSaved");
+    $("export-counts").hidden = $("export-ready").hidden = true;
+    $("close-export").classList.add("primary");
+    showMessage($("export-result"), "exportSaved", {}, "check");
+    $("export-path").textContent = result.path ?? "";
+    $("export-path").hidden = $("reveal-export").hidden = !result.path;
     $("close-export").focus();
     $("save-export").hidden = true;
   }
 });
-$("close-readers").onclick = () => $("readers-dialog").close();
+$("close-readers").onclick = $("close-reader-footer").onclick = () => $("readers-dialog").close();
 $("readers-dialog").onclose = () => $("key-forms").replaceChildren();
 $("key-panel").ontoggle = () => {
   if ($("key-panel").open && !$("key-forms").hasChildNodes()) {
@@ -1583,7 +1794,7 @@ $("read-all").onclick = () => act(async () => {
   drawReaders();
   status(enabled ? "readAllOn" : "readAllOff");
 });
-$("open-paste").onclick = showPaste;
+$("open-paste").onclick = $("menu-paste").onclick = showPaste;
 $("close-paste").onclick = () => $("paste-dialog").close();
 $("paste-word").onclick = () => act(async () => showPasteReport(await request("paste_word", pasteTarget())));
 $("paste-form").onsubmit = event => {
@@ -1668,31 +1879,32 @@ for (const face of $("size-menu").querySelectorAll("[data-face]")) {
   face.onclick = () => act(async () => setFace((await request("preference", "text_face", face.dataset.face)).text_face));
 }
 $("text-larger").onclick = () => changeSize(2);
-$("settings").onclick = $("book-settings").onclick = showConsent;
+$("settings").onclick = $("book-settings").onclick = showSettings;
+$("close-settings").onclick = $("close-settings-footer").onclick = () => $("settings-dialog").close();
+$("settings-donate").onclick = () => chooseConsent("yes");
+$("settings-decline").onclick = () => chooseConsent("no");
+$("settings-face").onchange = event => act(async () => {
+  setFace((await request("preference", "text_face", event.target.value)).text_face);
+  drawSettings();
+});
+$("settings-size").onchange = event => saveSize(Number(event.target.value));
+$("settings-language").onchange = event => act(() => changeLanguage(event.target.value));
 $("consent-yes").onclick = () => chooseConsent("yes");
 $("consent-no").onclick = () => chooseConsent("no");
 $("close-consent").onclick = () => $("consent-dialog").close();
 $("consent-dialog").oncancel = event => {
   if (state.consent === "unasked") event.preventDefault();
 };
-$("language").onclick = $("book-language").onclick = () => act(async () => {
-  closeEditor(false);
-  const language = state.language === "he" ? "en" : "he";
-  state.language = (await request("preference", "language", language)).language;
-  translate();
-  if (state.view) {
-    drawPage(state.view);
-    revealPage(state.stripIndex);
-  } else drawLibrary(state.libraryBooks);
-});
+$("language").onclick = $("book-language").onclick = () => act(() => changeLanguage(state.language === "he" ? "en" : "he"));
 $("undo").onclick = () => act(() => changeText({do: "undo"}));
 $("note").onclick = () => openNote();
-$("review-page").onclick = () => {
+function reviewFromStart() {
   const first = tokens()[0];
   if (!first) return;
   state.reviewAll = true;
   selectWord(first.id, isUnread(first));
-};
+}
+$("review-page").onclick = reviewFromStart;
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
 $("done").onclick = () => act(finishPage);
 $("finish-dialog").onclose = event => {
@@ -1874,6 +2086,7 @@ document.addEventListener("dragover", event => {
 });
 document.addEventListener("drop", event => event.preventDefault());
 new ResizeObserver(scheduleFit).observe($("text"));
+new ResizeObserver(fitSpread).observe($("split-preview"));
 document.fonts.addEventListener("loadingdone", scheduleFit);  // the Hebrew font loads only when the first page is drawn
 window.addEventListener("resize", () => {
   paintWordsOnScan();

@@ -171,3 +171,12 @@ def test_choice_keeps_the_displayed_word_across_a_reader_refresh(session):
     result = session.edit('p1', {'do': 'choose', 'token': 'first', 'choice_text': displayed['text']})
     chosen = result['text']['lines'][0]['tokens'][0]
     assert chosen['text'] == 'פרק' and chosen['by'] == 'user'
+
+
+def test_looked_reports_only_the_revision_it_updated(session):
+    before = session.page_view('p1')['text']['revision']
+    visit = session.looked('p1', ['first'], before)
+    assert visit['looked_revision'] == visit['text']['revision'] == before + 1
+    assert session.looked('p1', ['second'], before)['looked_revision'] is None
+    finished = session.edit('p1', {'do': 'read_page', 'revision': visit['looked_revision']})
+    assert finished['page']['state'] == 'done'

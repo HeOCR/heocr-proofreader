@@ -100,8 +100,10 @@ def test_wire_privacy_title_and_replacement(book, consent, receiver, monkeypatch
         return 201
 
     receiver(record)
+    assert donation.donated_pages(book) == 0
     assert donation.page_done(book, 'p1', consent)
     assert donation.send_waiting(consent, threading.Event()) == 1
+    assert donation.donated_pages(book) == 1
     (scan_route, scan_headers, image), (text_route, text_headers, data) = received
     with Image.open(io.BytesIO(image)) as scan:
         scan.verify()
@@ -129,6 +131,7 @@ def test_wire_privacy_title_and_replacement(book, consent, receiver, monkeypatch
     assert donation.page_done(book, 'p1', consent)
     assert donation.page_done(book, 'p1', consent) and donation.waiting() == 1
     assert donation.send_waiting(consent, threading.Event()) == 1 and donation.waiting() == 0
+    assert donation.donated_pages(book) == 1
     revision = json.loads(received[-1][2])
     assert revision['page_id'] == ident and revision['title'] == explicit.donation_title
     assert revision['lines'][0]['text'] == 'אחרת'

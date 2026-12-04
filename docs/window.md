@@ -27,7 +27,7 @@ The library uses each book’s saved page, completion count and last-opened time
 Older books start showing the opening time after you next open them. During import,
 the opening screen shows the number of pages already found.
 
-The first-launch donation question stays unanswered until you activate one of its two buttons. Close the desktop window to leave the question for next time. Open Settings to change your choice later. The language, transcription size and divider position are saved between launches.
+The first-launch donation question stays unanswered until you activate one of its two buttons. Close the desktop window to leave the question for next time. Open Settings to change your choice later. Settings also holds the transcription face, size and interface language. The language, transcription size and divider position are saved between launches.
 The transcription toolbar starts at 18 points. Its size menu offers 14–36 points,
 Fit to pane, Frank Ruhl Libre and Noto Serif Hebrew. Ctrl/Cmd+− and Ctrl/Cmd++
 change the transcription size. Fit chooses 18–24 points and lets lines that cannot
@@ -39,6 +39,8 @@ be resolved individually. The saved-page message offers a way back, where
 Undo restores the prior draft and completion state.
 
 Save as Word shows the number of unfinished pages and remaining strong marks before you pick a destination. The same dialog reports the counts from the saved file. In the preview the Word file is saved beside the temporary fixture book.
+
+Open **Keyboard shortcuts** in the book menu for the shortcuts and the number associated with each line kind. When all pages are done, the book completion dialog shows the completed pages and the donations recorded on this computer. After saving a Word document, **Show in folder** reveals the file.
 
 ## Editing lines
 
@@ -78,3 +80,11 @@ Five repetitions on an Apple silicon Mac in Chromium at 900 × 600 gave these me
 | Scroll the strip to page 250 | 17 ms, 9 cards rendered | 1 ms, 7 cards rendered |
 | Search the whole book, first query | — | 1,170 ms |
 | Search again with the same book open | — | 44 ms |
+
+For the redesign, five headless Chromium runs at 900 × 600 opened a 400-page invented book and jumped to page 375. With the Mac shared and the test process running at low priority, the median was 5,151 ms to open, 424 ms to jump, 4,197 ms for the first search and 266 ms for a second search in the open book. The nearby list rendered 11 cards. Resolving model type hints once per class removed the repeated reflection that made the original 400-page run exceed its 30-second timeout.
+
+## Licences and credits
+
+The last row in Settings opens the offline credits. Search covers names, attributions and licences. Choose a licence tag to read its summary, bundled text and related notices. The return button goes back to the tag. In the search field, Escape clears the query first. The next Escape goes back to Settings and focuses the credits row. External links open in the system browser when chosen.
+
+The credits use the app's packaged notices, model inventory, font licences and third-party audit. The training groups come from the model notices and n2's source list. A checkout without installed model notices still shows the app, fonts and available software inventory.

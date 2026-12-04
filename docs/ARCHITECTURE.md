@@ -114,7 +114,8 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 kind), an `unseen` count, and a `required` count. An unread line or an empty
 marked place backed by a measured scan box requires its own decision.
 `looked(page, tokens, revision)` records cursor or scan visits independently
-of decisions and undo. A report for an older revision is ignored.
+of decisions and undo. The result gives the accepted draft revision as
+`looked_revision`. For an older revision the visit is ignored and this field is null.
 The `read_page` edit rejects outstanding required places. It saves the
 finished snapshot, and undo restores the previous page state and marks,
 subtracts the page's own learning if it was new, and removes its pending

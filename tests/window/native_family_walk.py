@@ -25,6 +25,7 @@ parser.add_argument("--packages", type=Path, required=True)
 inputs = parser.add_mutually_exclusive_group(required=True)
 inputs.add_argument("--cases", type=Path)
 inputs.add_argument("--invented-scans", type=Path)
+parser.add_argument("--sample-index", type=int, help="Walk one case in a separate native process")
 parser.add_argument("--work", type=Path, required=True)
 args = parser.parse_args()
 args.work = args.work.resolve()
@@ -52,6 +53,10 @@ else:
         case["file"] = str((args.cases.parent / case["file"]).resolve())
         if not Path(case["file"]).is_file():
             raise FileNotFoundError(case["file"])
+if args.sample_index is not None:
+    if not 1 <= args.sample_index <= len(cases):
+        parser.error("sample index is outside the manifest")
+    cases = [cases[args.sample_index - 1]]
 
 services._keys = Memory()
 width, height, scale = (1093, 614, 1.25) if sys.platform == "win32" else (1280, 800, 2)
@@ -169,6 +174,28 @@ def watch(window, report_path):
             result["ocr_version"] = version("heocr")
             result["language"] = js("document.documentElement.lang")
             assert result["language"] == "he", "The first launch did not open in Hebrew"
+            js("""(() => {
+                window.familyTrace = [];
+                const track = (name, stage) => {
+                    familyTrace.push([name, stage, Math.round(performance.now())]);
+                    if (familyTrace.length > 50) familyTrace.shift();
+                };
+                for (const name of ['new_book', 'call', 'scan', 'remember']) {
+                    const original = window.pywebview.api[name];
+                    window.pywebview.api[name] = async (...args) => {
+                        const operation = name === 'call' ? args[0] : name;
+                        track(operation, 'start');
+                        try { return await original.apply(window.pywebview.api, args); }
+                        finally { track(operation, 'return'); }
+                    };
+                }
+                const decode = HTMLImageElement.prototype.decode;
+                HTMLImageElement.prototype.decode = async function() {
+                    track('image at ' + this.src.length + ' characters', 'decode start');
+                    try { return await decode.call(this); }
+                    finally { track('image', 'decode return'); }
+                };
+            })()""")
             click("#consent-no")
             wait("state.consent === 'no' && !$('consent-dialog').open")
             for index, case in enumerate(cases, 1):
@@ -293,6 +320,9 @@ def watch(window, report_path):
                     record.pop("step")
                 except Exception as exc:
                     record["problem"] = str(exc)
+                    record["window"] = read("({busy: state.busy, opening: state.importing, "
+                                            "image: [$('image').complete, $('image').naturalWidth, $('image').src.length], "
+                                            "status: $('scan-status').textContent, trace: familyTrace.slice(-18)})")
                     if js("Boolean(state.view)"):
                         record["last_page"] = page_reading()
                 finally:

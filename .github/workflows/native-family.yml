@@ -70,13 +70,21 @@ jobs:
               python -S tests/window/stage_public_samples.py $stage
               if ($LASTEXITCODE -ne 0) { throw "Approved samples could not be staged" }
               $fixtures = @("--cases", $manifest)
+              $indices = 1..8
             } else {
               $fixtures = @("--invented-scans", (Resolve-Path "tests/madeup/scans").Path)
+              $indices = @(0)
             }
-            python -S tests/window/native_family_walk.py --app $app.FullName --packages $packages @fixtures --work (Join-Path $stage "audit")
-            $walk = $LASTEXITCODE
-            Get-Content -LiteralPath (Join-Path $stage "audit/walk.json") -ErrorAction SilentlyContinue
-            if ($walk -ne 0) { throw "The native walk reported problems" }
+            $walkFailed = $false
+            foreach ($index in $indices) {
+              $selection = @()
+              if ($index -gt 0) { $selection = @("--sample-index", "$index") }
+              $audit = Join-Path $stage ("audit-{0:d2}" -f $index)
+              python -S tests/window/native_family_walk.py --app $app.FullName --packages $packages @fixtures @selection --work $audit
+              if ($LASTEXITCODE -ne 0) { $walkFailed = $true }
+              Get-Content -LiteralPath (Join-Path $audit "walk.json") -ErrorAction SilentlyContinue
+            }
+            if ($walkFailed) { throw "The native walk reported problems" }
           } finally {
             $uninstall = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/x `"$installer`" /qn /norestart"
             if ($uninstall.ExitCode -ne 0) { throw "Test-6 MSI uninstall failed, exit $($uninstall.ExitCode)" }
@@ -85,4 +93,4 @@ jobs:
         if: always()
         with:
           name: native-windows-family-report
-          path: ${{ runner.temp }}/test6-native/audit/walk.json
+          path: ${{ runner.temp }}/test6-native/audit-*/walk.json

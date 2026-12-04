@@ -354,13 +354,13 @@ class Api:
         groups.pop()
         return self._page_with_undo(page, view)
 
-    def _edit_page(self, page: str, change: dict) -> dict:
+    def _edit_page(self, page: str, change: dict, compact: bool = False) -> dict:
         if not isinstance(change, dict):
             raise PartError("bad_change")
         if change.get("do") == "undo":
             return self._undo_edit(page)
         if change.get("do") != "kind" or "lines" not in change:
-            view = self._session.edit(page, change)
+            view = self._session.edit(page, change, True) if compact else self._session.edit(page, change)
             self._record_undo(page, 1)
             return view
         selected = change["lines"]
@@ -397,8 +397,8 @@ class Api:
                     changes, = args
                     return self._set_book(changes)
                 if name == "show":
-                    page, = args
-                    view = self._session.show(page)
+                    page = args[0]
+                    view = self._session.show(*args)
                     self._shown_page = page
                     return self._page_with_undo(page, view)
                 if name in ("page_view", "looked"):
@@ -408,8 +408,8 @@ class Api:
                     self._page_ids = tuple(page["id"] for page in book["pages"])
                     return book
                 if name == "edit":
-                    page, change = args
-                    view = self._edit_page(page, change)
+                    page = args[0]
+                    view = self._edit_page(*args)
                     self._search.invalidate(page)
                     return view
                 if name == "read_again":

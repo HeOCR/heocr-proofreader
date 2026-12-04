@@ -21,8 +21,11 @@ const problems = new Set([
 const services = ["gemini", "claude"];
 const pageStateMark = {new: "○", reading: "…", ready: "●", open: "◐", done: "✓"};
 let lookedSave = Promise.resolve();
+let queuedVisits = null;
+let visitTimer;
 let tokenRows, pageTokens;
 let tokensById = new Map();
+let tokenLines = new Map();
 const wordNodes = new Map(), lineNodes = new Map();
 let selectedNode, focusableWord, wordBadge;
 let trackShape = "", trackActive = null;
@@ -131,6 +134,7 @@ function tokens() {
     tokenRows = rows;
     pageTokens = (rows ?? []).flatMap(line => line.tokens).filter(token => !settledEmpty(token));
     tokensById = new Map(pageTokens.map(token => [token.id, token]));
+    tokenLines = new Map((rows ?? []).flatMap(line => line.tokens.map(token => [token.id, line])));
   }
   return pageTokens;
 }
@@ -152,11 +156,7 @@ function lineNode(id) {
   return lineNodes.get(id);
 }
 
-function drawPage(view) {
-  const active = document.activeElement;
-  const focusedWord = active.dataset.token;
-  const focusedLine = active.dataset.line;
-  const focusedContinuation = active.dataset.continuation;
+function updatePageStatus(view) {
   state.view = view;
   const strong = view.review_groups?.strong.length ?? 0;
   const soft = view.review_groups?.soft.length ?? 0;
@@ -175,6 +175,28 @@ function drawPage(view) {
   drawStrip();
 
   for (const place of view.review?.places ?? []) state.track.set(place.token, place.kind);
+}
+
+function paintWord(word, token, noted) {
+  const unread = isUnread(token);
+  const label = token.text || t(unread ? "unread_line" : "missingWord");
+  word.classList.toggle("soft", token.mark === "soft");
+  word.classList.toggle("strong", token.mark === "strong");
+  word.classList.toggle("unread", unread);
+  word.classList.toggle("chosen", token.settled_by === "word" && token.choices?.[0]?.text !== token.text);
+  word.classList.toggle("has-note", noted);
+  word.querySelector("bdi").textContent = unread ? label : token.text || "□";
+  word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
+  if (token.mark && token.why) word.title = t(token.why);
+  else word.removeAttribute("title");
+}
+
+function drawPage(view) {
+  const active = document.activeElement;
+  const focusedWord = active.dataset.token;
+  const focusedLine = active.dataset.line;
+  const focusedContinuation = active.dataset.continuation;
+  updatePageStatus(view);
   const list = lines().filter(line => !line.tokens.length || !line.tokens.every(settledEmpty));
   $("lines").classList.toggle("pointed", state.book.print === "pointed" ||
     list.some(line => line.kind === "verse" && line.tokens.some(token => /[ְ-ּׁׂ]/.test(token.text))));
@@ -202,18 +224,12 @@ function drawPage(view) {
     const words = el("div", "", "words");
     for (const token of line.tokens) {
       if (settledEmpty(token)) continue;
-      const unread = isUnread(token);
-      const label = token.text || t(unread ? "unread_line" : "missingWord");
-      const word = button("", null, `word ${token.mark}`);
-      if (unread) word.classList.add("unread");
-      if (token.settled_by === "word" && token.choices?.[0]?.text !== token.text) word.classList.add("chosen");
-      if (view.text?.notes.some(note => note.token === token.id)) word.classList.add("has-note");
+      const word = button("", null, "word");
       word.dataset.token = token.id;
       word.tabIndex = -1;
       wordNodes.set(token.id, word);
-      word.append(el("bdi", unread ? label : token.text || "□"));
-      word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
-      if (token.mark && token.why) word.title = t(token.why);
+      word.append(el("bdi"));
+      paintWord(word, token, view.text?.notes.some(note => note.token === token.id) ?? false);
       words.append(word, " ");
     }
     if (view.line_edits && view.continuation?.line === line.id) {
@@ -409,6 +425,7 @@ function rememberPosition() {
 }
 
 async function showPage(page, selected = null, showChoices = true) {
+  const visits = takeVisits();
   closeEditor(false);
   state.page = page;
   state.track.clear();
@@ -422,7 +439,7 @@ async function showPage(page, selected = null, showChoices = true) {
   $("image-frame").hidden = true;
   $("scan-status").hidden = false;
   $("scan-status").textContent = t("pendingScan");
-  const draft = call("show", page);
+  const draft = call("show", page, true);
   const scan = request("scan", page).then(src => ({src}), error => ({error}));
   drawPage(await draft);
   revealPage(state.book.pages.findIndex(item => item.id === page));
@@ -437,6 +454,7 @@ async function showPage(page, selected = null, showChoices = true) {
     $("scan-status").hidden = true;
     $("scan").scrollTop = imageRestingScroll();
   }
+  saveVisits(visits);
 }
 
 function showBookTitle(title) {
@@ -487,6 +505,7 @@ function chooseFile(source = "files", fresh = true) {
 }
 
 async function showLibrary() {
+  await saveVisits(takeVisits());
   closeEditor(false);
   $("book").hidden = true;
   $("book-start").hidden = $("book-places").hidden = $("book-actions").hidden = true;
@@ -1108,7 +1127,7 @@ function selectWord(id, showEditor = true) {
 }
 
 async function changeText(change) {
-  await lookedSave;
+  await saveVisits(takeVisits());
   try {
     drawPage(await call("edit", state.page, change));
   } catch (error) {
@@ -1117,27 +1136,94 @@ async function changeText(change) {
   }
 }
 
-function reportLooked(token) {
-  if (!state.view?.review?.places.some(place => place.token === token && !place.looked)) return;
-  const page = state.page;
+function takeVisits() {
+  clearTimeout(visitTimer);
+  const visits = queuedVisits;
+  queuedVisits = null;
+  return visits;
+}
+
+function saveVisits(batch) {
+  if (!batch) return lookedSave;
+  const {page, revision, tokens: ids} = batch;
   lookedSave = lookedSave.then(async () => {
     const view = state.view;
-    if (page !== state.page || !view.review?.places.some(place => place.token === token && !place.looked)) return;
-    const seen = await call("looked", page, [token], view.text.revision, true);
-    if (page === state.page && view === state.view) {
-      if (seen.looked_revision === null) {
-        drawPage(seen);
-      } else {
-        state.view = {...view, text: {...view.text, revision: seen.looked_revision}, review: seen.review};
-        drawReviewStatus();
+    const seen = await call("looked", page, [...ids], revision, true);
+    if (page !== state.page || view !== state.view || view.text?.revision !== revision) return;
+    if (seen.looked_revision === null) {
+      drawPage(seen);
+    } else {
+      state.view = {...view, text: {...view.text, revision: seen.looked_revision}, review: seen.review};
+      if (queuedVisits?.page === page && queuedVisits.revision === revision) {
+        queuedVisits.revision = seen.looked_revision;
       }
+      drawReviewStatus();
     }
   }).catch(error => status(error.message));
+  return lookedSave;
+}
+
+function reportLooked(token) {
+  if (state.page !== state.view?.page.id || !state.view.review?.places.some(place => place.token === token && !place.looked)) return;
+  const {page, view} = state;
+  if (queuedVisits && (queuedVisits.page !== page || queuedVisits.revision !== view.text.revision)) {
+    saveVisits(takeVisits());
+  }
+  queuedVisits ??= {page, revision: view.text.revision, tokens: new Set()};
+  queuedVisits.tokens.add(token);
+  clearTimeout(visitTimer);
+  visitTimer = setTimeout(() => saveVisits(takeVisits()), 250);
+}
+
+function drawConfirmation(result) {
+  const {patch, ...view} = result;
+  const text = {...state.view.text, revision: patch.revision};
+  let changedText = false;
+  for (const update of patch.words) {
+    const token = tokenById(update.id);
+    changedText ||= token.text !== update.text;
+    Object.assign(token, update);
+    const word = wordNode(update.id);
+    if (word) paintWord(word, token, text.notes.some(note => note.token === token.id));
+    const line = tokenLines.get(update.id);
+    if (line?.by === "user") {
+      lineNode(line.id)?.closest(".line")?.classList.toggle("added-line", line.tokens.every(item => item.by === "user"));
+    }
+  }
+  updatePageStatus({...view, text});
+  const paragraph = $("lines").querySelector(".page-continuation input");
+  if (paragraph && view.continuation) {
+    paragraph.checked = view.continuation.joins;
+    paragraph.disabled = !view.continuation.enabled;
+  }
+  drawReaderStatus();
+  drawReaderButton();
+  if (changedText) scheduleFit();
+}
+
+async function confirmWord(token) {
+  await lookedSave;
+  const batch = takeVisits();
+  const revision = state.view.text.revision;
+  try {
+    const result = await call("edit", state.page, {do: "confirm", token: token.id, revision,
+      visits: batch?.revision === revision ? [...batch.tokens] : []}, true);
+    drawConfirmation(result);
+    return true;
+  } catch (error) {
+    if (error.message !== "stale_choice") {
+      saveVisits(batch);
+      throw error;
+    }
+    drawPage(await call("page_view", state.page, true));
+    status("stale_choice");
+    return false;
+  }
 }
 
 async function moveNext(confirm) {
   const token = currentToken();
-  if (confirm && token?.mark && !isUnread(token)) await changeText({do: "confirm", token: token.id});
+  if (confirm && token?.mark && !isUnread(token) && !await confirmWord(token)) return;
   if (state.reviewAll) {
     const words = tokens();
     const next = words[words.findIndex(word => word.id === token?.id) + 1];
@@ -1459,7 +1545,7 @@ function drawSavedPage() {
 }
 
 async function finishPage(confirmed = false, blank = false) {
-  await lookedSave;
+  await saveVisits(takeVisits());
   const input = $("editor-input");
   if (state.editor && input.value !== state.editor.text) {
     status("saveCorrectionFirst");

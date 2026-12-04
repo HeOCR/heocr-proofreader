@@ -18,7 +18,7 @@ from heocr_proofreader import editing
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
-from heocr_proofreader.model import Page, PageText, Reading, Weights, dump, reading_from_text
+from heocr_proofreader.model import Page, PageText, Reading, Token, Weights, dump, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Reader
 from heocr_proofreader.settings import CONSENT_VERSION, Settings
 from heocr_proofreader.store import StaleText, Store, now
@@ -59,6 +59,29 @@ def set_consent(settings: Settings, consent: str, parts: Parts | None = None) ->
             settings.save()
         finally:
             (parts or Parts()).donation.forget()
+
+
+def _window_word(token: Token) -> dict:
+    # The transcript needs display fields. Its review metadata is sent separately.
+    word = {"id": token.id, "text": token.text, "mark": token.mark}
+    for field in ("why", "settled_by", "box", "choices"):
+        if value := getattr(token, field):
+            word[field] = dump(value)
+    if token.by == "user":
+        word["by"] = token.by
+    return word
+
+
+def _window_text(text: PageText) -> dict:
+    return {
+        "revision": text.revision, "notes": dump(text.notes),
+        "lines": [
+            {"id": line.id, "kind": line.kind, "by": line.by, "paragraph": line.paragraph,
+             "box": dump(line.box), "starts": line.starts,
+             "tokens": [_window_word(token) for token in line.tokens]}
+            for line in text.lines
+        ],
+    }
 
 
 class Session:
@@ -121,24 +144,37 @@ class Session:
         donated = getattr(self.parts.donation, "donated_pages", None)
         return {"pages": len(self.store.book().pages), "donated": donated(self.store) if donated else 0}
 
-    def page_view(self, page: str) -> dict:
+    def page_view(self, page: str, compact: bool = False) -> dict:
         """One page: its text with all choices and marks, and how each reader did."""
         with self._lock:
-            text = self._reviewed(page)
-            busy = [r for p, r in self._busy if p == page]
-            blank = self._can_finish_blank(page, text)
-            undo = bool(self._undo.get(page))
-            readings = [{"reader": r.reader, "family": r.family, "status": r.status, "reason": r.reason,
-                         "cost_usd": r.cost_usd, "seconds": r.seconds} for r in self.store.readings(page).values()]
-            record = dump(self.store.page(page))
-            if blank:
-                record["state"] = "ready"
-            return {"page": record, "text": dump(text) if text else None, "blank": blank,
-                    "reader_family_count": text.reader_family_count if text else 0,
-                    "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
-                    "review": editing.page_review(text),
-                    "continuation": self._continuation(page, text),
-                    "readings": readings, "busy": busy, "undo": undo, "line_edits": True}
+            record = self.store.page(page)
+            text = self._review_text(self.store.text(page), record)
+            return self._page_view(record, text, compact)
+
+    def _page_view(self, record: Page, text: PageText | None, compact: bool, *, patch: dict | None = None) -> dict:
+        page = record.id
+        busy = [r for p, r in self._busy if p == page]
+        readings = [{"reader": r.reader, "family": r.family, "status": r.status, "reason": r.reason,
+                     "cost_usd": r.cost_usd, "seconds": r.seconds} for r in self.store.readings(page).values()]
+        if patch is not None:
+            rendered = {"patch": patch}
+        else:
+            encode = _window_text if compact else dump
+            rendered = {"text": encode(text) if text else None}
+        blank = self._can_finish_blank(page, text)
+        details = dump(record)
+        if blank:
+            details["state"] = "ready"
+        return {"page": details, "blank": blank, **rendered,
+                "reader_family_count": text.reader_family_count if text else 0,
+                "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
+                "review": editing.page_review(text), "continuation": self._continuation(page, text),
+                "readings": readings, "busy": busy, "undo": bool(self._undo.get(page)), "line_edits": True}
+
+    def _review_text(self, text: PageText | None, record: Page) -> PageText | None:
+        if text and record.state != "done":
+            editing.apply_repeats(text, self._repeat_answers(record.id))
+        return text
 
     def _can_finish_blank(self, page: str, text: PageText | None) -> bool:
         if (text and text.lines or self.store.page(page).state == "done"
@@ -216,7 +252,7 @@ class Session:
             self._wake.notify_all()
         return self.book_view()
 
-    def show(self, page: str) -> dict:
+    def show(self, page: str, compact: bool = False) -> dict:
         """The proofreader looks at this page: it and the next ones are read first."""
         with self._wake:
             self._current = self.store.book().pages.index(page)
@@ -232,7 +268,7 @@ class Session:
                     self._revotes.pop(page, None)
                 self._visible = page
             self._wake.notify_all()
-        return self.page_view(page)
+        return self.page_view(page, compact)
 
     def read_all(self, on: bool = True) -> None:
         with self._wake:
@@ -246,7 +282,7 @@ class Session:
             (self.store.page_folder(page) / "readings" / f"{reader}.json").unlink(missing_ok=True)
             self._wake.notify_all()
 
-    def edit(self, page: str, change: dict) -> dict:
+    def edit(self, page: str, change: dict, compact: bool = False) -> dict:
         """One change to the text, {"do": "read_page"}, or {"do": "undo"}."""
         with self._lock:
             action = change.get("do")
@@ -262,6 +298,14 @@ class Session:
                 self._clear_undo(page)
                 if action == "undo":
                     raise PartError("undo_changed")
+            patch_confirmation = compact and action == "confirm"
+            if patch_confirmation:
+                if change.get("revision") != text.revision:
+                    raise PartError("stale_choice")
+                visits = change.get("visits", [])
+                if not isinstance(visits, list) or not all(isinstance(token, str) for token in visits):
+                    raise PartError("bad_change")
+                before = self._repeat_answers(page)
             if action == "read_page":
                 self._read_page(page, text, change)
                 return self.page_view(page)
@@ -281,7 +325,13 @@ class Session:
                 new = (self.parts.deciding.replace_line(text, change["line"], change["text"]) if action == "line" and read
                        else editing.apply(text, change, self._repeat_answers(page)
                                           if action in ("confirm", "confirm_rest") else None))
-            self._save_edit(new, change)
+            if patch_confirmation:
+                ids = set(visits)
+                for token in new.tokens():
+                    if token.id in ids:
+                        token.looked = True
+            recorded = {key: value for key, value in change.items() if key not in ("revision", "visits")} if patch_confirmation else change
+            self._save_edit(new, recorded)
             if action != "undo":
                 self._remember(page, text, new.revision)
             if self._repeat_sources is not None:
@@ -304,7 +354,16 @@ class Session:
                 self._undo[page].pop()
                 if not self._undo[page]:
                     self._clear_undo(page)
-            return self.page_view(page)
+            record = self.store.page(page)
+            if patch_confirmation:
+                prior = {token.id: editing.with_repeated_choice(token, before) for token in text.tokens()}
+                reviewed = self._review_text(new, record)
+                updated = [_window_word(token) for token in reviewed.tokens()
+                           if token.id == change["token"] or (token.text, token.mark) !=
+                           (prior[token.id].text, prior[token.id].mark)]
+                patch = {"revision": new.revision, "words": updated}
+                return self._page_view(record, reviewed, compact, patch=patch)
+            return self.page_view(page, compact)
 
     def _save_with_undo_revision(self, text: PageText, change: dict | None = None) -> None:
         previous = text.revision

@@ -6,6 +6,7 @@ It works on a copy and returns it, so the workflow can keep the old text for und
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 import json
 import secrets
 import unicodedata
@@ -100,6 +101,11 @@ def _repeated_choice(token: Token, answers: dict[str, tuple[str, str]]) -> tuple
             if _repeat_form(choice.text) == form:
                 return choice.text, page
     return None
+
+
+def with_repeated_choice(token: Token, answers: dict[str, tuple[str, str]]) -> Token:
+    match = _repeated_choice(token, answers) if answers else None
+    return replace(token, text=match[0], review_source=match[1], mark="") if match else token
 
 
 def apply_repeats(text: PageText, answers: dict[str, tuple[str, str]]) -> PageText:

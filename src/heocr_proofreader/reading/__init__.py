@@ -604,11 +604,15 @@ def _verse_page(lines, normal, spacing):
     middle = statistics.median(centres)
     if len(ends) > .2 * len(rows) and sum(abs(value - middle) > .018 for value in centres) > .2 * len(rows):
         return
+    height = statistics.median(line.box[3] - line.box[1] for line in rows)
     for i, line in enumerate(rows):
+        # Where the poem comes from, in small type below it.
+        source = (line.kind == 'text' and line is rows[-1] and line.box[2] - line.box[0] < .45 * width
+                  and line.box[3] - line.box[1] < .92 * height)
         title = (line.kind == 'text' and line.box[2] - line.box[0] < .65 * width
                  and (i == 0 or line.box[1] - rows[i-1].box[1] > 1.4 * spacing)
                  and i + 1 < len(rows) and rows[i+1].box[1] - line.box[1] > 1.1 * spacing)
-        if not title:
+        if not title and not source:
             line.kind = 'verse'
 
 

@@ -492,7 +492,8 @@ def test_a_row_read_too_long_does_not_take_a_stanza_out_of_a_page_of_verse():
         top += .030
     page[1].box = (.15, *page[1].box[1:])  # A speck far to the left was taken into the row.
     page[6].box = (*page[6].box[:2], .84, page[6].box[3])
-    assert kinds(page) == ['verse'] * 12
+    source = printed('(שירי חוף א)', top - .029, left=.36, right=.48, height=.017)
+    assert kinds([*page, source]) == ['verse'] * 12 + ['text']
 
 
 def test_dirt_and_small_drawings_are_no_rows_but_letters_and_signs_stay():

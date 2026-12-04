@@ -33,6 +33,7 @@ def build_heocr(out: Path) -> None:
         ["git", "init", "-q"],
         ["git", "fetch", "-q", "--depth", "1", "https://github.com/HeOCR/heocr", PIN["commit"]],
         ["git", "checkout", "-q", "FETCH_HEAD"],
+        ["git", "apply", str(ROOT / "tesseract" / "patches" / "heocr-n2-runtime.patch")],
     ):
         subprocess.run(command, cwd=source, check=True)
     project = source / "pyproject.toml"

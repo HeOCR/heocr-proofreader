@@ -837,6 +837,18 @@ def _n2_runtime_available() -> bool:
     )
 
 
+def _n2_threads() -> int:
+    """Leave one CPU for the other local reader and keep the pool inside the host's budget."""
+    try:
+        cores = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        cores = getattr(os, 'process_cpu_count', os.cpu_count)() or 1
+    limit = os.environ.get('HEOCR_PROOFREADER_CPU_THREADS', '')
+    if limit.isascii() and limit.isdecimal() and len(limit) <= 4:
+        cores = min(cores, max(1, int(limit)))
+    return max(1, cores - 1)
+
+
 class HeocrN2(Heocr):
     id = 'heocr-n2'
 
@@ -855,8 +867,13 @@ class HeocrN2(Heocr):
             raise FileNotFoundError('n2 model or runtime unavailable')
         path, digest = weights
         options = {}
-        if 'crnn_word_confidence' in signature(heocr.extract).parameters:
+        arguments = signature(heocr.extract).parameters
+        if 'crnn_word_confidence' in arguments:
             options['crnn_word_confidence'] = True
+        if 'crnn_threads' in arguments:
+            options['crnn_threads'] = _n2_threads()
+        if 'crnn_exact_widths' in arguments:
+            options['crnn_exact_widths'] = True
         return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
                              repairs=False, ocr_model=model,
                              crnn_model=str(path), crnn_sha256=digest, **options)

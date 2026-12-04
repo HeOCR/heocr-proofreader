@@ -752,7 +752,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 why, mark = why or 'extra', mark or 'soft'
         box = source_words[0].box if source_words else None
         exact = bool(source_words and source_words[0].exact)
-        if not winner and box and exact and line.kind in ('text', 'verse', 'footnote'):
+        if not winner and box and exact and line.kind not in RESERVED_KINDS:
             # A measured word is a reading of this ink, even when another
             # reader omitted it. Let the proofreader review the word itself.
             winner = ' '.join(word.text for word in source_words)

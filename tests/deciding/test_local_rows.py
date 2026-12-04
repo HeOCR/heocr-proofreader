@@ -119,6 +119,11 @@ def test_locally_read_row_between_matches_keeps_its_measured_words():
     assert line.text == middle.text
     assert all(token.mark == 'soft' and not required_review(token) for token in line.tokens)
 
+    middle.kind = 'heading'
+    heading = next(line for line in draft([middle, after], [after]).lines if line.kind == 'heading')
+    assert heading.text == middle.text
+    assert all(token.mark == 'soft' and not required_review(token) for token in heading.tokens)
+
 
 def test_inline_label_read_by_a_peer_is_separate_from_its_first_word():
     body = printed('רוח קטנה עברה בשדות', .15, .82, .20)

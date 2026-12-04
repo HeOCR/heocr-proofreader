@@ -94,6 +94,8 @@ requires = [  # pywebview's, for WebKit
   "pyobjc-framework-UniformTypeIdentifiers==13.1",
   "pyobjc-framework-WebKit==13.1",
 ]
+info."CFBundleName" = "HeOCR Proofreader"
+info."CFBundleDisplayName" = "HeOCR Proofreader"
 info."NSHumanReadableCopyright" = "Apache-2.0. heocr.github.io"
 info."LSApplicationCategoryType" = "public.app-category.productivity"
 
@@ -106,6 +108,8 @@ requires = [  # pywebview's, for WebView2
 ]
 system_installer = false
 use_full_install_path = false
+installer_background = "icons/installer/windows-dialog"
+installer_banner = "icons/installer/windows-banner"
 
 [tool.briefcase.app.heocr_proofreader.linux]
 requires = []

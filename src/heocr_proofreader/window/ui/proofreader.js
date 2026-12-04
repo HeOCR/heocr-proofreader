@@ -168,9 +168,9 @@ function drawPage(view) {
     if (columns.has(line.id)) row.append(el("p", t(columns.get(line.id)), "column-label"));
     if (line.by === "user" && line.tokens.every(token => token.by === "user")) row.classList.add("added-line");
     if (index && line.paragraph !== list[index - 1].paragraph) row.classList.add("paragraph");
-    const number = button(String(index + 1), () => {
+    const number = button(String(index + 1), event => {
       if (state.selectingLines) toggleKindLine(line.id);
-      else act(() => openLine(line.id));
+      else act(() => openLine(line.id, event.detail === 0));
     }, "line-number");
     number.dataset.line = line.id;
     if (!["text", "verse"].includes(line.kind)) {
@@ -1111,7 +1111,7 @@ function splitPoints(line) {
   return line?.tokens.filter(word => word.text).slice(0, -1) ?? [];
 }
 
-function openLine(id) {
+function openLine(id, focusText = false) {
   const index = lines().findIndex(line => line.id === id);
   if (index < 0) return;
   const line = lines()[index];
@@ -1130,7 +1130,8 @@ function openLine(id) {
     $("split-after").replaceChildren(...points.map(word => new Option(word.text, word.id)));
     if (points.some(word => word.id === state.selected)) $("split-after").value = state.selected;
     $("split-line").disabled = $("split-after").options.length === 0;
-    lineNode(id)?.focus({preventScroll: true});
+    const focus = focusText ? $("editor-input") : lineNode(id);
+    focus?.focus({preventScroll: true});
   });
 }
 
@@ -1706,7 +1707,7 @@ function keyboard(event) {
   } else if (place && key === "F2" && editor) {
     handler = () => $("editor-input").focus();
   } else if (word && (key === "F4" || event.altKey && event.code === "KeyL")) {
-    handler = () => act(() => openLine(lines().find(line => line.tokens.some(token => token.id === word.dataset.token)).id));
+    handler = () => act(() => openLine(lines().find(line => line.tokens.some(token => token.id === word.dataset.token)).id, true));
   } else if (word && ["ArrowRight", "ArrowLeft"].includes(key)) {
     handler = () => stepWord(word, key === "ArrowLeft" ? 1 : -1);
   } else if ((word || line && editor?.mode === "line") && !event.altKey && !event.ctrlKey && !event.metaKey && key.length === 1 && key !== " ") {

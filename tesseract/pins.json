@@ -129,7 +129,7 @@
     }
   },
   "heocr_wheel": {
-    "version": "0.4.1+g418b8c5",
-    "commit": "418b8c504cca173dce47b70e2bffdecc5ea41504"
+    "version": "0.4.2+g13e30cf",
+    "commit": "13e30cfae1806517c422ed60811f5ee9a1d70cc7"
   }
 }

@@ -8,15 +8,50 @@
 <style>INLINE_STYLE</style>
 </head>
 <body>
+INLINE_ICONS
 <header class="top">
-  <div class="identity"><span class="book-icon" aria-hidden="true">▤</span><strong data-t="app"></strong></div>
-  <button id="library" data-t="library" hidden></button>
-  <button id="book-details" data-t="bookDetails" hidden></button>
-  <button id="readers" data-t="readers" hidden></button>
-  <button id="export" data-t="exportWord" hidden></button>
-  <div class="spacer"></div>
-  <button id="language" data-t="otherLanguage" lang="en"></button>
-  <button id="settings" data-t="settings"></button>
+  <div class="identity" data-label="app">
+    <svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path class="mark-outline" d="M7 7h34v34H7z"/><path class="mark-accent" d="M4 4h6v6H4zM38 4h6v6h-6zM4 38h6v6H4zM38 38h6v6h-6zM12 33h24v3H12z"/><path class="mark-ground" d="M12 13h24v18H12z"/><path class="mark-ink" d="M16.5 16h15v13m-15-7v7"/></svg>
+    <span class="wordmark" aria-hidden="true">He<b>OCR</b> <span>Proofreader</span></span>
+  </div>
+  <div id="book-start" class="book-start" hidden>
+    <h1 id="title" dir="auto"></h1>
+    <nav class="book-position" data-label="pages">
+      <button id="previous-page" class="icon-button" data-title="previousPage"><svg class="ico flip" aria-hidden="true"><use href="#icon-back"/></svg></button>
+      <button id="find-book" class="quiet-button" aria-haspopup="dialog" data-title="findBook"><span id="position"></span></button>
+      <button id="next-page" class="icon-button" data-title="nextPage"><svg class="ico flip" aria-hidden="true"><use href="#icon-forward"/></svg></button>
+    </nav>
+    <span id="done-count" class="quiet"></span>
+  </div>
+  <div id="book-places" class="places" hidden>
+    <span id="marks"></span>
+    <button id="next" data-t="skip"></button>
+    <button id="confirm" data-t="confirmNext"></button>
+  </div>
+  <div id="book-actions" class="book-actions" hidden>
+    <button id="undo" type="button" class="icon-button" data-title="undo">
+      <span class="book-action-icon" aria-hidden="true"><svg class="ico flip" aria-hidden="true"><use href="#icon-undo"/></svg></span><span class="book-action-label visually-hidden" data-t="undo"></span>
+    </button>
+    <button id="note" type="button" class="quiet-button" data-title="pageNote">
+      <span class="book-action-icon" aria-hidden="true"><svg class="ico" aria-hidden="true"><use href="#icon-note"/></svg></span><span class="book-action-label" data-t="pageNote"></span>
+    </button>
+    <button id="done" data-t="done" aria-describedby="page-review-status"></button>
+    <span id="page-review-status" class="visually-hidden" role="status" hidden></span>
+    <details id="book-menu">
+      <summary class="icon-button" data-title="bookMenu"><svg class="ico" aria-hidden="true"><use href="#icon-more"/></svg></summary>
+      <div class="menu-panel">
+        <button id="library"><svg class="ico" aria-hidden="true"><use href="#icon-library"/></svg><span data-t="library"></span></button>
+        <button id="book-details"><svg class="ico" aria-hidden="true"><use href="#icon-book"/></svg><span data-t="bookDetails"></span></button>
+        <button id="export"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportWord"></span></button>
+        <button id="book-settings"><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settings"></span></button>
+        <button id="book-language"><svg class="ico" aria-hidden="true"><use href="#icon-language"/></svg><span data-t="otherLanguage"></span></button>
+      </div>
+    </details>
+  </div>
+  <div id="welcome-actions" class="book-actions">
+    <button id="settings" class="quiet-button"><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settings"></span></button>
+    <button id="language" class="quiet-button" lang="en"><svg class="ico" aria-hidden="true"><use href="#icon-language"/></svg><span data-t="otherLanguage"></span></button>
+  </div>
 </header>
 <main id="welcome" class="welcome">
   <section id="library-panel" data-label="library">
@@ -33,39 +68,19 @@
   </section>
 </main>
 <main id="book" hidden>
-  <div class="book-bar">
-    <div class="book-name"><h1 id="title" dir="auto"></h1><span id="position"></span></div>
-    <button id="undo" type="button" class="compact-book-action" data-title="undo">
-      <span class="book-action-icon" aria-hidden="true">↶</span><span class="book-action-label" data-t="undo"></span>
-    </button>
-    <button id="note" type="button" class="compact-book-action" data-title="pageNote">
-      <span class="book-action-icon" aria-hidden="true">✎</span><span class="book-action-label" data-t="pageNote"></span>
-    </button>
-    <button id="next" data-t="skip"></button>
-    <button id="confirm" data-t="confirmNext"></button>
-    <button id="done" class="primary" data-t="done" aria-describedby="page-review-status"></button>
-    <span id="page-review-status" class="quiet" role="status" hidden></span>
-  </div>
+  <div id="book-progress" class="bookline" aria-hidden="true"><span></span><i></i></div>
   <div id="page-saved" class="quiet" hidden>
     <span id="page-saved-text" role="status"></span>
-    <button id="back-to-saved" type="button" data-t="backToSaved"></button>
+    <button id="back-to-saved" type="button" class="quiet-button" data-t="backToSaved"></button>
   </div>
-  <nav id="pages" data-label="pages">
-    <button id="previous-page" data-t="previousPage"></button>
-    <div id="page-strip" data-label="pages"><div id="page-items"></div></div>
-    <button id="find-book" data-t="findBook"></button>
-    <button id="next-page" data-t="nextPage"></button>
-  </nav>
-  <p id="reader-status" role="status" tabindex="0" hidden></p>
   <div id="spread">
     <section id="scan-pane" class="pane" data-label="scan">
       <div class="pane-bar">
-        <h2 data-t="scan"></h2>
+        <button id="zoom-out" class="icon-button" data-title="zoomOut"><svg class="ico" aria-hidden="true"><use href="#icon-zoom-out"/></svg></button>
+        <button id="zoom-fit" class="icon-button" data-title="fit"><svg class="ico" aria-hidden="true"><use href="#icon-fit-width"/></svg></button>
+        <button id="zoom-in" class="icon-button" data-title="zoomIn"><svg class="ico" aria-hidden="true"><use href="#icon-zoom-in"/></svg></button>
         <div class="spacer"></div>
-        <button id="split" data-t="splitScan"></button>
-        <button id="zoom-out" data-title="zoomOut">−</button>
-        <button id="zoom-fit" data-t="fit"></button>
-        <button id="zoom-in" data-title="zoomIn">+</button>
+        <button id="split" class="quiet-button" data-title="splitScan"><svg class="ico" aria-hidden="true"><use href="#icon-cut"/></svg><span data-t="splitScan"></span></button>
       </div>
       <div id="scan" tabindex="0" data-label="scan">
         <div id="image-frame" hidden>
@@ -79,15 +94,15 @@
          aria-valuenow="50" aria-controls="scan-pane text-pane" data-label="divider"></div>
     <section id="text-pane" class="pane" data-label="transcription">
       <div class="pane-bar">
-        <h2 data-t="transcription"></h2>
+        <button id="readers" class="quiet-button" data-title="readers"><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span data-t="readers"></span></button>
         <div class="spacer"></div>
-        <span id="marks"></span>
         <button id="review-page" type="button" data-t="reviewPage" hidden></button>
-        <button id="select-lines" type="button" aria-pressed="false" data-t="selectLines"></button>
-        <button id="text-smaller" type="button" data-title="smallerText" aria-controls="text">−</button>
+        <button id="select-lines" class="icon-button" type="button" aria-pressed="false" data-title="selectLines"><svg class="ico" aria-hidden="true"><use href="#icon-select-lines"/></svg></button>
+        <button id="text-smaller" class="icon-button" type="button" data-title="smallerText" aria-controls="text"><span class="letter small" aria-hidden="true">א</span></button>
         <button id="text-fit" type="button" data-t="fitShort" data-label="fitText" aria-controls="text" aria-pressed="true"></button>
-        <button id="text-larger" type="button" data-title="largerText" aria-controls="text">+</button>
+        <button id="text-larger" class="icon-button" type="button" data-title="largerText" aria-controls="text"><span class="letter large" aria-hidden="true">א</span></button>
       </div>
+      <p id="reader-status" role="status" tabindex="0" hidden></p>
       <p id="reading-hint" class="visually-hidden" hidden></p>
       <div id="bulk-kinds" class="kind-panel" hidden>
         <p id="selected-lines" class="quiet" role="status"></p>
@@ -113,6 +128,7 @@
     <input id="find-text" type="search" dir="auto" required>
     <button type="submit" data-t="search"></button>
   </form>
+  <div id="page-strip" data-label="pages"><div id="page-items"></div></div>
   <p id="find-report" role="status"></p>
   <ul id="find-results"></ul>
   <button id="close-find" data-t="close"></button>

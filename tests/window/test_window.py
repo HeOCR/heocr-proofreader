@@ -107,12 +107,13 @@ def test_html_is_self_contained():
     assert "default-src 'none'" in html
     assert "connect-src" not in html
     assert f"'sha256-{script_hash}'" in html
-    # Check the installed app's actual asset path, including wheel builds which
-    # currently omit UI subdirectories. The checkout still holds both originals.
-    assert html.count("data:font/woff2;base64,") == len(list((UI / "fonts").glob("*.woff2")))
-    source_fonts = Path(__file__).resolve().parents[2] / "src/heocr_proofreader/window/ui/fonts"
-    if source_fonts.is_dir():
-        assert len(list(source_fonts.glob("*.woff2"))) == 2
+    fonts = list((UI / "fonts").glob("*.woff2"))
+    assert fonts
+    assert html.count("data:font/woff2;base64,") == len(fonts)
+    for family in ("Noto Sans Hebrew", "JetBrains Mono", "Frank Ruhl Libre", "Noto Serif Hebrew"):
+        assert f'font-family: "{family}"' in html
+    assert '<symbol id="icon-undo"' in html
+    assert '<use href="#icon-undo"/>' in html
 
 
 def test_strings_cover_ui_and_architecture_codes_in_both_languages():

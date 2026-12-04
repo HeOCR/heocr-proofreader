@@ -44,17 +44,19 @@ def page_html(bridge: str = "") -> str:
     strings = json.dumps(_strings(), ensure_ascii=True).replace("<", "\\u003c")
     script = f"{bridge}\nconst STRINGS = {strings};\n{read('reader-notice.js')}\n{read('proofreader.js')}"
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
-    style = read("style.css")
-    for family in ("noto-sans-hebrew", "noto-serif-hebrew"):
-        path = UI / "fonts" / f"{family}.woff2"
-        if path.is_file():
-            encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-            style = f"@font-face{{font-family:{family};font-weight:100 900;src:url(data:font/woff2;base64,{encoded})}}\n" + style
+
+    def font_url(match: re.Match[str]) -> str:
+        encoded = base64.b64encode((UI / match[1]).read_bytes()).decode("ascii")
+        return f'url("data:font/woff2;base64,{encoded}")'
+
+    fonts = re.sub(r"url\((fonts/[a-z0-9-]+\.woff2)\)", font_url, read("fonts.css"))
+    style = f"{fonts}\n{read('style.css')}"
     # pywebview's native DOM drop registration uses evaluate_js (which wraps eval).
     return (read("index.html").replace("SCRIPT_HASH", digest)
             .replace("DOM_EVAL", "" if bridge else " 'unsafe-eval'")
             .replace("PREVIEW_CONNECT", "connect-src 'self';" if bridge else "")
-            .replace("INLINE_STYLE", style).replace("INLINE_SCRIPT", script))
+            .replace("INLINE_STYLE", style).replace("INLINE_ICONS", read("icons.svg"))
+            .replace("INLINE_SCRIPT", script))
 
 
 class Api:

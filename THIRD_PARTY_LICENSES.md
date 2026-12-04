@@ -95,9 +95,11 @@ FreeType (inside PDFium and Pillow):
 ## App typefaces
 
 The app embeds these WOFF2 subsets in their stylesheets and
-ship the corresponding SIL Open Font License 1.1 texts in their resources.
+ships the corresponding SIL Open Font License 1.1 texts in their resources.
 
 | Font | Weights in the design | Licence text in the source tree |
 |---|---|---|
-| Noto Sans Hebrew | 400, 500, 700 | `third_party/fonts/OFL-NotoSansHebrew.txt` |
-| JetBrains Mono | 500, 700 | `third_party/fonts/OFL-JetBrainsMono.txt` |
+| Noto Sans Hebrew | 400, 500, 700 | `src/heocr_proofreader/window/ui/fonts/OFL-noto-sans-hebrew.txt` |
+| JetBrains Mono | 500, 700 | `src/heocr_proofreader/window/ui/fonts/OFL-jetbrains-mono.txt` |
+| Frank Ruhl Libre | 400, 500, 700 | `src/heocr_proofreader/window/ui/fonts/OFL-frank-ruhl-libre.txt` |
+| Noto Serif Hebrew | 400, 500, 700 | `src/heocr_proofreader/window/ui/fonts/OFL-noto-serif-hebrew.txt` |

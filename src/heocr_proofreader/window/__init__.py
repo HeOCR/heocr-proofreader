@@ -8,6 +8,8 @@ import json
 import math
 import os
 import re
+import subprocess
+import sys
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock
@@ -24,7 +26,7 @@ from .word import read_word
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "edit", "done", "next_place", "line_choices", "looked",
-    "set_book", "set_split", "read_all", "read_again", "paste",
+    "set_book", "set_split", "read_all", "read_again", "paste", "completion",
 }
 BOOK_FIELDS = {"title", "public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}
 PAID = {"gemini", "claude"}
@@ -50,7 +52,7 @@ def page_html(bridge: str = "") -> str:
         return f'url("data:font/woff2;base64,{encoded}")'
 
     fonts = re.sub(r"url\((fonts/[a-z0-9-]+\.woff2)\)", font_url, read("fonts.css"))
-    style = f"{fonts}\n{read('style.css')}\n{read('way-in.css')}\n{read('readers.css')}"
+    style = f"{fonts}\n{read('style.css')}\n{read('way-in.css')}\n{read('readers.css')}\n{read('messages.css')}"
     # pywebview's native DOM drop registration uses evaluate_js (which wraps eval).
     return (read("index.html").replace("SCRIPT_HASH", digest)
             .replace("DOM_EVAL", "" if bridge else " 'unsafe-eval'")
@@ -74,6 +76,7 @@ class Api:
         self._position_file = position_file or app_folder() / "window-positions.json"
         self._book_id: str | None = None
         self._opened_at = ""
+        self._last_export: Path | None = None
         self._shown_page: str | None = None
         self._page_ids: tuple[str, ...] = ()
         self._search = BookSearch()
@@ -94,7 +97,7 @@ class Api:
                     self._changed_transcripts.add(data["page"])
 
     def _stop(self) -> None:
-        self._book_id = self._shown_page = None
+        self._book_id = self._shown_page = self._last_export = None
         self._page_ids = ()
         self._search = BookSearch()
         self._undo_groups.clear()
@@ -555,11 +558,32 @@ class Api:
             if self._session is not session or self._closing.is_set():
                 return {"error": "bad_change"}
             try:
-                return session.export(target)
+                result = session.export(target)
+                self._last_export = target
+                return {**result, "path": str(target)}
             except PartError as error:
                 return {"error": error.code}
             except OSError:
                 return {"error": "unreadable"}
+
+
+    def reveal_export(self) -> None | dict:
+        """Reveal the last successful export, with no path argument from the page."""
+        with self._lock:
+            target = self._last_export
+        if target is None or not target.is_file():
+            return {"error": "file_missing"}
+        if sys.platform == "darwin":
+            command = ["/usr/bin/open", "-R", str(target)]
+        elif sys.platform == "win32":
+            command = ["explorer", f"/select,{target}"]
+        else:
+            command = ["xdg-open", str(target.parent)]
+        try:
+            subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError:
+            return {"error": "unreadable"}
+        return None
 
 
 def run(settings: Settings, check_into: Path | None = None) -> None:

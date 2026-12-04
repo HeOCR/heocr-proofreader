@@ -154,6 +154,28 @@ def _page_id(book: str, page: str) -> str:
     return ident
 
 
+def _valid_id(ident: str) -> bool:
+    return len(ident) == 32 and all(c in '0123456789abcdef' for c in ident)
+
+
+def donated_pages(store: Store) -> int:
+    """Count successful uploads recorded on this computer for this book."""
+    book = store.book()
+    sent = app_folder() / 'donation-sent'
+    if not sent.is_dir():
+        return 0
+    total = 0
+    with _lock:
+        for page in book.pages:
+            try:
+                ident = _id_file(book.id, page).read_text(encoding='utf-8')
+            except (OSError, ValueError):
+                continue
+            if _valid_id(ident):
+                total += (sent / ident).is_file()
+    return total
+
+
 def page_reopened(store: Store, page: str) -> None:
     with _lock:
         path = _id_file(store.book().id, page)
@@ -311,7 +333,15 @@ def _send(settings: Settings, cancel: threading.Event) -> int:
         with _lock:
             if generation == _generation and unchanged():
                 path.unlink()
-            sent += int(status == 201)
+            if status == 201:
+                sent += 1
+                if _valid_id(ident):
+                    folder = app_folder() / 'donation-sent'
+                    try:
+                        folder.mkdir(parents=True, exist_ok=True)
+                        (folder / ident).touch(exist_ok=True)
+                    except OSError:
+                        pass  # a local counter cannot block the completed donation
     if settings.consent == 'no':
         forget()
     return sent

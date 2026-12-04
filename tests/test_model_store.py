@@ -1,4 +1,6 @@
 import json
+import typing
+from dataclasses import dataclass
 
 import pytest
 
@@ -46,3 +48,23 @@ def test_every_save_is_whole_and_logged(tmp_path):
 
 def test_the_madeup_book_keeps_its_old_print():
     assert "והגדןל" in " ".join(line.text for line in truth()["p0001l"])  # a printing error: it belongs to the text
+
+
+def test_many_pages_reuse_resolved_field_types(monkeypatch):
+    @dataclass
+    class PageWords:
+        words: list[str]
+        notes: int = 0
+
+    lookups = []
+    get_type_hints = typing.get_type_hints
+
+    def record(cls):
+        lookups.append(cls)
+        return get_type_hints(cls)
+
+    monkeypatch.setattr(typing, "get_type_hints", record)
+    for _ in range(400):
+        page = load(PageWords, {"words": ["אור", "בוקר"], "future_field": 1})
+        assert page == PageWords(["אור", "בוקר"])
+    assert lookups == [PageWords]

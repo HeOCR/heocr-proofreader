@@ -10,6 +10,7 @@ import dataclasses
 import types
 import typing
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Any, Literal
 
 SCHEMA = 1
@@ -253,11 +254,16 @@ def dump(value: Any) -> Any:
     return round(value, 5) if isinstance(value, float) else value
 
 
+@cache
+def _field_types(cls: type) -> tuple[tuple[str, Any], ...]:
+    hints = typing.get_type_hints(cls)
+    return tuple((field.name, hints[field.name]) for field in dataclasses.fields(cls))
+
+
 def load(cls: Any, data: Any) -> Any:
     """``dump`` the other way round. Unknown names are ignored, missing ones get their default."""
     if dataclasses.is_dataclass(cls):
-        hints = typing.get_type_hints(cls)
-        return cls(**{f.name: load(hints[f.name], data[f.name]) for f in dataclasses.fields(cls) if f.name in data})
+        return cls(**{name: load(kind, data[name]) for name, kind in _field_types(cls) if name in data})
     origin, args = typing.get_origin(cls), typing.get_args(cls)
     if data is None:
         return None

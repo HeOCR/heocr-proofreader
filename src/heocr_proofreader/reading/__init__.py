@@ -422,7 +422,7 @@ def _printed_rules(gray):
         preview.thumbnail((1500, 1500))
         width, height = preview.size
         pieces = sorted(b for b, _ in _components(preview)
-                        if b[2]-b[0] >= max(.015 * width, 5 * (b[3]-b[1])) and b[3]-b[1] <= .008 * height)
+                        if b[2]-b[0] >= max(.015 * width, 5 * (b[3]-b[1])) and b[3]-b[1] <= .012 * height)
     rules = []
     for box in pieces:
         for rule in rules:

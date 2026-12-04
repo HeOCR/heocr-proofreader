@@ -168,14 +168,38 @@ def _framed_folio(line, gray):
                 and any(b[0] >= .63 * crop.width for b in rules))
 
 
-def _ornament_digits(line, gray):
-    if not line.text.isdecimal() or line.box[2] - line.box[0] < .12:
+def _ornament_line(line, gray, normal):
+    # Short OCR guesses can cover either a whole flourish or a small piece of it.
+    if sum(char.isalnum() for char in line.text) > 3:
         return False
-    with _gray_crop(gray, line.box) as crop:
-        components = _components(crop)
-        letters = [b for b, _ in components if b[3]-b[1] >= .45 * crop.height]
-        # One long connected stroke cannot be a row of separately printed digits.
-        return len(letters) == 1 and letters[0][2]-letters[0][0] >= max(.78 * crop.width, 6 * crop.height)
+    left, top, right, bottom = line.box
+    width, height = gray.size
+    if line.text.isdecimal() and right - left >= .12:
+        with _gray_crop(gray, line.box) as crop:
+            letters = [b for b, _ in _components(crop) if b[3]-b[1] >= .45 * crop.height]
+            if len(letters) == 1 and letters[0][2]-letters[0][0] >= max(.78 * crop.width, 6 * crop.height):
+                return True
+
+    x = (left + right) / 2
+    if not .30 <= x <= .70:
+        return False
+    letter = max(6, .68 * normal * height)
+    xpad = max(.075, 3 * letter / width)
+    ypad = letter / height
+    area = (max(.18, left - xpad), max(0, top - ypad), min(.82, right + xpad), min(1, bottom + ypad))
+    with _gray_crop(gray, area) as crop:
+        strokes = [b for b, _ in _components(crop)
+                   if b[2]-b[0] >= 2.0 * letter and b[3]-b[1] >= .50 * letter]
+    if len(strokes) < 2:
+        return False
+    a, b = min(box[0] for box in strokes), max(box[2] for box in strokes)
+    y0, y1 = min(box[1] for box in strokes), max(box[3] for box in strokes)
+    centre = (x - area[0]) * width
+    # A clear gap for a short caption inside a decorated frame is still text.
+    approaches_centre = any(box[0] - .75 * letter <= centre <= box[2] + .75 * letter for box in strokes)
+    return (b - a >= 4.5 * letter and a < centre < b and approaches_centre
+            and (top - area[1]) * height <= y1 + .45 * letter
+            and (bottom - area[1]) * height >= y0 - .45 * letter)
 
 
 def _read_margin_crops(gray, recognize, boxes):
@@ -367,7 +391,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     right_margin = max((line.box[2] for line in positioned if line.box[1] < .78), default=.9)
 
     with image.convert('L') as gray:
-        ornaments = {id(line) for line in positioned if _ornament_digits(line, gray)}
+        ornaments = {id(line) for line in lines if line.box and _ornament_line(line, gray, normal)}
         if ornaments:
             lines[:] = [line for line in lines if id(line) not in ornaments]
             positioned = [line for line in positioned if id(line) not in ornaments]

@@ -111,7 +111,8 @@ def main(dirs: list[str]) -> None:
         table = check_heocr_pins()
         bundled = frozenset(name for name, released in table.items() if released.bundled)
         install_models(resources, cache=CACHE, bundled=bundled)
-    shutil.copy2(ROOT / "THIRD_PARTY_LICENSES.md", resources / "THIRD_PARTY_LICENSES.md")
+    for name in ("LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md"):
+        shutil.copy2(ROOT / name, resources / name)
     print("resources ready:", sorted(str(p.relative_to(resources)) for p in resources.rglob("*") if p.is_file() and "configs" not in p.parts and "licenses" not in p.parts), "executable:", target)
 
 

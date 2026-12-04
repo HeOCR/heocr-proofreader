@@ -1575,7 +1575,6 @@ function drawSettings() {
   $("settings-donate").setAttribute("aria-pressed", String(yes));
   $("settings-decline").setAttribute("aria-pressed", String(state.consent === "no"));
   $("app-version").textContent = `${t("app")} ${APP_VERSION}`;
-  $("credits-entry").title = t("creditsPending");
   const custom = $("settings-custom");
   const field = custom.querySelector("input");
   custom.hidden = [0, 18, 20, 24, 28].includes(state.textSize);
@@ -1587,7 +1586,10 @@ function drawSettings() {
   }
 }
 
+let settingsOpener;
+
 function showSettings() {
+  settingsOpener = document.activeElement;
   closeEditor(false);
   drawSettings();
   $("settings-dialog").showModal();

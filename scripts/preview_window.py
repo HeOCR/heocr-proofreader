@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from support import SCANS, all_read, parts, wait_for
 
 METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key",
-           "preferences", "preference", "export_word", "reveal_export", "paste_word", "remember", "page_summaries", "search"}
+           "preferences", "preference", "credits", "open_credit_link", "export_word", "reveal_export", "paste_word", "remember", "page_summaries", "search"}
 BRIDGE = """
 window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (...args) => {
   const response = await fetch("/bridge", {
@@ -81,6 +81,9 @@ class Preview(Api):
         with self._lock:
             target = self._settings.library_folder / "preview.docx"
             return {**self._session.export(target), "path": target.name}
+
+    def open_credit_link(self, index: int) -> None:
+        """The localhost preview never opens an external browser."""
 
     def reveal_export(self) -> None:
         """The localhost preview never starts a file manager."""

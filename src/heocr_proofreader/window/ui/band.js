@@ -74,7 +74,11 @@ function positionEditor(opening = false) {
   }
   if (opening && anchor && !pageNote) {
     const text = $("text");
-    text.scrollTop += anchor.getBoundingClientRect().top - text.getBoundingClientRect().top - text.clientHeight * .16;
+    const pane = text.getBoundingClientRect();
+    const preferred = anchor.getBoundingClientRect().top - pane.top - text.clientHeight * .16;
+    const save = $("editor-save").getBoundingClientRect();
+    const required = save.bottom - pane.bottom + 8;
+    setBandScroll(text, text.scrollTop + Math.max(preferred, required));
   }
   drawScanBand();
 }

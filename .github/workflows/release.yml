@@ -149,7 +149,8 @@ jobs:
           mkdir stage signing
           cp dist/*.dmg "stage/HeOCR-Proofreader-$VERSION-macos-universal-adhoc.dmg"
           tar -czf signing/proofreader-macos-app.tgz -C build/heocr_proofreader/macos app
-          (cd signing && shasum -a 256 proofreader-macos-app.tgz > SHA256SUMS.txt)
+          git rev-parse HEAD > signing/source-commit.txt
+          (cd signing && shasum -a 256 proofreader-macos-app.tgz source-commit.txt > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
           name: proofreader-macos-signing

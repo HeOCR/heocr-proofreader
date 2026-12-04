@@ -21,12 +21,15 @@ PROFILE="${HEOCR_NOTARY_PROFILE:-heocr-notary}"
 PY="${PYTHON:-python3}"
 [ $# -eq 2 ] || { echo "usage: $0 <tess-arm64-dir> <tess-x86_64-dir>"; exit 2; }
 
-"$PY" scripts/prebuild_wheels.py --release
-"$PY" scripts/assemble_resources.py --models "$1" "$2"
-
 APP="build/heocr_proofreader/macos/app/HeOCR Proofreader.app"
 VERSION=$("$PY" -c 'import runpy; print(runpy.run_path("src/heocr_proofreader/__init__.py")["__version__"])')
 BUNDLE_VERSION=$("$PY" -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["tool"]["briefcase"]["version"])')
+wheel_options=(--release)
+if [[ "$VERSION" == *-beta.* ]]; then
+  wheel_options+=(--beta)
+fi
+"$PY" scripts/prebuild_wheels.py "${wheel_options[@]}"
+"$PY" scripts/assemble_resources.py --models "$1" "$2"
 # Always a fresh app: `briefcase update` keeps the Info.plist written at create time, so a
 # version bump would not reach CFBundleShortVersionString. The old build goes to the Trash.
 if [ -d build/heocr_proofreader/macos ]; then
@@ -72,7 +75,6 @@ xcrun stapler validate "$APP"
 
 # 2. Put the stapled app into Briefcase's DMG (same layout), without re-signing the app.
 hdiutil convert "$BUILT" -format UDRW -o "$WORK/rw.dmg" -quiet
-hdiutil resize -size 400m "$WORK/rw.dmg" -quiet
 MNT="$WORK/mnt"; mkdir -p "$MNT"
 hdiutil attach "$WORK/rw.dmg" -nobrowse -noautoopen -mountpoint "$MNT" -quiet
 rm -rf "$MNT/HeOCR Proofreader.app"

@@ -45,7 +45,6 @@ grep -q "status: Accepted" "$WORK/app-notary.txt" || { echo "app notarization no
 xcrun stapler staple "$APP"
 xcrun stapler validate "$APP"
 hdiutil convert "$BUILT" -format UDRW -o "$WORK/rw.dmg" -quiet
-hdiutil resize -size 400m "$WORK/rw.dmg" -quiet
 MNT="$WORK/mnt"; mkdir -p "$MNT"
 hdiutil attach "$WORK/rw.dmg" -nobrowse -noautoopen -mountpoint "$MNT" -quiet
 rm -rf "$MNT/HeOCR Proofreader.app"

@@ -63,7 +63,7 @@ def limit_windows_memory() -> int:
 def watch(window, target: Path, folder: Path) -> None:
     import webview
 
-    memory_limit = limit_windows_memory() if os.name == 'nt' else None
+    memory_limit = limit_windows_memory() if os.name == "nt" else None
     source = folder / "ספר בדיקה.pdf"
     exported = folder / "יצוא לבדיקה.docx"
     make_pdf(folder / "scans", source)
@@ -120,7 +120,7 @@ def watch(window, target: Path, folder: Path) -> None:
                                            "readers: Object.fromEntries(state.view.readings.map(item => "
                                            "[item.reader, item.seconds]))})")))
             step = "typing a correction"
-            click("#lines .word:not(.unread)")
+            click("#lines .line-text .word:not(.unread), #lines .line-verse .word:not(.unread)")
             wait("state.editor?.mode === 'word'")
             text = "מילתבדיקה"
             js(f"$('editor-input').value = {json.dumps(text)}; "

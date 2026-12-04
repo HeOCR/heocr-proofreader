@@ -5,148 +5,26 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 import json
-import unicodedata
+from unittest.mock import patch
 
 from count_review_marks import aligned_errors, cases
 from heocr_proofreader import deciding, editing
+from heocr_proofreader.deciding._niqqud import (
+    HOLAM, Contest, PointWord, contests, hebrew, mark_weight, weighted_pointing,
+)
 from heocr_proofreader.model import Weights, reading_from_text
 
 
-VOWELS = frozenset(chr(point) for point in range(0x05B0, 0x05BC)) | {'\u05c7'}
-HOLAM = frozenset(('\u05b9', '\u05ba'))
-QAMATS = frozenset(('\u05b8', '\u05c7'))
-PATAH, TSERE, SEGOL = '\u05b7', '\u05b5', '\u05b6'
-SHEVA = frozenset(chr(point) for point in range(0x05B0, 0x05B4))
-GROUPS = {
-    'vowel': VOWELS,
-    'dagesh': frozenset('\u05bc'),
-    'shin dot': frozenset('\u05c1\u05c2'),
-    'other points': frozenset('\u05bd\u05bf'),
-}
-POINTS = frozenset().union(*GROUPS.values())
 READER_IDS = ('heocr-n2', 'o1', 'gemini', 'heocr')
 POLICIES = (
     'baseline', 'majority', 'best reader', 'family weighted', 'weighted readers',
     'supported weighted', 'majority without o1', 'family weighted without o1', 'weighted readers without o1',
 )
-
-
-def hebrew(char):
-    return '\u05d0' <= char <= '\u05ea'
+SHIPPED = ('baseline', 'shipped rule, held-out weights', 'shipped rule, fixed weights')
 
 
 def letters(text):
     return ''.join(char for char in deciding._form(text) if hebrew(char))
-
-
-@dataclass
-class PointWord:
-    text: str
-    letters: str
-    marks: dict
-
-    @classmethod
-    def parse(cls, text):
-        marks = defaultdict(tuple)
-        bases = []
-        last_hebrew = False
-        for char in unicodedata.normalize('NFD', text):
-            if hebrew(char):
-                bases.append(char)
-                last_hebrew = True
-            elif not unicodedata.combining(char):
-                last_hebrew = False
-            elif last_hebrew and char in POINTS:
-                group = next(kind for kind, chars in GROUPS.items() if char in chars)
-                marks[len(bases) - 1, group] += (char,)
-        return cls(text, ''.join(bases), dict(marks))
-
-    def values(self, positions):
-        return tuple(self.marks.get(site, ()) for site in positions)
-
-    def write(self, changes):
-        if not changes:
-            return self.text
-        # Write into the original lettering and punctuation, with canonical mark order.
-        output = []
-        last = -1
-        cluster = None
-        for char in unicodedata.normalize('NFD', self.text):
-            if not unicodedata.combining(char):
-                if cluster is not None:
-                    output.extend(cluster)
-                cluster = None
-                if hebrew(char):
-                    last += 1
-                    cluster = [char]
-                    for group in GROUPS:
-                        key = last, group
-                        cluster.extend(changes.get(key, self.marks.get(key, ())))
-                else:
-                    output.append(char)
-            elif cluster is None:
-                output.append(char)
-            elif char not in POINTS:
-                cluster.append(char)
-        if cluster is not None:
-            output.extend(cluster)
-        return unicodedata.normalize('NFC', ''.join(output))
-
-
-def mark_kind(position, value_sets, base):
-    _, group = position
-    if group != 'vowel':
-        return group
-    marks = frozenset(char for value in value_sets for char in value)
-    if marks & QAMATS and PATAH in marks:
-        return 'qamats/patah'
-    if {TSERE, SEGOL} <= marks:
-        return 'tsere/segol'
-    if marks & SHEVA:
-        return 'sheva/hataf'
-    if marks & HOLAM:
-        return 'holam on vav' if base == 'ו' else 'holam off vav'
-    if marks & (QAMATS | {PATAH}):
-        return 'qamats/patah'
-    if marks & {TSERE, SEGOL}:
-        return 'tsere/segol'
-    return 'other vowels'
-
-
-@dataclass
-class Contest:
-    sites: tuple
-    kind: str
-    agreement: str
-    votes: dict
-
-
-def contests(shown, voices):
-    same = {name: voice for name, voice in voices.items() if voice.letters == shown.letters and voice.marks}
-    if len(same) < 2:
-        return []
-    agreement = 'letters differ' if any(v.letters != shown.letters for v in voices.values()) else 'letters agree'
-    positions = set().union(*(voice.marks for voice in same.values()))
-    joined = set()
-    result = []
-    for i, base in enumerate(shown.letters):
-        # A moving holam next to a fixed vav has two coupled positions. Vote
-        # on its observed pair so neither a double dot nor a lost dot is invented.
-        if i == 0 or base != 'ו' or (i - 1, 'vowel') in joined:
-            continue
-        pair = ((i - 1, 'vowel'), (i, 'vowel'))
-        pairs = {name: voice.values(pair) for name, voice in same.items()}
-        holam_left = any(set(value[0]) & HOLAM and not set(value[1]) & HOLAM for value in pairs.values())
-        holam_right = any(set(value[1]) & HOLAM and not set(value[0]) & HOLAM for value in pairs.values())
-        if holam_left and holam_right:
-            joined.update(pair)
-            result.append(Contest(pair, 'holam placement', agreement, pairs))
-    for site in sorted(positions - joined):
-        values = {name: voice.values((site,)) for name, voice in same.items()}
-        if len(set(values.values())) > 1:
-            kind = mark_kind(site, [value[0] for value in values.values()], shown.letters[site[0]])
-            result.append(Contest((site,), kind, agreement, values))
-    return result
 
 
 def o1_forms(draft, extra):
@@ -279,6 +157,10 @@ def collect(pages):
 def predicted(item, rates, policy):
     if policy == 'baseline':
         return item.shown.text
+    if policy in SHIPPED[1:]:
+        voters = {reader: word for reader, word in item.voices.items() if reader != 'o1'}
+        weight = rates.rate if policy == SHIPPED[1] else lambda name, contest: mark_weight(name, contest, Weights())
+        return weighted_pointing(item.shown, contests(item.shown, voters), weight)
     updates = {}
     for contest in item.contested:
         proposals = defaultdict(dict)
@@ -394,20 +276,59 @@ def transfer_to_trial(data):
     return {'picked': winner, 'panel_scores': panel_scores, 'trial_pages': pages}
 
 
-def load_data(args):
+def _load_data(args, local_only):
     references = json.loads(args.references.read_text(encoding='utf-8'))
     o1 = json.loads(args.o1.read_text(encoding='utf-8')) if args.o1 else {}
     for book, page, mode, readings, weights, reference in cases(args.trial, references, None, {}):
         if mode == 'pointed' and reference is not None:
+            if local_only:
+                readings = {name: reading for name, reading in readings.items() if reading.family == 'heocr'}
             draft = deciding.decide(page, readings, mode, weights)
             yield prepare('trial', book, page, draft, reference, o1.get('trial', {}).get(book, {}).get(page, {}))
     for line in json.loads(args.panel.read_text(encoding='utf-8')):
         page, book = line['page'], line['book']
         readings = {name: reading_from_text(text, name, 'gemini' if name == 'gemini' else 'heocr')
-                    for name, text in line['readings'].items()}
+                    for name, text in line['readings'].items() if not local_only or name in ('heocr', 'heocr-n2')}
         draft = deciding.decide(page, readings, 'pointed', Weights())
         extra = o1.get('panel', {}).get(page, {}).get(str(line['line']))
         yield prepare('panel', book, page, draft, line['reference'], {'0': extra} if extra else {})
+
+
+def load_data(args, local_only=False):
+    # Score the pre-change word-level draft, even when running with the app vote installed.
+    with patch.object(deciding, 'vote_niqqud', lambda shown, forms, weights: shown):
+        yield from _load_data(args, local_only)
+
+
+def ship_report(data, local_pages):
+    fit = {book: collect([page for page in data if page.book != book])[0]
+           for book in {page.book for page in data}}
+    report = {}
+    for name, pages in [('all readers', data), ('local readers', local_pages)]:
+        groups = defaultdict(Counter)
+        seen = defaultdict(set)
+        for page in pages:
+            for policy in SHIPPED:
+                scorecard = score(page, fit[page.book], policy)
+                sections = [page.scope, 'combined']
+                if page.scope == 'trial':
+                    sections.append(f'{page.book}/{page.page}')
+                for section in sections:
+                    groups[section, policy].update(scorecard)
+                    seen[section, policy].add((page.book, page.page))
+        report[name] = dict()
+        for (section, policy), counts in groups.items():
+            counts['actions'] += len(seen[section, policy])
+            report[name].setdefault(section, {})[policy] = counts
+    return report
+
+
+def fitted_mark_priors(rates):
+    readers = ('heocr-n2', 'gemini', 'heocr')
+    kinds = sorted({mark for reader, mark in rates.kind})
+    return {kind: [[round(rates.rate(reader, Contest((), kind, agreement, {})), 5) for reader in readers]
+                   for agreement in ('letters agree', 'letters differ')]
+            for kind in ['pooled', *kinds]}
 
 
 def main():
@@ -430,6 +351,10 @@ def main():
     result = validate(data)
     result['details'] = details
     result['transfer'] = transfer_to_trial(data)
+    result['fitted_mark_priors'] = fitted_mark_priors(collect(data)[0])
+    local_pages = list(load_data(argparse.Namespace(trial=args.trial, references=args.references, panel=args.panel,
+                                                    o1=None), local_only=True))
+    result['shipping'] = ship_report(data, local_pages)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

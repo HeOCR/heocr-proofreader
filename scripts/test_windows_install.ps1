@@ -21,15 +21,17 @@ if ($AsUser) {
         if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
             throw "The test account is an administrator"
         }
-        if ($env:USERNAME -notmatch '[\u0590-\u05ff]') { throw "Expected the Hebrew test account" }
+        if ($identity.Name -notmatch '[\u0590-\u05ff]') { throw "Expected the Hebrew test account" }
         $output = Join-Path $root "report"
-        $fixture = Join-Path $env:USERPROFILE "ספר בדיקה עם רווחים"
+        $profile = [Environment]::GetFolderPath("UserProfile")
+        if ($profile -notmatch '[֐-׿]') { throw "Expected a Hebrew user profile, got $profile" }
+        $fixture = Join-Path $profile "ספר בדיקה עם רווחים"
         New-Item -ItemType Directory -Path $fixture | Out-Null
         Copy-Item (Join-Path $root "scans") $fixture -Recurse
         $env:HEOCR_PROOFREADER_HOME = Join-Path $fixture "preferences"
         $env:HEOCR_PROOFREADER_WINDOW_CHECK = Join-Path $output "walk.json"
         $env:HEOCR_PROOFREADER_INSTALL_TEST = $fixture
-        $programs = Join-Path $env:LOCALAPPDATA "Programs"
+        $programs = Join-Path ([Environment]::GetFolderPath("LocalApplicationData")) "Programs"
         Invoke-Msi "/i" (Join-Path $output "install.log")
         try {
             $exe = @(Get-ChildItem -LiteralPath $programs -Filter "HeOCR Proofreader.exe" -File -Recurse)

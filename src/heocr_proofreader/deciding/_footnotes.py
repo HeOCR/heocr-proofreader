@@ -32,7 +32,7 @@ def keep_note_references(lines, form):
         if line.kind not in ('text', 'verse'):
             continue
         for token in line.tokens:
-            if not token.mark or token.by == 'user':
+            if not token.mark or token.by == 'user' or token.why == 'paste_disagrees':
                 continue
             current = form(token.text)
             # Some readers leave only an apostrophe where another saw the

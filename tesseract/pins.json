@@ -31,6 +31,8 @@
       "file": "heocr_lines_n2.onnx",
       "url": "https://huggingface.co/HeOCR/heocr-lines-n2/resolve/5b66854542f8f5561bd4212e465cffc0139741e5/heocr_lines_n2.onnx",
       "sha256": "447d2f77ccddcdef0ddf54db659af1cbdca666f51fc1a075f2f912268a2762d8",
+      "batch_sha256": "3dfe91e07eae4edcbeba58456f65331f95298f1099279dde760779c895d7f671",
+      "batch_wheel": "0.4.1+g418b8c5.proofreader1",
       "notice": {
         "url": "https://huggingface.co/HeOCR/heocr-lines-n2/resolve/5b66854542f8f5561bd4212e465cffc0139741e5/NOTICE",
         "sha256": "463efa54b9594e47e47e8fbc186494ddd22f451e729626913aa9bf5ef8d5f857"

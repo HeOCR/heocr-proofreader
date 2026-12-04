@@ -8,11 +8,21 @@ import json
 import shutil
 import urllib.request
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 RESOURCES = ROOT / "src" / "heocr_proofreader" / "resources"
 PINS = json.loads((ROOT / "tesseract" / "pins.json").read_text(encoding="utf-8"))
+
+# Batch axis in the public n2 input and output ValueInfo records. The graph's
+# length grows by ten bytes. Its operators and all 116 initializers are unchanged.
+_N2_INTERFACE = (
+    ("3a9193961d", "3a9b93961d"),
+    ("5a240a05696d616765121b0a19080112150a0208010a0208010a0208300a0712057769647468",
+     "5a290a05696d61676512200a1e0801121a0a07120562617463680a0208010a0208300a0712057769647468"),
+    ("62230a066c6f6769747312190a17080112130a0208010a0812066672616d65730a0308a201",
+     "62280a066c6f67697473121e0a1c080112180a07120562617463680a0812066672616d65730a0308a201"),
+)
 
 
 def sha256(path: Path) -> str:
@@ -41,6 +51,30 @@ def download(target: Path, pin: dict) -> Path:
     return target
 
 
+def _batch_bytes(data: bytes, pin: dict) -> bytes:
+    if hashlib.sha256(data).hexdigest() != pin['sha256']:
+        raise ValueError('n2 source checksum differs from its pin')
+    for fixed, dynamic in _N2_INTERFACE:
+        before, after = bytes.fromhex(fixed), bytes.fromhex(dynamic)
+        if data.count(before) != 1:
+            raise ValueError('n2 batch interface differs from the pinned graph')
+        data = data.replace(before, after, 1)
+    if hashlib.sha256(data).hexdigest() != pin['batch_sha256']:
+        raise ValueError('n2 batch checksum differs from its pin')
+    return data
+
+
+def _install_batched_n2(target: Path, pin: dict, cache: Path | None) -> None:
+    if target.is_file() and sha256(target) == pin['batch_sha256']:
+        return
+    with TemporaryDirectory(prefix='heocr-n2-', dir=target.parent) as directory:
+        work = Path(directory)
+        source = download((cache or work) / 'n2.onnx', pin)
+        candidate = work / 'batch.onnx'
+        candidate.write_bytes(_batch_bytes(source.read_bytes(), pin))
+        candidate.replace(target)
+
+
 def install_models(resources: Path, *, cache: Path | None = None, bundled: frozenset[str] = frozenset()) -> None:
     """Install the models and their notices for both setup and packaging."""
     pins = PINS["heocr_models"]
@@ -63,7 +97,11 @@ def install_models(resources: Path, *, cache: Path | None = None, bundled: froze
 
     n2 = pins["n2"]
     if n2["url"] and n2["sha256"]:
-        install(models / "n2.onnx", n2)
+        if n2.get('batch_wheel') == PINS['heocr_wheel']['version']:
+            _install_batched_n2(models / 'n2.onnx', n2, cache)
+            pins = {**pins, 'n2': {**n2, 'source_sha256': n2['sha256'], 'sha256': n2['batch_sha256']}}
+        else:
+            install(models / "n2.onnx", n2)
         for part in ("notice", "license", "credits"):
             install(licenses / f"heocr-model-n2-{part.upper()}.txt", n2[part])
     else:

@@ -1,7 +1,7 @@
 """Who reads what, when; and what the window may ask for. The only code that knows all the parts.
 
 A ``Session`` is one open book. Readings are made in the background: the page the proofreader looks at first, then the next ones
-(``AHEAD``), or the whole book when asked. heocr reads one page at a time, the services several. When a reader answers, the page's draft
+(``AHEAD``), or the whole book when asked. Each local reader reads one page at a time. When a reader answers, the page's draft
 is made again with what the proofreader already decided left alone. Every change is on disk before the method returns.
 """
 
@@ -114,8 +114,8 @@ class Session:
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
         self._scans = threading.RLock()  # scans are made, and pages cut, one at a time
         self._ready: dict[str, tuple[float, str]] = {}
-        self._threads = [threading.Thread(target=self._work, args=(False,), daemon=True)]
-        self._threads += [threading.Thread(target=self._work, args=(True,), daemon=True) for _ in range(PAID_AT_ONCE)]
+        self._threads = [threading.Thread(target=self._work, args=([reader],), daemon=True) for reader in self._local]
+        self._threads += [threading.Thread(target=self._work, args=(self._services,), daemon=True) for _ in range(PAID_AT_ONCE)]
         self._threads.append(threading.Thread(target=self._refresh_votes, daemon=True))
         self._threads.append(threading.Thread(target=self._prepare_next_scan, daemon=True))
         self._threads.append(threading.Thread(target=self._donate, daemon=True))
@@ -679,28 +679,28 @@ class Session:
             self._ready[reader.id] = (time.monotonic(), code)
         return code
 
-    def _next_job(self, paid: bool) -> tuple[str, Reader] | None:
+    def _next_job(self, readers: list[Reader]) -> tuple[str, Reader] | None:
         book = self.store.book()
         here = min(self._current, max(0, len(book.pages) - 1))
         near = list(range(here, min(len(book.pages), here + 1 + AHEAD)))
         order = near + ([i for i in range(len(book.pages)) if i not in near] if self._all else [])
         for at in order:
-            for reader in self._services if paid else self._local:
+            for reader in readers:
                 if self._wanted(book.pages[at], reader, book):
                     return book.pages[at], reader
         return None
 
-    def _work(self, paid: bool) -> None:
+    def _work(self, readers: list[Reader]) -> None:
         while not self._closing.is_set():
             with self._wake:
-                job = self._next_job(paid)
+                job = self._next_job(readers)
                 if job is None:
                     self._wake.wait(30)
                     continue
                 self._busy.add((job[0], job[1].id))
-            cut = self._cut.get(job[0], 0)
+                cut = self._cut.get(job[0], 0)
             try:
-                self._read(*job)
+                self._read(*job, cut)
             except Exception:  # noqa: BLE001 - a reader's bug must not stop the others
                 traceback.print_exc()
                 self._save(job[0], cut=cut, reading=Reading(reader=job[1].id, family=job[1].family, status="failed", reason="bug", created=now()))
@@ -710,12 +710,13 @@ class Session:
                     self._wake.notify_all()
                 self._notify("page", {"page": job[0]})
 
-    def _read(self, page: str, reader: Reader) -> None:
-        if self.store.page(page).state == "new":
-            self.store.change_page(page, state="reading")
-        self._notify("page", {"page": page})
+    def _read(self, page: str, reader: Reader, cut: int) -> None:
         with self._lock:
-            cut = self._cut.get(page, 0)
+            if cut != self._cut.get(page, 0):
+                return
+            if self.store.page(page).state == "new":
+                self.store.change_page(page, state="reading")
+        self._notify("page", {"page": page})
         book = self.store.book()
         reserved = recorded = 0.0
         finished = False

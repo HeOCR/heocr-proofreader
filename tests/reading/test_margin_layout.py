@@ -426,3 +426,35 @@ def test_a_note_of_one_row_below_a_printed_line():
     with Image.new('L', (1000, 1400), 236) as scan:
         out = reading.layout([*rows, note], scan)
         assert out[-1].kind == 'text'
+
+
+def ruled(pieces, size=(1000, 1400)):
+    scan = Image.new('L', size, 236)
+    for left, right, y in pieces:
+        ImageDraw.Draw(scan).rectangle((left * size[0], y * size[1], right * size[0], y * size[1] + 3), fill=30)
+    return scan
+
+
+def below(pieces, *notes):
+    """Kinds of twelve rows of prose and of the rows below them. No row is of a smaller type."""
+    rows = [row for i in range(4) for row in prose(.33 + .09 * i)]
+    with ruled(pieces) as scan:
+        out = reading.layout([*rows, *notes], scan)
+    assert [line.kind for line in out[:12]] == ['text'] * 12
+    return [line.kind for line in out[12:]]
+
+
+def test_rows_below_the_short_line_at_the_right_are_notes_whatever_their_type():
+    notes = printed('שם ההר', .735, left=.70), printed('שם הנחל', .765, left=.68)
+    assert below([(.69, .87, .712)], *notes) == ['footnote', 'footnote']
+    assert below([(.69, .77, .712), (.79, .87, .713)], *notes) == ['footnote', 'footnote']  # worn in the middle
+    assert below([(.43, .59, .712)], *notes) == ['text', 'text']  # an ornament in the middle of the page
+    assert below([(.69, .87, .712), (.15, .40, .712)], *notes) == ['text', 'text']  # a worn line across the column
+
+
+def test_smaller_rows_in_the_middle_of_ordinary_text_are_no_notes():
+    rows = [row for i in range(6) for row in prose(.20 + .09 * i)]
+    for row in rows[12:15]:  # Worn print can look smaller, and dark paper look like a line.
+        row.box = (*row.box[:3], row.box[1] + .018)
+    scan = Image.new('L', (1000, 1400), 120)
+    assert {line.kind for line in reading.layout(rows, scan)} == {'text'}

@@ -394,15 +394,50 @@ def _same_column(a, b):
     return min(a[2], b[2]) - max(a[0], b[0]) >= .50 * min(a[2]-a[0], b[2]-b[0])
 
 
-def _rule_above(gray, box, normal):
+def _printed_rules(gray):
+    """The horizontal lines printed on the page. Worn ones are put together again from their pieces."""
+    with gray.copy() as preview:
+        preview.thumbnail((1500, 1500))
+        width, height = preview.size
+        pieces = sorted(b for b, _ in _components(preview)
+                        if b[2]-b[0] >= max(.015 * width, 5 * (b[3]-b[1])) and b[3]-b[1] <= .008 * height)
+    rules = []
+    for box in pieces:
+        for rule in rules:
+            (left, top, right, bottom), ink = rule
+            if -2 <= box[0] - right <= .03 * width and abs(box[1] + box[3] - top - bottom) <= .008 * height:
+                rule[:] = [(left, min(top, box[1]), max(right, box[2]), max(bottom, box[3])), ink + box[2] - box[0]]
+                break
+        else:
+            rules.append([box, box[2] - box[0]])
+    return [(left / width, top / height, right / width, bottom / height) for (left, top, right, bottom), ink in rules
+            if right - left >= .08 * width and ink >= .6 * (right - left)]
+
+
+def _rule_above(rules, box, normal):
     left, top, right, _ = box
-    bounds = max(0, left-.09), max(0, top-1.8*normal), min(1, right+.09), min(1, top+.33*normal)
-    with _ink(gray, bounds) as mask:
-        for y in range(mask.height):
-            with mask.crop((0, y, mask.width, y+1)) as row:
-                if any(len(list(run)) >= .09 * gray.width for ink, run in groupby(row.getprojection()[0]) if ink):
-                    return True
-    return False
+    return any(rule[0] < right + .09 and rule[2] > left - .09
+               and top - 1.8 * normal <= rule[1] <= top + .33 * normal for rule in rules)
+
+
+def _below_note_rule(lines, rules):
+    """Rows below the short line that sets the notes apart: it begins at the right edge of its column."""
+    found = set()
+    for left, top, right, bottom in rules:
+        if top < .4 or right - left > .42:
+            continue
+        column = [line for line in lines if min(right, line.box[2]) - max(left, line.box[0]) > 0]
+        above = [line for line in column if line.box[3] <= bottom + .3 * (line.box[3] - line.box[1])]
+        ends = sorted(line.box[2] for line in above)
+        # One row may reach out of its column.
+        if len(ends) < 4 or not -.03 <= ends[-2] - right <= .04:
+            continue
+        edge = min(line.box[0] for line in above)
+        if any(other[2] < left and other[0] > edge - .03 and abs(other[1] - top) < .01 for other in rules):
+            continue  # The worn remains of a line across the whole column.
+        found.update(id(line) for line in lines if line not in above and line.box[1] > top - .01
+                     and edge - .03 <= (line.box[0] + line.box[2]) / 2 <= ends[-1] + .03)
+    return found
 
 
 def _density(gray, box):
@@ -545,6 +580,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             main = [line for line in main if id(line) not in ornaments] or positioned
             if not positioned:
                 return lines
+        rules = _printed_rules(gray)
         ink_density = statistics.median(_density(gray, line.box) for line in main)
         ink_heights = {id(line): _ink_height(gray, line.box) for line in positioned}
         body_ink = statistics.median(ink_heights[id(line)] for line in main)
@@ -602,6 +638,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                     folios.add(id(folio))
 
         positioned = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])
+        below_rule = _below_note_rule([line for line in positioned if id(line) not in folios | headers], rules)
         for i, line in enumerate(positioned):
             left, top, right, bottom = box = line.box
             line.words = word_places(line.text, box, gray)
@@ -627,12 +664,12 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 line.kind = 'page_number'
             elif id(line) in headers:
                 line.kind = 'running_head'
-            elif top > .46 and column_before and not number and (
+            elif id(line) in below_rule or top > .46 and column_before and not number and (
                 (small(line) and mark and column_gap > 1.55 * spacing)
-                or (small(line) and not column_after and column_gap > 1.3 * spacing and _rule_above(gray, box, normal))
+                or (small(line) and not column_after and column_gap > 1.3 * spacing and _rule_above(rules, box, normal))
                 or (small(line) and column_after and
                     ((small(column_after) or right-left >= .55 * (column_after.box[2]-column_after.box[0]))
-                     and _rule_above(gray, box, normal)
+                     and _rule_above(rules, box, normal)
                      or (small(column_after) and column_gap > 1.6 * spacing and not small(column_before))))
                 or (follows_note and (small(line) or
                     (height <= normal and column_after and small(column_after)
@@ -648,6 +685,13 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 if candidate and (edge_gap > 1.55 * spacing
                                   or any(_matches_margin(candidate, previous) for previous in other_margins)):
                     line.kind = 'running_head'
+
+        # Ordinary text never follows the notes.
+        for i, line in enumerate(positioned):
+            if line.kind == 'footnote' and id(line) not in below_rule and 2 <= sum(
+                    after.kind == 'text' and len(after.words) > 2 and not small(after) and _same_column(line.box, after.box)
+                    for after in positioned[i+1:]):
+                line.kind, line.note = 'text', None
 
     notes = [line for line in lines if line.kind == 'footnote' and line.box and line.words]
     for line in lines:

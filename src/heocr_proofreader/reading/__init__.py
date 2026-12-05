@@ -913,6 +913,15 @@ def _white_strip(document, scan: Path) -> bool:
     return any(rows[i:i + size].mean(axis=0).max() > .8 for i in range(len(rows) - size + 1))
 
 
+def _without_rows_across(lines, size):
+    """Faint small print can be cut into rows that stand upright across the printed lines. A Hebrew row is never much
+    taller than wide, so such a row is dropped, and the printed lines are found again where nothing was read."""
+    width, height = size
+    upright = [line for line in lines if line.box and (line.box[3] - line.box[1]) * height > 2.5 * (line.box[2] - line.box[0]) * width
+               and (line.box[3] - line.box[1]) > .05]
+    return [line for line in lines if line not in upright] if len(upright) >= 3 else lines
+
+
 class Heocr:
     id, family, paid = 'heocr', 'heocr', False
 
@@ -1017,6 +1026,7 @@ class Heocr:
             if cancel.is_set():
                 return Reading(self.id, self.family, 'failed', reason='cancelled')
             with Image.open(job.scan) as image, self._line_reader(doc, cancel) as recognize:
+                lines[:] = _without_rows_across(lines, image.size)
                 recover(image, lines, recognize, cancel, pointed=job.print == 'pointed')
                 if cancel.is_set():
                     return Reading(self.id, self.family, 'failed', reason='cancelled')

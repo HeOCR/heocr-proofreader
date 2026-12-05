@@ -12,7 +12,7 @@ from heocr_proofreader.model import TextLine, Token
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import Store
 
-from ._notes import paired_notes
+from ._notes import paired_notes, part_notes
 from ._paragraphs import BODY_KINDS, MARGIN_KINDS, continues_page, printed_body
 from ._speakers import inline_end, label_end, standalone
 from ._verse import printed_rows
@@ -130,7 +130,7 @@ def export_docx(store: Store, target: Path) -> dict:
     footnotes: list[str] = []
     comments: list[str] = []
     pages = [store.text(page) for page in book.pages]
-    layouts = [printed_rows([line for line in text.lines if line.text.strip()]) if text else ([], {}, set())
+    layouts = [printed_rows(part_notes([line for line in text.lines if line.text.strip()])) if text else ([], {}, set())
                for text in pages]
     bodies = [printed_body(lines) for lines, _, _ in layouts]
     continued = [False] + [continues_page(before, after) for before, after in zip(bodies, bodies[1:])]

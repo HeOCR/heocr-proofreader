@@ -442,3 +442,19 @@ def test_notes_without_a_place_stay_out_of_a_paragraph_that_goes_on_overleaf(tmp
     paragraphs = [' '.join(node.text.strip() for node in p.iter(W + 't') if node.text.strip())
                   for p in read(tmp_path / 'book.docx', 'document').iter(W + 'p')]
     assert paragraphs == ['הסירה יצאה אל לב 8 דרך הים הים ושבה', 'שם האי בלשון הדייגים', 'כתב יד', 'מחר']
+
+
+def test_raised_numbers_link_the_text_to_its_notes_even_two_in_one_row(tmp_path):
+    store = Store.create(tmp_path, 'ספר')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1', state='done'))
+    store.save_text(PageText('p1', [
+        TextLine('a', [Token('a', 'הסירה'), Token('m1', '¹)!"'), Token('b', 'יצאה'), Token('m2', '²).')], paragraph=1),
+        TextLine('n', [Token('n1', '¹)'), Token('c', 'שם.'), Token('n2', '²)'), Token('d', 'כתב')], kind='footnote', paragraph=2),
+        TextLine('o', [Token('e', 'יד')], kind='footnote', paragraph=2),
+    ]))
+    export.export_docx(store, tmp_path / 'book.docx')
+    notes = [''.join(node.text or '' if node.tag == W + 't' else ' ' for node in note.iter() if node.tag in (W + 't', W + 'br')).replace('​', '')
+             for note in read(tmp_path / 'book.docx', 'footnotes').iter(W + 'footnote')]
+    assert [' '.join(note.split()) for note in notes] == ['¹) שם.', '²) כתב יד']
+    assert len(list(read(tmp_path / 'book.docx', 'document').iter(W + 'footnoteReference'))) == 2

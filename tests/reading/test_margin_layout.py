@@ -1,4 +1,4 @@
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from heocr_proofreader import reading
 from heocr_proofreader.model import Line, Word
@@ -505,6 +505,11 @@ def test_dirt_and_small_drawings_are_no_rows_but_letters_and_signs_stay():
             Line(box=(.30, .655, .60, .660)), printed('ל 2', .98, left=.60, right=.70, height=.018),
             printed('ו', .30, left=.93, right=.945, height=.20), printed('ג', .70, left=.45, right=.53, height=.036)]
     with Image.new('L', (1000, 1400), 236) as scan:
+        draw = ImageDraw.Draw(scan)
+        draw.rectangle((605, 1378, 615, 1399), fill=20)
+        for x in range(452, 528, 11):  # Leaves on a stalk.
+            for y in (982, 993, 1004, 1015):
+                draw.ellipse((x, y, x + 7, y + 6), outline=20, width=2)
         out = reading.layout([chapter, *rows, stop, asterisk, *junk], scan)
     assert not any(line is bad for line in out for bad in junk)
     assert all(any(line is good for line in out) for good in (chapter, stop, asterisk, *rows))
@@ -523,3 +528,51 @@ def test_paragraphs_of_a_tilted_page_and_of_one_with_dirt_at_the_side():
         return [i for i in range(1, 24) if out[i].paragraph != out[i-1].paragraph]
 
     assert page(0) == page(-.14) == page(.12) == page(0, far=.93) == [5, 14]
+
+
+def test_marks_in_large_type_are_never_dropped():
+    """Chapter marks and initials of 1.2 to 4 times the size of the text, with a point, a bracket, a geresh or dashes."""
+    def glyph(draw, x, y, height, shape):
+        """Strokes of a letter-like form in a box of height by height."""
+        pen = max(4, round(height / 7))
+        for line in {'א': ((0, 0, 1, 1), (.55, .5, 1, 0), (0, 1, .4, .4)), 'ש': ((0, 0, .1, 1), (.5, 0, .5, 1), (1, 0, .9, 1), (0, 1, 1, 1)),
+                     'ו': ((.4, 0, .6, 0), (.6, 0, .6, 1)), 'ם': ((0, 0, 1, 0), (1, 0, 1, 1), (1, 1, .1, 1), (.1, 1, .1, 0))}[shape]:
+            draw.line([(x + a * height * 1.15, y + b * height) for a, b in (line[:2], line[2:])], fill=20, width=pen)
+
+    for size in (1.2, 2, 3, 4):
+        height = round(30 * size)
+        for mark in ('א', 'א.', 'ש׳', 'ם)', '(ש)', '—א—', 'ו.', '8.', '(5)', 'I.', '— V —', '* 3 *'):
+            rows = [row for i in range(3) for row in prose(.12 + .09 * i)]
+            y = 620
+            with Image.new('L', (1000, 1400), 236) as scan:
+                draw = ImageDraw.Draw(scan)
+                if hebrew := next((char for char in mark if 'א' <= char <= 'ת'), ''):
+                    glyph(draw, 500 - height // 2, y, height, hebrew)
+                    left, right = 500 - height // 2, 500 + round(.65 * height)
+                    if '—' in mark:
+                        for x in (left - height - 12, right + 12):
+                            draw.rectangle((x, y + height // 2, x + height, y + height // 2 + height // 9), fill=20)
+                        left, right = left - height - 12, right + height + 12
+                    elif len(mark) > 1:
+                        left, right = left - height // 2, right + (height // 2 if '(' in mark else 0)
+                        draw.line((left + 4, y, left + 4, y + height), fill=20, width=3)
+                else:
+                    font = ImageFont.load_default(round(1.35 * height))
+                    draw.text((500, y), mark, font=font, fill=20, anchor='mt')
+                    left, top, right, bottom = draw.textbbox((500, y), mark, font=font, anchor='mt')
+                    y, height = top, bottom - top
+                line = printed(mark, (y - 4) / 1400, left=left / 1000 - .004, right=right / 1000 + .004, height=(height + 8) / 1400)
+                after = [row for i in range(2) for row in prose(.60 + .09 * i)]
+                out = reading.layout([*rows, line, *after], scan)
+            assert any(row is line for row in out), (mark, size)
+
+
+def test_a_large_initial_stays_beside_its_paragraph():
+    for right in (.79, .84):
+        rows = prose(.12)
+        initial = printed('ו', .30, left=right + .008, right=.87, height=.085)
+        beside = [printed('הרוח נושבת אל החוף והסירה', .30 + .03 * i, right=right) for i in range(3)]
+        with Image.new('L', (1000, 1400), 236) as scan:
+            ImageDraw.Draw(scan).rectangle((855, 425, 866, 535), fill=20)
+            out = reading.layout([*rows, initial, *beside, *prose(.42)], scan)
+        assert any(row is initial for row in out)

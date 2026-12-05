@@ -188,8 +188,30 @@ def _rule_line(line, gray, normal):
             and not any(b[3]-b[1] >= .3 * normal * height for b in parts if b not in flat))
 
 
+def _drawn(gray, box):
+    """Whether the ink is a drawing. Leaves and tendrils cross every row and column more often than the strokes of any
+    letter do, in large type and with a bracket or a dash, too."""
+    import numpy as np
+
+    with _gray_crop(gray, box) as crop:
+        if min(crop.size) < 12:
+            return False
+        # A small copy fills the holes of worn print, which would count as strokes.
+        with crop.resize((max(1, round(crop.width * 40 / crop.height)), 40), Image.Resampling.BOX) as small:
+            page = np.asarray(small if crop.height > 40 else crop, dtype=np.int16)
+    ink = page < np.percentile(page, 85) - 60
+    rows, columns = np.flatnonzero(ink.any(axis=1)), np.flatnonzero(ink.any(axis=0))
+    if not len(rows):
+        return False
+    ink = ink[rows[0]:rows[-1] + 1, columns[0]:columns[-1] + 1].astype(np.int8)
+    down, across = ((np.diff(part, axis=0, prepend=0) == 1).sum(axis=0) for part in (ink, ink.T))
+    return down.mean() >= 2.95 and np.percentile(across, 90) >= 5
+
+
 def _speck(line, lines, gray, normal):
-    """Whether a row is too small or too odd to be print: dirt, a dot, a piece of the next leaf, a small drawing."""
+    """Whether a row is too small or too odd to be print: dirt, a dot, a piece of the next leaf, a small drawing.
+
+    A dropped row is gone without a sign, so a mark that could be a letter stays: "א.", "—ד—", a large initial."""
     left, top, right, bottom = line.box
     height, signs = bottom - top, sum(char.isalnum() for char in line.text)
     if line.words and not signs and any(
@@ -200,14 +222,17 @@ def _speck(line, lines, gray, normal):
         return True
     if not line.words:
         return False
-    if right - left < .06 and not re.search(r'''[^\s.,:;'"׳״`]''', line.text):
+    if right - left < .06 and height < .7 * normal and not re.search(r'''[^\s.,:;'"׳״`]''', line.text):
         return True
     if signs > 3:
         return False
-    shape = (right - left) * gray.width / (height * gray.height)
-    return (bottom >= .995 and right - left < .15  # cut off by the lower edge of the scan
-            or shape < .5 and height > 2 * normal  # upright, such as the shadow of a binding
-            or signs == 1 and shape > 1.15 and 1.2 * normal < height < 4 * normal and abs((left + right) / 2 - .5) < .12)
+    if bottom >= .995 and right - left < .15:  # cut off by the lower edge of the scan
+        with _gray_crop(gray, (left, 1 - 2.5 / gray.height, right, 1)) as edge:
+            if edge.size[0] and edge.size[1] and edge.getextrema()[0] < 120:
+                return True
+    if height > 6 * normal and (right - left) * gray.width < .5 * height * gray.height:
+        return True  # upright, such as the shadow of a binding
+    return signs <= 2 and height > 1.2 * normal and _drawn(gray, line.box)
 
 
 def _ornament_line(line, gray, normal):
@@ -232,12 +257,16 @@ def _ornament_line(line, gray, normal):
     ypad = letter / height
     area = (max(.18, left - xpad), max(0, top - ypad), min(.82, right + xpad), min(1, bottom + ypad))
     with _gray_crop(gray, area) as crop:
-        strokes = [b for b, _ in _components(crop)
-                   if b[2]-b[0] >= 2.0 * letter and b[3]-b[1] >= .50 * letter]
-    if len(strokes) < 2:
+        # A solid bar is a dash beside a mark in large type.
+        strokes = [b for b, ink in _components(crop) if b[2]-b[0] >= 2.0 * letter and b[3]-b[1] >= .50 * letter
+                   and ink < .75 * (b[2]-b[0]) * (b[3]-b[1])]
+    if len(strokes) < 2 or all(b[2]-b[0] < 1.4 * (b[3]-b[1]) for b in strokes):
         return False
     a, b = min(box[0] for box in strokes), max(box[2] for box in strokes)
     y0, y1 = min(box[1] for box in strokes), max(box[3] for box in strokes)
+    if (any(char.isalnum() for char in line.text) and a >= (left - area[0]) * width - letter
+            and b <= (right - area[0]) * width + letter):
+        return _drawn(gray, line.box)  # The row holds all of it, so it can be a mark in large type with its dashes.
     centre = (x - area[0]) * width
     # A clear gap for a short caption inside a decorated frame is still text.
     approaches_centre = any(box[0] - .75 * letter <= centre <= box[2] + .75 * letter for box in strokes)

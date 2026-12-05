@@ -28,12 +28,12 @@ $book = Join-Path $env:LOCALAPPDATA "HeOCR Proofreader\upgrade check"
 New-Item -ItemType Directory -Path $book -Force | Out-Null
 Set-Content -LiteralPath (Join-Path $book "book.json") -Value "{}"
 Invoke-Msi "/i" $Previous "upgrade-1.log"
-$before = Get-Installed
+$before = @(Get-Installed)  # PowerShell makes a single value of a list with one entry.
 "Before: $(($before | ForEach-Object { $_.DisplayVersion }) -join ', '), the app says $((Get-AppVersion) -join ', ')"
 if ($before.Count -ne 1) { throw "Expected one installed app, found $($before.Count)" }
 Invoke-Msi "/i" $Installer "upgrade-2.log"
-$after = Get-Installed
-$found = Get-AppVersion
+$after = @(Get-Installed)
+$found = @(Get-AppVersion)
 "After: $(($after | ForEach-Object { $_.DisplayVersion }) -join ', '), the app says $($found -join ', ')"
 if ($after.Count -ne 1) { throw "Expected one installed app after the upgrade, found $($after.Count)" }
 if ($found.Count -ne 1 -or $found[0] -ne $Version) { throw "Expected only $Version, found: $($found -join ', ')" }

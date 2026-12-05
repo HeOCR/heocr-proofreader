@@ -1,9 +1,24 @@
 """Pair a printed note at the foot with its unique body reference."""
 
 from collections import Counter, defaultdict
+from dataclasses import replace
 import re
 
-from heocr_proofreader.layout_marks import body_mark, note_key, note_start
+from heocr_proofreader.layout_marks import begins_note, body_mark, note_key, note_start
+
+
+def part_notes(lines):
+    """Give every note its own rows where the print sets one behind the other: "¹) שם. ²) כתב יד"."""
+    out = []
+    for line in lines:
+        starts = [i for i, token in enumerate(line.tokens) if i and begins_note(token.text)] if line.kind == 'footnote' else []
+        if not starts:
+            out.append(line)
+            continue
+        edges = [0, *starts, len(line.tokens)]
+        out += [replace(line, id=f'{line.id}/{k}' if k else line.id, tokens=line.tokens[a:b], starts=True if k else line.starts)
+                for k, (a, b) in enumerate(zip(edges, edges[1:]))]
+    return out
 
 
 def paired_notes(lines):

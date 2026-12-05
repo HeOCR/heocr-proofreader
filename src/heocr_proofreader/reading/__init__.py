@@ -26,6 +26,7 @@ from heocr_proofreader.parts import PageJob, Reader
 from heocr_proofreader.reading._coverage import _components, recover
 from heocr_proofreader.reading._flow import order_columns, split_rows
 from heocr_proofreader.reading._folio import find_folios
+from heocr_proofreader.reading._note_marks import add_note_marks
 from heocr_proofreader.reading._shared_calls import share_calls
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
@@ -1020,8 +1021,11 @@ class Heocr:
                 if cancel.is_set():
                     return Reading(self.id, self.family, 'failed', reason='cancelled')
                 self._layout(job.page, lines, image, recognize)
-            for line, source in scored:
-                _attach_confidence(line, source)
+                for line, source in scored:
+                    _attach_confidence(line, source)
+                if not cancel.is_set() and (digits := _digit_reader()):
+                    with image.convert('L') as gray:
+                        add_note_marks(gray, lines, digits)
             return Reading(self.id, self.family, 'ok' if lines else 'empty',
                            reason='model_fallback' if fallback and lines else '', lines=lines,
                            version=f'{heocr.__version__} ({model})', raw=doc.text)
@@ -1190,6 +1194,20 @@ def _share_n2_session(digest: str) -> None:
     Reader.original = original
     Reader.__name__ = original.__name__
     crnn.CrnnReader = Reader
+
+
+def _digit_reader():
+    """The bundled line model for single crops, whichever reader the page belongs to. None without it."""
+    weights = _n2_model()
+    if weights is None or not _n2_runtime_available():
+        return None
+    from heocr.ocr import crnn
+
+    path, digest = weights
+    _share_n2_session(digest)
+    reader = crnn.CrnnReader(str(path), digest)
+    reader.min_confidence = None  # It belongs to whole rows.
+    return reader.recognize_many
 
 
 class HeocrN2(Heocr):

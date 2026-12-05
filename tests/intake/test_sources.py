@@ -131,3 +131,18 @@ def test_concurrent_scan_writers_publish_complete_jpeg(tmp_path, monkeypatch):
         image.load()
         assert image.size == (40, 60)
     assert (store.page(page).width, store.page(page).height) == (40, 60)
+
+
+def test_a_small_page_is_enlarged_for_the_readers(tmp_path):
+    source = tmp_path / 'input'
+    source.mkdir()
+    Image.new('RGB', (749, 1000), 'white').save(source / '1.png')  # a newspaper page of 5-pixel letters
+    Image.new('RGB', (1300, 2000), 'white').save(source / '2.png')
+    Image.new('RGB', (200, 300), 'white').save(source / '3.png')
+    store = intake.create_book([source], tmp_path / 'books')
+    sizes = []
+    for page in store.book().pages:
+        with Image.open(intake.prepare_scan(store, page)) as image:
+            sizes.append(image.size)
+        assert (store.page(page).width, store.page(page).height) == sizes[-1]
+    assert sizes == [(1917, 2560), (1300, 2000), (200, 300)]

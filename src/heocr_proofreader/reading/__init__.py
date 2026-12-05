@@ -63,9 +63,9 @@ def word_places(text: str, box: Box, image: Image.Image) -> list[Word]:
     top, bottom = max(0, int(y0 * height)), min(height, round(y1 * height))
     if right <= left or bottom <= top:
         return spread_words(text, box)
-    crop = image.crop((left, top, right, bottom)).convert('L')
-    pixels = crop.load()
-    ink = [any(pixels[x, y] < 180 for y in range(crop.height)) for x in range(crop.width)]
+    with image.crop((left, top, right, bottom)) as part, part.convert('L') as crop, \
+            crop.point([255 if value < 180 else 0 for value in range(256)]) as dark:
+        ink = [bool(value) for value in dark.getprojection()[0]]
     gaps, start = [], None
     for x, filled in enumerate(ink + [True]):
         if not filled and start is None:

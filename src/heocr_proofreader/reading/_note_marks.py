@@ -223,6 +223,11 @@ def _letters(text):
     return re.sub(r'[^0-9A-Za-zא-ת]', '', text)
 
 
+def _count(text):
+    """Printed words, also where "ז'י'" was read without its space."""
+    return sum(bool(_letters(word)) for word in re.sub(r"(?<=['׳])(?=[א-ת])", ' ', text).split())
+
+
 def _like(words, text):
     return SequenceMatcher(None, _letters(''.join(word.text for word in words)), _letters(text), autojunk=False).ratio()
 
@@ -233,9 +238,12 @@ def _cuts(words, parts):
     scores = {(0, 0): (0, [])}
     for k, part in enumerate(parts):
         size, following = len(_letters(part)), {}
+        printed = _count(part)
         for (_, start), (total, cuts) in scores.items():
             for end in ([count] if k == len(parts) - 1 else range(start, count + 1)):
                 gain = (_like(words[start:end], part) if size else -float(bool(_letters(''.join(w.text for w in words[start:end]))))) * max(1, size)
+                # A short word that was read otherwise here stays on its side of the mark.
+                gain -= .6 * abs(_count(' '.join(word.text for word in words[start:end])) - printed)
                 if (k + 1, end) not in following or total + gain > following[k + 1, end][0]:
                     following[k + 1, end] = total + gain, cuts + [end]
         scores = following
@@ -263,6 +271,9 @@ def _without_remains(words, part, at_start, at_end, opened, in_note):
             elif len(_letters(text)) > 2 or _letters(text) in {_letters(word) for word in part.split()[:2] + part.split()[-2:]} \
                     or _like(rest, part) < _like(words, part):
                 break
+            elif (re.search('[א-ת]', text) and _count(' '.join(word.text for word in words)) <= _count(part)
+                  and not (rest and _like([rest[edge]], part.split()[edge]) >= .7)):
+                break  # A short word that was read otherwise here: "ו'." and "ז'."
             signs[edge] = signs[edge] or ''.join(char for char in text if char in SIGNS)
             words = rest
     if at_end and words:

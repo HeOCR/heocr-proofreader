@@ -1,4 +1,4 @@
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from heocr_proofreader import reading
 from heocr_proofreader.model import Line, Word
@@ -426,3 +426,153 @@ def test_a_note_of_one_row_below_a_printed_line():
     with Image.new('L', (1000, 1400), 236) as scan:
         out = reading.layout([*rows, note], scan)
         assert out[-1].kind == 'text'
+
+
+def ruled(pieces, size=(1000, 1400)):
+    scan = Image.new('L', size, 236)
+    for left, right, y in pieces:
+        ImageDraw.Draw(scan).rectangle((left * size[0], y * size[1], right * size[0], y * size[1] + 3), fill=30)
+    return scan
+
+
+def below(pieces, *notes):
+    """Kinds of twelve rows of prose and of the rows below them. No row is of a smaller type."""
+    rows = [row for i in range(4) for row in prose(.33 + .09 * i)]
+    with ruled(pieces) as scan:
+        out = reading.layout([*rows, *notes], scan)
+    assert [line.kind for line in out[:12]] == ['text'] * 12
+    return [line.kind for line in out[12:]]
+
+
+def test_rows_below_the_short_line_at_the_right_are_notes_whatever_their_type():
+    notes = printed('שם ההר', .735, left=.70), printed('שם הנחל', .765, left=.68)
+    assert below([(.69, .87, .712)], *notes) == ['footnote', 'footnote']
+    assert below([(.69, .77, .712), (.79, .87, .713)], *notes) == ['footnote', 'footnote']  # worn in the middle
+    assert below([(.43, .59, .712)], *notes) == ['text', 'text']  # an ornament in the middle of the page
+    assert below([(.69, .87, .712), (.15, .40, .712)], *notes) == ['text', 'text']  # a worn line across the column
+
+
+def test_smaller_rows_in_the_middle_of_ordinary_text_are_no_notes():
+    rows = [row for i in range(6) for row in prose(.20 + .09 * i)]
+    for row in rows[12:15]:  # Worn print can look smaller, and dark paper look like a line.
+        row.box = (*row.box[:3], row.box[1] + .018)
+    scan = Image.new('L', (1000, 1400), 120)
+    assert {line.kind for line in reading.layout(rows, scan)} == {'text'}
+
+
+def test_every_note_begins_a_paragraph_at_its_indent():
+    rows = [row for i in range(4) for row in prose(.33 + .09 * i)]
+    notes = [printed(text, .735 + .025 * i, right=right, height=.017) for i, (text, right) in enumerate((
+        ('מן הספר הקודם עמוד ראשון', .82), ('ושם נזכר גם שם ההר', .87), ('כתב יד שבידי המחבר', .82), ('וכן בדפוס השני', .868)))]
+    with ruled([(.69, .87, .712)]) as scan:
+        out = reading.layout([*rows, *notes], scan)
+    assert [line.kind for line in out[12:]] == ['footnote'] * 4
+    first, second, third, fourth = (line.paragraph for line in out[12:])
+    assert first == second < third == fourth
+
+
+def test_short_speeches_one_below_the_other_are_paragraphs_of_their_own():
+    rows = [row for i in range(3) for row in prose(.20 + .09 * i)]
+    speeches = [printed('"לאן אתה?"', .47, left=.62, right=.83), printed('"אל החוף."', .50, left=.64, right=.83),
+                printed('"חכה לי שם עד שאשוב מן ההר ואביא"', .53, right=.83), printed('"את הפנס."', .56, left=.70)]
+    with Image.new('L', (500, 700), 'white') as scan:
+        out = reading.layout([*rows, *speeches], scan)
+    assert {line.kind for line in out} == {'text'}
+    assert len({line.paragraph for line in out[:9]}) == 1
+    body, one, two, three, end = (out[i].paragraph for i in (8, 9, 10, 11, 12))
+    assert body < one < two < three == end
+
+
+def test_a_row_read_too_long_does_not_take_a_stanza_out_of_a_page_of_verse():
+    page, top = [], .20
+    for stanza in range(3):
+        for i, left in enumerate((.42, .50, .38, .55)):
+            page.append(printed('הרוח נושבת אל החוף', top, left=left, right=.78 if i % 2 == 0 else .74))
+            top += .030
+        top += .030
+    page[1].box = (.15, *page[1].box[1:])  # A speck far to the left was taken into the row.
+    page[6].box = (*page[6].box[:2], .84, page[6].box[3])
+    source = printed('(שירי חוף א)', top - .029, left=.36, right=.48, height=.017)
+    assert kinds([*page, source]) == ['verse'] * 12 + ['text']
+
+
+def test_dirt_and_small_drawings_are_no_rows_but_letters_and_signs_stay():
+    rows = [row for i in range(4) for row in prose(.20 + .10 * i)]
+    chapter = printed('ב.', .17, left=.49, right=.52, height=.020)
+    stop = printed('.', rows[2].box[1] + .012, left=.135, right=.145, height=.005)
+    asterisk = printed('*', .62, left=.49, right=.51, height=.012)
+    junk = [printed('ה', .281, left=.40, right=.42, height=.005), printed('.', .64, left=.30, right=.31, height=.005),
+            Line(box=(.30, .655, .60, .660)), printed('ל 2', .98, left=.60, right=.70, height=.018),
+            printed('ו', .30, left=.93, right=.945, height=.20), printed('ג', .70, left=.45, right=.53, height=.036)]
+    with Image.new('L', (1000, 1400), 236) as scan:
+        draw = ImageDraw.Draw(scan)
+        draw.rectangle((605, 1378, 615, 1399), fill=20)
+        for x in range(452, 528, 11):  # Leaves on a stalk.
+            for y in (982, 993, 1004, 1015):
+                draw.ellipse((x, y, x + 7, y + 6), outline=20, width=2)
+        out = reading.layout([chapter, *rows, stop, asterisk, *junk], scan)
+    assert not any(line is bad for line in out for bad in junk)
+    assert all(any(line is good for line in out) for good in (chapter, stop, asterisk, *rows))
+
+
+def test_paragraphs_of_a_tilted_page_and_of_one_with_dirt_at_the_side():
+    def page(tilt, far=.87):
+        rows = [row for i in range(8) for row in prose(.15 + .09 * i)]
+        for i, row in enumerate(rows):
+            left, top, right, bottom = row.box
+            shift = tilt * top
+            indent = .04 if i in (5, 14) else 0
+            row.box = (left + shift, top, (far if i == 9 else right) + shift - indent, bottom)
+        with Image.new('L', (500, 700), 'white') as scan:
+            out = reading.layout(rows, scan)
+        return [i for i in range(1, 24) if out[i].paragraph != out[i-1].paragraph]
+
+    assert page(0) == page(-.14) == page(.12) == page(0, far=.93) == [5, 14]
+
+
+def test_marks_in_large_type_are_never_dropped():
+    """Chapter marks and initials of 1.2 to 4 times the size of the text, with a point, a bracket, a geresh or dashes."""
+    def glyph(draw, x, y, height, shape):
+        """Strokes of a letter-like form in a box of height by height."""
+        pen = max(4, round(height / 7))
+        for line in {'א': ((0, 0, 1, 1), (.55, .5, 1, 0), (0, 1, .4, .4)), 'ש': ((0, 0, .1, 1), (.5, 0, .5, 1), (1, 0, .9, 1), (0, 1, 1, 1)),
+                     'ו': ((.4, 0, .6, 0), (.6, 0, .6, 1)), 'ם': ((0, 0, 1, 0), (1, 0, 1, 1), (1, 1, .1, 1), (.1, 1, .1, 0))}[shape]:
+            draw.line([(x + a * height * 1.15, y + b * height) for a, b in (line[:2], line[2:])], fill=20, width=pen)
+
+    for size in (1.2, 2, 3, 4):
+        height = round(30 * size)
+        for mark in ('א', 'א.', 'ש׳', 'ם)', '(ש)', '—א—', 'ו.', '8.', '(5)', 'I.', '— V —', '* 3 *'):
+            rows = [row for i in range(3) for row in prose(.12 + .09 * i)]
+            y = 620
+            with Image.new('L', (1000, 1400), 236) as scan:
+                draw = ImageDraw.Draw(scan)
+                if hebrew := next((char for char in mark if 'א' <= char <= 'ת'), ''):
+                    glyph(draw, 500 - height // 2, y, height, hebrew)
+                    left, right = 500 - height // 2, 500 + round(.65 * height)
+                    if '—' in mark:
+                        for x in (left - height - 12, right + 12):
+                            draw.rectangle((x, y + height // 2, x + height, y + height // 2 + height // 9), fill=20)
+                        left, right = left - height - 12, right + height + 12
+                    elif len(mark) > 1:
+                        left, right = left - height // 2, right + (height // 2 if '(' in mark else 0)
+                        draw.line((left + 4, y, left + 4, y + height), fill=20, width=3)
+                else:
+                    font = ImageFont.load_default(round(1.35 * height))
+                    draw.text((500, y), mark, font=font, fill=20, anchor='mt')
+                    left, top, right, bottom = draw.textbbox((500, y), mark, font=font, anchor='mt')
+                    y, height = top, bottom - top
+                line = printed(mark, (y - 4) / 1400, left=left / 1000 - .004, right=right / 1000 + .004, height=(height + 8) / 1400)
+                after = [row for i in range(2) for row in prose(.60 + .09 * i)]
+                out = reading.layout([*rows, line, *after], scan)
+            assert any(row is line for row in out), (mark, size)
+
+
+def test_a_large_initial_stays_beside_its_paragraph():
+    for right in (.79, .84):
+        rows = prose(.12)
+        initial = printed('ו', .30, left=right + .008, right=.87, height=.085)
+        beside = [printed('הרוח נושבת אל החוף והסירה', .30 + .03 * i, right=right) for i in range(3)]
+        with Image.new('L', (1000, 1400), 236) as scan:
+            ImageDraw.Draw(scan).rectangle((855, 425, 866, 535), fill=20)
+            out = reading.layout([*rows, initial, *beside, *prose(.42)], scan)
+        assert any(row is initial for row in out)

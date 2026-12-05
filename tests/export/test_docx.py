@@ -417,3 +417,28 @@ def test_numbered_verse_keeps_printed_rows_from_a_prose_draft(tmp_path):
     for paragraph, words in zip(stanzas, expected):
         assert [n.text for n in paragraph.iter(W + 't')] == words
         assert len(list(paragraph.iter(W + 'br'))) == 3
+
+
+def test_notes_without_a_place_stay_out_of_a_paragraph_that_goes_on_overleaf(tmp_path):
+    store = Store.create(tmp_path, 'ספר')
+    store.change_book(pages=['p1', 'p2'])
+    for page in ('p1', 'p2'):
+        store.save_page(Page(page, state='done'))
+    store.save_text(PageText('p1', [
+        TextLine('a', [Token('a', 'הסירה יצאה')], box=(.1, .1, .9, .2), paragraph=1),
+        TextLine('b', [Token('b', 'אל לב')], box=(.1, .2, .9, .3), paragraph=1),
+        TextLine('n1', [Token('n1', 'שם האי')], kind='footnote', paragraph=2),
+        TextLine('n2', [Token('n2', 'בלשון הדייגים')], kind='footnote', paragraph=2),
+        TextLine('n3', [Token('n3', 'כתב יד')], kind='footnote', paragraph=3),
+        TextLine('f', [Token('f', '8')], kind='page_number', paragraph=4),
+    ]))
+    store.save_text(PageText('p2', [
+        TextLine('h', [Token('h', 'דרך הים')], kind='running_head', paragraph=0),
+        TextLine('c', [Token('c', 'הים')], box=(.1, .1, .9, .2), starts=False, paragraph=1),
+        TextLine('d', [Token('d', 'ושבה')], box=(.1, .2, .9, .3), paragraph=1),
+        TextLine('e', [Token('e', 'מחר')], box=(.1, .3, .9, .4), paragraph=2),
+    ]))
+    export.export_docx(store, tmp_path / 'book.docx')
+    paragraphs = [' '.join(node.text.strip() for node in p.iter(W + 't') if node.text.strip())
+                  for p in read(tmp_path / 'book.docx', 'document').iter(W + 'p')]
+    assert paragraphs == ['הסירה יצאה אל לב 8 דרך הים הים ושבה', 'שם האי בלשון הדייגים', 'כתב יד', 'מחר']

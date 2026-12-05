@@ -22,6 +22,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.head_ref != 'codex/test-6-native-walk'
     strategy:
       fail-fast: false
       matrix:

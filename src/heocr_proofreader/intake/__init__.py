@@ -14,7 +14,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from defusedxml import ElementTree
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 from heocr_proofreader.intake._fold import dark_fold
 from heocr_proofreader.intake._leaf import hide_facing_leaf
@@ -227,6 +227,20 @@ def create_book(paths: list[Path], library: Path, title: str | None = None,
         raise PartError('unreadable') from exc
 
 
+TINY, SMALL, ENLARGED = 400, 1200, 2560
+
+
+def _enlarged_if_small(image: Image.Image) -> Image.Image:
+    """A page smaller than SMALL on its long side has letters of a few pixels, which the readers lose. It is enlarged to
+    ENLARGED and sharpened a little, as the readers expect a page of print. A picture under TINY is no page of print."""
+    side = max(image.size)
+    if not TINY <= side < SMALL:
+        return image
+    scale = ENLARGED / side
+    with image.resize((round(image.width * scale), round(image.height * scale)), Image.Resampling.LANCZOS) as large:
+        return large.filter(ImageFilter.UnsharpMask(radius=2, percent=60, threshold=2))
+
+
 def prepare_scan(store: Store, page: str) -> Path:
     scan = store.scan(page)
     if scan.is_file():
@@ -247,8 +261,9 @@ def prepare_scan(store: Store, page: str) -> Path:
                 with cropped.convert('RGB') as rgb:
                     if p.crop == (0, 0, 1, 1):
                         hide_facing_leaf(rgb)
-                    rgb.save(output, format='JPEG', quality=92)
-                width, height = cropped.size
+                    with _enlarged_if_small(rgb) as final:
+                        final.save(output, format='JPEG', quality=92)
+                        width, height = final.size
         store.change_page(page, width=width, height=height)
         try:
             os.replace(temporary, scan)

@@ -4,6 +4,12 @@ import pytest
 from heocr_proofreader import intake
 
 
+@pytest.fixture(autouse=True)
+def page_size_kept(monkeypatch):
+    """These made-up pages are small; enlarging them is tested in test_sources.py."""
+    monkeypatch.setattr(intake, 'SMALL', 0)
+
+
 def _binding(image):
     for y in range(image.height):
         spine = round(25 + 6 * y / image.height)

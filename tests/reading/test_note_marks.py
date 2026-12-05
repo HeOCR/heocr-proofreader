@@ -101,6 +101,21 @@ def printed(draw, x, y, letter, number=None, bracket=True, raised=True, opening=
         draw.text((x - 21, y - 3 if raised else y - 5), number, font=font, fill=20, stroke_width=1)
 
 
+@pytest.mark.parametrize('row, parts, want', [
+    # Read otherwise the second time, or without its space: the chapter and verse stay, on their side of the mark.
+    ("דברים ל\"א ו'. כן כתוב בספר", ["דברים ל\"א ז'. –", 'כן כתוב בספר'], ["דברים ל\"א ו'.", 'כן כתוב בספר']),
+    ("וי יי. יואל די ני.", ["ז'י'", "יואל ד' ג'."], ['וי יי.', 'יואל די ני.']),
+    # Nothing is printed there but the number.
+    ('ו נדפם גם בספר', ['', 'נדפס גם בס פר'], ['', 'נדפם גם בספר']),
+])
+def test_a_short_word_beside_a_mark_is_kept(row, parts, want):
+    words = [Word(text) for text in row.split()]
+    cut, = marks._cuts(words, parts)
+    sides = [marks._without_remains(words[:cut], parts[0], 0, 9, False, True)[0],
+             marks._without_remains(words[cut:], parts[1], 9, 0, False, True)[0]]
+    assert [' '.join(word.text for word in side) for side in sides] == want
+
+
 def test_a_small_number_beside_its_bracket_is_found_and_other_things_are_not():
     with Image.new('L', (W, H), 236) as gray:
         draw = ImageDraw.Draw(gray)

@@ -101,6 +101,15 @@ jobs:
           Get-FileHash $staged -Algorithm SHA256
           Get-AuthenticodeSignature $staged | Select-Object Status,StatusMessage
           & scripts/test_windows_install.ps1 $staged
+      - name: Install it over the version published last
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $last = gh release list --exclude-drafts --limit 20 --json tagName,createdAt --jq 'sort_by(.createdAt) | last | .tagName'
+          if (!$last -or $last -eq "v$env:VERSION") { Write-Host "No earlier release"; exit 0 }
+          gh release download $last --pattern "*-windows-x64.msi" --dir previous
+          & scripts/test_windows_upgrade.ps1 (Get-Item previous/*.msi).FullName (Get-Item stage/*.msi).FullName $env:VERSION
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -10,6 +10,7 @@ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System.Runtime.InteropServices;
 public static class ConsumerTestMouse {
+    [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] static extern void mouse_event(int flags, int x, int y, int data, System.UIntPtr extra);
     public static void Click(int x, int y) {
@@ -147,12 +148,42 @@ function Complete-DeviceSetup {
     throw 'The Windows first-run device setup still covers the desktop'
 }
 
+function Open-DownloadedInstaller {
+    [Windows.Forms.SendKeys]::SendWait('{ESC}')
+    $select = '/select,"' + $msi + '"'
+    Start-Process (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList $select
+    $file = [regex]::Escape([IO.Path]::GetFileNameWithoutExtension($msi))
+    $until = (Get-Date).AddSeconds(24)
+    while ((Get-Date) -lt $until) {
+        foreach ($window in (Child-Windows)) {
+            $owner = Get-Process -Id $window.Current.ProcessId -ErrorAction SilentlyContinue
+            if ($owner.ProcessName -ne 'explorer' -or $window.Current.Name -notmatch '^downloads') { continue }
+            $controls = Dialog-Controls $window
+            foreach ($control in $controls) {
+                if ($control.Current.Name -notmatch "^$file(?:\.msi)?$") { continue }
+                $pattern = $null
+                if ($control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+                    $pattern.Invoke()
+                    return
+                }
+                if ([ConsumerTestMouse]::GetForegroundWindow().ToInt64() -eq $window.Current.NativeWindowHandle) {
+                    if ($control.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+                        $pattern.Select()
+                        [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+                        return
+                    }
+                }
+            }
+        }
+        Start-Sleep -Milliseconds 600
+    }
+    Save-Screen 'explorer-launch-blocked.png'
+    throw 'Explorer did not expose the selected release MSI'
+}
+
 try {
     Complete-DeviceSetup
-    $quotedMSI = "'" + $msi.Replace("'", "''") + "'"
-    $command = "(New-Object -ComObject Shell.Application).ShellExecute($quotedMSI, '', '', 'open', 1)"
-    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-    Start-Process "$PSHOME\powershell.exe" -WindowStyle Hidden -ArgumentList "-NoProfile -EncodedCommand $encoded"
+    Open-DownloadedInstaller
     $started = Get-Date
     $snapshotAt = $started.AddSeconds(8)
     $until = $started.AddSeconds(70)

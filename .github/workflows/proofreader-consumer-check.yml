@@ -1,0 +1,61 @@
+name: Proofreader beta.3 consumer check
+
+on:
+  push:
+    branches: [codex/qa-beta3-windows-client]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-client:
+    runs-on: windows-11-arm
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Get the private draft download
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const args = {owner: context.repo.owner, repo: context.repo.repo, asset_id: 849572888};
+            const asset = await github.rest.repos.getReleaseAsset(args);
+            if (asset.data.digest !== 'sha256:e3456ac008529d35613a9296f979fee9370525b90005582673e56dec56c406c0') {
+              throw new Error('Draft MSI asset does not match the approved build');
+            }
+            let location;
+            try {
+              await github.request('GET /repos/{owner}/{repo}/releases/assets/{asset_id}', {
+                ...args,
+                headers: {accept: 'application/octet-stream'},
+                request: {fetch: (url, options) => fetch(url, {...options, redirect: 'manual'})},
+              });
+            } catch (error) {
+              if (![302, 307].includes(error.status)) throw error;
+              location = error.response?.headers?.location;
+            }
+            if (!location) throw new Error('GitHub did not return an authenticated asset redirect');
+            core.setSecret(location);
+            const url = new URL(location);
+            if (url.protocol !== 'https:' || !url.hostname.endsWith('.githubusercontent.com')) {
+              throw new Error('Unexpected release asset host');
+            }
+            fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'proofreader-asset-url.txt'), location);
+      - name: Download through Edge and exercise the normal Windows trust prompts
+        shell: powershell
+        run: scripts/qa_windows_consumer.ps1
+      - name: Installed smoke and uninstall under a standard user
+        shell: pwsh
+        run: scripts/test_windows_install.ps1 "$env:RUNNER_TEMP\proofreader-consumer\downloads\HeOCR-Proofreader-0.1.0-beta.3-windows-x64.msi"
+      - name: Save the client and SmartScreen evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proofreader-windows-client-evidence
+          path: |
+            ${{ runner.temp }}/proofreader-consumer/report/*
+            build/windows-install-test/*.json
+          retention-days: 14

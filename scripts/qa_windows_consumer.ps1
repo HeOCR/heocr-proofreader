@@ -74,7 +74,7 @@ try {
     Register-ScheduledTask -TaskName $task -Action $action -Principal $principal | Out-Null
     try {
         Start-ScheduledTask -TaskName $task
-        $until = (Get-Date).AddSeconds(100)
+        $until = (Get-Date).AddSeconds(150)
         while (!(Test-Path "$report\observer-done.txt") -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
         $run = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
         if (!(Test-Path "$report\observer-done.txt")) {

@@ -2,6 +2,7 @@ param([Parameter(Mandatory)][string]$Msi, [Parameter(Mandatory)][string]$ReportP
 $ErrorActionPreference = 'Stop'
 $report = Split-Path -Parent $ReportPath
 $run = Get-Content -LiteralPath $ReportPath -Raw | ConvertFrom-Json
+$run | Add-Member -NotePropertyName deviceSetup -NotePropertyValue @() -Force
 $run | Add-Member -NotePropertyName desktopWindows -NotePropertyValue @() -Force
 $run | Add-Member -NotePropertyName interactiveObserverSession -NotePropertyValue (Get-Process -Id $PID).SessionId -Force
 $run | Add-Member -NotePropertyName observerUserInteractive -NotePropertyValue ([Environment]::UserInteractive) -Force
@@ -47,11 +48,48 @@ function Invoke-Label($controls, [string]$label) {
             $pattern.Invoke()
             return $true
         }
+        if ($control.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$pattern)) {
+            $pattern.DoDefaultAction()
+            return $true
+        }
     }
     return $false
 }
 
+# The Windows 11 hosted image can start at the device privacy wizard. Complete
+# the normal wizard with optional privacy toggles off before invoking Explorer.
+function Complete-DeviceSetup {
+    $until = (Get-Date).AddSeconds(55)
+    do {
+        $setup = @((Child-Windows) | Where-Object { $_.Current.Name -eq 'Microsoft account' })
+        if (!$setup) { return }
+        foreach ($window in $setup) {
+            $controls = Dialog-Controls $window
+            $names = @($controls | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
+            $run.deviceSetup = @($run.deviceSetup + ($names -match 'privacy settings|Location|Inking|typing|Diagnostic data|Tailored|Advertising|Next|Accept|Skip|Not now|No thanks') | Select-Object -Unique)
+            Save-Report
+            if ($names -match 'privacy settings for your device') {
+                foreach ($control in $controls) {
+                    $toggle = $null
+                    if ($control.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$toggle) -and
+                        $toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On) {
+                        $toggle.Toggle()
+                    }
+                }
+                if (Invoke-Label $controls '^Accept$') { continue }
+                [void](Invoke-Label $controls '^Next$')
+            } else {
+                [void](Invoke-Label $controls '^(Skip for now|Not now|No thanks|Remind me later|Continue with limited setup)$')
+            }
+        }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $until)
+    Save-Screen 'device-setup-blocked.png'
+    throw 'The Windows first-run device setup still covers the desktop'
+}
+
 try {
+    Complete-DeviceSetup
     $quotedMSI = "'" + $msi.Replace("'", "''") + "'"
     $command = "(New-Object -ComObject Shell.Application).ShellExecute($quotedMSI, '', '', 'open', 1)"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))

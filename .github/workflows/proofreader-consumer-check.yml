@@ -4,8 +4,9 @@ on:
   push:
     branches: [codex/qa-beta3-windows-client]
 
+# GitHub restricts reads of unpublished release assets to identities with push access.
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows-client:

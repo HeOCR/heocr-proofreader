@@ -7,6 +7,18 @@ $run | Add-Member -NotePropertyName desktopWindows -NotePropertyValue @() -Force
 $run | Add-Member -NotePropertyName interactiveObserverSession -NotePropertyValue (Get-Process -Id $PID).SessionId -Force
 $run | Add-Member -NotePropertyName observerUserInteractive -NotePropertyValue ([Environment]::UserInteractive) -Force
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Windows.Forms,System.Drawing
+Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class ConsumerTestMouse {
+    [DllImport("user32.dll")] static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] static extern void mouse_event(int flags, int x, int y, int data, System.UIntPtr extra);
+    public static void Click(int x, int y) {
+        if (!SetCursorPos(x, y)) return;
+        mouse_event(2, 0, 0, 0, System.UIntPtr.Zero);
+        mouse_event(4, 0, 0, 0, System.UIntPtr.Zero);
+    }
+}
+'@
 
 function Save-Report {
     $run | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 -LiteralPath $ReportPath
@@ -48,12 +60,52 @@ function Invoke-Label($controls, [string]$label) {
             $pattern.Invoke()
             return $true
         }
-        if ($control.TryGetCurrentPattern([System.Windows.Automation.LegacyIAccessiblePattern]::Pattern, [ref]$pattern)) {
-            $pattern.DoDefaultAction()
+        $point = New-Object Windows.Point
+        if ($control.TryGetClickablePoint([ref]$point)) {
+            [ConsumerTestMouse]::Click([int]$point.X, [int]$point.Y)
             return $true
         }
     }
     return $false
+}
+
+function Is-SetupBlue($color) {
+    return ($color.R -lt 30 -and $color.G -gt 80 -and $color.G -lt 145 -and $color.B -gt 170)
+}
+
+function Click-DevicePrivacyPage {
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    if ($screen.Width -ne 1024 -or $screen.Height -ne 768) { return $false }
+    $bitmap = New-Object Drawing.Bitmap 1024,768
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($screen.Location, [Drawing.Point]::Empty, $screen.Size)
+        # The Cloud Experience Host's web content has no accessibility children on this runner.
+        # Match the privacy heading and the fixed primary button before any mouse input.
+        $heading = @(550,118,694,118,814,118,874,118,622,122,874,122,706,126,862,126,550,154)
+        for ($i = 0; $i -lt $heading.Count; $i += 2) {
+            $pixel = $bitmap.GetPixel($heading[$i], $heading[$i + 1])
+            if ($pixel.R -gt 65 -or $pixel.G -gt 65 -or $pixel.B -gt 65) { return $false }
+        }
+        if (!(Is-SetupBlue ($bitmap.GetPixel(900, 656)))) { return $false }
+        $switches = @()
+        $start = 0
+        for ($y = 250; $y -lt 625; $y++) {
+            $blue = (Is-SetupBlue ($bitmap.GetPixel(556, $y))) -and (Is-SetupBlue ($bitmap.GetPixel(569, $y)))
+            if ($blue -and !$start) { $start = $y }
+            if ($blue -or !$start) { continue }
+            if (($y - $start) -ge 10 -and ($y - $start) -le 20) { $switches += [int](($y + $start) / 2) }
+            $start = 0
+        }
+        if ($switches.Count -gt 4) { return $false }
+        foreach ($y in $switches) { [ConsumerTestMouse]::Click(569, $y) }
+        Start-Sleep -Milliseconds 350
+        [ConsumerTestMouse]::Click(872, 656)
+        return $true
+    } finally {
+        $graphics.Dispose()
+        $bitmap.Dispose()
+    }
 }
 
 # The Windows 11 hosted image can start at the device privacy wizard. Complete
@@ -78,6 +130,9 @@ function Complete-DeviceSetup {
                 }
                 if (Invoke-Label $controls '^Accept$') { continue }
                 [void](Invoke-Label $controls '^Next$')
+            } elseif (Click-DevicePrivacyPage) {
+                $run.deviceSetup = @($run.deviceSetup + 'Completed a matched Windows device privacy page with visible optional switches off')
+                Save-Report
             } else {
                 [void](Invoke-Label $controls '^(Skip for now|Not now|No thanks|Remind me later|Continue with limited setup)$')
             }

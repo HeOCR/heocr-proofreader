@@ -23,29 +23,6 @@ function Save-Report {
     $run | ConvertTo-Json -Depth 6 | Set-Content -Encoding UTF8 "$report\consumer.json"
 }
 
-function Child-Windows {
-    [System.Windows.Automation.AutomationElement]::RootElement.FindAll(
-        [System.Windows.Automation.TreeScope]::Children,
-        [System.Windows.Automation.Condition]::TrueCondition)
-}
-
-function Dialog-Controls($window) {
-    $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,
-        [System.Windows.Automation.Condition]::TrueCondition)
-}
-
-function Invoke-Label($controls, [string]$label) {
-    foreach ($control in $controls) {
-        if ($control.Current.Name -notmatch $label -or !$control.Current.IsEnabled) { continue }
-        $pattern = $null
-        if ($control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
-            $pattern.Invoke()
-            return $true
-        }
-    }
-    return $false
-}
-
 try {
     if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $os.ProductType -ne 1 -or $run.session -eq 0) {
         throw 'Expected a fresh interactive GitHub-hosted Windows client image'
@@ -87,44 +64,27 @@ try {
     Save-Report
     Write-Host 'Verified the downloaded unsigned MSI and its Internet zone mark.'
 
-    # Call Explorer asynchronously, so the observer can see the shell's trust dialog.
-    $launch = Join-Path $work 'open-installer.ps1'
-    $quotedMSI = "'" + $msi.Replace("'", "''") + "'"
-    [IO.File]::WriteAllText($launch, "(New-Object -ComObject Shell.Application).ShellExecute($quotedMSI, '', '', 'open', 1)")
-    Start-Process "$PSHOME\powershell.exe" -WindowStyle Hidden -ArgumentList "-NoProfile -File `"$launch`""
-    $until = (Get-Date).AddSeconds(75)
-    while ((Get-Date) -lt $until -and !$run.installerOpened) {
-        foreach ($window in (Child-Windows)) {
-            $title = $window.Current.Name
-            $owner = Get-Process -Id $window.Current.ProcessId -ErrorAction SilentlyContinue
-            if ($owner.ProcessName -ne 'smartscreen' -and $title -notmatch 'SmartScreen|Windows protected your PC|Open File - Security Warning|HeOCR Proofreader') { continue }
-            $controls = Dialog-Controls $window
-            $labels = @($controls | ForEach-Object { $_.Current.Name } | Where-Object { $_ -and $_ -match 'SmartScreen|Windows protected your PC|unrecognized|Unknown Publisher|Run anyway|More info|Do not run|Setup Wizard|HeOCR Proofreader' })
-            $run.dialogLabels = @($run.dialogLabels + @($title) + $labels | Where-Object { $_ } | Select-Object -Unique)
-            if ($owner.ProcessName -eq 'smartscreen' -or $title -match 'SmartScreen|Windows protected your PC') {
-                if ($title -match 'Windows protected your PC' -or $labels -match 'Windows protected your PC|unrecognized|Run anyway') {
-                    $run.smartScreen = $true
-                    Save-Report
-                    if (Invoke-Label $controls '^Run anyway$') { continue }
-                    [void](Invoke-Label $controls '^More info$')
-                }
-            } elseif ($title -match 'Open File - Security Warning') {
-                $run.attachmentWarning = $true
-                Save-Report
-                [void](Invoke-Label $controls '^(&)?Run$')
-            } elseif ($owner.ProcessName -eq 'msiexec' -and $title -match 'HeOCR Proofreader') {
-                $run.installerOpened = $true
-                [void](Invoke-Label $controls '^(&)?Cancel$')
-            }
+    $observer = Join-Path $PSScriptRoot 'qa_windows_trust.ps1'
+    $reportPath = Join-Path $report 'consumer.json'
+    $powershell = Join-Path $PSHOME 'powershell.exe'
+    $action = New-ScheduledTaskAction -Execute $powershell -Argument "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy RemoteSigned -File `"$observer`" -Msi `"$msi`" -ReportPath `"$reportPath`""
+    $user = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+    $task = 'HeOCRProofreaderTrust-' + [guid]::NewGuid().ToString('N')
+    Register-ScheduledTask -TaskName $task -Action $action -Principal $principal | Out-Null
+    try {
+        Start-ScheduledTask -TaskName $task
+        $until = (Get-Date).AddSeconds(100)
+        while (!(Test-Path "$report\observer-done.txt") -and (Get-Date) -lt $until) { Start-Sleep -Seconds 1 }
+        $run = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+        if (!(Test-Path "$report\observer-done.txt")) {
+            $taskResult = (Get-ScheduledTaskInfo -TaskName $task).LastTaskResult
+            throw "Interactive trust observer did not finish (task result $taskResult)"
         }
-        Start-Sleep -Milliseconds 550
+        if (!$run.installerOpened) { throw 'Windows did not open the MSI wizard through its normal trust path' }
+    } finally {
+        Unregister-ScheduledTask -TaskName $task -Confirm:$false
     }
-    foreach ($window in (Child-Windows)) {
-        if ($window.Current.Name -match 'Windows Installer|HeOCR Proofreader') {
-            [void](Invoke-Label (Dialog-Controls $window) '^(&)?Yes$')
-        }
-    }
-    if (!$run.installerOpened) { throw 'Windows did not open the MSI wizard through its normal trust path' }
 } finally {
     Save-Report
     Get-Content -LiteralPath "$report\consumer.json"

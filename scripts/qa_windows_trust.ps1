@@ -2,6 +2,7 @@ param([Parameter(Mandatory)][string]$Msi, [Parameter(Mandatory)][string]$ReportP
 $ErrorActionPreference = 'Stop'
 $report = Split-Path -Parent $ReportPath
 $run = Get-Content -LiteralPath $ReportPath -Raw | ConvertFrom-Json
+$run | Add-Member -NotePropertyName smartScreenContinued -NotePropertyValue $false -Force
 $run | Add-Member -NotePropertyName deviceSetup -NotePropertyValue @() -Force
 $run | Add-Member -NotePropertyName desktopWindows -NotePropertyValue @() -Force
 $run | Add-Member -NotePropertyName interactiveObserverSession -NotePropertyValue (Get-Process -Id $PID).SessionId -Force
@@ -148,6 +149,57 @@ function Complete-DeviceSetup {
     throw 'The Windows first-run device setup still covers the desktop'
 }
 
+function Open-VisualSmartScreen {
+    if ($run.smartScreenContinued) { return }
+    $screen = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    if ($screen.Width -ne 1024 -or $screen.Height -ne 768) { return }
+    $bitmap = New-Object Drawing.Bitmap 1024,768
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($screen.Location, [Drawing.Point]::Empty, $screen.Size)
+        $blue = $bitmap.GetPixel(280, 470)
+        if ($blue.R -gt 20 -or $blue.G -lt 85 -or $blue.G -gt 120 -or $blue.B -lt 175) { return }
+        $title = @(327,124,327,130,387,132,447,134,591,134,489,136,327,140,273,142,423,142,459,144)
+        for ($i = 0; $i -lt $title.Count; $i += 2) {
+            $pixel = $bitmap.GetPixel($title[$i], $title[$i + 1])
+            if ($pixel.R -lt 205 -or $pixel.G -lt 205 -or $pixel.B -lt 205) { return }
+        }
+        $run.smartScreen = $true
+        $run.dialogLabels = @($run.dialogLabels + 'Windows protected your PC' + 'Microsoft Defender SmartScreen' | Select-Object -Unique)
+        $part = $bitmap.Clone([Drawing.Rectangle]::new(246, 94, 532, 500), $bitmap.PixelFormat)
+        try {
+            if (!(Test-Path "$report\smartscreen.png")) {
+                $part.Save("$report\smartscreen.png", [Drawing.Imaging.ImageFormat]::Png)
+                Save-Report
+                [ConsumerTestMouse]::Click(299, 223)
+                return
+            }
+            # More info exposes a second light button to the left of Don't run.
+            $buttons = @()
+            $start = 0
+            for ($x = 510; $x -lt 765; $x++) {
+                $color = $bitmap.GetPixel($x, 537)
+                $light = $color.R -gt 205 -and $color.G -gt 205 -and $color.B -gt 205
+                if ($light -and !$start) { $start = $x }
+                if ($light -or !$start) { continue }
+                if (($x - $start) -ge 65 -and ($x - $start) -le 125) { $buttons += [int](($x + $start) / 2) }
+                $start = 0
+            }
+            if ($buttons.Count -eq 2) {
+                $part.Save("$report\smartscreen-more-info.png", [Drawing.Imaging.ImageFormat]::Png)
+                [ConsumerTestMouse]::Click($buttons[0], 550)
+                $run.smartScreenContinued = $true
+                Save-Report
+            }
+        } finally {
+            $part.Dispose()
+        }
+    } finally {
+        $graphics.Dispose()
+        $bitmap.Dispose()
+    }
+}
+
 function Open-DownloadedInstaller {
     [Windows.Forms.SendKeys]::SendWait('{ESC}')
     $select = '/select,"' + $msi + '"'
@@ -211,6 +263,7 @@ try {
                 [void](Invoke-Label $controls '^(&)?Cancel$')
             }
         }
+        if (!$run.installerOpened) { Open-VisualSmartScreen }
         if ($snapshotAt -and (Get-Date) -gt $snapshotAt) {
             $snapshotAt = $null
             Save-Screen 'trust-desktop.png'

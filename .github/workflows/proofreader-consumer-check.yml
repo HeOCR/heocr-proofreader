@@ -1,0 +1,112 @@
+name: Proofreader beta.4 consumer check
+
+on:
+  push:
+    branches: [codex/qa-beta4-windows-client]
+
+# GitHub restricts reads of unpublished release assets to identities with push access.
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  windows-client:
+    runs-on: windows-11-arm
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch the Windows MSI that passed the installed release check
+        uses: actions/download-artifact@v4
+        with:
+          name: proofreader-windows-msi-unsigned
+          path: staged
+          repository: HeOCR/heocr-proofreader
+          run-id: 48179244993
+          github-token: ${{ github.token }}
+      - name: Stage the exact Windows MSI privately and get its download
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('node:fs');
+            const path = require('node:path');
+            const crypto = require('node:crypto');
+            const args = {owner: context.repo.owner, repo: context.repo.repo};
+            const draftTag = 'v0.1.0-beta.4-rehearsal-48179244993';
+            const release = (await github.rest.repos.listReleases({...args, per_page: 30})).data.find(r => r.tag_name === draftTag);
+            if (!release?.draft || !release.prerelease || release.target_commitish !== 'c1224efb267e9850973ae078115a670eda373155') {
+              throw new Error('Expected the exact private beta.4 draft');
+            }
+            const build = (await github.rest.actions.getWorkflowRun({...args, run_id: 48179244993})).data;
+            const {data: {jobs}} = await github.rest.actions.listJobsForWorkflowRun({...args, run_id: 48179244993});
+            if (build.head_sha !== release.target_commitish || !jobs.some(j => j.name === 'windows' && j.steps.some(step => step.name === 'Choose and test the installer' && step.conclusion === 'success'))) {
+              throw new Error('The exact Windows release job did not pass');
+            }
+            const name = 'HeOCR-Proofreader-0.1.0-beta.4-windows-x64.msi';
+            const candidates = fs.readdirSync('staged').filter(file => file.endsWith('.msi'));
+            if (candidates.length !== 1) throw new Error('Expected one MSI in the exact build artifact');
+            const bytes = fs.readFileSync(path.join('staged', candidates[0]));
+            const hash = crypto.createHash('sha256').update(bytes).digest('hex');
+            let asset = release.assets.find(a => a.name === name);
+            if (!asset) {
+              try {
+                asset = (await github.rest.repos.uploadReleaseAsset({
+                  ...args, release_id: release.id, name, data: bytes,
+                  headers: {'content-type': 'application/octet-stream', 'content-length': bytes.length},
+                })).data;
+              } catch (error) {
+                if (error.status !== 422) throw error;
+                // The Release job can attach the same already tested MSI first.
+                const refreshed = (await github.rest.repos.getRelease({...args, release_id: release.id})).data;
+                if (!refreshed.draft || refreshed.target_commitish !== build.head_sha) throw error;
+                asset = refreshed.assets.find(a => a.name === name);
+              }
+            }
+            if (asset?.digest !== `sha256:${hash}` || asset.size !== bytes.length) {
+              throw new Error('The MSI in the draft differs from the tested release artifact');
+            }
+            args.asset_id = asset.id;
+            core.exportVariable('PROOFREADER_EXPECTED_MSI_SHA256', hash);
+            let location;
+            let responseStatus;
+            try {
+              const response = await github.request('GET /repos/{owner}/{repo}/releases/assets/{asset_id}', {
+                ...args,
+                headers: {accept: 'application/octet-stream'},
+                request: {fetch: (url, options) => fetch(url, {...options, redirect: 'manual'})},
+              });
+              responseStatus = response.status;
+              location = response.headers.location;
+            } catch (error) {
+              if (![302, 307].includes(error.status)) throw error;
+              responseStatus = error.status;
+              location = error.response?.headers?.location;
+            }
+            if (!location) throw new Error(`GitHub did not return an authenticated asset redirect (HTTP ${responseStatus})`);
+            core.setSecret(location);
+            const url = new URL(location);
+            if (url.protocol !== 'https:' || !url.hostname.endsWith('.githubusercontent.com')) {
+              throw new Error('Unexpected release asset host');
+            }
+            fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'proofreader-asset-url.txt'), location);
+      - name: Download the verified MSI and exercise the normal Windows trust prompts
+        timeout-minutes: 6
+        shell: powershell
+        run: scripts/qa_windows_consumer.ps1
+      - name: Installed smoke and uninstall under a standard user
+        if: always() && !cancelled()
+        shell: pwsh
+        run: |
+          $msi = "$env:RUNNER_TEMP\proofreader-consumer\downloads\HeOCR-Proofreader-0.1.0-beta.4-windows-x64.msi"
+          if (!(Test-Path -LiteralPath $msi) -or (Get-FileHash -LiteralPath $msi).Hash -ne $env:PROOFREADER_EXPECTED_MSI_SHA256) { throw 'MSI is missing or differs from the approved download' }
+          scripts/test_windows_install.ps1 $msi
+      - name: Save the client and SmartScreen evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proofreader-windows-client-evidence
+          path: |
+            ${{ runner.temp }}/proofreader-consumer/report/*
+            build/windows-install-test/*.json
+          retention-days: 14

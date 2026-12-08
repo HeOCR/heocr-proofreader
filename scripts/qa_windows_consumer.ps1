@@ -18,6 +18,7 @@ $run = [ordered]@{
     smartScreenSetting = (Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Explorer' -ErrorAction SilentlyContinue).SmartScreenEnabled
     smartScreen = $false
     attachmentWarning = $false
+    edgeWarning = @()
     installerOpened = $false
     dialogLabels = @()
 }
@@ -66,7 +67,27 @@ try {
     $edge = Start-Process $edgeBin -ArgumentList @('--no-first-run', '--no-default-browser-check', "--user-data-dir=`"$profile`"", ([uri]$start).AbsoluteUri) -PassThru
     $msi = Join-Path $download $expectedName
     $until = (Get-Date).AddMinutes(4)
+    $inspectAt = (Get-Date).AddSeconds(18)
+    $openedDownloads = $false
     while (!(Test-Path -LiteralPath $msi) -and (Get-Date) -lt $until) {
+        if ((Get-Date) -ge $inspectAt) {
+            if (!$openedDownloads) {
+                Start-Process $edgeBin -ArgumentList @("--user-data-dir=`"$profile`"", 'edge://downloads/all')
+                $openedDownloads = $true
+            }
+            foreach ($window in (Child-Windows)) {
+                if ($window.Current.Name -notmatch 'Downloads.*Microsoft Edge') { continue }
+                $controls = Dialog-Controls $window
+                $labels = @($controls | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
+                if (!($labels -match [regex]::Escape($expectedName))) { continue }
+                $warning = @($labels -match 'isn.?t commonly downloaded|make sure you trust|keep anyway')
+                if (!$warning) { continue }
+                $run.edgeWarning = @($run.edgeWarning + $warning | Select-Object -Unique)
+                Save-Report
+                if (Invoke-Label $controls '^Keep anyway$') { continue }
+                [void](Invoke-Label $controls '^Keep$')
+            }
+        }
         Start-Sleep -Seconds 2
     }
     if (!(Test-Path -LiteralPath $msi)) { throw 'Edge did not complete the draft MSI download' }

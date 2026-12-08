@@ -28,17 +28,21 @@ jobs:
               throw new Error('Draft MSI asset does not match the approved build');
             }
             let location;
+            let responseStatus;
             try {
-              await github.request('GET /repos/{owner}/{repo}/releases/assets/{asset_id}', {
+              const response = await github.request('GET /repos/{owner}/{repo}/releases/assets/{asset_id}', {
                 ...args,
                 headers: {accept: 'application/octet-stream'},
                 request: {fetch: (url, options) => fetch(url, {...options, redirect: 'manual'})},
               });
+              responseStatus = response.status;
+              location = response.headers.location;
             } catch (error) {
               if (![302, 307].includes(error.status)) throw error;
+              responseStatus = error.status;
               location = error.response?.headers?.location;
             }
-            if (!location) throw new Error('GitHub did not return an authenticated asset redirect');
+            if (!location) throw new Error(`GitHub did not return an authenticated asset redirect (HTTP ${responseStatus})`);
             core.setSecret(location);
             const url = new URL(location);
             if (url.protocol !== 'https:' || !url.hostname.endsWith('.githubusercontent.com')) {

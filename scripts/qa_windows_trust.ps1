@@ -15,6 +15,7 @@ public static class ConsumerTestMouse {
     public static void Click(int x, int y) {
         if (!SetCursorPos(x, y)) return;
         mouse_event(2, 0, 0, 0, System.UIntPtr.Zero);
+        System.Threading.Thread.Sleep(45);
         mouse_event(4, 0, 0, 0, System.UIntPtr.Zero);
     }
 }
@@ -87,7 +88,8 @@ function Click-DevicePrivacyPage {
             $pixel = $bitmap.GetPixel($heading[$i], $heading[$i + 1])
             if ($pixel.R -gt 65 -or $pixel.G -gt 65 -or $pixel.B -gt 65) { return $false }
         }
-        if (!(Is-SetupBlue ($bitmap.GetPixel(900, 656)))) { return $false }
+        $button = $bitmap.GetPixel(900, 656)
+        if ($button.R -gt 30 -or $button.B -lt 105 -or $button.B -lt ($button.G + 45)) { return $false }
         $switches = @()
         $start = 0
         for ($y = 250; $y -lt 625; $y++) {
@@ -98,9 +100,11 @@ function Click-DevicePrivacyPage {
             $start = 0
         }
         if ($switches.Count -gt 4) { return $false }
-        foreach ($y in $switches) { [ConsumerTestMouse]::Click(569, $y) }
-        Start-Sleep -Milliseconds 350
-        [ConsumerTestMouse]::Click(872, 656)
+        if ($switches.Count) {
+            [ConsumerTestMouse]::Click(569, $switches[0])
+        } else {
+            [ConsumerTestMouse]::Click(872, 656)
+        }
         return $true
     } finally {
         $graphics.Dispose()

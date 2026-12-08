@@ -9,7 +9,7 @@ HeOCR Proofreader is Apache-2.0. This is every component its macOS app and Windo
 
 | Component | Version | Licence | Notes |
 |---|---|---|---|
-| heocr | [`0.4.2`](https://pypi.org/project/heocr/0.4.2/) | Apache-2.0 | Its NOTICE ships in its `dist-info`. heocr's own audit of its dependencies: [THIRD_PARTY_LICENSES.md](https://github.com/HeOCR/heocr/blob/main/THIRD_PARTY_LICENSES.md) |
+| heocr | [`0.4.6`](https://pypi.org/project/heocr/0.4.6/) | Apache-2.0 | Its NOTICE ships in its `dist-info`. heocr's own audit of its dependencies: [THIRD_PARTY_LICENSES.md](https://github.com/HeOCR/heocr/blob/main/THIRD_PARTY_LICENSES.md) |
 | pypdfium2 | 5.15.2 | Apache-2.0 or BSD-3-Clause | Bundles PDFium (BSD-3-Clause) with Abseil, Highway, AGG, Dragonbox, fast_float, FreeType (FTL), HarfBuzz (MIT), ICU (Unicode-3.0), Little CMS (MIT), libjpeg-turbo, OpenJPEG, libpng, libtiff, simdutf, zlib, Brotli, libyuv and LLVM libc pieces, all permissive; listed in heocr's audit |
 | Pillow | 13.0.0 | MIT-CMU (HPND) | Bundles libjpeg-turbo, libtiff, libwebp, OpenJPEG, libpng, zlib-ng, FreeType (FTL), HarfBuzz, Little CMS, libavif, Brotli, liblzma (0BSD), libxcb/libXau (MIT); listed in heocr's audit |
 | truststore | 0.10.5 | MIT | Uses the certificates of the operating system for the two services and the donation |
@@ -25,10 +25,10 @@ HeOCR Proofreader is Apache-2.0. This is every component its macOS app and Windo
 |---|---|---|---|
 | Tesseract OCR | 5.5.3 | Apache-2.0 | Built from the release tarball by `scripts/build_tesseract.py`: one static executable; no libcurl, no libarchive, no OpenMP, no training tools. Its `configs` folder ships with it |
 | tessdata_best `heb` (`e12c65a`), tessdata_fast `eng` | 4.1.0 | Apache-2.0 | sha256 `dbaa827a…` and `7d4322bd…`, pinned in `tesseract/pins.json`: the files heocr's release gate ran with |
-| HeOCR modern MEASURED (`modern_measured`) | v1.0 | Apache-2.0 | HeOCR/heocr-modern-measured, doi:10.5281/zenodo.24615080. Bundled with the model menu (`assemble_resources.py --models`) |
-| HeOCR Literature MEASURED (`heocr_literature`) | v1.0 | Apache-2.0 | HeOCR/heocr-literature-measured, doi:10.5281/zenodo.24620176. Bundled with the model menu |
-| HeOCR P-hist MEASURED (`phist_v2`) | v1.1 | Apache-2.0 | HeOCR/heocr-p-hist-measured, doi:10.5281/zenodo.24581274. Bundled with the model menu |
-| HeOCR Pointed MEASURED (`heocr_pointed`) | v1.0 | Apache-2.0 | HeOCR/heocr-pointed-measured, doi:10.5281/zenodo.24620184. Bundled with the model menu |
+| HeOCR modern MEASURED (`modern_measured`) | v1.0 | Apache-2.0 | HeOCR/heocr-tess-modern, doi:10.5281/zenodo.24615080. Bundled with the model menu (`assemble_resources.py --models`) |
+| HeOCR Literature MEASURED (`heocr_literature`) | v1.0 | Apache-2.0 | HeOCR/heocr-tess-literature, doi:10.5281/zenodo.24620176. Bundled with the model menu |
+| HeOCR P-hist MEASURED (`phist_v2`) | v1.1 | Apache-2.0 | HeOCR/heocr-tess-oldprint, doi:10.5281/zenodo.24581274. Bundled with the model menu |
+| HeOCR Pointed MEASURED (`heocr_pointed`) | v1.0 | Apache-2.0 | HeOCR/heocr-tess-pointed, doi:10.5281/zenodo.24620184. Bundled with the model menu |
 | HeOCR Hebrew line reader (n2) | [`5b66854`](https://huggingface.co/HeOCR/heocr-lines-n2/tree/5b66854542f8f5561bd4212e465cffc0139741e5) | Apache-2.0 | Bundled with the four print models. Its licence, notice and training-data credits ship in `resources/licenses/heocr-model-n2-*.txt`. |
 | Leptonica | 1.87.0 | Leptonica licence (BSD-2-Clause style) | Static, via vcpkg 2026.10.16 |
 | libpng | 1.6.59 | PNG Reference Library License v2 | Static, inside Tesseract |

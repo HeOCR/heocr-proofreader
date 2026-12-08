@@ -49,12 +49,17 @@ jobs:
               throw new Error('Unexpected release asset host');
             }
             fs.writeFileSync(path.join(process.env.RUNNER_TEMP, 'proofreader-asset-url.txt'), location);
-      - name: Download through Edge and exercise the normal Windows trust prompts
+      - name: Download the verified MSI and exercise the normal Windows trust prompts
+        timeout-minutes: 6
         shell: powershell
         run: scripts/qa_windows_consumer.ps1
       - name: Installed smoke and uninstall under a standard user
+        if: always() && !cancelled()
         shell: pwsh
-        run: scripts/test_windows_install.ps1 "$env:RUNNER_TEMP\proofreader-consumer\downloads\HeOCR-Proofreader-0.1.0-beta.3-windows-x64.msi"
+        run: |
+          $msi = "$env:RUNNER_TEMP\proofreader-consumer\downloads\HeOCR-Proofreader-0.1.0-beta.3-windows-x64.msi"
+          if (!(Test-Path -LiteralPath $msi) -or (Get-FileHash -LiteralPath $msi).Hash -ne 'e3456ac008529d35613a9296f979fee9370525b90005582673e56dec56c406c0') { throw 'MSI is missing or differs from the approved download' }
+          scripts/test_windows_install.ps1 $msi
       - name: Save the client and SmartScreen evidence
         if: always()
         uses: actions/upload-artifact@v4

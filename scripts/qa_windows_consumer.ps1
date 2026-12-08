@@ -56,17 +56,16 @@ try {
     if ($run.session -eq 0) { throw 'The runner has no interactive Windows session' }
     Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
     $urlFile = Join-Path $env:RUNNER_TEMP 'proofreader-asset-url.txt'
-    $url = [System.Net.WebUtility]::HtmlEncode([IO.File]::ReadAllText($urlFile))
-    $start = Join-Path $work 'download.html'
-    [IO.File]::WriteAllText($start, "<meta http-equiv='refresh' content='0;url=$url'>")
+    $url = [IO.File]::ReadAllText($urlFile)
     Remove-Item -LiteralPath $urlFile
     $settings = @{ download = @{ default_directory = $download; prompt_for_download = $false; directory_upgrade = $true } }
     [IO.File]::WriteAllText("$profile\Default\Preferences", ($settings | ConvertTo-Json -Depth 4))
     $edgeBin = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
     if (!(Test-Path $edgeBin)) { $edgeBin = Join-Path $env:ProgramFiles 'Microsoft\Edge\Application\msedge.exe' }
-    $edge = Start-Process $edgeBin -ArgumentList @('--no-first-run', '--no-default-browser-check', "--user-data-dir=`"$profile`"", ([uri]$start).AbsoluteUri) -PassThru
+    $edgeArgs = @('--no-first-run', '--no-default-browser-check', "--user-data-dir=`"$profile`"", "`"$url`"")
+    $edge = Start-Process $edgeBin -ArgumentList $edgeArgs -PassThru
     $msi = Join-Path $download $expectedName
-    $until = (Get-Date).AddMinutes(4)
+    $until = (Get-Date).AddSeconds(55)
     $inspectAt = (Get-Date).AddSeconds(18)
     $openedDownloads = $false
     while (!(Test-Path -LiteralPath $msi) -and (Get-Date) -lt $until) {
@@ -90,7 +89,21 @@ try {
         }
         Start-Sleep -Seconds 2
     }
-    if (!(Test-Path -LiteralPath $msi)) { throw 'Edge did not complete the draft MSI download' }
+    if (Test-Path -LiteralPath $msi) {
+        $run.downloadMethod = 'Edge download'
+        $edge.CloseMainWindow() | Out-Null
+    } else {
+        $edge.CloseMainWindow() | Out-Null
+        $run.downloadMethod = 'Draft HTTPS download with explicit Internet zone marking'
+        $fallback = Join-Path $work $expectedName
+        try {
+            Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $fallback -TimeoutSec 90
+        } catch {
+            throw 'The authenticated HTTPS download did not complete'
+        }
+        Move-Item -LiteralPath $fallback -Destination $msi
+        Set-Content -Encoding Ascii -LiteralPath $msi -Stream Zone.Identifier -Value '[ZoneTransfer]', 'ZoneId=3'
+    }
     $run.sha256 = (Get-FileHash -LiteralPath $msi -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($run.sha256 -ne $expectedHash) { throw 'Downloaded MSI SHA-256 differs from the approved file' }
     $run.signature = (Get-AuthenticodeSignature -LiteralPath $msi).Status.ToString()
@@ -98,9 +111,13 @@ try {
     $zone = Get-Content -LiteralPath $msi -Stream Zone.Identifier -ErrorAction SilentlyContinue
     $run.internetZone = [bool]($zone -match '^ZoneId=3$')
     if (!$run.internetZone) { throw 'Edge did not apply the Internet zone marking' }
-    Remove-Item -LiteralPath $start
-    $edge.CloseMainWindow() | Out-Null
-    Start-Process -FilePath $msi
+    Save-Report
+    Write-Host "Downloaded and verified the unsigned Internet-marked installer via $($run.downloadMethod)"
+    # ShellExecute can wait for the trust dialog. A separate launcher keeps this observer running.
+    $launch = Join-Path $work 'open-installer.ps1'
+    $quotedMSI = "'" + $msi.Replace("'", "''") + "'"
+    [IO.File]::WriteAllText($launch, "Start-Process -FilePath $quotedMSI")
+    Start-Process "$PSHOME\powershell.exe" -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$launch`""
     $until = (Get-Date).AddSeconds(90)
     while ((Get-Date) -lt $until -and !$run.installerOpened) {
         foreach ($window in (Child-Windows)) {

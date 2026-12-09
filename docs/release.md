@@ -1,6 +1,6 @@
 # Proofreader beta release
 
-The current beta is `0.1.0-beta.5`. The app shows that version in Settings. The Python package uses the equivalent `0.1.0b5`. The operating-system bundle version is `0.1.4`: Windows replaces an installed app only by one whose first three numbers are higher, so raise the last one with every published version (beta.1 was `0.1.0`, beta.2 `0.1.1`). The **Release** workflow installs the new MSI over the one published last and checks that only one app is left.
+The current beta is `0.1.0-beta.6`. The app shows that version in Settings. The Python package uses the equivalent `0.1.0b6`. The operating-system bundle version is `0.1.5`: Windows replaces an installed app only by one whose first three numbers are higher, so raise the last one with every published version (beta.1 was `0.1.0`, beta.2 `0.1.1`). The **Release** workflow installs the new MSI over the one published last and checks that only one app is left.
 
 Before tagging, run the **Release** workflow on the reviewed commit with **Create an unpublished rehearsal draft** checked. It builds both installers, runs the install checks and creates a draft whose tag name includes the workflow run ID. Keep this draft unpublished. Running the workflow with that setting off checks the installers without creating a draft.
 

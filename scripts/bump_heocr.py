@@ -4,8 +4,9 @@
 
 It reads the wheel's URL and SHA-256 from PyPI and checks the wheel against them, then pins it and moves the app to
 the next beta: 0.1.0-beta.N becomes beta.N+1 (Python 0.1.0bN+1) and the operating-system bundle version 0.1.M becomes
-0.1.M+1, so Windows installs it over the previous beta. It stops before writing anything when heocr's released model
-table no longer matches the models pinned in tesseract/pins.json (heocr_models), which needs a person.
+0.1.M+1, so Windows installs it over the previous beta. Use --keep-app-version when the beta and bundle versions
+have already been set in a release preparation commit. It stops before writing anything when heocr's released
+model table no longer matches the models pinned in tesseract/pins.json (heocr_models), which needs a person.
 """
 from __future__ import annotations
 
@@ -69,6 +70,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("version")
     parser.add_argument("--wheel", type=Path, help="the wheel, already downloaded (still checked against PyPI)")
+    parser.add_argument("--keep-app-version", action="store_true",
+                        help="keep the beta and bundle versions already set in the checkout")
     args = parser.parse_args()
     new = args.version
     pins = json.loads(PINS.read_text(encoding="utf-8"))
@@ -86,22 +89,23 @@ def main() -> None:
     project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     beta = int(re.search(r'^version = "0\.1\.0b(\d+)"', project, re.M).group(1))
     bundle = re.search(r'^version = "(0\.1\.(\d+))"', project, re.M)
-    next_bundle = f"0.1.{int(bundle.group(2)) + 1}"
+    next_beta = beta if args.keep_app_version else beta + 1
+    next_bundle = bundle.group(1) if args.keep_app_version else f"0.1.{int(bundle.group(2)) + 1}"
     pins["heocr_wheel"].update(version=new, url=url, sha256=digest)
 
     files = [(PINS, json.dumps(pins, indent=2, ensure_ascii=False) + "\n")]
     files.append(edited(ROOT / "pyproject.toml", [
-        (f'version = "0.1.0b{beta}"', f'version = "0.1.0b{beta + 1}"'),
+        (f'version = "0.1.0b{beta}"', f'version = "0.1.0b{next_beta}"'),
         (f'version = "{bundle.group(1)}"', f'version = "{next_bundle}"'),
         (f"heocr=={old}", f"heocr=={new}"),
     ]))
     files.append(edited(ROOT / "src" / "heocr_proofreader" / "__init__.py",
-                        [(f'__version__ = "0.1.0-beta.{beta}"', f'__version__ = "0.1.0-beta.{beta + 1}"')]))
+                        [(f'__version__ = "0.1.0-beta.{beta}"', f'__version__ = "0.1.0-beta.{next_beta}"')]))
     files.append(edited(ROOT / "THIRD_PARTY_LICENSES.md",
                         [(f"[`{old}`](https://pypi.org/project/heocr/{old}/)", f"[`{new}`](https://pypi.org/project/heocr/{new}/)")]))
     files.append(edited(ROOT / "docs" / "release.md", [
-        (f"The current beta is `0.1.0-beta.{beta}`.", f"The current beta is `0.1.0-beta.{beta + 1}`."),
-        (f"the equivalent `0.1.0b{beta}`.", f"the equivalent `0.1.0b{beta + 1}`."),
+        (f"The current beta is `0.1.0-beta.{beta}`.", f"The current beta is `0.1.0-beta.{next_beta}`."),
+        (f"the equivalent `0.1.0b{beta}`.", f"the equivalent `0.1.0b{next_beta}`."),
         (f"bundle version is `{bundle.group(1)}`", f"bundle version is `{next_bundle}`"),
     ]))
     changed = []
@@ -110,7 +114,7 @@ def main() -> None:
             path.write_text(text, encoding="utf-8")
             changed.append(str(path.relative_to(ROOT)))
     print(f"heocr {old} -> {new}: wheel {digest}")
-    print(f"Proofreader 0.1.0-beta.{beta + 1} (0.1.0b{beta + 1}), bundle version {next_bundle}")
+    print(f"Proofreader 0.1.0-beta.{next_beta} (0.1.0b{next_beta}), bundle version {next_bundle}")
     print("Changed: " + ", ".join(sorted(changed)))
 
 

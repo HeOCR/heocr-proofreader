@@ -129,8 +129,8 @@
     }
   },
   "heocr_wheel": {
-    "version": "0.4.10",
-    "url": "https://files.pythonhosted.org/packages/de/4a/b0bc05b683e21d69e3f3574e999ee1721c92e5203ec9d1e13169c0324937/heocr-0.4.10-py3-none-any.whl",
-    "sha256": "8d766f36d860f9edf903d09798ea1c42ba9c3629d35a626ab3e636f671afa400"
+    "version": "0.4.11",
+    "url": "https://files.pythonhosted.org/packages/82/77/5810adb4acd4a59d82c6434de6d8acb530ccaf806a796342498f0cf4f471/heocr-0.4.11-py3-none-any.whl",
+    "sha256": "df8c13547caad5ce9aca81b2dd9faaf0d312877585f9af01b9c8c5b0c282cfdd"
   }
 }

@@ -235,6 +235,23 @@ class Store:
         with self._lock:
             return sum(json.loads(line)["usd"] for line in path.read_text("utf-8").splitlines() if line.strip()) if path.is_file() else 0.0
 
+    def add_history(self, row: dict) -> None:
+        """One finished page and what happened to its marked places (``editing.page_stats``)."""
+        self._append(self.folder / "history.jsonl", row)
+
+    def history(self) -> list[dict]:
+        path = self.folder / "history.jsonl"
+        with self._lock:
+            if not path.is_file():
+                return []
+            rows = []
+            for line in path.read_text("utf-8").splitlines():
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue  # a line cut short when the computer stopped
+            return [row for row in rows if isinstance(row, dict)]
+
     def save_pasted(self, text: str) -> Path:
         """Keep pasted text as it came."""
         with self._lock:

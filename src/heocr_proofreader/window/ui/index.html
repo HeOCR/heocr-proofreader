@@ -56,9 +56,20 @@ INLINE_ICONS
     <button id="language" class="quiet-button" lang="en"><svg class="ico" aria-hidden="true"><use href="#icon-language"/></svg><span data-t="otherLanguage"></span></button>
   </div>
 </header>
+<div id="update-banner" class="update-banner" role="status" hidden>
+  <span id="update-text"></span>
+  <button id="update-open" type="button" class="primary" data-t="updateOpen"></button>
+  <button id="update-dismiss" type="button" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
+</div>
 <main id="welcome" class="welcome" data-label="library">
   <div class="library-inner">
     <h1 data-t="welcome"></h1>
+    <p class="quiet autosave-note" data-t="autosaveNote"></p>
+    <div id="updates-ask" class="updates-ask" hidden>
+      <p data-t="updatesAsk"></p>
+      <button id="updates-yes" type="button" class="primary" data-t="updatesYes"></button>
+      <button id="updates-no" type="button" class="quiet-button" data-t="updatesNo"></button>
+    </div>
     <div id="library-opening" class="opening" hidden>
       <p id="opening-book" class="quiet" role="status"></p>
       <div class="opening-line" aria-hidden="true"><i></i></div>
@@ -78,6 +89,12 @@ INLINE_ICONS
 </main>
 <main id="book" hidden>
   <div id="book-progress" class="bookline" aria-hidden="true"><span></span><i></i></div>
+  <div id="stats-bar" class="stats-bar">
+    <span id="page-stats" role="status"></span>
+    <button id="show-history" type="button" class="quiet-button" aria-haspopup="dialog" data-t="history"></button>
+    <span class="spacer"></span>
+    <span id="autosave" class="quiet" role="status"></span>
+  </div>
   <div id="page-saved" class="quiet" hidden>
     <span id="page-saved-text" role="status"></span>
     <button id="back-to-saved" type="button" class="quiet-button" data-t="backToSaved"></button>
@@ -206,6 +223,10 @@ INLINE_ICONS
     <textarea id="editor-input" aria-describedby="editor-reason" rows="1" dir="auto" autocomplete="off" spellcheck="false"></textarea>
     <div class="editor-footer">
       <button id="editor-save" type="submit" class="primary"><span id="editor-save-label"></span><kbd aria-hidden="true">↵</kbd></button>
+      <button id="fix-all" type="button" hidden></button>
+      <button id="edit-line" type="button" class="quiet-button" data-t="editLine" aria-keyshortcuts="F4"></button>
+      <button id="remove-word" type="button" class="quiet-button" data-t="removeWord"></button>
+      <button id="delete-line" type="button" class="quiet-button" data-t="deleteLine"></button>
       <button id="dismiss-unread" type="button" data-t="dismissUnread" aria-keyshortcuts="Alt+X" hidden></button>
       <button id="word-note" type="button" class="quiet-button" data-t="wordNote"></button>
       <button id="editor-next" type="button" class="quiet-button" data-t="skip"></button>
@@ -362,6 +383,18 @@ INLINE_ICONS
   </div>
   <p id="consent-foot" class="quiet" hidden><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settingsWhere"></span></p>
 </dialog>
+<dialog id="history-dialog" aria-labelledby="history-title">
+  <div class="dialog-heading">
+    <h2 id="history-title" data-t="historyTitle"></h2>
+    <button id="close-history" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
+  </div>
+  <p class="quiet" data-t="historyLede"></p>
+  <table id="history-table">
+    <thead><tr><th data-t="historyWhen"></th><th data-t="historyPages"></th><th data-t="statFlagged"></th><th data-t="statFixed"></th><th data-t="statKept"></th><th data-t="statUnflagged"></th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <p id="history-empty" class="quiet" data-t="historyEmpty" hidden></p>
+</dialog>
 <dialog id="settings-dialog" aria-labelledby="settings-title">
   <div class="dialog-heading">
     <h2 id="settings-title" data-t="settings"></h2>
@@ -405,6 +438,12 @@ INLINE_ICONS
         <label><input type="radio" name="settingsLanguage" value="en"><span lang="en">English</span></label>
       </div>
     </fieldset>
+  </section>
+  <section class="settings-section">
+    <h3 data-t="settingsUpdates"></h3>
+    <label><input type="checkbox" id="settings-updates"> <span data-t="updatesCheck"></span></label>
+    <p class="quiet" data-t="updatesWhat"></p>
+    <p class="quiet"><span data-t="emailSoon"></span> <button id="releases-page" type="button" class="quiet-button" data-t="releasesPage"></button></p>
   </section>
   <section class="settings-section">
     <button id="credits-entry" type="button" aria-haspopup="dialog">

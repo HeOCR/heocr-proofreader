@@ -989,25 +989,43 @@ def line_choices(text: PageText, line: str, readings: dict[str, Reading]) -> lis
 
 
 def replace_line(text: PageText, line: str, new: str) -> PageText:
+    """A line written or pasted whole (points and all). Unchanged words stay; a word changed in its place keeps its
+    place on the scan and its readings; words that went stay as empty places, so that the page still counts them."""
     from uuid import uuid4
+    from heocr_proofreader.editing import clean
 
     text = copy.deepcopy(text)
     here = next(x for x in text.lines if x.id == line)
-    old, words = here.tokens, new.split()
+    old, words = [t for t in here.tokens if t.text or t.by != 'user'], clean(new).split()
+    gone = [t for t in here.tokens if not t.text and t.by == 'user']
     tokens = []
     for op, a, b, c, d in difflib.SequenceMatcher(None, [t.text for t in old], words, autojunk=False).get_opcodes():
         if op == 'equal':
             tokens.extend(old[a:b])
-        else:
-            left = old[a-1].box if a else None
-            right = old[b].box if b < len(old) else None
-            for index in range(c, d):
-                fraction = (index-c+1) / (d-c+1)
-                box = tuple(x + (y-x)*fraction for x, y in zip(left, right)) if left and right else left or right
-                tokens.append(Token(id='t-' + uuid4().hex, text=words[index], box=box))
+            continue
+        if op == 'replace' and b - a == d - c:
+            for token, word in zip(old[a:b], words[c:d]):
+                token.flagged = token.flagged or bool(token.mark)
+                token.text, token.settled_by, token.review_source = word, 'word', None
+                tokens.append(token)
+            continue
+        # Words written in place of others are counted through the words they replace (``editing.page_stats``).
+        instead = op == 'replace'
+        left = old[a-1].box if a else None
+        right = old[b].box if b < len(old) else None
+        for index in range(c, d):
+            fraction = (index-c+1) / (d-c+1)
+            box = tuple(x + (y-x)*fraction for x, y in zip(left, right)) if left and right else left or right
+            tokens.append(Token(id='t-' + uuid4().hex, text=words[index], box=box, flagged=instead))
+        for token in old[a:b]:
+            token.flagged = token.flagged or bool(token.mark)
+            token.text, token.settled_by, token.review_source = '', 'deleted', None
+            tokens.append(token)
     for token in tokens:
-        token.by, token.mark, token.why = 'user', '', ''
-    here.tokens = tokens
+        token.by, token.mark = 'user', ''
+        if token.text:
+            token.why = ''
+    here.tokens = tokens + gone
     return text
 
 

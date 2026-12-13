@@ -350,3 +350,16 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 .consent-actions button { min-height: 44px; font-weight: 500 }
 #export-result:empty { display: none }
 #export-counts { margin-block: .6rem; padding-inline-start: 1.5rem }
+
+.stats-bar { display: flex; align-items: center; gap: 10px; padding: 2px 14px; font-size: 12.5px; min-height: 26px; color: var(--muted);
+  border-bottom: 1px solid var(--line) }
+.stats-bar .spacer { flex: 1 }
+#autosave { white-space: nowrap }
+.update-banner, .updates-ask { display: flex; align-items: center; gap: 10px; padding: 6px 14px; flex-wrap: wrap }
+.update-banner[hidden], .updates-ask[hidden] { display: none }
+.update-banner { border-bottom: 1px solid var(--line); background: var(--accent-soft) }
+.updates-ask { border: 1px solid var(--line); border-radius: var(--radius); margin: 8px 0 }
+.updates-ask p { margin: 0; flex: 1 1 260px }
+#history-table { border-collapse: collapse; width: 100% }
+#history-table th, #history-table td { padding: 4px 8px; text-align: start; border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums }

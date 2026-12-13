@@ -157,8 +157,22 @@ function lineNode(id) {
   return lineNodes.get(id);
 }
 
+function savedTime() {
+  return new Date().toLocaleTimeString(state.language === "he" ? "he-IL" : "en-GB", {hour: "2-digit", minute: "2-digit"});
+}
+
+function drawStats(view, previous) {
+  $("page-stats").textContent = view.text && view.stats ? t("pageStats", view.stats) : "";
+  const before = previous?.text?.revision;
+  if (previous?.page?.id === view.page?.id && before != null && view.text?.revision != null && view.text.revision !== before) {
+    $("autosave").textContent = t("autosaved", {time: savedTime()});
+  }
+}
+
 function updatePageStatus(view) {
+  const previous = state.view;
   state.view = view;
+  drawStats(view, previous);
   const strong = view.review_groups?.strong.length ?? 0;
   const soft = view.review_groups?.soft.length ?? 0;
   const families = view.reader_family_count;
@@ -555,6 +569,8 @@ async function openBook(book, fresh = false) {
   document.body.classList.add("book-open");
   const position = book.position ?? {page: book.pages[0].id, token: null};
   await showPage(position.page, position.token, false);
+  $("autosave").textContent = "";
+  if (book.resumed) status("resumedAt", {number: book.pages.findIndex(page => page.id === position.page) + 1});
   if (!state.selected) $("text").focus();
   if (fresh) showBookDetails(true);
 }
@@ -1181,7 +1197,7 @@ function isUnread(token) {
 
 function settledEmpty(token) {
   return !token.text && !token.mark && token.by === "user" &&
-    (token.why === "unread_line" || token.settled_by === "page");
+    (token.why === "unread_line" || token.settled_by === "page" || token.settled_by === "deleted");
 }
 
 function selectWord(id, showEditor = true, remember = true) {
@@ -1525,7 +1541,7 @@ function openEditor(editor) {
   }
   $("editor-reason").textContent = mode === "unread_line" ? t("unreadBand") :
     mode === "addLine" && index >= 0 ? t(editor.where === "above" ? "newAbove" : "newBelow", {number: index + 1}) :
-      reason ? t(reason) : mode === "word" ? t("editWordHint") : "";
+      reason ? t(reason) : mode === "word" ? t("editWordHint") : mode === "line" ? t("lineHint") : "";
   const field = $("editor-input");
   field.rows = mode === "note" ? 3 : 1;
   field.value = text;
@@ -1540,7 +1556,8 @@ function openEditor(editor) {
     !state.view.review.places.some(place => place.token === id && place.kind === "empty_ink");
   $("line-structure").hidden = mode !== "line" || !state.view.line_edits;
   $("line-structure").open = false;
-  $("word-note").hidden = mode !== "word";
+  $("word-note").hidden = $("remove-word").hidden = $("edit-line").hidden = mode !== "word";
+  $("delete-line").hidden = mode !== "line";
   $("editor-next").hidden = !marked && mode !== "unread_line";
   $("editor-shortcuts").hidden = !marked;
   const notes = (state.view.text?.notes ?? []).filter(note => note.token === (id ?? null));
@@ -1588,6 +1605,10 @@ function updateEditorInput() {
   const finish = marked ? (known ? "confirmNext" : "saveNext") :
     editor.mode === "unread_line" ? "saveNext" : "save";
   $("editor-save-label").textContent = t(finish);
+  const same = editor.mode === "word" ? sameWords(editor.id) : [];
+  const fixAll = $("fix-all");
+  fixAll.hidden = !same.length || !typed.trim() || typed.trim() === editor.text;
+  if (!fixAll.hidden) fixAll.textContent = t("fixAll", {count: same.length + 1});
   if (editor.mode === "word") {
     const word = wordNode(editor.id);
     if (word) {
@@ -1595,6 +1616,40 @@ function updateEditorInput() {
       word.classList.toggle("typing", typed !== editor.text);
     }
   }
+}
+
+function sameWords(id) {
+  const here = tokenById(id)?.text;
+  return here ? tokens().filter(token => token.id !== id && token.text === here) : [];
+}
+
+async function fixEverywhere() {
+  const editor = state.editor;
+  const typed = $("editor-input").value.trim();
+  if (editor?.mode !== "word" || !typed || $("fix-all").hidden) return;
+  const count = sameWords(editor.id).length + 1;
+  const marked = Boolean(currentToken()?.mark);
+  await changeText({do: "type_all", token: editor.id, text: typed});
+  closeEditor();
+  if (marked) await moveNext(false);
+  status("fixedAll", {count});
+}
+
+async function removeWord() {
+  const editor = state.editor;
+  if (editor?.mode !== "word") return;
+  const marked = Boolean(currentToken()?.mark);
+  await changeText({do: "delete", token: editor.id});
+  closeEditor();
+  if (marked) await moveNext(false);
+}
+
+async function deleteLine() {
+  const editor = state.editor;
+  if (editor?.mode !== "line") return;
+  await changeText({do: "delete_line", line: editor.id});
+  closeEditor();
+  status("deletedLine");
 }
 
 async function chooseEditor(index) {
@@ -1849,6 +1904,7 @@ function drawSettings() {
   $("settings-donate").setAttribute("aria-pressed", String(yes));
   $("settings-decline").setAttribute("aria-pressed", String(state.consent === "no"));
   $("app-version").textContent = `${t("app")} ${APP_VERSION}`;
+  $("settings-updates").checked = state.updates === "yes";
   const custom = $("settings-custom");
   const field = custom.querySelector("input");
   custom.hidden = [0, 18, 20, 24, 28].includes(state.textSize);
@@ -2213,6 +2269,22 @@ $("lines").addEventListener("focusin", event => {
 });
 $("close-editor").onclick = () => closeEditor();
 $("dismiss-unread").onclick = () => act(dismissUnread);
+$("fix-all").onclick = () => act(fixEverywhere);
+$("remove-word").onclick = () => act(removeWord);
+$("delete-line").onclick = () => act(deleteLine);
+$("edit-line").onclick = () => act(() => {
+  const id = state.editor?.id;
+  const line = lines().find(row => row.tokens.some(token => token.id === id));
+  return line ? openLine(line.id, true) : undefined;
+});
+$("show-history").onclick = () => act(showHistory);
+$("close-history").onclick = () => $("history-dialog").close();
+$("updates-yes").onclick = () => act(() => setUpdates("yes"));
+$("updates-no").onclick = () => act(() => setUpdates("no"));
+$("settings-updates").onchange = event => act(() => setUpdates(event.target.checked ? "yes" : "no"));
+$("update-open").onclick = () => act(() => request("open_updates", "release"));
+$("update-dismiss").onclick = () => { $("update-banner").hidden = true; };
+$("releases-page").onclick = () => act(() => request("open_updates", "releases"));
 $("word-note").onclick = () => openNote(state.editor.id);
 $("editor-form").onsubmit = event => {
   event.preventDefault();
@@ -2380,6 +2452,36 @@ window.addEventListener("resize", () => {
 });
 translate();
 setSize(state.size);
+function checkForUpdate() {
+  request("new_version").then(found => {
+    if (!found) return;
+    $("update-text").textContent = t("newVersion", found);
+    $("update-banner").hidden = false;
+  }).catch(() => {});
+}
+
+async function setUpdates(choice) {
+  state.updates = (await request("preference", "updates", choice)).updates;
+  $("updates-ask").hidden = true;
+  $("settings-updates").checked = state.updates === "yes";
+  if (state.updates === "yes") checkForUpdate();
+  else $("update-banner").hidden = true;
+}
+
+async function showHistory() {
+  const rows = await call("history");
+  const when = session => new Date(session).toLocaleString(state.language === "he" ? "he-IL" : "en-GB",
+    {dateStyle: "medium", timeStyle: "short"});
+  $("history-table").tBodies[0].replaceChildren(...rows.map(row => {
+    const tr = el("tr");
+    for (const value of [when(row.session), row.pages, row.flagged, row.fixed, row.kept, row.unflagged]) tr.append(el("td", String(value)));
+    return tr;
+  }));
+  $("history-table").hidden = !rows.length;
+  $("history-empty").hidden = rows.length > 0;
+  $("history-dialog").showModal();
+}
+
 async function ready() {
   await act(async () => {
     const settings = await request("preferences");
@@ -2389,6 +2491,9 @@ async function ready() {
     setFace(settings.text_face);
     setSize(settings.text_size);
     setShare(settings.scan_share);
+    state.updates = settings.updates;
+    $("updates-ask").hidden = state.updates !== "unasked";
+    if (state.updates === "yes") checkForUpdate();
     if (window.previewOpen && state.consent !== "unasked") {
       const books = await request("library");
       await openBook(await request("open_book", books[0].id));

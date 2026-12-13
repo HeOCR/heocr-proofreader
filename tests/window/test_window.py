@@ -16,6 +16,7 @@ def test_only_expected_bridge_methods_are_public():
     assert {name for name, _ in inspect.getmembers(Api) if not name.startswith("_")} == {
         "library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference",
         "export_word", "reveal_export", "credits", "open_credit_link", "paste_word", "remember", "page_summaries", "search",
+        "new_version", "open_updates",
     }
 
 
@@ -106,6 +107,7 @@ def test_window_restores_layout_preferences(tmp_path, monkeypatch):
     reopened = Api(Settings.read())
     assert reopened.preferences() == {
         "language": "en", "text_size": 36, "consent": "unasked", "scan_share": 63, "text_face": "frank",
+        "updates": "unasked",
     }
 
 

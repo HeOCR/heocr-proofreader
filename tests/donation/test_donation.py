@@ -93,7 +93,8 @@ def test_wire_privacy_title_and_replacement(book, consent, receiver, monkeypatch
     page = book.text('p1')
     page.lines.insert(1, TextLine('confirmed-empty', [Token('empty', '', by='user')]))
     page.lines.append(TextLine('empty-footnote', kind='footnote', paragraph=2, note='1'))
-    book.save_text(page)
+    book.save_text(page, {'do': 'type', 'token': 't', 'text': 'מילה'})
+    book.save_text(book.text('p1'), {'do': 'note', 'token': 't', 'text': 'PRIVATE-COMMENT'})
 
     def record(path, headers, body):
         received.append((path, headers, body))
@@ -112,16 +113,25 @@ def test_wire_privacy_title_and_replacement(book, consent, receiver, monkeypatch
     assert text_headers['If-Match'] == '"scan"'
     payload = json.loads(data)
     ident = payload['page_id']
-    assert scan_route == f'/v2/page/{ident}/scan'
-    assert text_route == f'/v2/page/{ident}/text'
-    assert payload.keys() == {'page_id', 'title', 'lines', 'print', 'app_version', 'consent_version'}
+    assert scan_route == f'/v3/page/{ident}/scan'
+    assert text_route == f'/v3/page/{ident}/text'
+    assert payload.keys() == {'page_id', 'book_key', 'contributor', 'title', 'lines', 'print', 'ocr', 'log',
+                              'app_version', 'consent_version'}
     assert payload['title'] == ''
+    # v3: a random contributor code and book key, the OCR draft without the service's raw answer, the timestamped log
+    assert payload['contributor'] == donation.contributor_code() and len(payload['contributor']) == 32
+    assert len(payload['book_key']) == 32 and payload['book_key'] != payload['contributor']
+    assert payload['ocr'] == [{'reader': 'heocr', 'family': 'heocr', 'version': '',
+                               'lines': [{'text': 'קריאה', 'kind': 'text'}]}]
+    assert [{k: v for k, v in row.items() if k != 'at'} for row in payload['log']] == [
+        {'do': 'type', 'token': 't', 'text': 'מילה'}, {'do': 'note', 'token': 't'}]
+    assert all(len(row['at']) == 20 and row['at'].endswith('Z') for row in payload['log'])
     assert payload['lines'] == [
         {'text': 'מילה', 'kind': 'text', 'paragraph': 0},
         {'text': '* שוליים', 'kind': 'footnote', 'paragraph': 1, 'note': '*'},
     ]
-    for value in ('PRIVATE-FILENAME', 'PRIVATE-NOTE', 'SECRET-PROMPT', 'SECRET-RAW',
-                  'מקור מומצא', 'קריאה', 'גרסה', 'heocr', book.book().id):
+    for value in ('PRIVATE-FILENAME', 'PRIVATE-NOTE', 'PRIVATE-COMMENT', 'SECRET-PROMPT', 'SECRET-RAW',
+                  'מקור מומצא', 'גרסה', book.book().id):
         assert value.encode() not in data and value.encode() not in image
 
     explicit = book.book()
@@ -134,6 +144,7 @@ def test_wire_privacy_title_and_replacement(book, consent, receiver, monkeypatch
     assert donation.donated_pages(book) == 1
     revision = json.loads(received[-1][2])
     assert revision['page_id'] == ident and revision['title'] == explicit.donation_title
+    assert revision['book_key'] == payload['book_key'] and revision['contributor'] == payload['contributor']
     assert revision['lines'][0]['text'] == 'אחרת'
 
 

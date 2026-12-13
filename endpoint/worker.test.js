@@ -171,16 +171,51 @@ test('deletes donations that stay incomplete for a day, and nothing else', async
     object(`v2/${correcting}/scan.jpg`, 60_000),
     object(`v2/${correcting}/page.json`, 3 * day, {customMetadata: {scanEtag: 'older'}}),
     object('v2/something-else', 3 * day),
+    object(`v3/${lonelyScan}/scan.jpg`, 2 * day),
+    ...pair(whole, 3 * day).map(part => ({...part, key: part.key.replace('v2/', 'v3/'),
+      ...(part.customMetadata ? {customMetadata: {scanEtag: `v3/${whole}/scan.jpg`}} : {}), etag: part.key.replace('v2/', 'v3/')})),
   ];
   const deleted = [];
   const bucket = {
     // two pages of listing, to cover the cursor
-    async list({cursor}) {
-      return cursor ? {objects: objects.slice(4), truncated: false} : {objects: objects.slice(0, 4), truncated: true, cursor: 'next'};
+    async list({prefix, cursor}) {
+      const listed = objects.filter(item => item.key.startsWith(prefix));
+      return cursor ? {objects: listed.slice(4), truncated: false}
+        : {objects: listed.slice(0, 4), truncated: listed.length > 4, cursor: 'next'};
     },
     async delete(keys) { deleted.push(...keys); },
   };
-  assert.equal(await removeIncomplete(bucket, now), 4);
+  assert.equal(await removeIncomplete(bucket, now), 5);
   assert.deepEqual(deleted.sort(), [`v2/${lonelyScan}/scan.jpg`, `v2/${lonelyText}/page.json`,
-    `v2/${mismatched}/page.json`, `v2/${mismatched}/scan.jpg`].sort());
+    `v2/${mismatched}/page.json`, `v2/${mismatched}/scan.jpg`, `v3/${lonelyScan}/scan.jpg`].sort());
+});
+
+function payloadV3() {
+  return {...payload(), consent_version: 3, book_key: 'c'.repeat(32), contributor: 'd'.repeat(32),
+    ocr: [{reader: 'heocr', family: 'heocr', version: '0.4.13', lines: [{text: 'מילח', kind: 'text'}]}],
+    log: [{do: 'type', token: 't', text: 'מילה', at: '2026-12-13T12:00:00Z'}, {do: 'undo', at: '2026-12-13T12:00:05Z'}]};
+}
+
+test('v3 stores the OCR draft, action log, book key and contributor code beside the v2 layout', async () => {
+  const env = environment();
+  const url = part => `https://donate.heocr.org/v3/page/${id}/${part}`;
+  const v3 = {'X-HeOCR-Consent-Version': '3'};
+  const scan = await worker.fetch(request('scan', jpeg, v3, url('scan')), env);
+  assert.equal(scan.status, 201);
+  assert.ok(env.written.has(`v3/${id}/scan.jpg`));
+  const headers = {...v3, 'If-Match': scan.headers.get('ETag')};
+  const data = payloadV3();
+  assert.equal((await worker.fetch(request('text', data, headers, url('text')), env)).status, 201);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(env.written.get(`v3/${id}/page.json`).content)), data);
+  for (const mutate of [
+    d => d.contributor = 'Name Surname', d => d.book_key = 'x', d => delete d.log, d => d.log = [['type']],
+    d => d.ocr[0].raw = 'service answer', d => d.consent_version = 2, d => d.email = 'a@b.c',
+  ]) {
+    const bad = payloadV3();
+    mutate(bad);
+    assert.equal((await worker.fetch(request('text', bad, headers, url('text')), env)).status, 400);
+  }
+  // A v2 body on the v3 route, or a version header that does not match the route, is refused.
+  assert.equal((await worker.fetch(request('text', payload(), headers, url('text')), env)).status, 400);
+  assert.equal((await worker.fetch(request('scan', jpeg, {}, url('scan')), env)).status, 400);
 });

@@ -1,4 +1,5 @@
-"""Queue and send volunteered public-domain pages, never notes or service prompts."""
+"""Queue and send volunteered public-domain pages: the scan, the OCR draft, the final text and the page's action log,
+under a random contributor code. Never notes, service prompts, file names or account details."""
 from __future__ import annotations
 
 import hashlib
@@ -18,11 +19,13 @@ from heocr_proofreader.settings import Settings, app_folder
 from heocr_proofreader.store import Store
 
 HOST = 'donate.heocr.org'
-CONSENT_VERSION = 2
+CONSENT_VERSION = 3
 MAX_SCAN_BYTES = 2_500_000
 MAX_SCAN_SIDE = 3000
 _LEGACY_SCAN_BYTES = 12 * 1024 * 1024
-MAX_TEXT_BYTES = 256 * 1024
+MAX_TEXT_BYTES = 4 * 1024 * 1024
+MAX_LOG_ROWS = 50_000
+OCR_STATUSES = ('ok', 'empty')
 _lock = threading.RLock()
 _sender = threading.Lock()
 _generation = 0
@@ -154,6 +157,63 @@ def _page_id(book: str, page: str) -> str:
     return ident
 
 
+def _random_key(path: Path) -> str:
+    """A random 32-hex key kept in ``path``: made once, never derived from a name, a file or the machine."""
+    if path.is_file():
+        found = path.read_text(encoding='utf-8')
+        if _valid_id(found):
+            return found
+    ident = secrets.token_hex(16)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_suffix('.new')
+    new.write_text(ident, encoding='utf-8')
+    os.replace(new, path)
+    return ident
+
+
+def contributor_code() -> str:
+    """This installation's contributor code. Every donated page carries it, and nothing that names the person."""
+    return _random_key(app_folder() / 'contributor-code')
+
+
+def _book_key(book: str) -> str:
+    # Groups a book's pages on the server. The local book ID itself never goes on the wire.
+    local = hashlib.sha256(f'book:{book}'.encode('utf-8')).hexdigest()
+    return _random_key(app_folder() / 'donation-books' / local)
+
+
+def _ocr_draft(store: Store, page: str) -> list[dict]:
+    """The machine readings the page's draft was made from: text and line kinds, never a service's raw answer."""
+    draft = []
+    for reading in sorted(store.readings(page).values(), key=lambda r: r.reader):
+        if reading.status not in OCR_STATUSES:
+            continue
+        draft.append({'reader': reading.reader, 'family': reading.family, 'version': reading.version,
+                      'lines': [{'text': line.text, 'kind': line.kind} for line in reading.lines]})
+    return draft
+
+
+def _action_log(store: Store, page: str) -> list[dict]:
+    """Every change the proofreader made on the page, in order, as the store recorded it."""
+    path = store.page_folder(page) / 'log.jsonl'
+    rows = []
+    try:
+        with path.open(encoding='utf-8') as log:
+            for line in log:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    if row.get('do') == 'note':
+                        # The action stays in the log; the comment's words stay on this computer.
+                        row = {key: value for key, value in row.items() if key != 'text'}
+                    rows.append(row)
+    except FileNotFoundError:
+        return []
+    return rows[-MAX_LOG_ROWS:]
+
+
 def _valid_id(ident: str) -> bool:
     return len(ident) == 32 and all(c in '0123456789abcdef' for c in ident)
 
@@ -218,8 +278,9 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
         # Book.title can be inferred from a filename. Only the explicit field is eligible.
         title = getattr(book, 'donation_title', '') or ''
         payload = {
-            'page_id': ident, 'title': title, 'lines': lines,
-            'print': meta.print or book.print, 'app_version': __version__, 'consent_version': CONSENT_VERSION,
+            'page_id': ident, 'book_key': _book_key(book.id), 'contributor': contributor_code(), 'title': title,
+            'lines': lines, 'print': meta.print or book.print, 'ocr': _ocr_draft(store, page),
+            'log': _action_log(store, page), 'app_version': __version__, 'consent_version': CONSENT_VERSION,
         }
         data = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         if len(data) > MAX_TEXT_BYTES or len(title.encode('utf-16-le')) > 2000:
@@ -312,7 +373,7 @@ def _send(settings: Settings, cancel: threading.Event) -> int:
             return active() and unchanged()
 
         ident = path.stem.removeprefix(_prefix())
-        route = f'/v2/page/{ident}'
+        route = f'/v{CONSENT_VERSION}/page/{ident}'
         try:
             if len(scan) > _LEGACY_SCAN_BYTES:
                 raise ValueError('Invalid queued JPEG size')

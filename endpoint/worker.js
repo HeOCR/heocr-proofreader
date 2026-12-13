@@ -1,7 +1,10 @@
 const HOST = 'donate.heocr.org';
 const MAX_SCAN = 4_000_000;
-const MAX_TEXT = 256 * 1024;
-const CONSENT_VERSION = 2;
+// v2: page image and final text. v3 (beta.11) adds the OCR draft, the action log, a book key and a contributor code.
+const MAX_TEXT = {2: 256 * 1024, 3: 4 * 1024 * 1024};
+const VERSIONS = [2, 3];
+const HEX32 = /^[a-f0-9]{32}$/;
+const MAX_LOG = 50_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PRINTS = new Set(['modern', 'old', 'pointed', 'unknown']);
 const KINDS = new Set(['text', 'heading', 'verse', 'footnote', 'running_head', 'page_number', 'caption']);
@@ -16,11 +19,25 @@ function validLine(line) {
     (line.kind !== 'footnote' || line.note === null || str(line.note, 100));
 }
 
-function validText(data, page) {
-  return keys(data, ['page_id', 'title', 'lines', 'print', 'app_version', 'consent_version']) &&
-    data.page_id === page && data.consent_version === CONSENT_VERSION && str(data.title, 1000) &&
+function validOcr(reading) {
+  return keys(reading, ['reader', 'family', 'version', 'lines']) && str(reading.reader, 100) && reading.reader &&
+    str(reading.family, 50) && str(reading.version, 200) && Array.isArray(reading.lines) && reading.lines.length <= 10000 &&
+    reading.lines.every(line => keys(line, ['text', 'kind']) && str(line.text, 100000) && KINDS.has(line.kind));
+}
+
+const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function validText(data, page, version) {
+  const fields = version === 3
+    ? ['page_id', 'book_key', 'contributor', 'title', 'lines', 'print', 'ocr', 'log', 'app_version', 'consent_version']
+    : ['page_id', 'title', 'lines', 'print', 'app_version', 'consent_version'];
+  return keys(data, fields) &&
+    data.page_id === page && data.consent_version === version && str(data.title, 1000) &&
     PRINTS.has(data.print) && str(data.app_version, 100) && data.app_version &&
-    Array.isArray(data.lines) && data.lines.length <= 10000 && data.lines.every(validLine);
+    Array.isArray(data.lines) && data.lines.length <= 10000 && data.lines.every(validLine) &&
+    (version !== 3 || (HEX32.test(data.book_key) && HEX32.test(data.contributor) &&
+      Array.isArray(data.ocr) && data.ocr.length <= 20 && data.ocr.every(validOcr) &&
+      Array.isArray(data.log) && data.log.length <= MAX_LOG && data.log.every(plainObject)));
 }
 
 function badRequest() {
@@ -78,7 +95,7 @@ async function saveScan(body, length, bucket, key) {
   }
 }
 
-async function saveText(request, length, bucket, prefix, page) {
+async function saveText(request, length, bucket, prefix, page, version) {
   const reader = request.body.getReader();
   const bytes = new Uint8Array(length);
   let offset = 0;
@@ -99,7 +116,7 @@ async function saveText(request, length, bucket, prefix, page) {
   } catch {
     return badRequest();
   }
-  if (!validText(data, page)) return badRequest();
+  if (!validText(data, page, version)) return badRequest();
   try {
     const scan = await bucket.head(prefix + 'scan.jpg');
     if (!scan || scan.httpEtag !== request.headers.get('If-Match') || Date.now() - scan.uploaded.getTime() >= DAY_MS) {
@@ -120,18 +137,20 @@ async function saveText(request, length, bucket, prefix, page) {
 // leaves the Worker.
 export async function removeIncomplete(bucket, now = Date.now()) {
   const pages = new Map();
-  let cursor;
-  do {
-    const listed = await bucket.list({prefix: 'v2/', cursor, include: ['customMetadata']});
-    for (const object of listed.objects) {
-      const found = /^v2\/([a-f0-9]{32})\/(scan\.jpg|page\.json)$/.exec(object.key);
-      if (!found) continue;
-      const page = pages.get(found[1]) ?? {};
-      page[found[2]] = object;
-      pages.set(found[1], page);
-    }
-    cursor = listed.truncated ? listed.cursor : undefined;
-  } while (cursor);
+  for (const version of VERSIONS) {
+    let cursor;
+    do {
+      const listed = await bucket.list({prefix: `v${version}/`, cursor, include: ['customMetadata']});
+      for (const object of listed.objects) {
+        const found = /^(v[23]\/[a-f0-9]{32})\/(scan\.jpg|page\.json)$/.exec(object.key);
+        if (!found) continue;
+        const page = pages.get(found[1]) ?? {};
+        page[found[2]] = object;
+        pages.set(found[1], page);
+      }
+      cursor = listed.truncated ? listed.cursor : undefined;
+    } while (cursor);
+  }
   const stale = [];
   for (const page of pages.values()) {
     const scan = page['scan.jpg'], text = page['page.json'];
@@ -151,22 +170,23 @@ export default {
 
   async fetch(request, env) {
     const url = new URL(request.url);
-    const route = /^\/v2\/page\/([a-f0-9]{32})\/(scan|text)$/.exec(url.pathname);
+    const route = /^\/v([23])\/page\/([a-f0-9]{32})\/(scan|text)$/.exec(url.pathname);
     if (url.hostname !== HOST || !route || url.search || request.method !== 'POST') {
       return new Response('Not found', {status: 404});
     }
-    const [, page, part] = route;
+    const [, versionText, page, part] = route;
+    const version = Number(versionText);
     const isScan = part === 'scan';
     const contentType = request.headers.get('Content-Type');
     const lengthHeader = request.headers.get('Content-Length');
-    if (request.headers.get('X-HeOCR-Consent-Version') !== String(CONSENT_VERSION) ||
+    if (request.headers.get('X-HeOCR-Consent-Version') !== versionText ||
         contentType !== (isScan ? 'image/jpeg' : 'application/json') ||
         request.headers.has('Content-Encoding') || !lengthHeader || !/^\d+$/.test(lengthHeader) || !request.body) {
       return badRequest();
     }
     const length = Number(lengthHeader);
-    if (length > (isScan ? MAX_SCAN : MAX_TEXT)) {
-      return new Response(isScan ? 'JPEG exceeds the 4 MB limit' : 'Text exceeds the 256 KiB limit', {status: 413});
+    if (length > (isScan ? MAX_SCAN : MAX_TEXT[version])) {
+      return new Response(isScan ? 'JPEG exceeds the 4 MB limit' : `Text exceeds the ${MAX_TEXT[version] / 1024} KiB limit`, {status: 413});
     }
     if (length < (isScan ? 4 : 2)) return badRequest();
     try {
@@ -175,9 +195,9 @@ export default {
     } catch {
       return unavailable();
     }
-    const prefix = `v2/${page}/`;
+    const prefix = `v${version}/${page}/`;
     return isScan
       ? saveScan(request.body, length, env.PAGES, prefix + 'scan.jpg')
-      : saveText(request, length, env.PAGES, prefix, page);
+      : saveText(request, length, env.PAGES, prefix, page, version);
   },
 };

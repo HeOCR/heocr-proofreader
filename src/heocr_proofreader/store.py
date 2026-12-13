@@ -198,7 +198,8 @@ class Store:
             text.revision += 1
             self._write(path, text, indent=None)
             if change is not None:
-                self._append(self.page_folder(text.page) / "log.jsonl", change)
+                # Each change keeps the moment it was made (UTC, to the second).
+                self._append(self.page_folder(text.page) / "log.jsonl", {**change, "at": change.get("at") or now()})
             return text
 
     def keep_done(self, page: str) -> None:

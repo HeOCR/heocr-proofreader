@@ -97,11 +97,14 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 | `{"do": "choose", "token", "choice"}` | take the choice with this number |
 | `{"do": "choose", "token", "choice_text"}` | take the displayed text after a reader refresh, or return `stale_choice` if it has disappeared |
 | `{"do": "type", "token", "text"}` | type it (several words are fine) |
+| `{"do": "type_all", "token", "text"}` | type it here and in every other place on the page that reads exactly as this one (points included); one undo step |
 | `{"do": "read_page"}` | settle the displayed page and finish it in one undo step |
 | `{"do": "confirm", "token"}` | it's right as it stands |
 | `{"do": "remove", "token"}` | it isn't printed; the empty place stays and can be filled again |
 | `{"do": "insert", "after" or "line", "text"}` | a word after a token, or at the start of a line |
-| `{"do": "line", "line", "text"}` | the whole line, from a choice of `line_choices` or typed |
+| `{"do": "line", "line", "text"}` | the whole line, from a choice of `line_choices`, typed or pasted (points kept as they are; direction marks dropped). A word changed in its place keeps its place on the scan; words that went are kept as deleted (hidden) places, so the page still counts them |
+| `{"do": "delete", "token"}` | a word or stray letter that isn't printed: unlike `remove`, no empty place is shown (`settled_by: "deleted"`) |
+| `{"do": "delete_line", "line"}` | a line that isn't printed (a smudge read as letters): all its words are deleted; undo brings it back |
 | `{"do": "kind", "line", "kind"}` | heading, verse, footnote, … |
 | `{"do": "paragraph", "line", "start"}` | a new paragraph (stanza) starts here, or not; on a page's first line: it goes on from the page before, or not |
 | `{"do": "insert_line", "line", "where", "text"}` | a line nobody read, `"above"` or `"below"` this one; with `"line": null` the page's first line, also when nothing was read |
@@ -109,6 +112,13 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 | `{"do": "join_line", "line"}` | this line and the next one become one |
 | `{"do": "note", "token" or null, "text"}`, `{"do": "unnote", "note"}` | a remark, never part of the text |
 | `{"do": "undo"}` | back one change |
+
+`page_view.stats` counts words (`editing.page_stats`): `flagged`, the places the
+draft marked (`Token.flagged` keeps the mark once a place is settled); of those,
+`fixed` (changed), `kept` (settled as they were) and `left` (still marked); and
+`unflagged`, words changed, removed or added where nothing was marked. Each
+finished page adds a row to the book's `history.jsonl`; `Session.history()`
+sums them by working session (a page finished again counts once, in its latest).
 
 `page_view.review` contains `places` (with token and line IDs and each place's
 kind), an `unseen` count, and a `required` count. An unread line or an empty
@@ -152,7 +162,7 @@ A part that needs another code asks for it in its PR.
 
 ## The network
 
-`net.install()` refuses every connection of the process. A part connects only inside `net.allowed("the.host")`, which holds for that thread, that host and port 443. There are three such places in the whole app: Gemini, Claude and the donation. `grep -rn "net.allowed" src` shows them.
+`net.install()` refuses every connection of the process. A part connects only inside `net.allowed("the.host")`, which holds for that thread, that host and port 443. There are four such places in the whole app: Gemini, Claude, the donation, and the check for a newer version (`updates.py`: GitHub's list of this app's releases, at most once a day, only after the person said yes in Settings; it sends nothing about the person or their books, and never downloads anything). `grep -rn "net.allowed" src` shows them.
 
 ## The donation
 

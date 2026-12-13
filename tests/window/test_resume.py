@@ -32,3 +32,14 @@ def test_each_book_resumes_its_saved_page_and_word(tmp_path, monkeypatch):
     assert reopened._open("second")["position"] == {"page": "p0002", "token": "t3"}
     pages.pop()
     assert reopened._open("first")["position"] == {"page": "p0002", "token": None}
+
+
+def test_a_book_says_when_it_picks_up_where_it_was_left(tmp_path, monkeypatch):
+    pages = [{"id": "p0001", "state": "open"}, {"id": "p0002", "state": "open"}]
+    api = Api(Settings(), position_file=tmp_path / "where.json")
+    monkeypatch.setattr(api, "_make_session", lambda book, notify: SimpleNamespace(
+        book_view=lambda: {"id": book, "pages": pages}, show=lambda page: {"page": page}, close=lambda: None))
+    assert "resumed" not in api._open("b")
+    api.call("show", "p0002")
+    api.remember("b", "p0002", "t4")
+    assert api._open("b")["resumed"] is True

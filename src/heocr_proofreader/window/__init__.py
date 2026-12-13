@@ -15,7 +15,7 @@ from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock
 
-from heocr_proofreader import __version__, intake, services
+from heocr_proofreader import __version__, intake, services, updates
 from heocr_proofreader.parts import Notify, PartError
 from heocr_proofreader.settings import CONSENT_VERSION, Settings, app_folder
 from heocr_proofreader.store import Store, now
@@ -28,7 +28,7 @@ from .word import read_word
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "looked",
-    "set_book", "set_split", "read_all", "read_again", "paste", "completion",
+    "set_book", "set_split", "read_all", "read_again", "paste", "completion", "history",
 }
 BOOK_FIELDS = {"title", "public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}
 PAID = {"gemini", "claude"}
@@ -72,6 +72,7 @@ class Api:
         self._event_lock = Lock()
         self._drop_setup = Lock()
         self._closing = Event()
+        self._update_url: str | None = None
         self._dropped: list[Path] = []
         self._generation = 0
         self._pending: dict[tuple, dict] = {}
@@ -128,6 +129,7 @@ class Api:
         if (isinstance(saved, dict) and any(page["id"] == saved.get("page") for page in pages)
                 and (saved.get("token") is None or isinstance(saved["token"], str))):
             book["position"] = {"page": saved["page"], "token": saved.get("token")}
+            book["resumed"] = True
         else:
             page = next((page for page in pages if page["state"] != "done"), pages[0] if pages else None)
             book["position"] = {"page": page["id"], "token": None} if page else None
@@ -513,6 +515,7 @@ class Api:
             "consent": consent,
             "scan_share": self._settings.scan_share,
             "text_face": self._settings.text_face,
+            "updates": self._settings.updates,
         }
 
     def preference(self, name: str, value: str | int) -> dict:
@@ -522,6 +525,7 @@ class Api:
             or name == "text_size" and type(value) is int and (value == 0 or 11 <= value <= 44)
             or name == "text_face" and value in ("frank", "noto")
             or name == "scan_share" and type(value) is int and 25 <= value <= 75
+            or name == "updates" and value in ("yes", "no")
         )
         if not allowed:
             return {"error": "bad_change"}
@@ -619,6 +623,29 @@ class Api:
                     or not 0 <= index < len(self._credits[1])):
                 return {"error": "bad_change"}
             url = self._credits[1][index]
+        try:
+            if webbrowser.open(url, new=2):
+                return None
+        except (OSError, webbrowser.Error):
+            pass
+        return {"error": "creditLinkFailed"}
+
+    def new_version(self) -> dict | None:
+        """A newer release than this one, if the person asked to hear of them: {"version", "url"}."""
+        if self._settings.updates != "yes":
+            return None
+        found = updates.check(app_folder() / "update-check.json")
+        with self._lock:
+            self._update_url = found["url"] if found else None
+        return found
+
+    def open_updates(self, what: str) -> None | dict:
+        """Open a page in the browser: "release" (the newer one found), "releases" or "email" (the sign-up)."""
+        with self._lock:
+            url = {"release": self._update_url or updates.RELEASES, "releases": updates.RELEASES,
+                   "email": updates.EMAIL_SIGNUP or updates.RELEASES}.get(what) if isinstance(what, str) else None
+        if url is None:
+            return {"error": "bad_change"}
         try:
             if webbrowser.open(url, new=2):
                 return None

@@ -38,8 +38,18 @@ def _line(text: PageText, line: str) -> int:
     raise PartError("no_such_place", line)
 
 
+# Direction marks that word processors add around pasted Hebrew. Points (niqqud) and cantillation stay as they are.
+_CONTROLS = dict.fromkeys(map(ord, "\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff"))
+
+
+def clean(text: str) -> str:
+    """Typed or pasted text as words: no direction marks, single spaces. Never normalised: the points stay as typed."""
+    return " ".join(text.translate(_CONTROLS).split())
+
+
 def _settle(token: Token, text: str) -> None:
-    token.text, token.by, token.mark = " ".join(text.split()), "user", ""
+    token.flagged = token.flagged or bool(token.mark)
+    token.text, token.by, token.mark = clean(text), "user", ""
     token.review_source = None
     token.settled_by = "word"
 
@@ -75,8 +85,42 @@ def read_page(text: PageText) -> PageText:
     text = copy.deepcopy(text)
     for token in text.tokens():
         if token.by != "user":
+            token.flagged = token.flagged or bool(token.mark)
             token.by, token.settled_by, token.mark = "user", "page", ""
     return text
+
+
+def same_words(text: PageText, token: str) -> list[str]:
+    """The other places on the page that read exactly as this one, points included, in page order."""
+    line, i = _token(text, token)
+    here = line.tokens[i].text
+    return [t.id for t in text.tokens() if here and t.id != token and t.text == here]
+
+
+STATS = ("flagged", "fixed", "kept", "left", "unflagged")
+
+
+def page_stats(text: PageText | None) -> dict[str, int]:
+    """What happened to the places the draft marked, and to the rest: in words.
+
+    flagged: places the draft marked. fixed: of those, the proofreader changed. kept: settled as the draft had them.
+    left: still marked. unflagged: words the proofreader changed, removed or added where nothing was marked.
+    """
+    stats = dict.fromkeys(STATS, 0)
+    for token in text.tokens() if text else ():
+        drafted = bool(token.choices) or bool(token.why) or token.by == "draft"
+        was = token.flagged or bool(token.mark) or bool(token.review_source)
+        if not drafted:  # a word the proofreader wrote; "flagged" here: in place of others, which are counted themselves
+            stats["unflagged"] += bool(token.text) and not token.flagged
+            continue
+        original = token.choices[0].text if token.choices else ""
+        changed = (token.by == "user" or bool(token.review_source)) and token.text != original
+        if was:
+            stats["flagged"] += 1
+            stats["left" if token.mark else "fixed" if changed else "kept"] += 1
+        elif changed:
+            stats["unflagged"] += 1
+    return stats
 
 
 def _repeat_form(text: str) -> str:
@@ -151,7 +195,7 @@ def review_counts(text: PageText) -> dict[str, int]:
 
 def _words(text: str, box: Box | None) -> list[Token]:
     """A line typed by hand: its words share the line's place by their length, from right to left."""
-    words = text.split()
+    words = clean(text).split()
     if not words:
         raise PartError("bad_change", "no text")
     total, at, tokens = sum(len(w) + 1 for w in words) - 1, 0, []
@@ -230,7 +274,21 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
         text = copy.deepcopy(text)
     answers = answers or {}
     do = change.get("do")
-    if do in ("choose", "type", "confirm", "remove"):
+    if do == "type_all":  # one correction for every place on the page that reads as this one
+        if not clean(change["text"]):
+            raise PartError("bad_change", "no text")
+        for place in [change["token"], *same_words(text, change["token"])]:
+            line, i = _token(text, place)
+            _settle(line.tokens[i], change["text"])
+    elif do == "delete_line":  # a line that is not in the book (a smudge read as letters): its words go, the line can come back by undo
+        for token in text.lines[_line(text, change["line"])].tokens:
+            _settle(token, "")
+            token.settled_by = "deleted"
+    elif do == "delete":  # a word or a stray letter that is not printed: unlike "remove", no empty place is left to fill
+        line, i = _token(text, change["token"])
+        _settle(line.tokens[i], "")
+        line.tokens[i].settled_by = "deleted"
+    elif do in ("choose", "type", "confirm", "remove"):
         line, i = _token(text, change["token"])
         token = line.tokens[i]
         if do == "choose":
@@ -268,7 +326,7 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
         line, i = _token(text, change["token"])
         text.repeat_answers.pop(repeat_key(line.tokens[i]), None)
     elif do == "insert":  # a word no reader saw: after a token, or at the start of a line
-        new = Token(id=new_id("t"), text=" ".join(change["text"].split()), by="user")
+        new = Token(id=new_id("t"), text=clean(change["text"]), by="user")
         if change.get("after"):
             line, i = _token(text, change["after"])
             line.tokens.insert(i + 1, new)
@@ -276,7 +334,15 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
             text.lines[_line(text, change["line"])].tokens.insert(0, new)
     elif do == "line":  # a line nobody read; one with words is ``deciding.replace_line``
         line = text.lines[_line(text, change["line"])]
-        line.tokens, text.shaped = _words(change["text"], line.box), True
+        words = _words(change["text"], line.box)
+        if line.tokens:  # the empty place takes the first word, so that the page counts this place as fixed
+            first = line.tokens[0]
+            _settle(first, words[0].text)
+            first.box = words[0].box
+            for word in words[1:]:
+                word.flagged = True  # written into that place: counted with it
+            words[0] = first
+        line.tokens, text.shaped = words, True
     elif do in ("insert_line", "split_line", "join_line"):
         if do == "insert_line":
             if change["where"] not in ("above", "below"):

@@ -97,6 +97,7 @@ class Session:
         self._closing = threading.Event()
         self._local: list[Reader] = list(self.parts.reading.local_readers())
         self._services: list[Reader] = list(self.parts.services.service_readers())
+        self._started = now()  # this working session, for the history of finished pages
         self._current = 0  # index of the page the proofreader looks at
         self._visible: str | None = None
         self._visible_weights = Weights()
@@ -173,7 +174,8 @@ class Session:
         return {"page": details, "blank": blank, **rendered,
                 "reader_family_count": text.reader_family_count if text else 0,
                 "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
-                "review": editing.page_review(text), "continuation": self._continuation(page, text),
+                "review": editing.page_review(text), "stats": editing.page_stats(text),
+                "continuation": self._continuation(page, text),
                 "repeated_places": editing.repeated_places(text) if text else [],
                 "readings": readings, "busy": busy, "undo": bool(self._undo.get(page)), "line_edits": True}
 
@@ -456,6 +458,22 @@ class Session:
         at = pages.index(page) + 1
         return pages[at] if at < len(pages) else None
 
+    def history(self) -> list[dict]:
+        """Finished pages by working session, newest first. A page finished again counts in its latest session only."""
+        latest: dict[str, dict] = {}
+        for row in self.store.history():
+            if isinstance(row.get("page"), str) and isinstance(row.get("session"), str):
+                latest.pop(row["page"], None)
+                latest[row["page"]] = row
+        sessions: dict[str, dict] = {}
+        for row in latest.values():
+            day = sessions.setdefault(row["session"], {"session": row["session"], "pages": 0, **dict.fromkeys(editing.STATS, 0)})
+            day["pages"] += 1
+            for name in editing.STATS:
+                value = row.get(name)
+                day[name] += value if type(value) is int and value >= 0 else 0
+        return sorted(sessions.values(), key=lambda row: row["session"], reverse=True)
+
     def _complete(self, page: str, text: PageText, before: str, finish: _FinishUndo | None = None) -> None:
         first = self.store.done_text(page) is None
         self.store.keep_done(page)
@@ -475,6 +493,10 @@ class Session:
             if finish is not None:
                 finish.learning = learning
         if before != "done":
+            try:
+                self.store.add_history({"session": self._started, "page": page, **editing.page_stats(text)})
+            except OSError:
+                pass  # the history is a count to look back on; the page itself is saved
             self.parts.donation.page_done(self.store, page, self.settings)
         self._wake.notify_all()
 

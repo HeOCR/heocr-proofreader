@@ -148,8 +148,11 @@ class Token:
     by: Literal["draft", "user"] = "draft"  # "user": the proofreader chose, typed or confirmed it; the draft never touches it again
     review_cause: str = ""
     review_source: str | None = None  # page that supplied a repeated choice in the current view
-    settled_by: Literal["", "page", "word"] = ""
+    settled_by: Literal["", "page", "word", "deleted"] = ""  # "deleted": the proofreader deleted it; nothing shows there
     looked: bool = False
+    flagged: bool = False
+    """The draft marked this place before the proofreader settled it. On a word the proofreader wrote in place of other
+    words: those words are counted instead (``editing.page_stats``)."""
 
     def __post_init__(self) -> None:
         if self.by == "user" and not self.settled_by:

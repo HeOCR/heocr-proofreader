@@ -39,6 +39,8 @@ class Settings:
     cap_usd: float = 5.0  # the cap a new book starts with
     text_face: Literal["frank", "noto"] = "frank"
     scan_share: int = 46  # percent of the window's width that the scan takes
+    updates: Literal["unasked", "yes", "no"] = "unasked"
+    """To ask GitHub once a day whether a newer version is out (``updates``). Only the person's own click sets "yes"."""
 
     @property
     def library_folder(self) -> Path:

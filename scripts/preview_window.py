@@ -22,7 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from support import SCANS, all_read, parts, wait_for
 
 METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key",
-           "preferences", "preference", "credits", "open_credit_link", "export_word", "reveal_export", "paste_word", "remember", "page_summaries", "search"}
+           "preferences", "preference", "credits", "open_credit_link", "export_word", "reveal_export", "paste_word", "remember", "page_summaries", "search",
+           "new_version", "open_updates"}
 BRIDGE = """
 window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (...args) => {
   const response = await fetch("/bridge", {
@@ -87,6 +88,13 @@ class Preview(Api):
 
     def reveal_export(self) -> None:
         """The localhost preview never starts a file manager."""
+
+    def new_version(self) -> dict | None:
+        """The preview never asks GitHub: after a yes it shows an invented newer version."""
+        return {"version": "9.9.9", "url": "https://github.com/HeOCR/heocr-proofreader/releases"} if self._settings.updates == "yes" else None
+
+    def open_updates(self, what: str) -> None:
+        """The localhost preview never opens an external browser."""
 
     def _pick_pasted_word(self) -> Path:
         target = self._settings.library_folder / "preview.docx"

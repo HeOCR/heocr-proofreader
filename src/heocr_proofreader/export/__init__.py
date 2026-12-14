@@ -122,7 +122,7 @@ def _check_editor_lock(target: Path) -> None:
         raise PartError("file_open")
 
 
-def export_docx(store: Store, target: Path) -> dict:
+def export_docx(store: Store, target: Path, *, preserve_lines: bool = False) -> dict:
     target = Path(target)
     _check_editor_lock(target)
     book, undone, strong = store.book(), [], 0
@@ -175,7 +175,7 @@ def export_docx(store: Store, target: Path) -> dict:
                     and page_index + 1 < len(continued) and continued[page_index + 1]):
                 # The paragraph above goes on overleaf. Its notes follow the whole of it.
                 if note_line is not None and _same_paragraph(note_line, line):
-                    note_parts.append(run(' '))
+                    note_parts.append(LINE_BREAK if preserve_lines else run(' '))
                 else:
                     note_parts = []
                     paragraphs.append((line.kind, note_parts))
@@ -201,7 +201,7 @@ def export_docx(store: Store, target: Path) -> dict:
                 paragraphs.append((kind, open_parts))
             parts = open_parts
             if same and parts:
-                line_break = (margin or previous_line.kind in MARGIN_KINDS
+                line_break = (preserve_lines or margin or previous_line.kind in MARGIN_KINDS
                               or line.kind == 'verse' or after_cue)
                 parts.append(LINE_BREAK if line_break else run(' '))
             if (all(token.id in markers for token in line.tokens) and line.box

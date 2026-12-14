@@ -34,10 +34,32 @@ def test_one_correction_fixes_every_identical_place_on_the_page():
     assert before.lines[0].tokens[0].text == "החתול"  # a copy: undo keeps the page before
 
 
-def test_identical_means_with_the_same_points():
-    assert same_words(page(), "c1") == []
-    after = apply(page(), {"do": "type_all", "token": "c2", "text": "בראשית!"})
-    assert after.lines[2].tokens[0].text == POINTED
+def test_fix_all_matches_six_spellings_and_keeps_surrounding_punctuation_and_rows():
+    before = page()
+    before.lines[2].tokens = [word("c1", "עָנָן,"), word("c2", "ענן!"), word("c3", "עֲנָן"), word("c4", "עננים")]
+    before.lines.append(TextLine("l4", [word("c5", "(ענן)"), word("c6", "ענן"), word("c7", "ענן.")]))
+    assert same_words(before, "c1") == ["c2", "c3", "c5", "c6", "c7"]
+    after = apply(before, {"do": "type_all", "token": "c1", "text": "עָנָן,"})
+    assert [line.id for line in after.lines] == [line.id for line in before.lines]
+    assert after.lines[2].text == "עָנָן, עָנָן! עָנָן עננים"
+    assert after.lines[3].text == "(עָנָן) עָנָן עָנָן."
+
+
+def test_find_replace_one_or_all_whole_words_in_a_slot():
+    before = PageText("p", [TextLine("l", [word("t", "עָנָן, ענן וענן עננים")])])
+    once = apply(before, {"do": "replace_word", "query": "ענן", "text": "שמש", "token": "t", "occurrence": 1})
+    assert once.text == "עָנָן, שמש וענן עננים"
+    all_words = apply(before, {"do": "replace_word", "query": "ענן", "text": "שמש"})
+    assert all_words.text == "שמש, שמש וענן עננים"
+
+
+def test_page_note_can_be_edited_and_deleted_by_id():
+    before = apply(page(), {"do": "note", "text": "First draft of the note"})
+    note = before.notes[0]
+    updated = apply(before, {"do": "edit_note", "note": note.id, "text": "Edited note"})
+    assert (updated.notes[0].id, updated.notes[0].token, updated.notes[0].text) == (note.id, None, "Edited note")
+    assert updated.text == before.text
+    assert apply(updated, {"do": "unnote", "note": note.id}).notes == []
 
 
 def test_fix_all_needs_text_and_a_real_place():

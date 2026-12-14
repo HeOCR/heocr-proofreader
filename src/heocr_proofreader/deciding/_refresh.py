@@ -154,6 +154,7 @@ def _merge_shaped(draft: PageText, current: PageText) -> PageText:
     back = {j: i for i, j in matched.items()}
     noted = {note.token for note in text.notes}
     known = {id(new[j][0]) for j in back}  # the draft's lines that are here already, at least in part
+    measured = any(line.box for line in current.lines)
     line_ids, token_ids = _ids('l', {line.id for line in text.lines}), _ids('t', {t.id for _, t in old})
 
     for i, (line, token) in enumerate(old):
@@ -191,6 +192,8 @@ def _merge_shaped(draft: PageText, current: PageText) -> PageText:
                 last = last[0], token
             continue
         if id(line) not in made:
+            if measured and not line.box:
+                continue  # a late machine wrap has no physical row to insert
             fresh = made[id(line)] = replace(deepcopy(line), id=next(line_ids), tokens=[])
             at = next(n for n, x in enumerate(text.lines) if x is last[0]) + 1 if last[0] is not None else 0
             beside = text.lines[at - 1] if at else text.lines[0] if text.lines else None

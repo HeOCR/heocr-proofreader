@@ -196,6 +196,7 @@ html[dir=rtl] .pane-bar { direction: rtl }
 .line .words { min-width: 0; padding-inline-start: 1.6em; text-indent: -1.6em; overflow-wrap: anywhere }
 .line.paragraph .words { text-indent: -.6em }
 .text-fit .line:not(.long) .words { white-space: nowrap }
+.word.same-word { background: var(--accent-soft); }
 .line + .paragraph { margin-block-start: .25em }
 .pointed .line-verse.paragraph { margin-block-start: .9em }
 .column-label { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; color: var(--muted);

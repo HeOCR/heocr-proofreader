@@ -97,7 +97,8 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 | `{"do": "choose", "token", "choice"}` | take the choice with this number |
 | `{"do": "choose", "token", "choice_text"}` | take the displayed text after a reader refresh, or return `stale_choice` if it has disappeared |
 | `{"do": "type", "token", "text"}` | type it (several words are fine) |
-| `{"do": "type_all", "token", "text"}` | type it here and in every other place on the page that reads exactly as this one (points included); one undo step |
+| `{"do": "type_all", "token", "text"}` | type it here and apply it to matches on the same page, comparing Hebrew consonants independently of niqqud and keeping surrounding punctuation |
+| `{"do": "replace_word", "query", "text"}` | replace whole-word matches on a page. `token` and `occurrence` select one hit |
 | `{"do": "read_page"}` | settle the displayed page and finish it in one undo step |
 | `{"do": "confirm", "token"}` | it's right as it stands |
 | `{"do": "remove", "token"}` | it isn't printed; the empty place stays and can be filled again |
@@ -110,7 +111,7 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 | `{"do": "insert_line", "line", "where", "text"}` | a line nobody read, `"above"` or `"below"` this one; with `"line": null` the page's first line, also when nothing was read |
 | `{"do": "split_line", "line", "after"}` | two lines, the second one begins after this token |
 | `{"do": "join_line", "line"}` | this line and the next one become one |
-| `{"do": "note", "token" or null, "text"}`, `{"do": "unnote", "note"}` | a remark, never part of the text |
+| `{"do": "note", "token" or null, "text"}`, `{"do": "edit_note", "note", "text"}`, `{"do": "unnote", "note"}` | add, edit or remove a private remark |
 | `{"do": "undo"}` | back one change |
 
 `page_view.stats` counts words (`editing.page_stats`): `flagged`, the places the
@@ -167,7 +168,7 @@ A part that needs another code asks for it in its PR.
 ## The donation
 
 - `workflow.set_consent(settings, "yes" | "no")` is the one way to change the consent, with or without an open book. "no" deletes what waits before it returns (`donation.forget`).
-- **What is sent is what the consent screen says, not more:** the page's picture and the corrected text (each line's text, kind, paragraph and footnote mark), the kind of print, the book's title as the proofreader wrote it (`Book.donation_title`; empty while the book has only its file's name), the versions of the app and of the consent's words, and a random id for the page. No readings, no choices, no source and no book id. Other companies' answers may not go into open training data, and heocr's own can be made again from the picture.
+- The consented payload contains the page image, line text and layout, print type, optional title, versions and random page, book and contributor codes. It includes the local OCR draft and action log with per-action source tags. Page note text stays local. See [donation.md](donation.md) for the format and safeguards.
 - Who changes the words or the fields changes both in the same PR, and counts `settings.CONSENT_VERSION` up. A yes to older words is asked for again.
 - A page settled through `read_page` is a finished page under the same consent. The local finished snapshot used to prepare the donation retains `settled_by` and `looked`; the consented payload sends the existing line text and layout fields.
 - The endpoint stores no time, address or header of its own. R2 notes the moment of each upload, which can't be switched off; only the account's owner sees it, and the privacy text says so. A Worker's binding to a bucket can always read: so the bucket is private, holds nothing else, and the Worker has no route that reads.

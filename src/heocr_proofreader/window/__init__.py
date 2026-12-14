@@ -28,7 +28,7 @@ from .word import read_word
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "looked",
-    "set_book", "set_split", "read_all", "read_again", "paste", "completion", "history",
+    "set_book", "set_page_print", "replace_words", "set_split", "read_all", "read_again", "paste", "completion", "history",
 }
 BOOK_FIELDS = {"title", "public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}
 PAID = {"gemini", "claude"}
@@ -194,18 +194,21 @@ class Api:
                              "reader_family_count": view["reader_family_count"]})
             return rows
 
-    def search(self, query: str) -> dict:
-        if not isinstance(query, str):
+    def search(self, query: str, page: str | None = None, whole_words: bool = False) -> dict:
+        if not isinstance(query, str) or not isinstance(whole_words, bool):
             return {"error": "bad_change"}
         with self._lock:
             if self._session is None:
                 return {"error": "bad_change"}
             with self._event_lock:
                 dirty, self._changed_transcripts = self._changed_transcripts, set()
-            for page in dirty:
-                self._search.invalidate(page)
+            for changed_page in dirty:
+                self._search.invalidate(changed_page)
             try:
-                return self._search.find(query, self._page_ids, self._session.page_view)
+                if page is not None and page not in self._page_ids:
+                    return {"error": "no_such_place"}
+                return self._search.find(query, self._page_ids if page is None else (page,),
+                                         self._session.page_view, whole_words=whole_words)
             except (OSError, ValueError):
                 return {"error": "unreadable"}
 
@@ -438,6 +441,12 @@ class Api:
                     view = self._edit_page(*args)
                     self._search.invalidate(page)
                     return view
+                if name == "replace_words":
+                    result = self._session.replace_words(*args)
+                    for page in result["pages"]:
+                        self._record_undo(page, 1)
+                        self._search.invalidate(page)
+                    return result
                 if name == "read_again":
                     page, reader = args
                     if reader not in READERS:
@@ -602,7 +611,7 @@ class Api:
             if self._session is not session or self._closing.is_set():
                 return {"error": "bad_change"}
             try:
-                result = session.export(target)
+                result = session.export(target, preserve_lines=True)
                 self._last_export = target
                 return {**result, "path": str(target)}
             except PartError as error:

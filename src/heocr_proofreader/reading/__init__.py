@@ -954,8 +954,8 @@ class Heocr:
             return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
                                  repairs=False, ocr_model=model, **more)
 
-        doc = read()
-        if any('ocr_photo_pieces' in page.flags for page in doc.pages) and (
+        doc = read(**({'ocr_photo_pieces': False} if job.print == 'pointed' else {}))
+        if job.print != 'pointed' and any('ocr_photo_pieces' in page.flags for page in doc.pages) and (
                 _side_by_side(doc) or _white_strip(doc, job.scan)):
             # heocr takes old paper for a photo. Its photo reader reads the letters better, but it runs narrow columns
             # together and takes verse in two halves apart (heocr 0.4.0 and 0.4.1). When the ordinary reading sees the
@@ -1236,7 +1236,7 @@ class HeocrN2(Heocr):
         return super().ready()
 
     def _models(self, job: PageJob) -> tuple[str, ...]:
-        return ('modern-literature',)
+        return (PRINT_MODELS.get(job.print, PRINT_MODELS['unknown']),)
 
     def _extract(self, job: PageJob, model: str):
         import heocr
@@ -1247,6 +1247,8 @@ class HeocrN2(Heocr):
         options = {}
         if 'crnn_word_confidence' in signature(heocr.extract).parameters:
             options['crnn_word_confidence'] = True
+        if job.print == 'pointed':
+            options['ocr_photo_pieces'] = False
         _share_n2_session(digest)
         return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
                              repairs=False, ocr_model=model,

@@ -219,3 +219,21 @@ test('v3 stores the OCR draft, action log, book key and contributor code beside 
   assert.equal((await worker.fetch(request('text', payload(), headers, url('text')), env)).status, 400);
   assert.equal((await worker.fetch(request('scan', jpeg, {}, url('scan')), env)).status, 400);
 });
+
+test('v4 requires a recognized source for each action and stores it', async () => {
+  const env = environment();
+  const url = part => `https://donate.heocr.org/v4/page/${id}/${part}`;
+  const v4 = {'X-HeOCR-Consent-Version': '4'};
+  const scan = await worker.fetch(request('scan', jpeg, v4, url('scan')), env);
+  assert.equal(scan.status, 201);
+  const headers = {...v4, 'If-Match': scan.headers.get('ETag')};
+  const data = {...payloadV3(), consent_version: 4};
+  const send = () => worker.fetch(request('text', data, headers, url('text')), env);
+  assert.equal((await send()).status, 400);
+  data.log[0].source = 'gemini';
+  data.log[1].source = 'other';
+  assert.equal((await send()).status, 400);
+  data.log[1].source = 'human';
+  assert.equal((await send()).status, 201);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(env.written.get(`v4/${id}/page.json`).content)), data);
+});

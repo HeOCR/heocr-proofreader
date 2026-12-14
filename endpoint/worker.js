@@ -2,7 +2,8 @@ const HOST = 'donate.heocr.org';
 const MAX_SCAN = 4_000_000;
 // v2: page image and final text. v3 (beta.11) adds the OCR draft, the action log, a book key and a contributor code.
 const MAX_TEXT = {2: 256 * 1024, 3: 4 * 1024 * 1024};
-const VERSIONS = [2, 3];
+const VERSIONS = [2, 3, 4];
+const CHANGE_SOURCES = new Set(['human', 'reader', 'gemini', 'unknown']);
 const HEX32 = /^[a-f0-9]{32}$/;
 const MAX_LOG = 50_000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -28,16 +29,17 @@ function validOcr(reading) {
 const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function validText(data, page, version) {
-  const fields = version === 3
+  const fields = version >= 3
     ? ['page_id', 'book_key', 'contributor', 'title', 'lines', 'print', 'ocr', 'log', 'app_version', 'consent_version']
     : ['page_id', 'title', 'lines', 'print', 'app_version', 'consent_version'];
   return keys(data, fields) &&
     data.page_id === page && data.consent_version === version && str(data.title, 1000) &&
     PRINTS.has(data.print) && str(data.app_version, 100) && data.app_version &&
     Array.isArray(data.lines) && data.lines.length <= 10000 && data.lines.every(validLine) &&
-    (version !== 3 || (HEX32.test(data.book_key) && HEX32.test(data.contributor) &&
+    (version < 3 || (HEX32.test(data.book_key) && HEX32.test(data.contributor) &&
       Array.isArray(data.ocr) && data.ocr.length <= 20 && data.ocr.every(validOcr) &&
-      Array.isArray(data.log) && data.log.length <= MAX_LOG && data.log.every(plainObject)));
+      Array.isArray(data.log) && data.log.length <= MAX_LOG && data.log.every(row =>
+        plainObject(row) && (version < 4 || CHANGE_SOURCES.has(row.source)))));
 }
 
 function badRequest() {
@@ -170,7 +172,7 @@ export default {
 
   async fetch(request, env) {
     const url = new URL(request.url);
-    const route = /^\/v([23])\/page\/([a-f0-9]{32})\/(scan|text)$/.exec(url.pathname);
+    const route = /^\/v([234])\/page\/([a-f0-9]{32})\/(scan|text)$/.exec(url.pathname);
     if (url.hostname !== HOST || !route || url.search || request.method !== 'POST') {
       return new Response('Not found', {status: 404});
     }

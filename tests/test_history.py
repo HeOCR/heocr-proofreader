@@ -73,3 +73,26 @@ def test_a_damaged_history_line_is_skipped(store):
         assert session.history() == [{"session": "s", "pages": 1, "flagged": 3, "fixed": 0, "kept": 0, "left": 0, "unflagged": 0}]
     finally:
         session.close()
+
+
+def test_edit_log_distinguishes_machine_choices_from_typed_text(store):
+    session = open_book(store)
+    try:
+        session.edit("p1", {"do": "choose", "token": "w1", "choice": 1})
+        session.edit("p1", {"do": "choose", "token": "w2", "choice": 0})
+        session.edit("p1", {"do": "type", "token": "w1", "text": "גשם", "source": "gemini"})
+        assert [row["source"] for row in donation._action_log(store, "p1")] == ["gemini", "reader", "human"]
+    finally:
+        session.close()
+
+
+def test_book_replace_returns_word_count_and_can_be_undone_per_page(store):
+    session = open_book(store)
+    try:
+        assert session.replace_words("גֶּשֶׁם", "שמש", None) == {"pages": ["p1", "p2"], "count": 4}
+        assert [token.text for token in store.text("p2").tokens()] == ["שמש", "רב", "ירד", "שמש"]
+        session.edit("p1", {"do": "undo"})
+        assert next(store.text("p1").tokens()).text == "גשם"
+        assert next(store.text("p2").tokens()).text == "שמש"
+    finally:
+        session.close()

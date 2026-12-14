@@ -866,10 +866,15 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 label = line.kind == 'page_number' or (line.kind == 'footnote' and winner == line.note)
                 warning = doubt(winner, confidence, label=label)
                 evidence = word_evidence(winner, label=label) if warning else ''
-                obvious = rank is not None and evidence == 'signs'
+                missing_points = (print == 'pointed' and not label and len(_letters(winner)) > 1
+                                  and any('א' <= letter <= 'ת' for letter in winner) and not _has_niqqud(winner))
+                if missing_points and not warning:
+                    warning = 'soft'
+                obvious = evidence == 'signs' or print == 'pointed' and (evidence == 'unknown' or missing_points)
                 if (rank is None or obvious) and warning and (not mark or warning == 'strong'):
                     mark, why = warning, why or 'one_family'
                     cause = ('signs' if evidence == 'signs' else
+                             'points' if missing_points else
                              'confidence' if confidence is not None and confidence < SOFT_CONFIDENCE else 'vocabulary')
         if review_row and winner:
             mark, why = 'strong', why or 'missing'

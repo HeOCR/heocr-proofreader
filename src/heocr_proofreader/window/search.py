@@ -3,6 +3,7 @@
 from bisect import bisect_right
 from collections.abc import Callable
 from unicodedata import category, normalize
+from heocr_proofreader.editing import word_matches
 
 
 def _fold(text: str) -> str:
@@ -13,7 +14,7 @@ def _fold(text: str) -> str:
 
 class BookSearch:
     def __init__(self) -> None:
-        self._pages: dict[str, list[tuple[str, str, list[int], list[str]]]] = {}
+        self._pages: dict[str, list[tuple[str, list[str], list[int], list[str]]]] = {}
 
     def invalidate(self, page: str) -> None:
         self._pages.pop(page, None)
@@ -32,17 +33,25 @@ class BookSearch:
                     ids.append(token["id"])
                     offset += len(word) + 1
             if words:
-                lines.append((" ".join(words), " ".join(originals), starts, ids))
+                lines.append((" ".join(words), originals, starts, ids))
         return lines
 
-    def find(self, query: str, pages: tuple[str, ...], page_view: Callable[[str], dict]) -> dict:
+    def find(self, query: str, pages: tuple[str, ...], page_view: Callable[[str], dict], *, whole_words: bool = False) -> dict:
         term = _fold(query)
         matches, total = [], 0
         if term:
             for page in pages:
                 if page not in self._pages:
                     self._pages[page] = self._index(page_view(page))
-                for folded, text, starts, ids in self._pages[page]:
+                for folded, originals, starts, ids in self._pages[page]:
+                    text = " ".join(originals)
+                    if whole_words:
+                        for original, token in zip(originals, ids):
+                            for occurrence, _ in enumerate(word_matches(original, query)):
+                                total += 1
+                                if len(matches) < 50:
+                                    matches.append({"page": page, "token": token, "line": text, "occurrence": occurrence})
+                        continue
                     offset = folded.find(term)
                     if offset >= 0:
                         total += 1

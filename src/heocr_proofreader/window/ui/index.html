@@ -29,6 +29,12 @@ INLINE_ICONS
     <span id="place-track" aria-hidden="true"></span>
   </div>
   <div id="book-actions" class="book-actions" hidden>
+    <select id="page-print" data-label="printKind" data-title="printKind">
+      <option value="unknown" data-t="unknown"></option>
+      <option value="modern" data-t="modern"></option>
+      <option value="old" data-t="old"></option>
+      <option value="pointed" data-t="pointed"></option>
+    </select>
     <button id="undo" type="button" class="icon-button" data-title="undo">
       <span class="book-action-icon" aria-hidden="true"><svg class="ico flip" aria-hidden="true"><use href="#icon-undo"/></svg></span><span class="book-action-label visually-hidden" data-t="undo"></span>
     </button>
@@ -181,7 +187,15 @@ INLINE_ICONS
   <form id="find-form" class="fields">
     <label for="find-text" data-t="findText"></label>
     <input id="find-text" type="search" dir="auto" required>
+    <label for="find-scope" data-t="pages"></label>
+    <select id="find-scope">
+      <option value="page" data-t="thisPage"></option>
+      <option value="book" data-t="wholeBook"></option>
+    </select>
+    <label for="find-replacement" data-t="replacementWord"></label>
+    <input id="find-replacement" type="text" dir="auto">
     <button type="submit" data-t="search"></button>
+    <button type="button" id="replace-all" data-t="replaceAllWords" disabled></button>
   </form>
   <p id="nearby-pages-label" class="quiet" data-t="nearbyPages"></p>
   <p id="page-summary" class="quiet"></p>

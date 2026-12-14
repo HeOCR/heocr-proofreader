@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import secrets
 import unicodedata
 from dataclasses import replace
@@ -90,11 +91,32 @@ def read_page(text: PageText) -> PageText:
     return text
 
 
+_WORD = re.compile(r"[^\W_](?:[\w\u0591-\u05bd\u05bf\u05c1-\u05c5\u05c7]|[׳״’'\"־-](?=[^\W_]))*", re.UNICODE)
+
+
+def word_key(text: str) -> str:
+    """Compare letters and internal punctuation while ignoring Hebrew vocalization."""
+    normalized = unicodedata.normalize("NFKD", text.translate(str.maketrans({'״': '"', '׳': "'", '’': "'", '־': '-'})))
+    return "".join(c for c in normalized.casefold() if not ("\u0590" <= c <= "\u05ff" and unicodedata.category(c) == "Mn"))
+
+
+def word_matches(text: str, query: str) -> list[tuple[int, int]]:
+    key = word_key(query.strip())
+    return [match.span() for match in _WORD.finditer(text) if word_key(match.group()) == key] if key else []
+
+
 def same_words(text: PageText, token: str) -> list[str]:
-    """The other places on the page that read exactly as this one, points included, in page order."""
+    """Other slots with the same niqqud-insensitive word, in page order."""
     line, i = _token(text, token)
-    here = line.tokens[i].text
-    return [t.id for t in text.tokens() if here and t.id != token and t.text == here]
+    here = list(_WORD.finditer(line.tokens[i].text))
+    return [t.id for t in text.tokens() if t.id != token and word_matches(t.text, here[0].group())] if len(here) == 1 else []
+
+
+def _replace_matches(token: Token, matches: list[tuple[int, int]], value: str) -> None:
+    text = token.text
+    for start, end in reversed(matches):
+        text = text[:start] + value + text[end:]
+    _settle(token, text)
 
 
 STATS = ("flagged", "fixed", "kept", "left", "unflagged")
@@ -275,11 +297,50 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
     answers = answers or {}
     do = change.get("do")
     if do == "type_all":  # one correction for every place on the page that reads as this one
-        if not clean(change["text"]):
+        value = clean(change["text"])
+        if not value:
             raise PartError("bad_change", "no text")
-        for place in [change["token"], *same_words(text, change["token"])]:
-            line, i = _token(text, place)
-            _settle(line.tokens[i], change["text"])
+        line, i = _token(text, change["token"])
+        original = line.tokens[i]
+        shown = with_repeated_choice(original, answers).text
+        words = list(_WORD.finditer(shown))
+        if len(words) != 1:
+            raise PartError("bad_change", "select one word")
+        word = words[0]
+        # The editor contains the original surrounding punctuation. Carry the
+        # typed word to each occurrence, keeping its own punctuation in place.
+        head, tail = shown[:word.start()], shown[word.end():]
+        replacement = value.removeprefix(head).removesuffix(tail)
+        for token in text.tokens():
+            if token is original:
+                continue
+            shown = with_repeated_choice(token, answers).text
+            if matches := word_matches(shown, word.group()):
+                token.text = shown
+                _replace_matches(token, matches, replacement)
+        _settle(original, value)
+    elif do == "replace_word":
+        query, value = change["query"], clean(change["text"])
+        if not isinstance(query, str) or not _WORD.fullmatch(query.strip()) or not value:
+            raise PartError("bad_change", "enter one word and replacement text")
+        selected = change.get("token")
+        changed = 0
+        for token in text.tokens():
+            if selected is not None and token.id != selected:
+                continue
+            shown = with_repeated_choice(token, answers).text
+            matches = word_matches(shown, query)
+            if selected:
+                occurrence = change.get("occurrence", 0)
+                if type(occurrence) is not int or not 0 <= occurrence < len(matches):
+                    continue
+                matches = matches[occurrence:occurrence + 1]
+            if matches:
+                token.text = shown
+                _replace_matches(token, matches, value)
+                changed += len(matches)
+        if not changed:
+            raise PartError("stale_choice" if selected else "no_such_place")
     elif do == "delete_line":  # a line that is not in the book (a smudge read as letters): its words go, the line can come back by undo
         for token in text.lines[_line(text, change["line"])].tokens:
             _settle(token, "")
@@ -366,6 +427,12 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
         if change.get("token"):
             _token(text, change["token"])
         text.notes.append(Note(id=new_id("n"), text=change["text"].strip(), token=change.get("token"), created=now()))
+    elif do == "edit_note":
+        note = next((n for n in text.notes if n.id == change["note"]), None)
+        value = change["text"].strip()
+        if not note or not value:
+            raise PartError("bad_change", "note missing or blank")
+        note.text = value
     elif do == "unnote":
         text.notes = [n for n in text.notes if n.id != change["note"]]
     else:

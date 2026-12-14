@@ -182,6 +182,8 @@ function updatePageStatus(view) {
   $("undo").disabled = !view.undo;
   $("note").disabled = $("next").disabled = !view.text;
   $("done").disabled = !view.text || view.page.state === "done";
+  $("page-print").value = view.page.print ?? state.book.print;
+  $("page-print").disabled = view.page.state === "done";
   drawReviewStatus();
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, reader_family_count: families};
@@ -213,7 +215,7 @@ function drawPage(view) {
   const focusedContinuation = active.dataset.continuation;
   updatePageStatus(view);
   const list = lines().filter(line => !line.tokens.length || !line.tokens.every(settledEmpty));
-  $("lines").classList.toggle("pointed", state.book.print === "pointed" ||
+  $("lines").classList.toggle("pointed", (view.page.print ?? state.book.print) === "pointed" ||
     list.some(line => line.kind === "verse" && line.tokens.some(token => /[ְ-ּׁׂ]/.test(token.text))));
   const columns = columnStarts(list);
   $("first-line").hidden = !view.line_edits || list.length > 0;
@@ -245,7 +247,8 @@ function drawPage(view) {
       wordNodes.set(token.id, word);
       word.append(el("bdi"));
       paintWord(word, token, view.text?.notes.some(note => note.token === token.id) ?? false);
-      words.append(word, " ");
+      if (words.childNodes.length) words.append(" ");
+      words.append(word);
     }
     if (view.line_edits && view.continuation?.line === line.id) {
       const label = el("label", "", "page-continuation");
@@ -297,6 +300,8 @@ function paintSelection() {
   selectedNode = chosen;
   focusableWord = first;
   const token = currentToken();
+  const repeated = new Set(sameWords(state.selected).map(word => word.id));
+  for (const [id, node] of wordNodes) node.classList.toggle("same-word", repeated.has(id));
   const hint = $("reading-hint");
   hint.hidden = !state.view?.text;
   hint.textContent = hint.hidden ? "" : t(isUnread(token) ? "unreadLineHint" : token?.mark ? "markedWordHint"
@@ -1094,20 +1099,45 @@ function showFind() {
   closeEditor(false);
   $("jump-number").max = state.book.pages.length;
   $("jump-number").value = state.book.pages.findIndex(page => page.id === state.page) + 1;
-  $("find-text").value = "";
+  $("find-text").value = wordParts(currentToken()?.text ?? "").join(" ");
+  $("find-scope").value = "page";
+  $("find-replacement").value = "";
+  currentFind = null;
+  $("replace-all").disabled = true;
   $("find-report").textContent = "";
   $("find-results").replaceChildren();
   $("find-dialog").showModal();
   revealPage(state.book.pages.findIndex(page => page.id === state.page));
   $("find-text").focus();
+  $("find-text").select();
+}
+
+function findScope() {
+  return $("find-scope").value === "page" ? state.page : null;
+}
+
+let currentFind = null;
+function updateReplaceControls() {
+  const enabled = currentFind?.whole && currentFind.count > 0 && currentFind.query === $("find-text").value.trim()
+    && currentFind.scope === findScope() && Boolean($("find-replacement").value.trim());
+  $("replace-all").disabled = !enabled;
+  for (const button of $("find-results").querySelectorAll(".replace-match")) button.disabled = !enabled;
 }
 
 async function runFind() {
+  currentFind = null;
+  updateReplaceControls();
   $("find-results").replaceChildren();
   $("find-report").textContent = t("searching");
   try {
-    const report = await request("search", $("find-text").value);
-    const key = !report.total ? "searchEmpty" : report.total > report.matches.length ? "searchPartial" : "searchFound";
+    const query = $("find-text").value.trim();
+    const words = wordParts(query);
+    const whole = words.length === 1 && words[0] === query;
+    const scope = findScope();
+    const report = await request("search", query, scope, whole);
+    if (query !== $("find-text").value.trim() || scope !== findScope()) return;
+    currentFind = {query, scope, whole, count: report.total};
+    const key = !report.total ? "searchEmpty" : report.total > report.matches.length ? "wordSearchPartial" : "wordSearchFound";
     $("find-report").textContent = t(key, {count: report.total, shown: report.matches.length});
     const numbers = new Map(state.book.pages.map((page, index) => [page.id, index]));
     $("find-results").replaceChildren(...report.matches.map(match => {
@@ -1119,8 +1149,18 @@ async function runFind() {
       });
       result.append(el("bdi", match.line));
       row.append(result);
+      if (whole) {
+        row.append(button(t("replaceWord"), () => act(async () => {
+          const text = $("find-replacement").value.trim();
+          if (!text || query !== $("find-text").value.trim()) return;
+          await call("edit", match.page, {do: "replace_word", token: match.token, occurrence: match.occurrence, query, text});
+          if (match.page === state.page) drawPage(await call("page_view", state.page));
+          await runFind();
+        }), "replace-match"));
+      }
       return row;
     }));
+    updateReplaceControls();
   } catch (error) {
     $("find-report").textContent = t(error.message);
   }
@@ -1482,8 +1522,8 @@ async function setLineKinds(kind, ids) {
   if (state.editor?.mode === "line") drawCurrentKind(lines().find(line => line.id === state.editor.id)?.kind);
 }
 
-function openNote(token = null) {
-  openEditor({mode: "note", id: token, text: ""});
+function openNote(token = null, existing = null) {
+  openEditor({mode: "note", id: token, text: existing?.text ?? "", noteId: existing?.id});
   $("editor-input").focus();
 }
 
@@ -1564,7 +1604,11 @@ function openEditor(editor) {
   $("notes").replaceChildren(...notes.map(note => {
     const row = el("li");
     const text = el("bdi", note.text);
-    row.append(text);
+    row.append(text, button(t("editNote"), () => openNote(note.token, note)),
+      button(t("deleteNote"), () => act(async () => {
+        await changeText({do: "unnote", note: note.id});
+        openNote(note.token);
+      })));
     return row;
   }));
   $("editor").hidden = false;
@@ -1607,8 +1651,8 @@ function updateEditorInput() {
   $("editor-save-label").textContent = t(finish);
   const same = editor.mode === "word" ? sameWords(editor.id) : [];
   const fixAll = $("fix-all");
-  fixAll.hidden = !same.length || !typed.trim() || typed.trim() === editor.text;
-  if (!fixAll.hidden) fixAll.textContent = t("fixAll", {count: same.length + 1});
+  fixAll.hidden = !same.length || !typed.trim() || (typed.trim() === editor.text && same.every(token => token.text === editor.text));
+  if (!fixAll.hidden) fixAll.textContent = t("fixAll", {count: sameWordCount(editor.id)});
   if (editor.mode === "word") {
     const word = wordNode(editor.id);
     if (word) {
@@ -1618,16 +1662,33 @@ function updateEditorInput() {
   }
 }
 
+function wordParts(text) {
+  return text.match(/[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}_]|[׳״’'"־-](?=[\p{L}\p{N}]))*/gu) ?? [];
+}
+
+function wordKey(text) {
+  return text.normalize("NFKD").replace(/[\u0591-\u05bd\u05bf\u05c1-\u05c5\u05c7]/g, "")
+    .replace(/[׳’]/g, "'").replace(/״/g, '"').replace(/־/g, "-").toLowerCase();
+}
+
 function sameWords(id) {
-  const here = tokenById(id)?.text;
-  return here ? tokens().filter(token => token.id !== id && token.text === here) : [];
+  if (!id) return [];
+  const here = wordParts(tokenById(id)?.text ?? "");
+  if (here.length !== 1) return [];
+  const key = wordKey(here[0]);
+  return tokens().filter(token => token.id !== id && wordParts(token.text).some(word => wordKey(word) === key));
+}
+
+function sameWordCount(id) {
+  const key = wordKey(wordParts(tokenById(id)?.text ?? "")[0] ?? "");
+  return 1 + sameWords(id).reduce((count, token) => count + wordParts(token.text).filter(word => wordKey(word) === key).length, 0);
 }
 
 async function fixEverywhere() {
   const editor = state.editor;
   const typed = $("editor-input").value.trim();
   if (editor?.mode !== "word" || !typed || $("fix-all").hidden) return;
-  const count = sameWords(editor.id).length + 1;
+  const count = sameWordCount(editor.id);
   const marked = Boolean(currentToken()?.mark);
   await changeText({do: "type_all", token: editor.id, text: typed});
   closeEditor();
@@ -1657,6 +1718,11 @@ async function chooseEditor(index) {
   const chosen = choices?.[index];
   if (!chosen) return;
   if (mode !== "word") {
+    if (mode === "line") {
+      await changeText({do: "line", line: id, text: chosen.text, use_reading: true});
+      closeEditor();
+      return;
+    }
     await saveEditor(chosen.text);
     return;
   }
@@ -1687,16 +1753,12 @@ async function saveEditor(text) {
   }
   if (["note", "unread_line"].includes(mode) && !text.trim()) return;
   const marked = mode === "word" && Boolean(currentToken()?.mark);
-  const index = editor.choices?.findIndex(choice => choice.text === text.trim()) ?? -1;
-  if (marked && index >= 0) {
-    await chooseEditor(index);
-    return;
-  }
   if (marked && text.trim() === editor.text && currentToken()?.text === editor.text) {
     await moveNext(true);
     return;
   }
-  const change = mode === "line" || mode === "unread_line" ? {do: "line", line: id, text}
+  const change = mode === "note" && editor.noteId ? {do: "edit_note", note: editor.noteId, text}
+    : mode === "line" || mode === "unread_line" ? {do: "line", line: id, text}
     : {do: mode === "note" ? "note" : "type", token: id, text};
   await changeText(change);
   closeEditor();
@@ -2158,6 +2220,11 @@ $("book-form").onsubmit = event => {
 };
 $("previous-page").onclick = () => nearbyPage(-1);
 $("next-page").onclick = () => nearbyPage(1);
+$('page-print').onchange = () => act(async () => {
+  const page = state.page;
+  const view = await call("set_page_print", page, $("page-print").value);
+  if (state.page === page) drawPage(view);
+});
 $("find-book").onclick = showFind;
 $("close-find").onclick = () => $("find-dialog").close();
 $("jump-form").onsubmit = event => {
@@ -2172,6 +2239,18 @@ $("find-form").onsubmit = event => {
   event.preventDefault();
   act(runFind);
 };
+$("find-text").oninput = updateReplaceControls;
+$("find-scope").onchange = () => { if ($("find-text").value.trim()) act(runFind); };
+$("find-replacement").oninput = updateReplaceControls;
+$("replace-all").onclick = () => act(async () => {
+  const query = $("find-text").value.trim(), replacement = $("find-replacement").value.trim();
+  if (!query || !replacement) return;
+  $("replace-all").disabled = true;
+  const result = await call("replace_words", query, replacement, findScope());
+  if (result.pages.includes(state.page)) drawPage(await call("page_view", state.page));
+  await runFind();
+  $("find-report").textContent = t("replacedWords", {count: result.count});
+});
 $("page-strip").onkeydown = event => {
   const index = Number(event.target.dataset.pageIndex);
   if (!Number.isInteger(index) || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;

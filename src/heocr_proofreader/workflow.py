@@ -267,11 +267,34 @@ class Session:
         """``title`` only when the proofreader wrote one: it goes with the donated pages, and a file's name doesn't."""
         if "title" in changes:
             changes["donation_title"] = changes["title"]
-        self.store.change_book(**changes)
         with self._wake:
+            before = self.store.book()
+            self.store.change_book(**changes)
+            if changes.get("print", before.print) != before.print:
+                for page in before.pages:
+                    record = self.store.page(page)
+                    if record.print is None and record.state != "done":
+                        self._reread_local(page)
             self._tried.clear()
             self._wake.notify_all()
         return self.book_view()
+
+    def _reread_local(self, page: str) -> None:
+        for reader in self._local:
+            self._tried.discard((page, reader.id))
+            (self.store.page_folder(page) / "readings" / f"{reader.id}.json").unlink(missing_ok=True)
+
+    def set_page_print(self, page: str, kind: str) -> dict:
+        if kind not in ("unknown", "modern", "old", "pointed"):
+            raise PartError("bad_change", "print type")
+        with self._wake:
+            if self.store.page(page).state == "done":
+                raise PartError("page_open", page)
+            if self._print(page) != kind:
+                self.store.change_page(page, print=kind)
+                self._reread_local(page)
+                self._wake.notify_all()
+        return self.page_view(page)
 
     def show(self, page: str, compact: bool = False) -> dict:
         """The proofreader looks at this page: it and the next ones are read first."""
@@ -356,9 +379,12 @@ class Session:
                 read = any(line.id == change.get("line") and line.text for line in text.lines)
                 new = (self.parts.deciding.replace_line(text, change["line"], change["text"]) if action == "line" and read
                        else editing.apply(text, change, self._repeat_answers(page)
-                                          if action in ("confirm", "confirm_rest") else None))
+                                          if action in ("confirm", "confirm_rest", "replace_word", "type_all") else None))
+            if action in ("type", "type_all", "choose", "replace_word", "insert", "delete", "remove", "delete_line"):
+                new.shaped = True
             if word_patch:
                 change = {key: value for key, value in change.items() if key not in ("revision", "visits")}
+            change = self._tag_change(page, text, change)
             self._save_edit(new, change)
             if action != "undo":
                 self._remember(page, text, new.revision)
@@ -377,6 +403,8 @@ class Session:
                 self._wake.notify_all()
                 self._notify("page", {"page": page})
             elif self.store.page(page).state != "open":
+                if self.store.page(page).state == "done":
+                    self.parts.donation.page_reopened(self.store, page)
                 self.store.change_page(page, state="open")
             if action == "undo":
                 self._undo[page].pop()
@@ -392,6 +420,40 @@ class Session:
                 patch = {"revision": new.revision, "words": updated}
                 return self._page_view(record, reviewed, compact, patch=patch)
             return self.page_view(page, compact)
+
+    def _tag_change(self, page: str, before: PageText, change: dict) -> dict:
+        chosen = None
+        if change["do"] == "choose":
+            token = next(t for t in before.tokens() if t.id == change["token"])
+            chosen = (next(c for c in token.choices if c.text == change["choice_text"])
+                      if "choice_text" in change else token.choices[change["choice"]])
+        elif change["do"] == "line" and change.get("use_reading") is True:
+            options = self.parts.deciding.line_choices(before, change["line"], self._good(page))
+            chosen = next((item for item in options if item.text == change["text"]), None)
+            if chosen is None:
+                raise PartError("stale_choice")
+        source = "human" if chosen is None else "gemini" if chosen.readers and all(
+            reader in ("gemini", PASTED) for reader in chosen.readers) else "reader"
+        return {**change, "source": source}
+
+    def replace_words(self, query: str, replacement: str, page: str | None) -> dict:
+        """Replace matching words on the requested page or on every already-read page."""
+        if not isinstance(query, str) or not query.strip() or not isinstance(replacement, str) or not replacement.strip():
+            raise PartError("bad_change")
+        changed = []
+        count = 0
+        with self._lock:
+            pages = self.store.book().pages
+            if page is not None and page not in pages:
+                raise PartError("no_such_place")
+            for at in [page] if page is not None else pages:
+                text = self._reviewed(at)
+                matches = sum(len(editing.word_matches(token.text, query)) for token in text.tokens()) if text else 0
+                if matches:
+                    self.edit(at, {"do": "replace_word", "query": query, "text": replacement})
+                    changed.append(at)
+                    count += matches
+        return {"pages": changed, "count": count}
 
     def _save_with_undo_revision(self, text: PageText, change: dict | None = None) -> None:
         previous = text.revision
@@ -423,7 +485,7 @@ class Session:
             raise PartError("stale_page", page)
         settled = editing.read_page(self._reviewed(page) or text)
         finish = _FinishUndo(before, self.store.done_text(page))
-        self._save_edit(settled, change)
+        self._save_edit(settled, {**change, "source": "human"})
         self._remember(page, text, settled.revision, finish)
         self._complete(page, settled, before.state, finish)
         self._notify("page", {"page": page})
@@ -546,8 +608,10 @@ class Session:
             self._wake.notify_all()
             return pages
 
-    def export(self, target: str | Path) -> dict:
+    def export(self, target: str | Path, *, preserve_lines: bool = False) -> dict:
         with self._lock:
+            if preserve_lines:
+                return self.parts.export.export_docx(_ReviewExport(self), Path(target), preserve_lines=True)
             return self.parts.export.export_docx(_ReviewExport(self), Path(target))
 
     # -- helpers -----------------------------------------------------------------------------------
@@ -798,7 +862,7 @@ class Session:
         if self._closing.is_set() and reading.status != "ok":
             return
         reading = replace(reading, seconds=round(time.monotonic() - started, 1), created=reading.created or now())
-        self._save(page, reading, cut)
+        self._save(page, reading, cut, expected_print=job.print if reader.family == "heocr" else None)
 
     def _read_folio(self, page: str) -> int | None:
         if self.store.page(page).state == "done" and (text := self.store.text(page)):
@@ -841,13 +905,15 @@ class Session:
             self.store.change_page(page, state="ready")
         return True
 
-    def _save(self, page: str, reading: Reading, cut: int | None = None) -> None:
+    def _save(self, page: str, reading: Reading, cut: int | None = None, *, expected_print: str | None = None) -> None:
         """Keep a reading, and make the page's draft again."""
         changed = [page]
         with self._lock:
             pages = self.store.book().pages
             if page not in pages or cut is not None and cut != self._cut.get(page, 0):
                 return  # the spread was cut elsewhere while this was read
+            if expected_print is not None and expected_print != self._print(page):
+                return
             index = pages.index(page)
             local = reading.family == "heocr"
             old_folio = self._read_folio(page) if local else None

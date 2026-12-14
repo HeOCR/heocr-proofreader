@@ -172,6 +172,7 @@ test('deletes donations that stay incomplete for a day, and nothing else', async
     object(`v2/${correcting}/page.json`, 3 * day, {customMetadata: {scanEtag: 'older'}}),
     object('v2/something-else', 3 * day),
     object(`v3/${lonelyScan}/scan.jpg`, 2 * day),
+    object(`v4/${lonelyScan}/scan.jpg`, 2 * day),
     ...pair(whole, 3 * day).map(part => ({...part, key: part.key.replace('v2/', 'v3/'),
       ...(part.customMetadata ? {customMetadata: {scanEtag: `v3/${whole}/scan.jpg`}} : {}), etag: part.key.replace('v2/', 'v3/')})),
   ];
@@ -185,9 +186,9 @@ test('deletes donations that stay incomplete for a day, and nothing else', async
     },
     async delete(keys) { deleted.push(...keys); },
   };
-  assert.equal(await removeIncomplete(bucket, now), 5);
+  assert.equal(await removeIncomplete(bucket, now), 6);
   assert.deepEqual(deleted.sort(), [`v2/${lonelyScan}/scan.jpg`, `v2/${lonelyText}/page.json`,
-    `v2/${mismatched}/page.json`, `v2/${mismatched}/scan.jpg`, `v3/${lonelyScan}/scan.jpg`].sort());
+    `v2/${mismatched}/page.json`, `v2/${mismatched}/scan.jpg`, `v3/${lonelyScan}/scan.jpg`, `v4/${lonelyScan}/scan.jpg`].sort());
 });
 
 function payloadV3() {
@@ -218,4 +219,22 @@ test('v3 stores the OCR draft, action log, book key and contributor code beside 
   // A v2 body on the v3 route, or a version header that does not match the route, is refused.
   assert.equal((await worker.fetch(request('text', payload(), headers, url('text')), env)).status, 400);
   assert.equal((await worker.fetch(request('scan', jpeg, {}, url('scan')), env)).status, 400);
+});
+
+test('v4 requires a recognized source for each action and stores it', async () => {
+  const env = environment();
+  const url = part => `https://donate.heocr.org/v4/page/${id}/${part}`;
+  const v4 = {'X-HeOCR-Consent-Version': '4'};
+  const scan = await worker.fetch(request('scan', jpeg, v4, url('scan')), env);
+  assert.equal(scan.status, 201);
+  const headers = {...v4, 'If-Match': scan.headers.get('ETag')};
+  const data = {...payloadV3(), consent_version: 4};
+  const send = () => worker.fetch(request('text', data, headers, url('text')), env);
+  assert.equal((await send()).status, 400);
+  data.log[0].source = 'gemini';
+  data.log[1].source = 'other';
+  assert.equal((await send()).status, 400);
+  data.log[1].source = 'human';
+  assert.equal((await send()).status, 201);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(env.written.get(`v4/${id}/page.json`).content)), data);
 });

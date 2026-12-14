@@ -106,6 +106,12 @@ def test_print_signs_do_not_mark_pointed_words():
     assert not next(decide('p', readers, 'pointed', Weights()).tokens()).mark
 
 
+def test_a_lone_local_reader_flags_a_word_without_points_in_pointed_print():
+    readers = {'heocr-n2': reading('heocr-n2', 'heocr', 'שָׁלוֹם ספר')}
+    _, missing = decide('p', readers, 'pointed', Weights()).tokens()
+    assert missing.mark == 'soft'
+
+
 def test_point_comparison_ignores_encoding_and_direction_controls():
     readers = {
         'heocr': reading('heocr', 'heocr', 'ש\u05b8\u05bc\u05c1ם'),

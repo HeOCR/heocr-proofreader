@@ -19,7 +19,7 @@ from heocr_proofreader.settings import Settings, app_folder
 from heocr_proofreader.store import Store
 
 HOST = 'donate.heocr.org'
-CONSENT_VERSION = 3
+CONSENT_VERSION = 4
 MAX_SCAN_BYTES = 2_500_000
 MAX_SCAN_SIDE = 3000
 _LEGACY_SCAN_BYTES = 12 * 1024 * 1024
@@ -205,10 +205,11 @@ def _action_log(store: Store, page: str) -> list[dict]:
                 except ValueError:
                     continue
                 if isinstance(row, dict):
-                    if row.get('do') == 'note':
+                    if row.get('do') in ('note', 'edit_note'):
                         # The action stays in the log; the comment's words stay on this computer.
                         row = {key: value for key, value in row.items() if key != 'text'}
-                    rows.append(row)
+                    source = row.get('source')
+                    rows.append({**row, 'source': source if source in ('human', 'reader', 'gemini') else 'unknown'})
     except FileNotFoundError:
         return []
     return rows[-MAX_LOG_ROWS:]

@@ -21,6 +21,25 @@ W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
 NOTE_BOOKMARK = 'ProofreaderNote_'
 
 
+def test_preserving_printed_lines_writes_word_line_breaks(tmp_path):
+    from heocr_proofreader.export import export_docx
+
+    store = Store.create(tmp_path, 'ספר בדיקה')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1', state='done'))
+    store.save_text(PageText('p1', [
+        TextLine('l1', [Token('w1', 'בוקר')], paragraph=1),
+        TextLine('l2', [Token('w2', 'נעים')], paragraph=1),
+        TextLine('l3', [Token('w3', 'ולילה')], paragraph=2),
+    ]))
+    target = tmp_path / 'book.docx'
+    export_docx(store, target, preserve_lines=True)
+    with ZipFile(target) as archive:
+        document = ET.fromstring(archive.read('word/document.xml'))
+    assert len(list(document.iter(W + 'br'))) == 1
+    assert [''.join(part.text for part in p.iter(W + 't')) for p in document.iter(W + 'p')] == ['בוקרנעים', 'ולילה']
+
+
 def _words(element, notes=None, mark='', at=None, controls=()):
     # Word separates paragraphs, explicit line breaks and printed halves.
     # Text runs within a word (including a custom mark) do not add spaces.

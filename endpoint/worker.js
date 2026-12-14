@@ -144,7 +144,7 @@ export async function removeIncomplete(bucket, now = Date.now()) {
     do {
       const listed = await bucket.list({prefix: `v${version}/`, cursor, include: ['customMetadata']});
       for (const object of listed.objects) {
-        const found = /^(v[23]\/[a-f0-9]{32})\/(scan\.jpg|page\.json)$/.exec(object.key);
+        const found = /^(v[234]\/[a-f0-9]{32})\/(scan\.jpg|page\.json)$/.exec(object.key);
         if (!found) continue;
         const page = pages.get(found[1]) ?? {};
         page[found[2]] = object;

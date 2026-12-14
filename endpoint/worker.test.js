@@ -172,6 +172,7 @@ test('deletes donations that stay incomplete for a day, and nothing else', async
     object(`v2/${correcting}/page.json`, 3 * day, {customMetadata: {scanEtag: 'older'}}),
     object('v2/something-else', 3 * day),
     object(`v3/${lonelyScan}/scan.jpg`, 2 * day),
+    object(`v4/${lonelyScan}/scan.jpg`, 2 * day),
     ...pair(whole, 3 * day).map(part => ({...part, key: part.key.replace('v2/', 'v3/'),
       ...(part.customMetadata ? {customMetadata: {scanEtag: `v3/${whole}/scan.jpg`}} : {}), etag: part.key.replace('v2/', 'v3/')})),
   ];
@@ -185,9 +186,9 @@ test('deletes donations that stay incomplete for a day, and nothing else', async
     },
     async delete(keys) { deleted.push(...keys); },
   };
-  assert.equal(await removeIncomplete(bucket, now), 5);
+  assert.equal(await removeIncomplete(bucket, now), 6);
   assert.deepEqual(deleted.sort(), [`v2/${lonelyScan}/scan.jpg`, `v2/${lonelyText}/page.json`,
-    `v2/${mismatched}/page.json`, `v2/${mismatched}/scan.jpg`, `v3/${lonelyScan}/scan.jpg`].sort());
+    `v2/${mismatched}/page.json`, `v2/${mismatched}/scan.jpg`, `v3/${lonelyScan}/scan.jpg`, `v4/${lonelyScan}/scan.jpg`].sort());
 });
 
 function payloadV3() {

@@ -27,7 +27,7 @@ from .word import read_word
 
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
-    "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "looked",
+    "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "related_word", "looked",
     "set_book", "set_page_print", "replace_words", "set_split", "read_all", "read_again", "paste", "completion", "history",
 }
 BOOK_FIELDS = {"title", "public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}

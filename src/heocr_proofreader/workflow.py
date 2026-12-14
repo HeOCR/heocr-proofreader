@@ -112,6 +112,7 @@ class Session:
         self._undo_votes: dict[str, PageText] = {}
         self._undo_revision: dict[str, int] = {}
         self._repeat_sources: dict[str, dict[str, str]] | None = None
+        self._related_sources: dict[str, dict[str, set[tuple[str, str]]]] = {}
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
         self._scans = threading.RLock()  # scans are made, and pages cut, one at a time
         self._ready: dict[str, tuple[float, str]] = {}
@@ -249,6 +250,22 @@ class Session:
     def line_choices(self, page: str, line: str) -> list[dict]:
         text = self._text(page)
         return dump(self.parts.deciding.line_choices(text, line, self._good(page)))
+
+    def related_word(self, page: str, token: str, revision: int) -> str | None:
+        """Look up a prior correction without changing the draft or any reader choices."""
+        with self._lock:
+            text = self._reviewed(page)
+            if text is None or text.revision != revision or self.store.page(page).state == "done":
+                return None
+            word = next((word for word in text.tokens() if word.id == token), None)
+            if word is None or word.by == "user" or not word.text:
+                return None
+            for source in self.store.book().pages:
+                if source not in self._related_sources:
+                    record = self.store.page(source)
+                    draft = self.store.text(source) if record.state in ("open", "done") else None
+                    self._related_sources[source] = editing.related_corrections(draft)
+            return editing.related_suggestion(word, list(self._related_sources.values()))
 
     def next_place(self, page: str, after: str | None = None, strong_only: bool = False) -> dict | None:
         """The next place to check, on this page or a later one that has a draft: {"page", "token"}."""
@@ -464,6 +481,7 @@ class Session:
     def _save_edit(self, text: PageText, change: dict) -> None:
         try:
             self._save_with_undo_revision(text, change)
+            self._related_sources.pop(text.page, None)
         except StaleText:
             self._clear_undo(text.page)
             raise PartError("undo_changed" if change["do"] == "undo" else "stale_page") from None
@@ -600,6 +618,7 @@ class Session:
             old = [p for p in self.store.book().pages if self.store.page(p).source_index == source_index]
             pages = self.parts.intake.set_split(self.store, source_index, at, rotation)
             self._repeat_sources = None
+            self._related_sources.clear()
             for page in {*old, *pages}:
                 self._cut[page] = self._cut.get(page, 0) + 1
                 self._clear_undo(page)

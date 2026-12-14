@@ -1564,8 +1564,33 @@ function drawChoices(choices) {
   }));
 }
 
+async function showRelatedWord(editor) {
+  const page = state.page;
+  const revision = state.view.text.revision;
+  const field = $("editor-input");
+  const option = $("related-word");
+  const isCurrent = () => state.editor === editor && state.page === page && state.view.text?.revision === revision;
+  let suggestion;
+  try {
+    suggestion = await call("related_word", page, editor.id, revision);
+  } catch {
+    return; // The regular editor is still available if a suggestion cannot be loaded.
+  }
+  if (!suggestion || !isCurrent() || field.value !== editor.text) return;
+  option.replaceChildren(t("relatedWord") + ": ", el("bdi", suggestion));
+  option.hidden = false;
+  option.onclick = () => {
+    if (!isCurrent() || field.value !== editor.text) return;
+    field.value = suggestion;
+    option.hidden = true;
+    field.focus();
+    updateEditorInput();
+  };
+}
+
 function openEditor(editor) {
   state.editor = editor;
+  $("related-word").hidden = true;
   const {mode, id, number, choices, text, reason} = editor;
   const marked = mode === "word" && Boolean(currentToken()?.mark);
   $("editor").dataset.mode = mode;
@@ -1585,6 +1610,7 @@ function openEditor(editor) {
   const field = $("editor-input");
   field.rows = mode === "note" ? 3 : 1;
   field.value = text;
+  if (mode === "word" && currentToken()?.by !== "user" && text) showRelatedWord(editor);
   const lineReadings = $("line-readings");
   lineReadings.hidden = mode !== "line" || !choices?.length;
   lineReadings.open = false;
@@ -1644,6 +1670,7 @@ function updateEditorInput() {
   const editor = state.editor;
   if (!editor) return;
   const typed = $("editor-input").value;
+  if (typed !== editor.text) $("related-word").hidden = true;
   const marked = editor.mode === "word" && Boolean(currentToken()?.mark);
   const known = editor.choices?.some(choice => choice.text === typed.trim());
   const finish = marked ? (known ? "confirmNext" : "saveNext") :

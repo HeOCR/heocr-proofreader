@@ -1,5 +1,6 @@
 {
   "he": {
+    "relatedWord": "לנסות תיקון קודם",
     "addLine": "הוספת שורה",
     "unread_line": "שורה שלא נקראה",
     "lineStructure": "הוספה, פיצול וחיבור שורות",
@@ -459,6 +460,7 @@
     "updateOpen": "לעמוד ההורדה"
   },
   "en": {
+    "relatedWord": "Try earlier correction",
     "addLine": "Add a line",
     "unread_line": "A line that wasn’t read",
     "lineStructure": "Add, split and join lines",

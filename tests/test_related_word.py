@@ -1,22 +1,31 @@
 """Prior corrections can be offered across forms without settling another word."""
 
-from heocr_proofreader.model import Choice, PageText, TextLine, Token
+from types import SimpleNamespace
+
+from heocr_proofreader.model import Choice, Page, PageText, TextLine, Token
+from heocr_proofreader.settings import Settings
+from heocr_proofreader.store import Store
 from heocr_proofreader.workflow import Session
-from support import PAGES, open_madeup, parts
+from support import parts
 
 
-def seed(session, page, value):
-    session.store.save_text(PageText(page, [TextLine("l0", [Token("t0", value, [Choice(value, ["heocr"])])])]))
-    session.store.change_page(page, state="ready")
+def open_book(folder):
+    # Both sessions use the saved drafts. A background read would change their revisions.
+    quiet = parts(services=False, reading=SimpleNamespace(local_readers=lambda: []))
+    return Session(Store(folder), Settings(), parts=quiet)
 
 
 def test_related_word_is_local_advice_and_tracks_undo_and_reopen(tmp_path):
-    session = open_madeup(tmp_path, services=False)
-    source, target, other = PAGES
+    store = Store.create(tmp_path, "ספר לדוגמה")
+    source, target, other = "p1", "p2", "p3"
+    store.change_book(pages=[source, target, other])
+    for page, value in ((source, "תבלל"), (target, "(וְתבלל),"), (other, "בתבלל")):
+        store.save_page(Page(page, state="ready"))
+        word = Token("t0", value, [Choice(value, ["heocr"])])
+        store.save_text(PageText(page, [TextLine("l0", [word])]))
+
+    session = open_book(store.folder)
     try:
-        seed(session, source, "תבלל")
-        seed(session, target, "(וְתבלל),")
-        seed(session, other, "בתבלל")
         revision = session.store.text(target).revision
         assert session.related_word(target, "t0", revision) is None
         session.edit(source, {"do": "type", "token": "t0", "text": "תַּבְלִיל"})
@@ -32,7 +41,7 @@ def test_related_word_is_local_advice_and_tracks_undo_and_reopen(tmp_path):
     finally:
         session.close()
 
-    reopened = Session(session.store, session.settings, parts=parts(services=False))
+    reopened = open_book(store.folder)
     try:
         assert reopened.related_word(target, "t0", revision) == suggestion
         reopened.edit(target, {"do": "type", "token": "t0", "text": suggestion})

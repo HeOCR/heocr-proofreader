@@ -10,6 +10,7 @@ import json
 import re
 import secrets
 import unicodedata
+from collections.abc import Iterator
 from dataclasses import replace
 
 from heocr_proofreader.model import Box, LineKind, Note, PageText, TextLine, Token, renumber
@@ -98,6 +99,64 @@ def word_key(text: str) -> str:
     """Compare letters and internal punctuation while ignoring Hebrew vocalization."""
     normalized = unicodedata.normalize("NFKD", text.translate(str.maketrans({'״': '"', '׳': "'", '’': "'", '־': '-'})))
     return "".join(c for c in normalized.casefold() if not ("\u0590" <= c <= "\u05ff" and unicodedata.category(c) == "Mn"))
+
+
+# A conservative set of detachable Hebrew prefixes. Leave short, ambiguous stems alone.
+_HEBREW_LETTER = re.compile(r"[א-ת][\u0591-\u05bd\u05bf\u05c1-\u05c2\u05c4-\u05c5\u05c7]*")
+_PREFIXES = frozenset("ובכלמהש") | {"ו" + letter for letter in "בכלמהש"}
+
+
+def _related_forms(text: str) -> Iterator[tuple[str, str, str, str, tuple[int, int]]]:
+    matches = list(_WORD.finditer(text))
+    if len(matches) != 1:
+        return
+    match = matches[0]
+    word = match.group()
+    letters = _HEBREW_LETTER.findall(word)
+    if "".join(letters) != word:
+        return
+    for n in range(min(2, len(letters) - 4) + 1):
+        prefix = "".join(letters[:n])
+        prefix_key = word_key(prefix)
+        if n == 0 or prefix_key in _PREFIXES:
+            stem = "".join(letters[n:])
+            yield word_key(stem), prefix_key, prefix, stem, match.span()
+
+
+def related_corrections(text: PageText | None) -> dict[str, set[tuple[str, str]]]:
+    """Index stems that a person explicitly corrected in this draft."""
+    forms: dict[str, set[tuple[str, str]]] = {}
+    for token in text.tokens() if text else ():
+        if (token.by != "user" or token.settled_by != "word" or not token.choices
+                or _repeat_form(token.text) == _repeat_form(token.choices[0].text)):
+            continue
+        original = {prefix: (key, stem) for key, prefix, _, stem, _ in _related_forms(token.choices[0].text)}
+        for key, prefix, _, stem, _ in _related_forms(token.text):
+            if prefix not in original:
+                continue
+            before_key, before = original[prefix]
+            if _repeat_form(stem) != _repeat_form(before):
+                correction = prefix, unicodedata.normalize("NFC", stem)
+                forms.setdefault(before_key, set()).add(correction)
+                forms.setdefault(key, set()).add(correction)
+    return forms
+
+
+def related_suggestion(token: Token, corrections: list[dict[str, set[tuple[str, str]]]]) -> str | None:
+    """Offer a unique earlier correction for a related form, retaining the target's prefix and punctuation."""
+    if token.by == "user":
+        return None
+    candidates = set()
+    for key, prefix_key, prefix, _, (start, end) in _related_forms(token.text):
+        for page in corrections:
+            for prior_prefix, stem in page.get(key, ()):
+                if prior_prefix != prefix_key:
+                    candidates.add(token.text[:start] + prefix + stem + token.text[end:])
+    if len(candidates) != 1:
+        return None
+    suggestion = candidates.pop()
+    shown = {_repeat_form(reading) for reading in (token.text, *(choice.text for choice in token.choices))}
+    return suggestion if _repeat_form(suggestion) not in shown else None
 
 
 def word_matches(text: str, query: str) -> list[tuple[int, int]]:

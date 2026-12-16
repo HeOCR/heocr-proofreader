@@ -22,13 +22,14 @@ import json
 import os
 import re
 import secrets
+import stat
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from heocr_proofreader.model import Book, Page, PageText, Reading, Source, Weights, dump, load
+from heocr_proofreader.model import Book, LibraryProgress, Page, PageText, Reading, Source, Weights, dump, load
 
 SUFFIX = ".heocrbook"
 
@@ -52,6 +53,7 @@ class Store:
     def __init__(self, folder: str | os.PathLike[str]) -> None:
         self.folder = Path(folder)
         self._lock = threading.RLock()
+        self._seen: dict[str, str] = {}
 
     # -- making and finding books ------------------------------------------------------------------
 
@@ -69,7 +71,8 @@ class Store:
                 folder = base.with_name(f"{base.name.removesuffix(SUFFIX)} ({n}){SUFFIX}")
         store = cls(folder)
         store.source.mkdir()
-        store.save_book(Book(id=secrets.token_hex(8), title=title, source=source or Source(), created=now()))
+        store.save_book(Book(id=secrets.token_hex(8), title=title, source=source or Source(),
+                             created=now(), progress=LibraryProgress()))
         return store
 
     @staticmethod
@@ -116,11 +119,19 @@ class Store:
 
     # -- the book ----------------------------------------------------------------------------------
 
+    def cloud_only(self) -> bool:
+        """A metadata query only. Opening the file may start a long iCloud download."""
+        flags = getattr((self.folder / "book.json").stat(), "st_flags", 0)
+        return bool(flags & getattr(stat, "SF_DATALESS", 0x40000000))
+
     def book(self) -> Book:
         return load(Book, self._read(self.folder / "book.json"))
 
     def save_book(self, book: Book) -> None:
-        self._write(self.folder / "book.json", book)
+        with self._lock:
+            if book.progress is not None:
+                book.progress = LibraryProgress.from_pages(book.pages, book.progress.states)
+            self._write(self.folder / "book.json", book)
 
     def change_book(self, **changes: Any) -> Book:
         with self._lock:
@@ -135,10 +146,47 @@ class Store:
     # -- pages -------------------------------------------------------------------------------------
 
     def page(self, page: str) -> Page:
-        return load(Page, self._read(self.page_folder(page) / "page.json"))
+        with self._lock:
+            found = load(Page, self._read(self.page_folder(page) / "page.json"))
+            self._seen[page] = found.state
+            return found
+
+    def sync_progress(self) -> None:
+        """Repair an old or stale index using pages already read for the open book."""
+        with self._lock:
+            book = self.book()
+            if not all(p in self._seen for p in book.pages):
+                return
+            progress = LibraryProgress.from_pages(book.pages, self._seen)
+            if book.progress != progress:
+                book.progress = progress
+                self._cache_progress(book)
+
+    def _cache_progress(self, book: Book) -> None:
+        try:
+            self.save_book(book)
+        except OSError:
+            # A read-only manifest must not prevent opening a book or invalidate
+            # an already committed page. Retry on the next full book view.
+            pass
 
     def save_page(self, page: Page) -> None:
-        self._write(self.page_folder(page.id) / "page.json", page)
+        with self._lock:
+            path = self.page_folder(page.id) / "page.json"
+            fresh = page.state == "new" and not path.exists()
+            self._write(path, page)
+            previous = self._seen.get(page.id)
+            self._seen[page.id] = page.state
+            # Imports add new pages before their ids are committed to book.pages.
+            if fresh or previous == page.state:
+                return
+            if previous in ("new", "reading", "ready") and page.state in ("new", "reading", "ready"):
+                return
+            book = self.book()
+            if book.progress is None or page.id not in book.pages:
+                return
+            book.progress.states[page.id] = page.state
+            self._cache_progress(book)
 
     def change_page(self, page: str, **changes: Any) -> Page:
         with self._lock:

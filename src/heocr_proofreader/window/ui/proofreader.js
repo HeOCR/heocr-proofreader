@@ -559,6 +559,7 @@ function showBookTitle(title) {
 }
 
 async function openBook(book, fresh = false) {
+  libraryRequest++; // A late list must never replace this view or steal focus.
   preparedPage = null;
   state.book = book;
   state.savedPage = state.savedMoment = null;
@@ -613,16 +614,63 @@ async function showLibrary() {
   state.book = state.view = state.page = null;
   document.title = t("app");
   state.refresh = state.bookRefresh = false;
-  drawLibrary(await request("library"));
+  loadLibrary();
+}
+
+let libraryRequest = 0;
+let libraryMessage = "";
+
+function libraryStatus(key, retry = false) {
+  libraryMessage = key;
+  const note = $("library-status");
+  note.hidden = !key;
+  note.textContent = key ? t(key) : "";
+  $("library-retry").hidden = !retry;
+  $("no-books").hidden = !!key || !!state.libraryBooks.length;
+}
+
+async function loadLibrary(preview = false) {
+  const id = ++libraryRequest;
+  const start = Date.now();
+  libraryStatus("libraryLoading");
+  let refresh = true;
+  let shown = -1;
+  try {
+    while (id === libraryRequest) {
+      const result = await request("library", refresh);
+      refresh = false;
+      if (id !== libraryRequest || state.book) return;
+      if (!result.loading) {
+        libraryStatus("");
+        drawLibrary(result, document.activeElement === document.body);
+        if (preview && result.length && !state.importing) {
+          await act(async () => openBook(await request("open_book", result[0].id)));
+        }
+        return;
+      }
+      const slow = Date.now() - start >= 20000;
+      const message = slow ? "librarySlow" : result.cloud ? "libraryCloud" : "libraryLoading";
+      if (message !== libraryMessage) libraryStatus(message, slow);
+      if (result.books.length !== shown) {
+        shown = result.books.length;
+        drawLibrary(result.books, false);
+      }
+      // Keep checking the same worker after a timeout so a late download
+      // appears on its own. Retry never creates a second blocked reader.
+      await new Promise(resolve => setTimeout(resolve, slow ? 2000 : 300));
+    }
+  } catch (error) {
+    if (id === libraryRequest) libraryStatus("unreadable", true);
+  }
 }
 
 function drawLibrary(books, focus = true) {
   state.libraryBooks = books;
-  const empty = !books.length;
+  const empty = !libraryMessage && !books.length;
   $("welcome").classList.toggle("empty-library", empty);
   $("no-books").hidden = !empty;
   $("welcome-open").classList.toggle("primary", empty);
-  const continueBook = books.find(book => book.started && book.done < book.total);
+  const continueBook = books.find(book => book.started && book.done !== null && book.done < book.total);
   const date = new Intl.DateTimeFormat(state.language === "he" ? "he-IL" : "en", {dateStyle: "medium"});
   $("books").replaceChildren(...books.map(book => {
     const row = el("li", "", "library-book");
@@ -632,7 +680,7 @@ function drawLibrary(books, focus = true) {
     const title = button("", open, "library-title quiet-button");
     title.append(el("bdi", book.title));
     const meta = el("div", "", "book-meta");
-    const key = completed ? "bookComplete" : book.started ? "bookProgress" : "bookNew";
+    const key = book.done === null ? "bookCount" : completed ? "bookComplete" : book.started ? "bookProgress" : "bookNew";
     const summary = el("span", t(key, {n: book.page, t: book.total, d: book.done}));
     if (completed) {
       summary.prepend(icon("check"));
@@ -642,11 +690,12 @@ function drawLibrary(books, focus = true) {
     const opened = Date.parse(book.opened);
     if (Number.isFinite(opened)) meta.append(el("span", t("lastOpened", {when: date.format(opened)})));
     group.append(title, meta);
-    const action = button(t(completed ? "openBook" : book.started ? "continueBook" : "startBook",
+    const action = button(t(completed || book.done === null ? "openBook" : book.started ? "continueBook" : "startBook",
       {n: book.page}), open, book === continueBook ? "primary" : "");
     const progress = el("div", "", "library-progress");
     const bar = el("i");
     bar.style.width = `${book.total ? book.done / book.total * 100 : 0}%`;
+    progress.hidden = book.done === null;
     progress.setAttribute("aria-hidden", "true");
     progress.append(bar);
     row.append(group, action, progress);
@@ -2021,9 +2070,8 @@ async function changeLanguage(language) {
   if (state.view) {
     drawPage(state.view);
     revealPage(state.stripIndex);
-  } else if (!$("settings-dialog").open) {
-    drawLibrary(state.libraryBooks);
   } else {
+    libraryStatus(libraryMessage, !$("library-retry").hidden);
     drawLibrary(state.libraryBooks, false);
   }
   drawSettings();
@@ -2167,6 +2215,7 @@ document.addEventListener("click", event => {
   if (bookMenu.open && !bookMenu.contains(event.target)) bookMenu.open = false;
 });
 
+$("library-retry").onclick = () => loadLibrary();
 $("welcome-open").onclick = () => chooseFile();
 $("open-folder").onclick = () => chooseFile("folder");
 $("library").onclick = () => act(showLibrary);
@@ -2600,14 +2649,10 @@ async function ready() {
     state.updates = settings.updates;
     $("updates-ask").hidden = state.updates !== "unasked";
     if (state.updates === "yes") checkForUpdate();
-    if (window.previewOpen && state.consent !== "unasked") {
-      const books = await request("library");
-      await openBook(await request("open_book", books[0].id));
-    } else {
-      await showLibrary();
-    }
     if (state.consent === "unasked") showConsent();
   });
+  // The shared action guard must already be free when any library I/O begins.
+  loadLibrary(window.previewOpen && state.consent !== "unasked");
   setTimeout(poll, 400);
 }
 if (window.pywebview?.api?.preferences) ready();

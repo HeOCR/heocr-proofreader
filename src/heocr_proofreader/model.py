@@ -36,6 +36,22 @@ class Source:
 
 
 @dataclass
+class LibraryProgress:
+    """Derived from the current page order and the pages a proofreader has touched."""
+
+    total: int = 0
+    done: int = 0
+    first: int = 0
+    states: dict[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def from_pages(cls, pages: list[str], states: dict[str, str]) -> "LibraryProgress":
+        active = {p: states[p] for p in pages if states.get(p) in ("open", "done")}
+        first = next((i for i, p in enumerate(pages) if active.get(p) != "done"), 0)
+        return cls(len(pages), sum(state == "done" for state in active.values()), first, active)
+
+
+@dataclass
 class Book:
     """``book.json``."""
 
@@ -53,6 +69,8 @@ class Book:
     cap_usd: float = 5.0  # the services stop before the book's running cost passes this
     created: str = ""  # ISO 8601, UTC
     schema: int = SCHEMA
+    # Sparse library index. Missing in older books until they are opened.
+    progress: LibraryProgress | None = None
 
 
 @dataclass

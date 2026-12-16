@@ -3,7 +3,7 @@
 from bisect import bisect_right
 from collections.abc import Callable
 from unicodedata import category, normalize
-from heocr_proofreader.editing import word_matches
+from heocr_proofreader.editing import line_matches
 
 
 def _fold(text: str) -> str:
@@ -19,7 +19,7 @@ class BookSearch:
     def invalidate(self, page: str) -> None:
         self._pages.pop(page, None)
 
-    def _index(self, view: dict) -> list[tuple[str, str, list[int], list[str]]]:
+    def _index(self, view: dict) -> list[tuple[str, list[str], list[int], list[str]]]:
         lines = []
         for line in (view["text"] or {}).get("lines", []):
             words, originals, starts, ids = [], [], [], []
@@ -36,27 +36,31 @@ class BookSearch:
                 lines.append((" ".join(words), originals, starts, ids))
         return lines
 
-    def find(self, query: str, pages: tuple[str, ...], page_view: Callable[[str], dict], *, whole_words: bool = False) -> dict:
+    def find(self, query: str, pages: tuple[str, ...], page_view: Callable[[str], dict], *,
+             whole_words: bool = False, offset: int = 0) -> dict:
         term = _fold(query)
-        matches, total = [], 0
+        matches, total, available = [], 0, 0
         if term:
             for page in pages:
                 if page not in self._pages:
                     self._pages[page] = self._index(page_view(page))
+                available += bool(self._pages[page])
                 for folded, originals, starts, ids in self._pages[page]:
                     text = " ".join(originals)
                     if whole_words:
-                        for original, token in zip(originals, ids):
-                            for occurrence, _ in enumerate(word_matches(original, query)):
-                                total += 1
-                                if len(matches) < 50:
-                                    matches.append({"page": page, "token": token, "line": text, "occurrence": occurrence})
+                        occurrences = {}
+                        for i, _, _, _ in line_matches(originals, query):
+                            occurrence = occurrences.get(i, 0)
+                            occurrences[i] = occurrence + 1
+                            if total >= offset and len(matches) < 50:
+                                matches.append({"page": page, "token": ids[i], "line": text, "occurrence": occurrence})
+                            total += 1
                         continue
-                    offset = folded.find(term)
-                    if offset >= 0:
+                    start = folded.find(term)
+                    if start >= 0:
                         total += 1
                         if len(matches) < 50:
-                            token = ids[bisect_right(starts, offset) - 1]
+                            token = ids[bisect_right(starts, start) - 1]
                             matches.append({"page": page, "token": token, "line": text})
                         break
-        return {"matches": matches, "total": total}
+        return {"matches": matches, "total": total, "available": available, "pages": len(pages)}

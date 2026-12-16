@@ -194,6 +194,13 @@ function updatePageStatus(view) {
   for (const place of view.review?.places ?? []) state.track.set(place.token, place.kind);
 }
 
+function signHint(text) {
+  const names = {"־": "maqaf", "–": "enDash", "—": "emDash", "-": "hyphen"};
+  return [...new Set(text.match(/[־–—-]/gu) ?? [])].map(sign =>
+    `⁦${sign} U+${sign.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}⁩ ${t(names[sign])}`
+  ).join(" · ");
+}
+
 function paintWord(word, token, noted) {
   const unread = isUnread(token);
   const label = token.text || t(unread ? "unread_line" : "missingWord");
@@ -204,7 +211,8 @@ function paintWord(word, token, noted) {
   word.classList.toggle("has-note", noted);
   word.querySelector("bdi").textContent = unread ? label : token.text || "□";
   word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
-  if (token.mark && token.why) word.title = t(token.why);
+  const tip = [token.mark && token.why && t(token.why), signHint(token.text)].filter(Boolean).join(" · ");
+  if (tip) word.title = tip;
   else word.removeAttribute("title");
 }
 
@@ -277,7 +285,7 @@ function drawPage(view) {
   positionEditor();
   drawReaderStatus();
   drawReaderButton();
-  scheduleFit();
+  scheduleFit(true);
   if ($("readers-dialog").open) drawReaders();
 }
 
@@ -1145,15 +1153,23 @@ function pasteTarget() {
 }
 
 function showFind() {
+  if (state.editor && $("editor-input").value !== state.editor.text) {
+    status("finishEditFirst");
+    $("editor-input").focus();
+    return;
+  }
   closeEditor(false);
   $("jump-number").max = state.book.pages.length;
   $("jump-number").value = state.book.pages.findIndex(page => page.id === state.page) + 1;
-  $("find-text").value = wordParts(currentToken()?.text ?? "").join(" ");
+  const selected = currentToken()?.text ?? "";
+  $("find-text").value = targetWord(selected) || selected;
   $("find-scope").value = "page";
   $("find-replacement").value = "";
   currentFind = null;
   $("replace-all").disabled = true;
   $("find-report").textContent = "";
+  $("find-coverage").textContent = "";
+  $("more-results").hidden = true;
   $("find-results").replaceChildren();
   $("find-dialog").showModal();
   revealPage(state.book.pages.findIndex(page => page.id === state.page));
@@ -1167,29 +1183,34 @@ function findScope() {
 
 let currentFind = null;
 function updateReplaceControls() {
-  const enabled = currentFind?.whole && currentFind.count > 0 && currentFind.query === $("find-text").value.trim()
+  const enabled = currentFind && currentFind.count > 0 && currentFind.query === $("find-text").value.trim()
     && currentFind.scope === findScope() && Boolean($("find-replacement").value.trim());
   $("replace-all").disabled = !enabled;
   for (const button of $("find-results").querySelectorAll(".replace-match")) button.disabled = !enabled;
 }
 
-async function runFind() {
+async function runFind(append = false) {
+  const offset = append ? $("find-results").childElementCount : 0;
+  $("more-results").hidden = true;
+  $("find-coverage").textContent = "";
   currentFind = null;
   updateReplaceControls();
-  $("find-results").replaceChildren();
+  if (!append) $("find-results").replaceChildren();
   $("find-report").textContent = t("searching");
   try {
     const query = $("find-text").value.trim();
-    const words = wordParts(query);
-    const whole = words.length === 1 && words[0] === query;
+    if (!query) return;
     const scope = findScope();
-    const report = await request("search", query, scope, whole);
+    const report = await request("search", query, scope, true, offset);
     if (query !== $("find-text").value.trim() || scope !== findScope()) return;
-    currentFind = {query, scope, whole, count: report.total};
-    const key = !report.total ? "searchEmpty" : report.total > report.matches.length ? "wordSearchPartial" : "wordSearchFound";
-    $("find-report").textContent = t(key, {count: report.total, shown: report.matches.length});
+    currentFind = {query, scope, count: report.total};
+    const shown = offset + report.matches.length;
+    $("more-results").hidden = shown >= report.total;
+    if (!scope) $("find-coverage").textContent = t("findCoverage", report);
+    const key = !report.total ? "searchEmpty" : report.total > shown ? "wordSearchPartial" : "wordSearchFound";
+    $("find-report").textContent = t(key, {count: report.total, shown});
     const numbers = new Map(state.book.pages.map((page, index) => [page.id, index]));
-    $("find-results").replaceChildren(...report.matches.map(match => {
+    $("find-results").append(...report.matches.map(match => {
       const row = el("li");
       const index = numbers.get(match.page);
       const result = button(t("pageShort", {number: index + 1}), () => {
@@ -1198,15 +1219,13 @@ async function runFind() {
       });
       result.append(el("bdi", match.line));
       row.append(result);
-      if (whole) {
-        row.append(button(t("replaceWord"), () => act(async () => {
-          const text = $("find-replacement").value.trim();
-          if (!text || query !== $("find-text").value.trim()) return;
-          await call("edit", match.page, {do: "replace_word", token: match.token, occurrence: match.occurrence, query, text});
-          if (match.page === state.page) drawPage(await call("page_view", state.page));
-          await runFind();
-        }), "replace-match"));
-      }
+      row.append(button(t("replaceWord"), () => act(async () => {
+        const text = $("find-replacement").value.trim();
+        if (!text || query !== $("find-text").value.trim() || scope !== findScope()) return;
+        await call("edit", match.page, {do: "replace_word", token: match.token, occurrence: match.occurrence, query, text});
+        if (match.page === state.page) drawPage(await call("page_view", state.page));
+        await runFind();
+      }), "replace-match"));
       return row;
     }));
     updateReplaceControls();
@@ -1390,7 +1409,7 @@ function drawConfirmation(result) {
   }
   drawReaderStatus();
   drawReaderButton();
-  if (changedText) scheduleFit();
+  if (changedText) scheduleFit(true);
 }
 
 async function changeWord(change) {
@@ -1596,6 +1615,8 @@ function drawChoices(choices) {
     const number = el("kbd", String(index + 1));
     const reading = el("bdi", "", "reading");
     if (!choice.text) reading.textContent = t("missingWord");
+    const hint = signHint(choice.text);
+    if (hint) option.title = hint;
     const peers = choices.filter(peer => peer.text !== choice.text);
     const parts = Array.from(segments.segment(choice.text), item => item.segment);
     const flags = peers.map(peer => differenceFlags(choice.text, peer.text));
@@ -1719,6 +1740,9 @@ function updateEditorInput() {
   const editor = state.editor;
   if (!editor) return;
   const typed = $("editor-input").value;
+  const hint = signHint(typed);
+  $("sign-hint").textContent = hint;
+  $("sign-hint").hidden = !hint;
   if (typed !== editor.text) $("related-word").hidden = true;
   const marked = editor.mode === "word" && Boolean(currentToken()?.mark);
   const known = editor.choices?.some(choice => choice.text === typed.trim());
@@ -1738,26 +1762,36 @@ function updateEditorInput() {
   }
 }
 
-function wordParts(text) {
-  return text.match(/[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}_]|[׳״’'"־-](?=[\p{L}\p{N}]))*/gu) ?? [];
+function wordParts(text, compounds = false) {
+  const part = /[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}_]|[׳״’'"](?=[\p{L}\p{N}]))*/gu;
+  const pattern = compounds ? new RegExp(`${part.source}(?:[־-]${part.source})*`, "gu") : part;
+  return text.match(pattern) ?? [];
 }
 
 function wordKey(text) {
-  return text.normalize("NFKD").replace(/[\u0591-\u05bd\u05bf\u05c1-\u05c5\u05c7]/g, "")
-    .replace(/[׳’]/g, "'").replace(/״/g, '"').replace(/־/g, "-").toLowerCase();
+  return text.normalize("NFKD").replace(/[\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]/g, "").toLowerCase();
+}
+
+function targetWord(text) {
+  if (/^[־–—-]$/u.test(text)) return text;
+  const words = wordParts(text, true);
+  return words.length === 1 ? words[0] : "";
+}
+
+function occurrences(text, target) {
+  if (/^[־–—-]$/u.test(target)) return text.split(target).length - 1;
+  const key = wordKey(target);
+  return wordParts(text, /[־-]/u.test(target)).filter(word => wordKey(word) === key).length;
 }
 
 function sameWords(id) {
-  if (!id) return [];
-  const here = wordParts(tokenById(id)?.text ?? "");
-  if (here.length !== 1) return [];
-  const key = wordKey(here[0]);
-  return tokens().filter(token => token.id !== id && wordParts(token.text).some(word => wordKey(word) === key));
+  const target = id && targetWord(tokenById(id)?.text ?? "");
+  return target ? tokens().filter(token => token.id !== id && occurrences(token.text, target)) : [];
 }
 
 function sameWordCount(id) {
-  const key = wordKey(wordParts(tokenById(id)?.text ?? "")[0] ?? "");
-  return 1 + sameWords(id).reduce((count, token) => count + wordParts(token.text).filter(word => wordKey(word) === key).length, 0);
+  const target = targetWord(tokenById(id)?.text ?? "");
+  return 1 + sameWords(id).reduce((count, token) => count + occurrences(token.text, target), 0);
 }
 
 async function fixEverywhere() {
@@ -1946,20 +1980,25 @@ function applyTextSize(size) {
   $("text-larger").disabled = size >= 36;
 }
 
-function scheduleFit() {
+let fitPage = null;
+
+function scheduleFit(keepSize = false) {
   if (state.textSize || fitFrame) return;
   fitFrame = requestAnimationFrame(() => {
     fitFrame = 0;
     if (state.textSize || !$("text").clientHeight) return;
     const rows = [...$("lines").querySelectorAll(".line")];
     if (!rows.length) return;
+    const reuse = keepSize === true && fitPage?.page === state.page && fitPage.book === state.book;
+    fitPage = {page: state.page, book: state.book};
     for (const row of rows) row.classList.remove("long");
-    applyTextSize(18);
+    if (!reuse) applyTextSize(18);
     const fits = words => words.scrollWidth <= words.clientWidth;
     const words = rows.map(row => row.querySelector(".words"));
     const printed = words.filter(fits);
     const fitting = new Set(printed);
     rows.forEach((row, index) => row.classList.toggle("long", !fitting.has(words[index])));
+    if (reuse) { positionEditor(true); return; }
     let size = 18;
     let upper = printed.length ? 24 : 18;
     while (size < upper) {
@@ -2138,6 +2177,11 @@ function keyboard(event) {
     if (!state.busy) act(() => saveEditor(node.value));
     return;
   }
+  if (!state.busy && (event.ctrlKey || event.metaKey) && (event.code === "KeyF" || event.key.toLowerCase() === "f")) {
+    event.preventDefault();
+    showFind();
+    return;
+  }
   if (node.matches("input, textarea, select, [contenteditable]") || state.busy) return;
   const word = node.closest(".word");
   const line = node.closest(".line-number");
@@ -2152,8 +2196,6 @@ function keyboard(event) {
     const id = row ?? (editor?.mode === "line" ? editor.id : null);
     if (state.selectingLines && state.kindLines.size) handler = () => act(() => setLineKinds(kind, state.kindLines));
     else if (id) handler = () => act(() => setLineKinds(kind, [id]));
-  } else if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "f") {
-    handler = showFind;
   } else if (state.view?.line_edits && event.altKey && !event.ctrlKey && !event.metaKey
       && ["ArrowUp", "ArrowDown"].includes(key) && (row || node === $("text") && !lines().length)) {
     handler = () => insertLine(row || null, key === "ArrowUp" ? "above" : "below");
@@ -2315,7 +2357,11 @@ $("find-form").onsubmit = event => {
   event.preventDefault();
   act(runFind);
 };
-$("find-text").oninput = updateReplaceControls;
+$("find-text").oninput = () => {
+  $("more-results").hidden = true;
+  updateReplaceControls();
+};
+$("more-results").onclick = () => act(() => runFind(true));
 $("find-scope").onchange = () => { if ($("find-text").value.trim()) act(runFind); };
 $("find-replacement").oninput = updateReplaceControls;
 $("replace-all").onclick = () => act(async () => {

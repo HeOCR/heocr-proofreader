@@ -10,6 +10,7 @@ import json
 import re
 import secrets
 import unicodedata
+from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import replace
 
@@ -92,12 +93,15 @@ def read_page(text: PageText) -> PageText:
     return text
 
 
-_WORD = re.compile(r"[^\W_](?:[\w\u0591-\u05bd\u05bf\u05c1-\u05c5\u05c7]|[׳״’'\"־-](?=[^\W_]))*", re.UNICODE)
+_WORD = re.compile(r"[^\W_](?:[\w\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7]|[׳״’'\"](?=[^\W_]))*", re.UNICODE)
+
+
+_COMPOUND = re.compile(rf"{_WORD.pattern}(?:[־-]{_WORD.pattern})*")
 
 
 def word_key(text: str) -> str:
     """Compare letters and internal punctuation while ignoring Hebrew vocalization."""
-    normalized = unicodedata.normalize("NFKD", text.translate(str.maketrans({'״': '"', '׳': "'", '’': "'", '־': '-'})))
+    normalized = unicodedata.normalize("NFKD", text.translate(_CONTROLS))
     return "".join(c for c in normalized.casefold() if not ("\u0590" <= c <= "\u05ff" and unicodedata.category(c) == "Mn"))
 
 
@@ -160,14 +164,87 @@ def related_suggestion(token: Token, corrections: list[dict[str, set[tuple[str, 
 
 
 def word_matches(text: str, query: str) -> list[tuple[int, int]]:
+    """Whole words ignore points. Literal signs stay distinct, even inside a token."""
     key = word_key(query.strip())
-    return [match.span() for match in _WORD.finditer(text) if word_key(match.group()) == key] if key else []
+    if not key:
+        return []
+    if _WORD.fullmatch(query.strip()):
+        return [m.span() for m in _WORD.finditer(text) if word_key(m.group()) == key]
+    if not any(c.isalnum() for c in key):
+        return [m.span() for m in re.finditer(re.escape(query.strip()), text)]
+    # Compare phrases in a separate string. Map each match back to the
+    # original offsets so a replacement never leaves detached vowel marks.
+    pieces, offsets = [], []
+    for i, char in enumerate(text):
+        piece = word_key(char)
+        pieces.append(piece)
+        offsets.extend([i] * len(piece))
+    folded = "".join(pieces)
+    offsets.append(len(text))
+    matches = []
+    for match in re.finditer(re.escape(key), folded):
+        start, stop = match.span()
+        if key[0].isalnum() and start and folded[start - 1].isalnum():
+            continue
+        if key[-1].isalnum() and stop < len(folded) and folded[stop].isalnum():
+            continue
+        matches.append((offsets[start], offsets[stop]))
+    return matches
+
+
+def line_matches(words: list[str], query: str) -> Iterator[tuple[int, int, int, int]]:
+    """Yield first slot, start, last slot and end. Never cross a printed line."""
+    if " " not in query.strip():
+        for i, word in enumerate(words):
+            for start, stop in word_matches(word, query):
+                yield i, start, i, stop
+        return
+    starts, at = [], 0
+    for word in words:
+        starts.append(at)
+        at += len(word) + 1
+    for start, stop in word_matches(" ".join(words), query):
+        i = bisect_right(starts, start) - 1
+        j = bisect_right(starts, stop - 1) - 1
+        yield i, start - starts[i], j, stop - starts[j]
+
+
+def _replace_line(line: TextLine, change: dict, answers: dict, value: str) -> int:
+    tokens, shown = [], []
+    for token in line.tokens:
+        visible = with_repeated_choice(token, answers).text
+        if visible:
+            tokens.append(token)
+            shown.append(visible)
+    matches = list(line_matches(shown, change["query"]))
+    if selected := change.get("token"):
+        matches = [m for m in matches if tokens[m[0]].id == selected]
+        n = change.get("occurrence", 0)
+        matches = matches[n:n + 1] if type(n) is int and n >= 0 else []
+    for i, start, j, stop in reversed(matches):
+        parts = value.split(" ", j - i)
+        parts[0] = shown[i][:start] + parts[0]
+        # A shorter phrase keeps its suffix on the last occupied slot.
+        parts[-1] += shown[j][stop:]
+        parts.extend([""] * (j - i + 1 - len(parts)))
+        for k, part in enumerate(parts, i):
+            shown[k] = part
+            _settle(tokens[k], part)
+            if not tokens[k].text:
+                tokens[k].settled_by = "deleted"
+    return len(matches)
+
+
+def _targets(text: str) -> list[re.Match[str]]:
+    if text in ("־", "–", "—", "-"):
+        return list(re.finditer(re.escape(text), text))
+    return list(_COMPOUND.finditer(text))
 
 
 def same_words(text: PageText, token: str) -> list[str]:
     """Other slots with the same niqqud-insensitive word, in page order."""
     line, i = _token(text, token)
-    here = list(_WORD.finditer(line.tokens[i].text))
+    here = _targets(line.tokens[i].text)
     return [t.id for t in text.tokens() if t.id != token and word_matches(t.text, here[0].group())] if len(here) == 1 else []
 
 
@@ -205,7 +282,7 @@ def page_stats(text: PageText | None) -> dict[str, int]:
 
 
 def _repeat_form(text: str) -> str:
-    return unicodedata.normalize("NFD", text.translate(str.maketrans({'״': '"', '׳': "'", '־': '-'})))
+    return unicodedata.normalize("NFD", text)
 
 
 def repeat_key(token: Token) -> str | None:
@@ -362,7 +439,7 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
         line, i = _token(text, change["token"])
         original = line.tokens[i]
         shown = with_repeated_choice(original, answers).text
-        words = list(_WORD.finditer(shown))
+        words = _targets(shown)
         if len(words) != 1:
             raise PartError("bad_change", "select one word")
         word = words[0]
@@ -370,6 +447,8 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
         # typed word to each occurrence, keeping its own punctuation in place.
         head, tail = shown[:word.start()], shown[word.end():]
         replacement = value.removeprefix(head).removesuffix(tail)
+        if not replacement:
+            raise PartError("bad_change", "empty correction")
         for token in text.tokens():
             if token is original:
                 continue
@@ -380,24 +459,10 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
         _settle(original, value)
     elif do == "replace_word":
         query, value = change["query"], clean(change["text"])
-        if not isinstance(query, str) or not _WORD.fullmatch(query.strip()) or not value:
-            raise PartError("bad_change", "enter one word and replacement text")
+        if not isinstance(query, str) or not query.strip() or not value:
+            raise PartError("bad_change", "enter text to find and replace")
         selected = change.get("token")
-        changed = 0
-        for token in text.tokens():
-            if selected is not None and token.id != selected:
-                continue
-            shown = with_repeated_choice(token, answers).text
-            matches = word_matches(shown, query)
-            if selected:
-                occurrence = change.get("occurrence", 0)
-                if type(occurrence) is not int or not 0 <= occurrence < len(matches):
-                    continue
-                matches = matches[occurrence:occurrence + 1]
-            if matches:
-                token.text = shown
-                _replace_matches(token, matches, value)
-                changed += len(matches)
+        changed = sum(_replace_line(line, change, answers, value) for line in text.lines)
         if not changed:
             raise PartError("stale_choice" if selected else "no_such_place")
     elif do == "delete_line":  # a line that is not in the book (a smudge read as letters): its words go, the line can come back by undo

@@ -47,3 +47,16 @@ def test_strip_reads_only_requested_visible_pages():
     assert all(row["reader_family_count"] == 1 for row in rows)
     assert api._session.page_view.call_count == 2
     api._session.book_view.assert_not_called()
+
+
+def test_search_all_phrase_occurrences_reaches_matches_beyond_fifty():
+    api = Api(Settings())
+    api._session = Mock()
+    api._page_ids = tuple(f"p{i}" for i in range(30))
+    api._session.page_view.side_effect = lambda page: draft(page, "מקומו כאן מְקוֹמוֹ")
+    query = "כאן מקומו"
+    first = api.search(query, None, True)
+    rest = api.search(query, None, True, 50)
+    assert first["total"] == rest["total"] == 60 and len(first["matches"]) == 50
+    assert len(rest["matches"]) == 10 and rest["matches"][-1]["page"] == "p29"
+    assert api._session.page_view.call_count == 30

@@ -84,12 +84,13 @@ def test_paste_conflict_defers_to_other_family():
     assert token.text == 'שלישי' and token.why == 'paste_disagrees'
 
 
-def test_points_and_equivalent_printed_signs():
+def test_points_and_different_printed_signs_get_distinct_reasons():
     readers = {'heocr': reading('heocr', 'heocr', 'שָׁם אב״ג'),
                'gemini': reading('gemini', 'gemini', 'שם אב"ג')}
     tokens = list(decide('p', readers, 'unknown', Weights()).tokens())
     assert tokens[0].why == 'points'
-    assert not tokens[1].mark
+    assert tokens[1].mark == 'soft' and tokens[1].review_cause == 'punctuation'
+    assert {c.text for c in tokens[1].choices} == {'אב״ג', 'אב"ג'}
 
 
 def test_weighted_reader_can_outvote_two_families():
@@ -100,10 +101,12 @@ def test_weighted_reader_can_outvote_two_families():
     assert token.text == 'אחד' and token.mark == 'soft'
 
 
-def test_print_signs_do_not_mark_pointed_words():
+def test_readers_disagreeing_only_on_maqaf_offer_both_exact_signs():
     readers = {'heocr': reading('heocr', 'heocr', 'שָׁם־כָּאן'),
                'gemini': reading('gemini', 'gemini', 'שָׁם-כָּאן')}
-    assert not next(decide('p', readers, 'pointed', Weights()).tokens()).mark
+    token, = decide('p', readers, 'pointed', Weights()).tokens()
+    assert (token.mark, token.review_cause) == ('soft', 'punctuation')
+    assert {choice.text for choice in token.choices} == {'שָׁם־כָּאן', 'שָׁם-כָּאן'}
 
 
 def test_a_lone_local_reader_flags_a_word_without_points_in_pointed_print():
@@ -277,3 +280,14 @@ def test_disagreement_from_any_secondary_reader_is_marked(shown, correction, why
     token = next(t for t in decide('p', readers, 'old', Weights()).tokens() if t.text == shown)
     assert any(c.text == correction and c.readers == ['heocr-extra'] for c in token.choices)
     assert (token.mark, token.why) == ('soft', why)
+
+
+def test_agreeing_local_readers_still_flag_missing_points_and_mixed_digits():
+    words = 'שָׁלוֹם ספר ש2לם'
+    readers = {r: reading(r, 'heocr', words) for r in ('heocr', 'heocr-n2')}
+    draft = decide('p', readers, 'pointed', Weights())
+    assert draft.text == words
+    first, second, third = draft.tokens()
+    assert not first.mark
+    assert second.mark == 'soft' and second.review_cause == 'points'
+    assert third.mark and third.review_cause == 'signs'

@@ -138,3 +138,34 @@ def test_a_line_rewritten_whole_counts_each_replaced_word_once():
     assert (stats["flagged"], stats["fixed"], stats["left"], stats["unflagged"]) == (2, 1, 1, 3)  # one flagged word is on line 1
     longer = replace_line(page(), "l3", POINTED + " בראשית ברא")  # one word added at the end
     assert page_stats(longer)["unflagged"] == 1
+
+
+def test_fix_all_handles_compounds_end_of_verse_and_literal_dash():
+    values = ["אור", "היכל־אוֹר", "אור׃", "אוֹר-כחול", "אורות", "–", "־", "-"]
+    original = PageText("p", [TextLine("l", [word(str(i), s) for i, s in enumerate(values)])])
+    after = apply(original, {"do": "type_all", "token": "0", "text": "אוֹר"})
+    assert [t.text for t in after.tokens()] == ["אוֹר", "היכל־אוֹר", "אוֹר׃", "אוֹר-כחול", *values[4:]]
+    assert same_words(original, "6") == ["1"]
+    signs = apply(original, {"do": "type_all", "token": "6", "text": "—"})
+    assert [t.text for t in signs.tokens()] == ["אור", "היכל—אוֹר", *values[2:6], "—", "-"]
+
+
+def test_phrase_replacement_keeps_attached_punctuation_and_footnote_layout():
+    before = PageText("p", [
+        TextLine("a", [word("1", "(לֵיל"), word("2", "גשם),"), word("3", "ליל")]),
+        TextLine("b", [word("4", "גשם"), word("5", "ליל גֶּשֶׁם!")], kind="footnote", paragraph=2),
+    ])
+    after = apply(before, {"do": "replace_word", "query": "ליל גשם", "text": "טַל"})
+    assert [line.text for line in after.lines] == ["(טַל), ליל", "גשם טַל!"]
+    assert after.lines[0].tokens[1].settled_by == "deleted"
+    assert [(line.id, line.kind, line.paragraph) for line in after.lines] == [
+        (line.id, line.kind, line.paragraph) for line in before.lines]
+    assert before.lines[0].text == "(לֵיל גשם), ליל"
+
+
+def test_compound_selected_as_a_whole_keeps_its_exact_sign():
+    values = ["גַּן־אור", "גן־אוֹר!", "גן-אור", "גן–אור"]
+    original = PageText("p", [TextLine("l", [word(str(i), s) for i, s in enumerate(values)])])
+    assert same_words(original, "0") == ["1"]
+    fixed = apply(original, {"do": "type_all", "token": "0", "text": "גַּן־אוֹר"})
+    assert [t.text for t in fixed.tokens()] == ["גַּן־אוֹר", "גַּן־אוֹר!", "גן-אור", "גן–אור"]

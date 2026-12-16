@@ -96,3 +96,25 @@ def test_book_replace_returns_word_count_and_can_be_undone_per_page(store):
         assert next(store.text("p2").tokens()).text == "שמש"
     finally:
         session.close()
+
+
+def test_book_phrase_and_sign_replacements_agree_with_search_and_undo(store):
+    from heocr_proofreader.window.search import BookSearch
+
+    session = open_book(store)
+    try:
+        search = BookSearch()
+        pages = ("p1", "p2")
+        found = search.find("גֶּשֶׁם רב", pages, session.page_view, whole_words=True)
+        assert found["total"] == 2 and found["available"] == 2
+        result = session.replace_words("גֶּשֶׁם רב", "טַל־קל –", None)
+        assert result == {"pages": ["p1", "p2"], "count": 2}
+        assert session.replace_words("-", "—", None) == {"pages": [], "count": 0}
+        assert session.replace_words("–", "—", "p2") == {"pages": ["p2"], "count": 1}
+        assert store.text("p2").text == "טַל־קל — ירד גשם"
+        session.edit("p2", {"do": "undo"})
+        assert store.text("p2").text == "טַל־קל – ירד גשם"
+        session.edit("p1", {"do": "undo"})
+        assert store.text("p1").text == "גשם רב ירד גשם"
+    finally:
+        session.close()

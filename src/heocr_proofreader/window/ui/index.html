@@ -29,7 +29,7 @@ INLINE_ICONS
     <span id="place-track" aria-hidden="true"></span>
   </div>
   <div id="book-actions" class="book-actions" hidden>
-    <select id="page-print" data-label="printKind" data-title="printKind">
+    <select id="page-print" data-label="printKind" data-title="printHelp">
       <option value="unknown" data-t="unknown"></option>
       <option value="modern" data-t="modern"></option>
       <option value="old" data-t="old"></option>
@@ -143,7 +143,7 @@ INLINE_ICONS
         <button id="select-lines" class="icon-button" type="button" aria-pressed="false" data-title="selectLines"><svg class="ico" aria-hidden="true"><use href="#icon-select-lines"/></svg></button>
         <button id="text-smaller" class="icon-button" type="button" data-title="smallerText" aria-controls="text"><span class="letter small" aria-hidden="true">א</span></button>
         <details id="size-menu">
-          <summary id="size-summary" class="icon-button" data-title="textSize"><span id="size-value"></span><span data-t="pointsUnit"></span><svg class="ico" aria-hidden="true"><use href="#icon-expand"/></svg></summary>
+          <summary id="size-summary" class="icon-button" data-title="fontMenu"><span id="size-value"></span><span data-t="pointsUnit"></span><svg class="ico" aria-hidden="true"><use href="#icon-expand"/></svg></summary>
           <div class="size-panel">
             <h3 data-t="textSize"></h3>
             <div id="text-steps"></div>
@@ -203,7 +203,9 @@ INLINE_ICONS
   <p id="page-summary" class="quiet"></p>
   <ul id="page-strip" aria-labelledby="nearby-pages-label"></ul>
   <p id="find-report" role="status"></p>
+  <p id="find-coverage" class="quiet"></p>
   <ul id="find-results"></ul>
+  <button id="more-results" type="button" data-t="moreMatches" hidden></button>
   <button id="close-find" data-t="close"></button>
 </dialog>
 <section id="editor" class="editor" role="group" aria-labelledby="editor-title" hidden>
@@ -236,12 +238,13 @@ INLINE_ICONS
   </div>
   <form id="editor-form">
     <label for="editor-input" id="editor-label"></label>
-    <textarea id="editor-input" aria-describedby="editor-reason" rows="1" dir="auto" autocomplete="off" spellcheck="false"></textarea>
+    <textarea id="editor-input" aria-describedby="editor-reason sign-hint" rows="1" dir="auto" autocomplete="off" spellcheck="false"></textarea>
+    <p id="sign-hint" dir="auto" role="status" hidden></p>
     <button id="related-word" type="button" class="quiet-button" hidden></button>
     <div class="editor-footer">
       <button id="editor-save" type="submit" class="primary"><span id="editor-save-label"></span><kbd aria-hidden="true">↵</kbd></button>
       <button id="fix-all" type="button" hidden></button>
-      <button id="edit-line" type="button" class="quiet-button" data-t="editLine" aria-keyshortcuts="F4"></button>
+      <button id="edit-line" data-title="footnoteHelp" type="button" class="quiet-button" data-t="editLine" aria-keyshortcuts="F4"></button>
       <button id="remove-word" type="button" class="quiet-button" data-t="removeWord"></button>
       <button id="delete-line" type="button" class="quiet-button" data-t="deleteLine"></button>
       <button id="dismiss-unread" type="button" data-t="dismissUnread" aria-keyshortcuts="Alt+X" hidden></button>

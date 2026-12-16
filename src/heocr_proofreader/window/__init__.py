@@ -202,8 +202,8 @@ class Api:
                              "reader_family_count": view["reader_family_count"]})
             return rows
 
-    def search(self, query: str, page: str | None = None, whole_words: bool = False) -> dict:
-        if not isinstance(query, str) or not isinstance(whole_words, bool):
+    def search(self, query: str, page: str | None = None, whole_words: bool = False, offset: int = 0) -> dict:
+        if not isinstance(query, str) or not isinstance(whole_words, bool) or type(offset) is not int or offset < 0:
             return {"error": "bad_change"}
         with self._lock:
             if self._session is None:
@@ -216,7 +216,7 @@ class Api:
                 if page is not None and page not in self._page_ids:
                     return {"error": "no_such_place"}
                 return self._search.find(query, self._page_ids if page is None else (page,),
-                                         self._session.page_view, whole_words=whole_words)
+                                         self._session.page_view, whole_words=whole_words, offset=offset)
             except (OSError, ValueError):
                 return {"error": "unreadable"}
 

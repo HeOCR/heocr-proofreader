@@ -876,6 +876,17 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                     cause = ('signs' if evidence == 'signs' else
                              'points' if missing_points else
                              'confidence' if confidence is not None and confidence < SOFT_CONFIDENCE else 'vocabulary')
+        # Agreement between local engines can still hide missing points or
+        # malformed letters. Never manufacture a pointed form from a guess.
+        if (not mark and winner and line.kind != 'page_number'
+                and not (line.kind == 'footnote' and winner == line.note)):
+            signs = {re.sub(r"""[^־–—׳״'"-]""", '', choice.text) for choice in choices if choice.readers}
+            if len(signs) > 1:
+                mark, why, cause = 'soft', 'checkSigns', 'punctuation'
+            elif two_local and len(families) == 1 and word_evidence(winner) == 'signs':
+                mark, why, cause = 'strong', 'one_family', 'signs'
+            elif print == 'pointed' and families == {'heocr'} and len(re.findall('[א-ת]', winner)) >= 2 and not _has_niqqud(winner):
+                mark, why, cause = 'soft', 'checkPoints', 'points'
         if review_row and winner:
             mark, why = 'strong', why or 'missing'
         if line.kind == 'page_number' and expected_folio is not None and (value := folio_value(winner)):

@@ -467,7 +467,8 @@ class Session:
                 raise PartError("no_such_place")
             for at in [page] if page is not None else pages:
                 text = self._reviewed(at)
-                matches = sum(len(editing.word_matches(token.text, query)) for token in text.tokens()) if text else 0
+                matches = sum(1 for line in text.lines for _ in editing.line_matches(
+                    [token.text for token in line.tokens if token.text], query)) if text else 0
                 if matches:
                     self.edit(at, {"do": "replace_word", "query": query, "text": replacement})
                     changed.append(at)

@@ -230,7 +230,7 @@ html[dir=rtl] .pane-bar { direction: rtl }
   text-decoration-thickness: 2.5px; text-underline-offset: .24em }
 .word.chosen, .added-line .word, .word.typing { text-decoration: underline var(--mark-changed); text-underline-offset: .2em }
 .word.unread { border: 1px dashed var(--control-line); font: 500 13.5px/28px var(--ui); padding-inline: 8px; text-decoration: none }
-.word.has-note::after { content: "*"; color: var(--accent); font: 700 12px/1 var(--ui); margin-inline-start: 2px }
+.word.has-note::after { content: "*"; color: var(--accent); font: 700 12px/1 var(--ui); position: absolute; inset-inline-end: 0; top: -.35em }
 .word-box { inset: -2px; text-indent: 0; z-index: 1 }
 .editor {
   position: relative;
@@ -364,3 +364,6 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 #history-table { border-collapse: collapse; width: 100% }
 #history-table th, #history-table td { padding: 4px 8px; text-align: start; border-bottom: 1px solid var(--line);
   font-variant-numeric: tabular-nums }
+
+#sign-hint { margin: .2rem 0; font: 500 13px/1.5 var(--mono), var(--ui); color: var(--text) }
+#find-coverage:empty { display: none }

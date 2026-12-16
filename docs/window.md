@@ -90,3 +90,11 @@ For the redesign, five headless Chromium runs at 900 × 600 opened a 400-page in
 The last row in Settings opens the offline credits. Search covers names, attributions and licences. Choose a licence tag to read its summary, bundled text and related notices. The return button goes back to the tag. In the search field, Escape clears the query first. The next Escape goes back to Settings and focuses the credits row. External links open in the system browser when chosen.
 
 The credits use the app's packaged notices, model inventory, font licences and third-party audit. The training groups come from the model notices and n2's source list. A checkout without installed model notices still shows the app, fonts and available software inventory.
+
+## Book corrections in beta.15
+
+Use Ctrl+F or Cmd+F from the transcription, including its word editor. Save or cancel unfinished typing first. Choose a page or the whole book. Search covers available transcriptions and reports how many pages have text. A phrase stays within a printed line. Use **Show more matches** after the first 50. **Replace all** includes the remaining results, with one undo on each changed page.
+
+Whole-word comparisons ignore niqqud without changing the stored text. Selecting a single word finds it beside a maqaf or hyphen. Selecting a complete compound keeps its separator significant. Hover over a word or reading to identify dashes. The editor also shows the character names and code points as you type.
+
+The size menu changes the display font. Print type controls the local reread. To label a printed footnote, click the line number and choose **Footnote**. Page and word notes are separate editorial comments.

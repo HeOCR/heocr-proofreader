@@ -13,7 +13,7 @@ import sys
 import webbrowser
 from dataclasses import replace
 from pathlib import Path
-from threading import Event, Lock
+from threading import Event, Lock, Thread
 
 from heocr_proofreader import __version__, intake, services, updates
 from heocr_proofreader.parts import Notify, PartError
@@ -72,6 +72,11 @@ class Api:
         self._event_lock = Lock()
         self._drop_setup = Lock()
         self._closing = Event()
+        self._library_lock = Lock()
+        self._library_done = Event()
+        self._library_done.set()
+        self._library_stale = False
+        self._library_result: list[dict] | dict = []
         self._update_url: str | None = None
         self._dropped: list[Path] = []
         self._generation = 0
@@ -116,6 +121,9 @@ class Api:
             self._session = None
 
     def _open(self, store: Store) -> dict:
+        # A cloud read begun on the welcome screen can outlive an import.
+        with self._library_lock:
+            self._library_stale = True
         self._stop()
         generation = self._generation
         self._session = self._make_session(store, lambda name, data: self._event(generation, name, data))
@@ -238,32 +246,64 @@ class Api:
                 self._dropped = [Path(file["pywebviewFullPath"]) for file in files if file.get("pywebviewFullPath")]
                 self._pending["drop", None, None] = {"name": "drop"}
 
-    def library(self) -> list[dict] | dict:
-        self._set_window_title()
+    def library(self, refresh: bool = True) -> list[dict] | dict:
+        """One bounded, daemon-backed scan. No filesystem operation holds the bridge lock."""
+        if refresh:
+            self._set_window_title()
+        with self._library_lock:
+            if (refresh or self._library_stale) and self._library_done.is_set():
+                self._library_stale = False
+                self._library_result = {"loading": True, "cloud": False, "books": []}
+                self._library_done.clear()
+                Thread(target=self._load_library, daemon=True).start()
+        if refresh:
+            # Preserve a single round trip for local libraries, with a firm upper bound.
+            self._library_done.wait(0.1)
+        with self._library_lock:
+            return self._library_result
+
+    def _load_library(self) -> None:
+        result = {"error": "unreadable"}
         try:
-            books = []
+            stores = []
             for path in Store.books(self._settings.library_folder):
-                entry = {"id": path.name, "title": path.stem, "total": 0, "done": 0,
+                store = Store(path)
+                try:
+                    stores.append((store.cloud_only(), store))
+                except OSError:
+                    continue  # the book disappeared between listing and stat
+            books = []
+            for cloud, store in sorted(stores, key=lambda pair: pair[0]):
+                if self._closing.is_set():
+                    return
+                if cloud:
+                    with self._library_lock:
+                        self._library_result = {"loading": True, "cloud": True, "books": list(books)}
+                path = store.folder
+                entry = {"id": path.name, "title": path.stem, "total": 0, "done": None,
                          "page": 1, "started": False, "opened": ""}
                 try:
-                    store = Store(path)
                     book = store.book()
                     saved = self._positions.get(book.id, {})
                     if not isinstance(saved, dict):
                         saved = {}
-                    states = [store.page(page).state for page in book.pages]
-                    first = next((i for i, state in enumerate(states) if state != "done"), 0)
+                    progress = book.progress
                     saved_page = saved.get("page")
-                    position = book.pages.index(saved_page) if saved_page in book.pages else first
-                    entry.update(title=book.title, total=len(states), done=states.count("done"),
-                                 page=position + 1, started=bool(saved_page or {"open", "done"}.intersection(states)),
+                    position = book.pages.index(saved_page) if saved_page in book.pages else (progress.first if progress else 0)
+                    entry.update(title=book.title, total=progress.total if progress else len(book.pages),
+                                 done=progress.done if progress else None, page=position + 1,
+                                 started=bool(saved_page or (progress and progress.states)),
                                  opened=str(saved.get("opened") or ""))
-                except (OSError, ValueError):
-                    pass  # keep a title available so a damaged book can report its error when opened
+                except (OSError, ValueError, TypeError, AttributeError):
+                    pass  # keep a damaged book available to report its error on open
                 books.append(entry)
-            return sorted(books, key=lambda book: book["opened"], reverse=True)
+            result = sorted(books, key=lambda book: book["opened"], reverse=True)
         except OSError:
-            return {"error": "unreadable"}
+            pass
+        finally:
+            with self._library_lock:
+                self._library_result = result
+                self._library_done.set()
 
     def _import_progress(self, count: int) -> None:
         with self._event_lock:

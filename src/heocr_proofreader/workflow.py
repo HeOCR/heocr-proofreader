@@ -143,6 +143,8 @@ class Session:
             counts = editing.review_counts(text) if text else {"strong": 0, "soft": 0}
             pages.append({**dump(self.store.page(page)), **counts,
                           "reader_family_count": text.reader_family_count if text else 0})
+        # Reuse the authoritative states we just read. Listing a library never migrates a book.
+        self.store.sync_progress()
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
 

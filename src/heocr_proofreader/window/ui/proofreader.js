@@ -43,6 +43,19 @@ function el(tag, text = "", className = "") {
   return node;
 }
 
+// A <bdi> takes its direction from its first letter. Text with none, such as "125)", "²)" or "(3", would fall back to
+// left-to-right and show its brackets the wrong way round on a Hebrew page. Only a left-to-right letter makes it so.
+const LTR_LETTER = /(?![\p{Script=Hebrew}\p{Script=Arabic}\p{Script=Syriac}\p{Script=Thaana}])\p{L}/u;
+function textDir(text) {
+  return LTR_LETTER.test(text ?? "") ? "auto" : "rtl";
+}
+
+function bidiText(node, text) {
+  node.textContent = text;
+  node.dir = textDir(text);
+  return node;
+}
+
 function icon(name) {
   const ns = "http://www.w3.org/2000/svg";
   const symbol = document.createElementNS(ns, "svg");
@@ -209,7 +222,7 @@ function paintWord(word, token, noted) {
   word.classList.toggle("unread", unread);
   word.classList.toggle("chosen", token.settled_by === "word" && token.choices?.[0]?.text !== token.text);
   word.classList.toggle("has-note", noted);
-  word.querySelector("bdi").textContent = unread ? label : token.text || "□";
+  bidiText(word.querySelector("bdi"), unread ? label : token.text || "□");
   word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
   const tip = [token.mark && token.why && t(token.why), signHint(token.text)].filter(Boolean).join(" · ");
   if (tip) word.title = tip;
@@ -686,7 +699,7 @@ function drawLibrary(books, focus = true) {
     const completed = book.total > 0 && book.done === book.total;
     const open = () => act(async () => openBook(await request("open_book", book.id)));
     const title = button("", open, "library-title quiet-button");
-    title.append(el("bdi", book.title));
+    title.append(bidiText(el("bdi"), book.title));
     const meta = el("div", "", "book-meta");
     const key = book.done === null ? "bookCount" : completed ? "bookComplete" : book.started ? "bookProgress" : "bookNew";
     const summary = el("span", t(key, {n: book.page, t: book.total, d: book.done}));
@@ -887,7 +900,7 @@ function drawWaiting(view) {
     const reading = view.busy.includes(reader.id);
     const mark = result?.status === "ok" ? "check" : reading ? "spinner" : "info";
     const row = el("li");
-    row.append(icon(mark), el("bdi", t(reader.id)), el("span", readerMessage(reader, result, reading), "quiet"));
+    row.append(icon(mark), bidiText(el("bdi"), t(reader.id)), el("span", readerMessage(reader, result, reading), "quiet"));
     return row;
   }));
 }
@@ -1217,7 +1230,7 @@ async function runFind(append = false) {
         $("find-dialog").close();
         gotoPage(index, match.token);
       });
-      result.append(el("bdi", match.line));
+      result.append(bidiText(el("bdi"), match.line));
       row.append(result);
       row.append(button(t("replaceWord"), () => act(async () => {
         const text = $("find-replacement").value.trim();
@@ -1614,6 +1627,7 @@ function drawChoices(choices) {
     option.setAttribute("aria-keyshortcuts", String(index + 1));
     const number = el("kbd", String(index + 1));
     const reading = el("bdi", "", "reading");
+    reading.dir = textDir(choice.text);
     if (!choice.text) reading.textContent = t("missingWord");
     const hint = signHint(choice.text);
     if (hint) option.title = hint;
@@ -1647,11 +1661,12 @@ async function showRelatedWord(editor) {
     return; // The regular editor is still available if a suggestion cannot be loaded.
   }
   if (!suggestion || !isCurrent() || field.value !== editor.text) return;
-  option.replaceChildren(t("relatedWord") + ": ", el("bdi", suggestion));
+  option.replaceChildren(t("relatedWord") + ": ", bidiText(el("bdi"), suggestion));
   option.hidden = false;
   option.onclick = () => {
     if (!isCurrent() || field.value !== editor.text) return;
     field.value = suggestion;
+    field.dir = textDir(suggestion);
     option.hidden = true;
     field.focus();
     updateEditorInput();
@@ -1680,6 +1695,7 @@ function openEditor(editor) {
   const field = $("editor-input");
   field.rows = mode === "note" ? 3 : 1;
   field.value = text;
+  field.dir = textDir(text);
   if (mode === "word" && currentToken()?.by !== "user" && text) showRelatedWord(editor);
   const lineReadings = $("line-readings");
   lineReadings.hidden = mode !== "line" || !choices?.length;
@@ -1699,7 +1715,7 @@ function openEditor(editor) {
   const notes = (state.view.text?.notes ?? []).filter(note => note.token === (id ?? null));
   $("notes").replaceChildren(...notes.map(note => {
     const row = el("li");
-    const text = el("bdi", note.text);
+    const text = bidiText(el("bdi"), note.text);
     row.append(text, button(t("editNote"), () => openNote(note.token, note)),
       button(t("deleteNote"), () => act(async () => {
         await changeText({do: "unnote", note: note.id});
@@ -1732,12 +1748,13 @@ function restoreWord(id) {
   const token = tokenById(id);
   const word = wordNode(id);
   if (!word || !token) return;
-  word.querySelector("bdi").textContent = token.text || "□";
+  bidiText(word.querySelector("bdi"), token.text || "□");
   word.classList.remove("typing");
 }
 
 function updateEditorInput() {
   const editor = state.editor;
+  $("editor-input").dir = textDir($("editor-input").value);
   if (!editor) return;
   const typed = $("editor-input").value;
   const hint = signHint(typed);
@@ -1756,7 +1773,7 @@ function updateEditorInput() {
   if (editor.mode === "word") {
     const word = wordNode(editor.id);
     if (word) {
-      word.querySelector("bdi").textContent = typed || "□";
+      bidiText(word.querySelector("bdi"), typed || "□");
       word.classList.toggle("typing", typed !== editor.text);
     }
   }

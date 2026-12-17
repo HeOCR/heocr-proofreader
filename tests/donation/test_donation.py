@@ -286,3 +286,25 @@ def test_forget_cancels_a_sender_that_is_connecting(book, consent, monkeypatch):
         resume.set()
         thread.join()
     assert starts == [] and donation.waiting() == 1
+
+
+def test_pages_finished_before_the_yes_can_be_sent_later(book, consent, receiver, tmp_path):
+    # Done before any yes: nothing was queued then.
+    assert not donation.page_done(book, 'p1', answer(consent='unasked', version=0))
+    other = Store.create(tmp_path / 'other', 'ספר אחר')
+    other.change_book(pages=['q1'], public_domain='unknown')
+    other.save_page(Page('q1', state='done'))
+    assert [page for _, page in donation.finished_pages([book, other])] == ['p1', 'p2']
+    assert donation.status() == {'sent': 0, 'waiting': 0, 'last_sent': None}
+
+    assert donation.queue_finished([book, other], answer(consent='unasked', version=0)) == 0
+    assert donation.queue_finished([book, other], consent) == 2
+    assert donation.finished_pages([book]) == []  # queued pages are not offered twice
+    assert donation.status()['waiting'] == 2
+
+    receiver(lambda path, headers, body: 201)
+    assert donation.send_waiting(consent, threading.Event()) == 2
+    state = donation.status()
+    assert (state['sent'], state['waiting']) == (2, 0) and state['last_sent'].endswith('+00:00')
+    assert donation.finished_pages([book]) == []  # nor sent ones
+    assert donation.queue_finished([book], consent) == 0

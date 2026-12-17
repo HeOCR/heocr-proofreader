@@ -951,6 +951,11 @@ class Session:
         for updated in changed:
             self._notify("page", {"page": updated})
 
+    def send_now(self) -> None:
+        """Wake the sender: pages were just queued outside ``done``."""
+        with self._wake:
+            self._wake.notify_all()
+
     def _donate(self) -> None:
         while not self._closing.is_set():
             try:

@@ -8,6 +8,8 @@ import json
 import os
 import secrets
 import threading
+from collections.abc import Iterable
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO
@@ -419,3 +421,52 @@ def forget() -> None:
 def waiting() -> int:
     with _lock:
         return len(list(_folder().glob(_prefix() + '*.page')))
+
+
+def _queued_or_sent(book: str, page: str) -> bool:
+    # Only reads an ID that exists: listing pages never makes one.
+    try:
+        ident = _id_file(book, page).read_text(encoding='utf-8')
+    except (OSError, ValueError):
+        return False
+    return _valid_id(ident) and ((app_folder() / 'donation-sent' / ident).is_file()
+                                 or (_folder() / (_prefix() + ident + '.page')).is_file())
+
+
+def finished_pages(stores: Iterable[Store]) -> list[tuple[Store, str]]:
+    """Pages marked done in public-domain books that were never queued or sent: those finished before a yes, or on another version."""
+    found = []
+    for store in stores:
+        try:
+            book = store.book()
+            if book.public_domain != 'yes':
+                continue
+            states = book.progress.states if book.progress else {}
+            for page in book.pages:
+                if (states.get(page, 'done') == 'done' and store.page(page).state == 'done'
+                        and not _queued_or_sent(book.id, page)):
+                    found.append((store, page))
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue  # a damaged or moved book is left out, never fatal
+    return found
+
+
+def queue_finished(stores: Iterable[Store], settings: Settings) -> int:
+    """Queue every page ``finished_pages`` lists. Only with the current yes; returns how many were queued."""
+    if not _consented(settings):
+        return 0
+    return sum(page_done(store, page, settings) for store, page in finished_pages(stores))
+
+
+def status() -> dict:
+    """What this computer has donated: {"sent", "waiting", "last_sent" (ISO 8601, UTC, or None)}."""
+    sent = app_folder() / 'donation-sent'
+    times = []
+    for item in sent.iterdir() if sent.is_dir() else ():
+        if _valid_id(item.name):
+            try:
+                times.append(item.stat().st_mtime)
+            except OSError:
+                continue
+    last = datetime.fromtimestamp(max(times), timezone.utc).isoformat(timespec='seconds') if times else None
+    return {'sent': len(times), 'waiting': waiting(), 'last_sent': last}

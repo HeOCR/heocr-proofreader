@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -167,6 +168,15 @@ class Donation(Protocol):
         each page: with "no", everything that waits is thrown away."""
 
     def waiting(self) -> int: ...
+
+    def finished_pages(self, stores: Iterable[Store]) -> list[tuple[Store, str]]:
+        """Done pages in public-domain books never queued or sent, e.g. finished before the yes."""
+
+    def queue_finished(self, stores: Iterable[Store], settings: Settings) -> int:
+        """Queue what ``finished_pages`` lists, only with the current yes. Returns how many."""
+
+    def status(self) -> dict:
+        """{"sent", "waiting", "last_sent"} for this computer."""
 
     def forget(self) -> None:
         """Delete everything that waits, now. Called when the person takes the consent back, also with no book open. A request that is

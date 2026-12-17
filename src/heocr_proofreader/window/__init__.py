@@ -551,6 +551,58 @@ class Api:
             # Neither pywebview nor a keychain backend error should display the input value.
             return {"error": "key_access"}
 
+    def _donation(self):
+        session = self._session
+        if session is not None:
+            return session.parts.donation
+        from heocr_proofreader.parts import Parts
+        return Parts().donation
+
+    def _library_stores(self) -> list[Store]:
+        """Every book in the library folder, the open one as the session holds it. Books still in iCloud only are left out."""
+        session = self._session
+        stores = []
+        try:
+            paths = Store.books(self._settings.library_folder)
+        except OSError:
+            return stores
+        for path in paths:
+            if session is not None and Path(path) == Path(session.store.folder):
+                stores.append(session.store)
+                continue
+            store = Store(path)
+            try:
+                if not store.cloud_only():
+                    stores.append(store)
+            except OSError:
+                continue
+        return stores
+
+    def donation_status(self) -> dict:
+        """{"sent", "waiting", "last_sent", "finished"}: "finished" counts done public-domain pages never sent."""
+        donation = self._donation()
+        try:
+            finished = len(donation.finished_pages(self._library_stores()))
+            return {**donation.status(), "finished": finished}
+        except OSError:
+            return {"error": "unreadable"}
+
+    def send_finished(self) -> dict:
+        """After one confirmation: queue the pages ``donation_status`` counts as finished, and start sending."""
+        if self.preferences()["consent"] != "yes":
+            return {"error": "bad_change"}
+        donation = self._donation()
+        try:
+            queued = donation.queue_finished(self._library_stores(), self._settings)
+        except OSError:
+            return {"error": "unreadable"}
+        session = self._session
+        if session is not None:
+            session.send_now()
+        elif queued:
+            Thread(target=donation.send_waiting, args=(self._settings, self._closing), daemon=True).start()
+        return {**self.donation_status(), "queued": queued}
+
     def preferences(self) -> dict:
         consent = self._settings.consent
         if consent == "yes" and self._settings.consent_version != CONSENT_VERSION:

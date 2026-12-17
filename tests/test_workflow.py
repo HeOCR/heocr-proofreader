@@ -275,3 +275,29 @@ def test_a_page_that_nobody_could_read_is_typed_by_hand(tmp_path):
         session.edit(PAGES[2], {"do": "undo"})
     finally:
         session.close()
+
+
+def test_a_reference_text_is_matched_to_pages_and_only_compared(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        wait_for(lambda: all_read(session, 2))
+        assert session.book_view()["reference"] is False
+        assert session.reference_diff(PAGES[0]) == {"reference": False, "lines": [], "compared": 0}
+        before = {p: sorted(session.store.readings(p)) for p in PAGES}
+        report = session.import_reference((MADEUP / "pasted-book.txt").read_text("utf-8"))
+        assert report["pages"] and report["unread"] == []
+        assert session.book_view()["reference"] is True
+        # Only compared: no new reading, no choice from it.
+        assert {p: sorted(session.store.readings(p)) for p in PAGES} == before
+        page = report["pages"][0]
+        token = next(t for line in session.store.text(page).lines if line.kind == "text" for t in line.tokens if len(t.text) > 2)
+        session.edit(page, {"do": "type", "token": token.id, "text": "שגיאהמומצאת"})
+        found = session.reference_diff(page)
+        assert found["reference"] is True and found["compared"] > 0
+        line = next(line for line in found["lines"] if any(w == "שגיאהמומצאת" for w, _ in line["text"]))
+        assert line["major"] and ["שגיאהמומצאת", "major"] in line["text"]
+        # A new file replaces the old one.
+        assert session.import_reference("מילים שאינן בספר כלל ועיקר")["pages"] == []
+        assert session.reference_diff(page)["reference"] is False
+    finally:
+        session.close()

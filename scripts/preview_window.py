@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from support import SCANS, all_read, parts, wait_for
 
 METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key",
-           "preferences", "preference", "donation_status", "send_finished", "credits", "open_credit_link", "export_word", "reveal_export", "paste_word", "remember", "page_summaries", "search", "replace_words",
+           "preferences", "preference", "donation_status", "send_finished", "import_reference", "credits", "open_credit_link", "export_word", "reveal_export", "paste_word", "remember", "page_summaries", "search", "replace_words",
            "new_version", "open_updates"}
 BRIDGE = """
 window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (...args) => {
@@ -95,6 +95,13 @@ class Preview(Api):
 
     def open_updates(self, what: str) -> None:
         """The localhost preview never opens an external browser."""
+
+    def _pick_reference(self) -> Path:
+        """The invented book's own text, with one word changed, stands in for a reference edition."""
+        target = self._settings.library_folder / "reference.txt"
+        text = (Path(__file__).resolve().parents[1] / "tests" / "madeup" / "pasted-book.txt").read_text("utf-8")
+        target.write_text(text.replace("קטנה", "גדולה", 1), "utf-8")
+        return target
 
     def _pick_pasted_word(self) -> Path:
         target = self._settings.library_folder / "preview.docx"

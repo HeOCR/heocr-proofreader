@@ -230,6 +230,7 @@ function paintWord(word, token, noted) {
 }
 
 function drawPage(view) {
+  $("compare-reference").hidden = !state.book?.reference;
   const active = document.activeElement;
   const focusedWord = active.dataset.token;
   const focusedLine = active.dataset.line;
@@ -1133,10 +1134,9 @@ function showPaste() {
   $("paste-dialog").showModal();
 }
 
-function pasteReport(report) {
+function pasteReport(report, box = $("paste-report")) {
   const pageNames = ids => ids.map(id => state.book.pages.findIndex(page => page.id === id) + 1).filter(Boolean).join(", ");
   const matched = report.pages.length ? t("pasteMatched", {count: report.pages.length, pages: pageNames(report.pages)}) : t("pasteNoMatch");
-  const box = $("paste-report");
   const result = el("p", "", report.pages.length ? "success" : "");
   result.append(icon(report.pages.length ? "check" : "info"), document.createTextNode(matched));
   box.replaceChildren(result);
@@ -1159,6 +1159,55 @@ function pasteReport(report) {
     box.append(details);
   }
   box.hidden = false;
+}
+
+function showReference() {
+  $("book-menu").open = false;
+  closeEditor(false);
+  $("reference-report").hidden = true;
+  $("reference-dialog").querySelector(".dialog-status").textContent = "";
+  $("reference-dialog").showModal();
+  return drawReferenceDiff();
+}
+
+function referenceWords(words) {
+  const row = el("bdi", "", "ref-words");
+  row.dir = "rtl";
+  words.forEach(([word, flag], index) => {
+    if (index) row.append(" ");
+    row.append(flag ? el("span", word, "ref-" + flag) : word);
+  });
+  return row;
+}
+
+async function drawReferenceDiff() {
+  const section = $("reference-page");
+  section.hidden = !state.book?.reference || !state.page;
+  if (section.hidden) return;
+  const index = state.book.pages.findIndex(page => page.id === state.page);
+  $("reference-page-title").textContent = t("referencePage", {page: index + 1});
+  const result = await call("reference_diff", state.page);
+  const lettersOnly = $("reference-letters").checked;
+  const shown = result.lines.filter(line => !lettersOnly || line.major);
+  $("reference-summary").textContent = !result.reference ? t("referenceNoPart")
+    : shown.length ? t("referenceSummary", {count: shown.length, compared: result.compared}) : t("referenceSame");
+  // Numbered as on the page: lines with only settled-empty words are not drawn there.
+  const drawn = lines().filter(line => !line.tokens.length || !line.tokens.every(settledEmpty));
+  const numbers = new Map(drawn.map((line, at) => [line.id, at + 1]));
+  $("reference-lines").replaceChildren(...shown.map(line => {
+    const item = el("li");
+    const number = button(String(numbers.get(line.line) ?? "·"), () => {
+      $("reference-dialog").close();
+      act(() => openLine(line.line));
+    }, "line-number");
+    number.setAttribute("aria-label", t("line", {number: numbers.get(line.line) ?? ""}));
+    const mine = el("div", "", "ref-row");
+    mine.append(el("span", t("pageText"), "ref-label"), referenceWords(line.text));
+    const theirs = el("div", "", "ref-row");
+    theirs.append(el("span", t("referenceText"), "ref-label"), referenceWords(line.reference));
+    item.append(number, mine, theirs);
+    return item;
+  }));
 }
 
 function pasteTarget() {
@@ -2357,6 +2406,22 @@ $("read-all").onclick = () => act(async () => {
   status(enabled ? "readAllOn" : "readAllOff");
 });
 $("open-paste").onclick = $("menu-paste").onclick = showPaste;
+$("menu-reference").onclick = $("compare-reference").onclick = () => act(showReference);
+$("close-reference").onclick = () => $("reference-dialog").close();
+$("reference-letters").onchange = () => act(drawReferenceDiff);
+$("reference-file").onclick = () => act(async () => {
+  const report = await request("import_reference");
+  if (!report) return;
+  state.book = await call("book_view");
+  $("compare-reference").hidden = !state.book.reference;
+  pasteReport(report, $("reference-report"));
+  if (report.unread?.length) {
+    const line = el("p");
+    line.append(icon("info"), document.createTextNode(t("referenceUnread", {count: report.unread.length})));
+    $("reference-report").append(line);
+  }
+  await drawReferenceDiff();
+});
 $("close-paste").onclick = () => $("paste-dialog").close();
 $("paste-word").onclick = () => act(async () => showPasteReport(await request("paste_word", pasteTarget())));
 $("paste-form").onsubmit = event => {

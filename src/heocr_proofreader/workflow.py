@@ -146,6 +146,7 @@ class Session:
         # Reuse the authoritative states we just read. Listing a library never migrates a book.
         self.store.sync_progress()
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
+                "reference": self.store.has_reference(),
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
 
     def completion(self) -> dict:
@@ -525,6 +526,29 @@ class Session:
         for at, part in found["pages"].items():
             self._save(at, replace(reading_from_text(part, PASTED, "gemini"), created=now()))
         return {"pages": list(found["pages"]), "left": found["left"], "unsure": found["unsure"]}
+
+    def import_reference(self, text: str) -> dict:
+        """A reference text for the whole book (e.g. from Project Ben-Yehuda), matched to the pages heocr has read, like a
+        whole-book paste. Only compared, never a reading: {"pages", "left", "unsure", "unread"}."""
+        with self._lock:
+            book = self.store.book()
+            pages = [(p, r) for p in book.pages for r in self._heocr(p)]
+            if not pages:
+                raise PartError("read_first")
+            cut = self.parts.deciding.split_pasted(text, pages)
+            self.store.save_reference(text, cut.pages)
+            read = {p for p, _ in pages}
+            return {"pages": list(cut.pages), "left": cut.left, "unsure": cut.unsure,
+                    "unread": [p for p in book.pages if p not in read]}
+
+    def reference_diff(self, page: str) -> dict:
+        """This page's lines beside its part of the reference text: {"reference": bool, "lines", "compared"}."""
+        with self._lock:
+            reference = self.store.reference(page)
+            text = self.store.text(page)
+            if reference is None or text is None:
+                return {"reference": False, "lines": [], "compared": 0}
+            return {"reference": True, **self.parts.deciding.reference_diff(text, reference)}
 
     def done(self, page: str) -> str | None:
         """"Page done". Returns the next page, or None after the last."""

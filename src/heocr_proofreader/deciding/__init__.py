@@ -24,6 +24,7 @@ from heocr_proofreader.deciding._unread import (
     RESERVED_KINDS, box_cloud_words, covered_by_rows, covers_word_line, inline_owner, place_cloud_lines,
     recover_inline,
 )
+from heocr_proofreader.deciding._reference import reference_diff  # noqa: F401 (a part of Deciding)
 from heocr_proofreader.deciding._verse_order import order_boxed_verse
 from heocr_proofreader.model import Choice, Line, PageText, Print, Reading, TextLine, Token, Weights, Word, renumber
 from heocr_proofreader.parts import Pasted

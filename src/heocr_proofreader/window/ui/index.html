@@ -50,6 +50,7 @@ INLINE_ICONS
         <button id="book-details"><svg class="ico" aria-hidden="true"><use href="#icon-book"/></svg><span data-t="bookDetails"></span></button>
         <button id="menu-readers"><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span data-t="readers"></span></button>
         <button id="menu-paste"><svg class="ico" aria-hidden="true"><use href="#icon-paste"/></svg><span data-t="pasteTitle"></span></button>
+        <button id="menu-reference"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="referenceTitle"></span></button>
         <button id="export"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportWord"></span></button>
         <button id="key-help"><svg class="ico" aria-hidden="true"><use href="#icon-keyboard"/></svg><span data-t="keyHelp"></span></button>
         <button id="book-settings"><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settings"></span></button>
@@ -138,6 +139,7 @@ INLINE_ICONS
     <section id="text-pane" class="pane" data-label="transcription">
       <div class="pane-bar">
         <button id="readers" class="quiet-button" data-title="readers"><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span id="reader-button-label" data-t="readers"></span></button>
+        <button id="compare-reference" class="quiet-button" type="button" hidden><svg class="ico" aria-hidden="true"><use href="#icon-columns"/></svg><span data-t="compareReference"></span></button>
         <div class="spacer"></div>
         <button id="review-page" type="button" data-t="reviewPage" hidden></button>
         <button id="select-lines" class="icon-button" type="button" aria-pressed="false" data-title="selectLines"><svg class="ico" aria-hidden="true"><use href="#icon-select-lines"/></svg></button>
@@ -362,6 +364,24 @@ INLINE_ICONS
     </details>
   </section>
   <div class="dialog-actions"><button id="close-reader-footer" data-t="close"></button></div>
+</dialog>
+<dialog id="reference-dialog" aria-labelledby="reference-title">
+  <div class="dialog-heading">
+    <h2 id="reference-title" data-t="referenceTitle"></h2>
+    <button id="close-reference" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
+  </div>
+  <p class="quiet" data-t="referenceLede"></p>
+  <p class="dialog-status quiet" role="status"></p>
+  <div class="reader-actions">
+    <button id="reference-file"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="referenceChoose"></span></button>
+  </div>
+  <div id="reference-report" aria-live="polite" hidden></div>
+  <section id="reference-page" hidden>
+    <h3 id="reference-page-title"></h3>
+    <label class="check-row"><input type="checkbox" id="reference-letters"> <span data-t="referenceLettersOnly"></span></label>
+    <p id="reference-summary" class="quiet" role="status"></p>
+    <ol id="reference-lines" class="reference-lines"></ol>
+  </section>
 </dialog>
 <dialog id="paste-dialog" aria-labelledby="paste-title">
   <form id="paste-form" class="fields">

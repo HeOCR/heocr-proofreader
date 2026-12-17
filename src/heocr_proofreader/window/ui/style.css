@@ -265,6 +265,14 @@ dialog .editor-bar h2 { background: transparent; padding-inline: 0; font: 700 17
 .editor[data-mode=line] .reading { font-size: 22px }
 .reader-names { color: var(--muted); font-size: 11.5px }
 .difference { background: var(--diff-bg); border-bottom: 3px solid var(--accent) }
+#reference-dialog { width: min(760px, 94vw) }
+.reference-lines { list-style: none; margin: 0; padding: 0; max-height: 52vh; overflow: auto }
+.reference-lines li { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 2px 10px; padding-block: 8px; border-top: 1px solid var(--line) }
+.reference-lines .line-number { grid-row: span 2; min-height: 28px }
+.reference-lines .ref-row { direction: rtl; line-height: 1.7 }
+.reference-lines .ref-label { font-size: 11.5px; color: var(--muted); margin-inline-end: 6px }
+.ref-major { background: var(--mark-strong-bg); text-decoration: underline solid var(--mark-strong); text-underline-offset: .3em }
+.ref-minor { text-decoration: underline dotted var(--mark-soft); text-decoration-thickness: 2px; text-underline-offset: .3em }
 #editor-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 8px; margin-block-start: 8px }
 #editor-form label { flex-basis: 100% }
 .editor[data-mode=word] #editor-input { flex: 1 1 200px; max-width: 340px }

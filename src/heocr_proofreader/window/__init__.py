@@ -29,7 +29,23 @@ UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "related_word", "looked",
     "set_book", "set_page_print", "replace_words", "set_split", "read_all", "read_again", "paste", "completion", "history",
+    "reference_diff",
 }
+REFERENCE_MAX_BYTES = 32 * 1024 * 1024
+
+
+def read_reference(path: Path) -> str:
+    """A reference .txt as text: UTF-8 (with or without a BOM), else the older Hebrew Windows encoding."""
+    data = path.read_bytes()
+    if len(data) > REFERENCE_MAX_BYTES:
+        raise ValueError("reference text too large")
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = data.decode("cp1255")
+    if not text.strip():
+        raise ValueError("empty reference text")
+    return text
 BOOK_FIELDS = {"title", "public_domain", "scan_from", "instructions", "print", "families", "api_despite_paste", "cap_usd"}
 PAID = {"gemini", "claude"}
 READERS = {"heocr", "heocr-n2"} | PAID
@@ -654,6 +670,40 @@ class Api:
         if not chosen:
             return None
         return Path(chosen if isinstance(chosen, str) else chosen[0])
+
+    def _pick_reference(self) -> Path | None:
+        import webview
+
+        strings = _strings()
+        labels = strings.get(self._settings.language, strings["he"])
+        chosen = self._window.create_file_dialog(webview.FileDialog.OPEN,
+                                                 file_types=(f"{labels['textFile']} (*.txt)",))
+        if not chosen:
+            return None
+        return Path(chosen if isinstance(chosen, str) else chosen[0])
+
+    def import_reference(self) -> dict | None:
+        """Open a native picker for the book's reference text (.txt) and match it to the pages. For comparison only."""
+        with self._lock:
+            session = self._session
+            if session is None:
+                return {"error": "bad_change"}
+        path = self._pick_reference()
+        if path is None:
+            return None
+        try:
+            text = read_reference(path)
+        except (OSError, ValueError):
+            return {"error": "unreadable"}
+        with self._lock:
+            if self._session is not session or self._closing.is_set():
+                return {"error": "bad_change"}
+            try:
+                return session.import_reference(text)
+            except PartError as error:
+                return {"error": error.code}
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
 
     def paste_word(self, page: str | None = None) -> dict | None:
         """Open a native picker and give the selected document's text to Session."""

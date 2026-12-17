@@ -357,6 +357,12 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 .consent-copy { margin-block: .55rem 1rem }
 .consent-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; margin-top: .8rem }
 .consent-actions button { min-height: 44px; font-weight: 500 }
+.contribute-status { margin-block-start: 16px; padding-block-start: 12px; border-block-start: 1px solid var(--line) }
+.contribute-status h3 { margin: 8px 0 4px; font-size: 14px }
+.contribute-pages { margin: 0 0 8px; padding-inline-start: 1.2em; max-height: 14rem; overflow-y: auto }
+.contribute-pages li { margin-block: 2px }
+.contribute-pages .why { color: var(--muted, inherit); opacity: .8 }
+#page-stats .stats-left { padding: 0 .3em; min-height: 0; font: inherit; text-decoration: underline; text-underline-offset: 2px }
 #export-result:empty { display: none }
 #export-counts { margin-block: .6rem; padding-inline-start: 1.5rem }
 

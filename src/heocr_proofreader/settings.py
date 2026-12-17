@@ -33,6 +33,8 @@ class Settings:
     consent: Literal["unasked", "yes", "no"] = "unasked"
     """To donate proofread pages of public-domain books. Only the person's own click sets "yes"; nothing is ticked beforehand."""
     consent_version: int = 0  # of the words the person said yes to
+    consent_reasked: bool = False
+    """Whether a "Not now" from an older version was shown the consent screen again, once, after an update."""
     library: str = ""  # the folder with the books; "" = Documents/HeOCR Proofreader
     language: Literal["he", "en"] = "he"
     text_size: int = 18  # points, of the text being proofread

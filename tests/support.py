@@ -51,7 +51,8 @@ class Canned:
 def quiet_donation() -> SimpleNamespace:
     """The app's own donation, but nothing is ever sent: no test may reach the real address."""
     return SimpleNamespace(page_done=donation.page_done, waiting=donation.waiting, forget=donation.forget, send_waiting=lambda settings, cancel: 0,
-                           finished_pages=donation.finished_pages, queue_finished=donation.queue_finished, status=donation.status)
+                           finished_pages=donation.finished_pages, queue_finished=donation.queue_finished, status=donation.status,
+                           pending_pages=donation.pending_pages)
 
 
 def parts(services: bool = True, **replace) -> Parts:

@@ -175,6 +175,9 @@ class Donation(Protocol):
     def finished_pages(self, stores: Iterable[Store]) -> list[tuple[Store, str]]:
         """Done pages in public-domain books never queued or sent, e.g. finished before the yes."""
 
+    def pending_pages(self, stores: Iterable[Store]) -> list[dict]:
+        """Done pages in public-domain books not yet donated, each with why it waits: queued, finished or refused."""
+
     def queue_finished(self, stores: Iterable[Store], settings: Settings) -> int:
         """Queue what ``finished_pages`` lists, only with the current yes. Returns how many."""
 

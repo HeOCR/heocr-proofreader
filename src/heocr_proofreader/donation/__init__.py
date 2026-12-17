@@ -397,6 +397,13 @@ def _send(settings: Settings, cancel: threading.Event) -> int:
         with _lock:
             if generation == _generation and unchanged():
                 path.unlink()
+            if status in (400, 413) and _valid_id(ident):
+                # The server refused this page for good: remember it so the waiting list can say why.
+                try:
+                    (app_folder() / 'donation-refused').mkdir(parents=True, exist_ok=True)
+                    (app_folder() / 'donation-refused' / ident).touch(exist_ok=True)
+                except OSError:
+                    pass
             if status == 201:
                 sent += 1
                 if _valid_id(ident):
@@ -446,6 +453,44 @@ def finished_pages(stores: Iterable[Store]) -> list[tuple[Store, str]]:
                 if (states.get(page, 'done') == 'done' and store.page(page).state == 'done'
                         and not _queued_or_sent(book.id, page)):
                     found.append((store, page))
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue  # a damaged or moved book is left out, never fatal
+    return found
+
+
+def pending_pages(stores: Iterable[Store]) -> list[dict]:
+    """Pages of public-domain books not yet donated, with why each waits.
+
+    ``reason`` is "queued" (waiting to upload), "finished" (marked done but never queued: finished before the yes,
+    or on an older version) or "refused" (the server turned it down as invalid or too large). ``number`` counts
+    from 1 in the book's page order."""
+    found = []
+    refused = app_folder() / 'donation-refused'
+    for store in stores:
+        try:
+            book = store.book()
+            if book.public_domain != 'yes':
+                continue
+            states = book.progress.states if book.progress else {}
+            for number, page in enumerate(book.pages, 1):
+                if states.get(page, 'done') != 'done' or store.page(page).state != 'done':
+                    continue
+                try:
+                    ident = _id_file(book.id, page).read_text(encoding='utf-8')
+                except (OSError, ValueError):
+                    ident = ''
+                if not _valid_id(ident):
+                    reason = 'finished'
+                elif (app_folder() / 'donation-sent' / ident).is_file():
+                    continue
+                elif (_folder() / (_prefix() + ident + '.page')).is_file():
+                    reason = 'queued'
+                elif (refused / ident).is_file():
+                    reason = 'refused'
+                else:
+                    reason = 'finished'
+                found.append({'book': book.id, 'title': book.title or '', 'page': page, 'number': number,
+                              'reason': reason})
         except (OSError, ValueError, TypeError, AttributeError):
             continue  # a damaged or moved book is left out, never fatal
     return found

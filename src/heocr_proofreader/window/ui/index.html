@@ -384,6 +384,14 @@ INLINE_ICONS
     </div>
   </form>
 </dialog>
+<dialog id="send-finished-dialog" role="alertdialog" aria-labelledby="send-finished-title">
+  <h2 id="send-finished-title" data-t="sendFinishedTitle"></h2>
+  <p id="send-finished-question"></p>
+  <form method="dialog" class="dialog-actions">
+    <button value="send" id="send-finished-yes" class="primary" data-t="sendFinishedYes"></button>
+    <button value="cancel" autofocus data-t="notNow"></button>
+  </form>
+</dialog>
 <dialog id="consent-dialog" aria-labelledby="consent-title">
   <div id="consent-lockup" class="identity" hidden>
     <svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><path class="mark-outline" d="M7 7h34v34H7z"/><path class="mark-accent" d="M4 4h6v6H4zM38 4h6v6h-6zM4 38h6v6H4zM38 38h6v6h-6zM12 33h24v3H12z"/><path class="mark-ground" d="M12 13h24v18H12z"/><path class="mark-ink" d="M16.5 16h15v13m-15-7v7"/></svg>
@@ -428,6 +436,8 @@ INLINE_ICONS
       <button id="settings-donate" data-t="consentYes"></button>
       <button id="settings-decline" data-t="consentNo"></button>
     </div>
+    <p id="donation-status" class="quiet" role="status" hidden></p>
+    <button id="send-finished" hidden></button>
   </section>
   <section class="settings-section">
     <h3 data-t="settingsText"></h3>

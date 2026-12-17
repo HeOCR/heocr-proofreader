@@ -2071,7 +2071,36 @@ function chooseConsent(choice) {
     consentSummary();
     drawSettings();
     if (first) $("consent-dialog").close();
+    // Pages finished before the yes were never queued: offer them once, with one confirmation.
+    if (state.consent === "yes") offerFinished(await drawDonation());
   });
+}
+
+async function drawDonation() {
+  let info;
+  try {
+    info = await request("donation_status");
+  } catch {
+    return null;
+  }
+  const line = $("donation-status");
+  line.hidden = !info.sent && !info.waiting;
+  const when = info.last_sent && new Date(info.last_sent).toLocaleString(state.language === "he" ? "he-IL" : "en-GB",
+    {dateStyle: "medium", timeStyle: "short"});
+  line.textContent = [t("donationStatus", {sent: info.sent, waiting: info.waiting}),
+    when && t("donationLastSent", {when})].filter(Boolean).join(" · ");
+  const send = $("send-finished");
+  send.hidden = state.consent !== "yes" || !info.finished;
+  send.textContent = t("sendFinished", {count: info.finished});
+  return info;
+}
+
+function offerFinished(info) {
+  if (state.consent !== "yes" || !info?.finished) return;
+  $("send-finished-question").textContent = t("sendFinishedQuestion", {count: info.finished});
+  const dialog = $("send-finished-dialog");
+  dialog.returnValue = "cancel";
+  dialog.showModal();
 }
 
 function drawSettings() {
@@ -2081,6 +2110,7 @@ function drawSettings() {
   $("settings-donate").setAttribute("aria-pressed", String(yes));
   $("settings-decline").setAttribute("aria-pressed", String(state.consent === "no"));
   $("app-version").textContent = `${t("app")} ${APP_VERSION}`;
+  drawDonation();
   $("settings-updates").checked = state.updates === "yes";
   const custom = $("settings-custom");
   const field = custom.querySelector("input");
@@ -2419,6 +2449,18 @@ $("settings").onclick = $("book-settings").onclick = showSettings;
 $("close-settings").onclick = $("close-settings-footer").onclick = () => $("settings-dialog").close();
 $("settings-donate").onclick = () => chooseConsent("yes");
 $("settings-decline").onclick = () => chooseConsent("no");
+$("send-finished").onclick = () => act(async () => offerFinished(await drawDonation()));
+$("send-finished-dialog").querySelector("form").onsubmit = event => {
+  if (event.submitter?.value !== "send") return;
+  event.preventDefault();
+  if (state.busy) return;
+  $("send-finished-dialog").close("send");
+  act(async () => {
+    const result = await request("send_finished");
+    await drawDonation();
+    status("sentQueued", {count: result.queued});
+  });
+};
 $("settings-face").onchange = event => act(async () => {
   setFace((await request("preference", "text_face", event.target.value)).text_face);
   drawSettings();

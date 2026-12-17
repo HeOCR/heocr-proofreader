@@ -301,6 +301,31 @@ class Store:
                     continue  # a line cut short when the computer stopped
             return [row for row in rows if isinstance(row, dict)]
 
+    # -- the reference text: another edition of the book, for comparison only ------------------------
+
+    def save_reference(self, text: str, pages: dict[str, str]) -> None:
+        """Keep the reference file as it came and its part for each page; a new file replaces the old one entirely."""
+        with self._lock:
+            folder = self.folder / "reference"
+            parts = folder / "pages"
+            parts.mkdir(parents=True, exist_ok=True)
+            for old in parts.glob("*.txt"):
+                old.unlink()
+            for page, part in pages.items():
+                self.page_folder(page)  # checks the id
+                (parts / f"{page}.txt").write_text(part, "utf-8")
+            (folder / "book.txt").write_text(text, "utf-8")
+
+    def has_reference(self) -> bool:
+        return (self.folder / "reference" / "book.txt").is_file()
+
+    def reference(self, page: str) -> str | None:
+        self.page_folder(page)
+        try:
+            return (self.folder / "reference" / "pages" / f"{page}.txt").read_text("utf-8")
+        except FileNotFoundError:
+            return None
+
     def save_pasted(self, text: str) -> Path:
         """Keep pasted text as it came."""
         with self._lock:

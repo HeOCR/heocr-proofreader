@@ -54,3 +54,17 @@ def test_recut_is_delegated_to_the_session_even_when_a_reader_is_busy():
     assert api.call("set_split", 0, .4, 0) == ["p0001r", "p0001l"]
     api._session.set_split.assert_called_once_with(0, .4, 0)
     api._session.page_view.assert_not_called()
+
+
+def test_a_reference_file_is_read_as_utf8_or_windows_hebrew(tmp_path):
+    import pytest
+
+    from heocr_proofreader.window import read_reference
+
+    utf8, legacy, empty = tmp_path / "a.txt", tmp_path / "b.txt", tmp_path / "c.txt"
+    utf8.write_bytes("﻿בבוקר יום".encode("utf-8"))
+    legacy.write_bytes("בבוקר יום".encode("cp1255"))
+    empty.write_bytes(b"  \n")
+    assert read_reference(utf8) == read_reference(legacy) == "בבוקר יום"
+    with pytest.raises(ValueError):
+        read_reference(empty)

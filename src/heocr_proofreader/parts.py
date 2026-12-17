@@ -122,6 +122,9 @@ class Deciding(Protocol):
     def split_pasted(self, text: str, pages: list[tuple[str, Reading]]) -> Pasted:
         """Cut a whole pasted book into pages, by comparing it with heocr's readings of them, given in reading order."""
 
+    def reference_diff(self, text: PageText, reference: str) -> dict:
+        """The page's lines that differ from its part of the reference text, word by word. For comparison only."""
+
     def learn(self, weights: Weights, print: Print, readings: dict[str, Reading], final: PageText) -> Weights:
         """Count who was right on a finished page. Returns new weights; the same page is never given twice."""
 

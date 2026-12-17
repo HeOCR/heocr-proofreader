@@ -175,7 +175,20 @@ function savedTime() {
 }
 
 function drawStats(view, previous) {
-  $("page-stats").textContent = view.text && view.stats ? t("pageStats", view.stats) : "";
+  // "N to check" is the page's places still to check: a button to the next one, so the number is never a riddle.
+  const stats = view.text && view.stats;
+  const box = $("page-stats");
+  if (!stats) {
+    box.replaceChildren();
+  } else {
+    const left = stats.left ? el("button", t("pageStatsLeft", stats), "quiet-button stats-left") : t("pageStatsLeft", stats);
+    if (stats.left) {
+      left.type = "button";
+      left.title = t("pageStatsLeftHelp");
+      left.onclick = () => act(() => moveNext(false));
+    }
+    box.replaceChildren(t("pageStatsBase", stats), " · ", left, " · ", t("pageStatsUnflagged", stats));
+  }
   const before = previous?.text?.revision;
   if (previous?.page?.id === view.page?.id && before != null && view.text?.revision != null && view.text.revision !== before) {
     $("autosave").textContent = t("autosaved", {time: savedTime()});
@@ -2126,8 +2139,44 @@ function showConsent() {
   $("close-consent").hidden = first;
   dialog.classList.toggle("first-start", first);
   consentSummary();
+  $("contribute-status").hidden = true;
+  if (!first) drawContribute();
   dialog.showModal();
   $("consent-title").focus();
+}
+
+const PENDING_REASONS = {queued: "pendingQueued", finished: "pendingFinished", refused: "pendingRefused"};
+
+async function drawContribute() {
+  // What was sent, and each page still waiting with why: the counts in Settings, made findable.
+  let info;
+  try {
+    info = await request("donation_pages");
+  } catch {
+    return;
+  }
+  const pages = info.pages ?? [];
+  const when = info.last_sent && new Date(info.last_sent).toLocaleString(state.language === "he" ? "he-IL" : "en-GB",
+    {dateStyle: "medium", timeStyle: "short"});
+  $("contribute-line").textContent = [t("donationStatus", {sent: info.sent, waiting: info.waiting}),
+    when && t("donationLastSent", {when}), state.consent === "yes" && !pages.length && t("donationAllSent")]
+    .filter(Boolean).join(" · ");
+  $("contribute-pages-title").hidden = !pages.length;
+  $("contribute-pages").replaceChildren(...pages.map(page => {
+    const item = el("li", t("donationPage", {title: page.title, number: page.number}) + " — ");
+    item.append(el("span", t(PENDING_REASONS[page.reason] ?? "pendingFinished"), "why"));
+    return item;
+  }));
+  $("contribute-send").hidden = state.consent !== "yes" || !pages.some(page => page.reason !== "refused");
+  $("contribute-status").hidden = false;
+}
+
+function sendNow() {
+  act(async () => {
+    await request("send_finished");
+    await drawContribute();
+    drawSettings();
+  });
 }
 
 function chooseConsent(choice) {
@@ -2137,6 +2186,7 @@ function chooseConsent(choice) {
     consentSummary();
     drawSettings();
     if (first) $("consent-dialog").close();
+    else drawContribute();
     // Pages finished before the yes were never queued: offer them once, with one confirmation.
     if (state.consent === "yes") offerFinished(await drawDonation());
   });
@@ -2552,6 +2602,8 @@ $("settings-language").onchange = event => act(() => changeLanguage(event.target
 $("consent-yes").onclick = () => chooseConsent("yes");
 $("consent-no").onclick = () => chooseConsent("no");
 $("close-consent").onclick = () => $("consent-dialog").close();
+$("contribute").onclick = $("book-contribute").onclick = showConsent;
+$("contribute-send").onclick = sendNow;
 $("consent-dialog").oncancel = event => {
   if (state.consent === "unasked") event.preventDefault();
 };
@@ -2819,7 +2871,13 @@ async function ready() {
     state.updates = settings.updates;
     $("updates-ask").hidden = state.updates !== "unasked";
     if (state.updates === "yes") checkForUpdate();
-    if (state.consent === "unasked") showConsent();
+    if (state.consent === "unasked") {
+      showConsent();
+    } else if (settings.reask_consent) {
+      // A "Not now" from before this version: shown once after the update, then only from Contribute or Settings.
+      showConsent();
+      request("consent_seen").catch(() => {});
+    }
   });
   // The shared action guard must already be free when any library I/O begins.
   loadLibrary(window.previewOpen && state.consent !== "unasked");

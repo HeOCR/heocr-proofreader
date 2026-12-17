@@ -619,6 +619,26 @@ class Api:
             Thread(target=donation.send_waiting, args=(self._settings, self._closing), daemon=True).start()
         return {**self.donation_status(), "queued": queued}
 
+    def consent_seen(self) -> dict:
+        """The update's one-time consent screen was shown: never offer it again on its own."""
+        with self._lock:
+            if not self._settings.consent_reasked:
+                try:
+                    replace(self._settings, consent_reasked=True).save()
+                except OSError:
+                    return {"error": "unreadable"}
+                self._settings.consent_reasked = True
+        return self.preferences()
+
+    def donation_pages(self) -> dict:
+        """``donation_status`` plus the pages behind its counts: each done public-domain page not yet sent, and why."""
+        donation = self._donation()
+        try:
+            pages = donation.pending_pages(self._library_stores())
+        except OSError:
+            return {"error": "unreadable"}
+        return {**self.donation_status(), "pages": pages}
+
     def preferences(self) -> dict:
         consent = self._settings.consent
         if consent == "yes" and self._settings.consent_version != CONSENT_VERSION:
@@ -630,6 +650,8 @@ class Api:
             "language": self._settings.language,
             "text_size": 0 if size == 22 else abs(size),
             "consent": consent,
+            # A "Not now" from before this version is offered the screen once more, after the update.
+            "reask_consent": consent == "no" and not self._settings.consent_reasked,
             "scan_share": self._settings.scan_share,
             "text_face": self._settings.text_face,
             "updates": self._settings.updates,

@@ -52,8 +52,9 @@ def set_consent(settings: Settings, consent: str, parts: Parts | None = None) ->
         raise PartError("bad_change", "consent")
     version = CONSENT_VERSION if consent == "yes" else 0
     if consent == "yes":
-        replace(settings, consent=consent, consent_version=version).save()  # on disk first: a yes counts only when it's kept
-    settings.consent, settings.consent_version = consent, version
+        # on disk first: a yes counts only when it's kept
+        replace(settings, consent=consent, consent_version=version, consent_reasked=True).save()
+    settings.consent, settings.consent_version, settings.consent_reasked = consent, version, True
     if consent == "no":
         try:
             settings.save()

@@ -59,6 +59,7 @@ INLINE_ICONS
     </details>
   </div>
   <div id="welcome-actions" class="book-actions">
+    <button id="contribute" class="quiet-button" data-title="contributeHelp"><svg class="ico" aria-hidden="true"><use href="#icon-donate"/></svg><span data-t="contribute"></span></button>
     <button id="settings" class="quiet-button"><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settings"></span></button>
     <button id="language" class="quiet-button" lang="en"><svg class="ico" aria-hidden="true"><use href="#icon-language"/></svg><span data-t="otherLanguage"></span></button>
   </div>
@@ -99,9 +100,10 @@ INLINE_ICONS
 <main id="book" hidden>
   <div id="book-progress" class="bookline" aria-hidden="true"><span></span><i></i></div>
   <div id="stats-bar" class="stats-bar">
-    <span id="page-stats" role="status"></span>
+    <span id="page-stats"></span>
     <button id="show-history" type="button" class="quiet-button" aria-haspopup="dialog" data-t="history"></button>
     <span class="spacer"></span>
+    <button id="book-contribute" type="button" class="quiet-button" aria-haspopup="dialog" data-title="contributeHelp"><svg class="ico" aria-hidden="true"><use href="#icon-donate"/></svg><span data-t="contribute"></span></button>
     <span id="autosave" class="quiet" role="status"></span>
   </div>
   <div id="page-saved" class="quiet" hidden>
@@ -429,6 +431,13 @@ INLINE_ICONS
     <button id="consent-yes" data-t="consentYes"></button>
     <button id="consent-no" data-t="consentNo"></button>
   </div>
+  <section id="contribute-status" class="contribute-status" hidden>
+    <p id="contribute-line" class="quiet" role="status"></p>
+    <h3 id="contribute-pages-title" data-t="donationPagesTitle" hidden></h3>
+    <ul id="contribute-pages" class="contribute-pages"></ul>
+    <p class="quiet" data-t="donationWhatIsSent"></p>
+    <button id="contribute-send" type="button" class="primary" data-t="sendNow" hidden></button>
+  </section>
   <p id="consent-foot" class="quiet" hidden><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settingsWhere"></span></p>
 </dialog>
 <dialog id="history-dialog" aria-labelledby="history-title">

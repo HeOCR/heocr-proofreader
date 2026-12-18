@@ -52,6 +52,8 @@ def clean(text: str) -> str:
 
 def _settle(token: Token, text: str) -> None:
     token.flagged = token.flagged or bool(token.mark)
+    if clean(text) != token.text:
+        token.sup = []  # the marked letters are gone or moved
     token.text, token.by, token.mark = clean(text), "user", ""
     token.review_source = None
     token.settled_by = "word"
@@ -473,6 +475,22 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
         line, i = _token(text, change["token"])
         _settle(line.tokens[i], "")
         line.tokens[i].settled_by = "deleted"
+    elif do == "superscript":  # mark or unmark letters of a word as superscript; the same range again takes the mark off
+        line, i = _token(text, change["token"])
+        token = line.tokens[i]
+        start, end = change.get("start"), change.get("end")
+        if not all(isinstance(n, int) and not isinstance(n, bool) for n in (start, end)) or not 0 <= start < end <= len(token.text):
+            raise PartError("bad_change", "no such letters")
+        marked = {k for a, b in token.sup for k in range(a, b)}
+        span = set(range(start, end))
+        marked = marked - span if span <= marked else marked | span
+        token.sup, run = [], None
+        for k in sorted(marked):
+            if run and k == run[1]:
+                run[1] = k + 1
+            else:
+                run = [k, k + 1]
+                token.sup.append(run)
     elif do in ("choose", "type", "confirm", "remove"):
         line, i = _token(text, change["token"])
         token = line.tokens[i]

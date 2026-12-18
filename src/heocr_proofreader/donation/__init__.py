@@ -269,11 +269,19 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
             path.unlink(missing_ok=True)
             return False
 
-        lines = []
+        lines, raised = [], []
         for line in text.lines:
             line_text = line.text
             if not line_text.strip():
                 continue
+            ranges, at = [], 0  # superscript letters, as character ranges in this line's text
+            for token in line.tokens:
+                if not token.text:
+                    continue
+                ranges += [[at + a, at + b] for a, b in token.sup if 0 <= a < b <= len(token.text)]
+                at += len(token.text) + 1
+            if ranges:
+                raised.append({'line': len(lines), 'ranges': ranges})
             entry = {'text': line_text, 'kind': line.kind, 'paragraph': line.paragraph}
             if line.kind == 'footnote':
                 entry['note'] = line.note
@@ -283,7 +291,8 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
         payload = {
             'page_id': ident, 'book_key': _book_key(book.id), 'contributor': contributor_code(), 'title': title,
             'lines': lines, 'print': meta.print or book.print, 'ocr': _ocr_draft(store, page),
-            'log': _action_log(store, page), 'app_version': __version__, 'consent_version': CONSENT_VERSION,
+            'log': _action_log(store, page) + ([{'do': 'superscripts', 'lines': raised, 'source': 'human'}] if raised else []),
+            'app_version': __version__, 'consent_version': CONSENT_VERSION,
         }
         data = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         if len(data) > MAX_TEXT_BYTES or len(title.encode('utf-16-le')) > 2000:

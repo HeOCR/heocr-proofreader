@@ -68,3 +68,19 @@ def test_a_reference_file_is_read_as_utf8_or_windows_hebrew(tmp_path):
     assert read_reference(utf8) == read_reference(legacy) == "בבוקר יום"
     with pytest.raises(ValueError):
         read_reference(empty)
+
+
+def test_reference_reads_a_word_file(tmp_path):
+    import pytest
+    from heocr_proofreader.window import read_reference
+
+    document = tmp_path / "ref.docx"
+    with zipfile.ZipFile(document, "w") as archive:
+        archive.writestr("word/document.xml", """<w:document
+          xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body><w:p><w:r><w:t>בבוקר</w:t></w:r></w:p><w:p><w:r><w:t>יום</w:t></w:r></w:p></w:body></w:document>""")
+    assert read_reference(document) == "בבוקר\n\nיום"
+    broken = tmp_path / "broken.docx"
+    broken.write_bytes(b"broken")
+    with pytest.raises(ValueError):
+        read_reference(broken)

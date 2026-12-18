@@ -169,6 +169,9 @@ class Token:
     settled_by: Literal["", "page", "word", "deleted"] = ""  # "deleted": the proofreader deleted it; nothing shows there
     looked: bool = False
     flagged: bool = False
+    sup: list[list[int]] = field(default_factory=list)
+    """Superscript letters in ``text``, as sorted, non-touching [start, end) character ranges (a footnote mark, a raised abbreviation
+    letter). The proofreader marks them; they go with the text and are cleared when the word's letters change."""
     """The draft marked this place before the proofreader settled it. On a word the proofreader wrote in place of other
     words: those words are counted instead (``editing.page_stats``)."""
 

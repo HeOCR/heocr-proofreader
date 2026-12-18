@@ -381,3 +381,4 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 
 #sign-hint { margin: .2rem 0; font: 500 13px/1.5 var(--mono), var(--ui); color: var(--text) }
 #find-coverage:empty { display: none }
+.word sup { font-size: .7em; line-height: 0 }

@@ -35,7 +35,16 @@ REFERENCE_MAX_BYTES = 32 * 1024 * 1024
 
 
 def read_reference(path: Path) -> str:
-    """A reference .txt as text: UTF-8 (with or without a BOM), else the older Hebrew Windows encoding."""
+    """A reference .txt as text: UTF-8 (with or without a BOM), else the older Hebrew Windows encoding. A .docx gives its
+    body text, paragraphs apart, like the Word file of a pasted book."""
+    if path.suffix.lower() == ".docx":
+        try:
+            text = read_word(path)
+        except PartError as error:
+            raise ValueError(error.code) from error
+        if len(text.encode("utf-8")) > REFERENCE_MAX_BYTES:
+            raise ValueError("reference text too large")
+        return text
     data = path.read_bytes()
     if len(data) > REFERENCE_MAX_BYTES:
         raise ValueError("reference text too large")
@@ -699,7 +708,7 @@ class Api:
         strings = _strings()
         labels = strings.get(self._settings.language, strings["he"])
         chosen = self._window.create_file_dialog(webview.FileDialog.OPEN,
-                                                 file_types=(f"{labels['textFile']} (*.txt)",))
+                                                 file_types=(f"{labels['textFile']} (*.txt)", f"{labels['wordFile']} (*.docx)"))
         if not chosen:
             return None
         return Path(chosen if isinstance(chosen, str) else chosen[0])

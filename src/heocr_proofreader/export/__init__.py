@@ -27,8 +27,23 @@ TAB = f'<w:r>{RPR}<w:tab/></w:r>'
 NOTE_LABEL_CONTROL = '\u200b'
 
 
-def run(text: str) -> str:
-    return f'<w:r>{RPR}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
+def run(text: str, raised: bool = False) -> str:
+    props = RPR.replace('<w:rtl/>', '<w:vertAlign w:val="superscript"/><w:rtl/>') if raised else RPR
+    return f'<w:r>{props}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
+
+
+def _raised_runs(value: str, sup: list[list[int]]) -> list[str]:
+    """The text in runs, the proofreader's superscript letters raised."""
+    parts, end = [], 0
+    for start, stop in sup:
+        if 0 <= end <= start < stop <= len(value):
+            if start > end:
+                parts.append(run(value[end:start]))
+            parts.append(run(value[start:stop], True))
+            end = stop
+    if end < len(value):
+        parts.append(run(value[end:]))
+    return parts
 
 
 def footnote_reference(ident: int, mark: str) -> str:
@@ -107,7 +122,8 @@ def _line_runs(line, text, comments, anchored, *, split=None, references=None, c
             parts.append(footnote_reference(ident, value[start:stop]))
             end = stop
         if end < len(value):
-            parts.append(run(value[end:]))
+            parts.extend(_raised_runs(value[end:], [[a - end, b - end] for a, b in token.sup if a >= end])
+                         if token.sup else [run(value[end:])])
         for cid in reversed(range(first_comment, len(comments))):
             parts.append(f'<w:commentRangeEnd w:id="{cid}"/><w:r>{RPR}<w:commentReference w:id="{cid}"/></w:r>')
     return parts

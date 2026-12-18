@@ -227,6 +227,25 @@ function signHint(text) {
   ).join(" · ");
 }
 
+function paintSup(node, token) {
+  // The letters the proofreader marked as superscript are shown raised, so that the mark can be seen and checked.
+  if (!token.text || !token.sup?.length) return;
+  node.textContent = "";
+  let end = 0;
+  const add = (from, to, raised) => {
+    if (to <= from) return;
+    const part = document.createElement(raised ? "sup" : "span");
+    part.textContent = token.text.slice(from, to);
+    node.append(part);
+  };
+  for (const [start, stop] of token.sup) {
+    add(end, start, false);
+    add(start, stop, true);
+    end = stop;
+  }
+  add(end, token.text.length, false);
+}
+
 function paintWord(word, token, noted) {
   const unread = isUnread(token);
   const label = token.text || t(unread ? "unread_line" : "missingWord");
@@ -236,6 +255,7 @@ function paintWord(word, token, noted) {
   word.classList.toggle("chosen", token.settled_by === "word" && token.choices?.[0]?.text !== token.text);
   word.classList.toggle("has-note", noted);
   bidiText(word.querySelector("bdi"), unread ? label : token.text || "□");
+  paintSup(word.querySelector("bdi"), token);
   word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
   const tip = [token.mark && token.why && t(token.why), signHint(token.text)].filter(Boolean).join(" · ");
   if (tip) word.title = tip;
@@ -1770,7 +1790,7 @@ function openEditor(editor) {
     !state.view.review.places.some(place => place.token === id && place.kind === "empty_ink");
   $("line-structure").hidden = mode !== "line" || !state.view.line_edits;
   $("line-structure").open = false;
-  $("word-note").hidden = $("remove-word").hidden = $("edit-line").hidden = mode !== "word";
+  $("word-note").hidden = $("remove-word").hidden = $("edit-line").hidden = $("word-sup").hidden = mode !== "word";
   $("delete-line").hidden = mode !== "line";
   $("editor-next").hidden = !marked && mode !== "unread_line";
   $("editor-shortcuts").hidden = !marked;
@@ -1811,6 +1831,7 @@ function restoreWord(id) {
   const word = wordNode(id);
   if (!word || !token) return;
   bidiText(word.querySelector("bdi"), token.text || "□");
+  paintSup(word.querySelector("bdi"), token);
   word.classList.remove("typing");
 }
 
@@ -1836,6 +1857,7 @@ function updateEditorInput() {
     const word = wordNode(editor.id);
     if (word) {
       bidiText(word.querySelector("bdi"), typed || "□");
+      if (typed === editor.text) paintSup(word.querySelector("bdi"), tokenById(editor.id) ?? {});
       word.classList.toggle("typing", typed !== editor.text);
     }
   }
@@ -2663,6 +2685,20 @@ $("update-open").onclick = () => act(() => request("open_updates", "release"));
 $("update-dismiss").onclick = () => { $("update-banner").hidden = true; };
 $("releases-page").onclick = () => act(() => request("open_updates", "releases"));
 $("word-note").onclick = () => openNote(state.editor.id);
+$("word-sup").onclick = async () => {
+  const editor = state.editor;
+  const token = editor?.mode === "word" ? currentToken() : null;
+  if (!token || !token.text) return;
+  const field = $("editor-input");
+  if (field.value !== token.text) {  // the marked letters are counted in the saved word: save a typed change first
+    status("supSaveFirst");
+    return;
+  }
+  let {selectionStart: start, selectionEnd: end} = field;
+  if (start === end) [start, end] = [0, token.text.length];  // no letters picked: the whole word
+  await changeText({do: "superscript", token: token.id, start, end});
+  field.focus({preventScroll: true});
+};
 $("editor-form").onsubmit = event => {
   event.preventDefault();
   act(() => saveEditor($("editor-input").value));

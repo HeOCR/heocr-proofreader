@@ -100,3 +100,19 @@ def test_lines_are_split_and_joined():
                    {"do": "insert_line", "line": "l0", "where": "above", "text": "  "}, {"do": "insert_line", "line": "l0", "where": "here", "text": "א"}):
         with pytest.raises(PartError):
             apply(page(), change)
+
+
+def test_superscript_marks_toggles_and_clears_with_the_letters():
+    text = apply(page(), {"do": "superscript", "token": "t0", "start": 3, "end": 5})
+    assert text.lines[0].tokens[0].sup == [[3, 5]]
+    text = apply(text, {"do": "superscript", "token": "t0", "start": 0, "end": 1})
+    assert text.lines[0].tokens[0].sup == [[0, 1], [3, 5]]
+    text = apply(text, {"do": "superscript", "token": "t0", "start": 1, "end": 3})  # joins the two runs
+    assert text.lines[0].tokens[0].sup == [[0, 5]]
+    text = apply(text, {"do": "superscript", "token": "t0", "start": 2, "end": 4})  # all marked: take it off
+    assert text.lines[0].tokens[0].sup == [[0, 2], [4, 5]]
+    assert apply(text, {"do": "type", "token": "t0", "text": "הגדול"}).lines[0].tokens[0].sup == [[0, 2], [4, 5]]
+    assert apply(text, {"do": "type", "token": "t0", "text": "הגדולה"}).lines[0].tokens[0].sup == []
+    for bad in ({"start": 0, "end": 9}, {"start": 2, "end": 2}, {"start": -1, "end": 1}, {"start": "0", "end": 1}, {"start": True, "end": 2}):
+        with pytest.raises(PartError):
+            apply(page(), {"do": "superscript", "token": "t0", **bad})

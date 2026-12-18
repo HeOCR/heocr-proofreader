@@ -148,6 +148,13 @@ def test_wire_privacy_title_and_replacement(book, consent, receiver, monkeypatch
     revision = json.loads(received[-1][2])
     assert revision['page_id'] == ident and revision['title'] == explicit.donation_title
     assert revision['book_key'] == payload['book_key'] and revision['contributor'] == payload['contributor']
+
+    # superscript letters go in the log as one closing row, as character ranges in each line's text
+    book.save_text(PageText('p1', [TextLine('a', [Token('t', 'אחרת', sup=[[3, 4]]), Token('u', 'מילה', sup=[[0, 1]])])]))
+    assert donation.page_done(book, 'p1', consent)
+    assert donation.send_waiting(consent, threading.Event()) == 1
+    raised = json.loads(received[-1][2])['log'][-1]
+    assert raised == {'do': 'superscripts', 'lines': [{'line': 0, 'ranges': [[3, 4], [5, 6]]}], 'source': 'human'}
     assert revision['lines'][0]['text'] == 'אחרת'
 
 

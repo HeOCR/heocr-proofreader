@@ -263,8 +263,14 @@ function paintWord(word, token, noted) {
   else word.removeAttribute("title");
 }
 
+function compareLabel() {
+  const button = $("compare-reference");
+  button.hidden = false;
+  button.querySelector("span").textContent = t(state.book?.reference ? "compareReference" : "compareLoad");
+}
+
 function drawPage(view) {
-  $("compare-reference").hidden = !state.book?.reference;
+  compareLabel();
   const active = document.activeElement;
   const focusedWord = active.dataset.token;
   const focusedLine = active.dataset.line;
@@ -2525,7 +2531,7 @@ $("reference-file").onclick = () => act(async () => {
   const report = await request("import_reference");
   if (!report) return;
   state.book = await call("book_view");
-  $("compare-reference").hidden = !state.book.reference;
+  compareLabel();
   pasteReport(report, $("reference-report"));
   if (report.unread?.length) {
     const line = el("p");

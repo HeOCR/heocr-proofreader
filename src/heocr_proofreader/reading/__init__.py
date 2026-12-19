@@ -854,6 +854,19 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     return lines
 
 
+def _line_reader_options(job) -> dict:
+    """Only modern print may use heocr's line reader for scans (issue #107).
+
+    heocr falls back to the other print models when a bundled one is missing, ``modern-documents`` among them; once pages
+    count as scans the line reader could then read an old, pointed or unknown book. Older heocr versions have no such
+    option, so it is passed only when ``heocr.extract`` takes it.
+    """
+    import heocr
+    if job.print != 'modern' and 'ocr_line_reader' in signature(heocr.extract).parameters:
+        return {'ocr_line_reader': False}
+    return {}
+
+
 PRINT_MODELS = {
     'modern': 'modern-documents',
     'old': 'old-print',
@@ -952,7 +965,7 @@ class Heocr:
 
         def read(**more):
             return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
-                                 repairs=False, ocr_model=model, **more)
+                                 repairs=False, ocr_model=model, **_line_reader_options(job), **more)
 
         doc = read(**({'ocr_photo_pieces': False} if job.print == 'pointed' else {}))
         if job.print != 'pointed' and any('ocr_photo_pieces' in page.flags for page in doc.pages) and (
@@ -1249,6 +1262,7 @@ class HeocrN2(Heocr):
             options['crnn_word_confidence'] = True
         if job.print == 'pointed':
             options['ocr_photo_pieces'] = False
+        options.update(_line_reader_options(job))
         _share_n2_session(digest)
         return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
                              repairs=False, ocr_model=model,

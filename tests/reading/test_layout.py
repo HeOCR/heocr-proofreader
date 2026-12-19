@@ -219,3 +219,29 @@ def test_a_page_of_plain_prose_is_read_once(monkeypatch, tmp_path):
         monkeypatch.setattr(heocr, 'extract', lambda *a, **k: asked.append(k) or document)
         assert reading.Heocr()._extract(PageJob('p', tmp_path / 'scan.png'), 'old-print') is document
         assert len(asked) == readings
+
+
+def test_only_modern_print_may_use_the_line_reader(monkeypatch, tmp_path):
+    """Issue #107: old, pointed and unknown books never get heocr's line reader, whatever models are missing."""
+    from types import SimpleNamespace as N
+    import heocr
+
+    scan = tmp_path / 'scan.png'
+    Image.new('L', (400, 200), 236).save(scan)
+    page = N(pages=[N(index=0, width=400, height=200, flags=[])], blocks=[])
+    asked = []
+
+    def extract(path, *, ocr_line_reader=True, **k):
+        asked.append(ocr_line_reader)
+        return page
+
+    monkeypatch.setattr(heocr, 'extract', extract)
+    for kind in ('modern', 'old', 'pointed', 'unknown'):
+        asked.clear()
+        reading.Heocr()._extract(PageJob('p', scan, print=kind), reading.PRINT_MODELS[kind])
+        assert asked and all(a == (kind == 'modern') for a in asked), kind
+
+    asked.clear()
+    monkeypatch.setattr(heocr, 'extract', lambda path, **k: asked.append(k) or page)  # An older heocr: no such option.
+    reading.Heocr()._extract(PageJob('p', scan, print='old'), 'old-print')
+    assert asked and 'ocr_line_reader' not in asked[0]

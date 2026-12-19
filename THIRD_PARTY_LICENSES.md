@@ -9,11 +9,12 @@ HeOCR Proofreader is Apache-2.0. This is every component its macOS app and Windo
 
 | Component | Version | Licence | Notes |
 |---|---|---|---|
-| heocr | [`0.4.14`](https://pypi.org/project/heocr/0.4.14/) | Apache-2.0 | Its NOTICE ships in its `dist-info`. heocr's own audit of its dependencies: [THIRD_PARTY_LICENSES.md](https://github.com/HeOCR/heocr/blob/main/THIRD_PARTY_LICENSES.md) |
+| heocr | [`0.4.18`](https://pypi.org/project/heocr/0.4.18/) | Apache-2.0 | Its NOTICE ships in its `dist-info`. heocr's own audit of its dependencies: [THIRD_PARTY_LICENSES.md](https://github.com/HeOCR/heocr/blob/main/THIRD_PARTY_LICENSES.md) |
 | pypdfium2 | 5.15.2 | Apache-2.0 or BSD-3-Clause | Bundles PDFium (BSD-3-Clause) with Abseil, Highway, AGG, Dragonbox, fast_float, FreeType (FTL), HarfBuzz (MIT), ICU (Unicode-3.0), Little CMS (MIT), libjpeg-turbo, OpenJPEG, libpng, libtiff, simdutf, zlib, Brotli, libyuv and LLVM libc pieces, all permissive; listed in heocr's audit |
 | Pillow | 13.0.0 | MIT-CMU (HPND) | Bundles libjpeg-turbo, libtiff, libwebp, OpenJPEG, libpng, zlib-ng, FreeType (FTL), HarfBuzz, Little CMS, libavif, Brotli, liblzma (0BSD), libxcb/libXau (MIT); listed in heocr's audit |
 | truststore | 0.10.5 | MIT | Uses the certificates of the operating system for the two services and the donation |
 | defusedxml | 0.7.1 | PSF-2.0 | |
+| zxing-cpp | 2.3.0 | Apache-2.0 | Required by heocr 0.4.18; its NOTICE ships in its `dist-info`. |
 | PP-OCRv5 mobile text detection (`ppocrv5_mobile_det.onnx`) | PaddlePaddle's ONNX release | Apache-2.0 | Inside the heocr wheel, with its LICENSE and NOTICE. Finds the text of photos. |
 | HeOCR orientation classifier (`orient-v1.onnx`) | v1 | Apache-2.0 | Inside the heocr wheel, with its NOTICE. |
 | onnxruntime | 1.23.2 | MIT | Runs the bundled ONNX models. Its `ThirdPartyNotices.txt` ships with it. Its conversion tools and its separate C library are removed by `scripts/prune_desktop_bundle.py`; the packages only those use (sympy, protobuf, flatbuffers, coloredlogs, packaging) are not installed. Microsoft's Windows build emits trace events by default; the app switches them off before any model is loaded (`engine.quiet_onnxruntime`). |

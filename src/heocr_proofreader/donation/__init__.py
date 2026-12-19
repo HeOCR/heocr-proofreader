@@ -17,6 +17,7 @@ from typing import BinaryIO
 from PIL import Image
 
 from heocr_proofreader import __version__, net, settings as app_settings
+from heocr_proofreader.marks import MARKUP_VERSION, has_marks
 from heocr_proofreader.settings import Settings, app_folder
 from heocr_proofreader.store import Store
 
@@ -294,6 +295,8 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
             'log': _action_log(store, page) + ([{'do': 'superscripts', 'lines': raised, 'source': 'human'}] if raised else []),
             'app_version': __version__, 'consent_version': CONSENT_VERSION,
         }
+        if any(has_marks(entry['text']) for entry in lines):
+            payload['markup_version'] = MARKUP_VERSION  # **bold**, ^{12}, [^1] and "[^1]: note" lines are in the text
         data = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         if len(data) > MAX_TEXT_BYTES or len(title.encode('utf-16-le')) > 2000:
             path.unlink(missing_ok=True)

@@ -661,6 +661,10 @@ class Session:
                 return self.parts.export.export_docx(_ReviewExport(self), Path(target), preserve_lines=True)
             return self.parts.export.export_docx(_ReviewExport(self), Path(target))
 
+    def export_text(self, target: str | Path, *, keep_marks: bool = True) -> dict:
+        with self._lock:
+            return self.parts.export.export_text(_ReviewExport(self), Path(target), keep_marks=keep_marks)
+
     # -- helpers -----------------------------------------------------------------------------------
 
     def _repeat_answers(self, page: str) -> dict[str, tuple[str, str]]:

@@ -809,6 +809,42 @@ class Api:
                 return {"error": "unreadable"}
 
 
+    def export_text(self, keep_marks: bool = True) -> dict | None:
+        """Save the book as a plain .txt, the typed marks (bold, superscript, footnotes) kept or stripped."""
+        import webview
+
+        if not isinstance(keep_marks, bool):
+            return {"error": "bad_change"}
+        with self._lock:
+            session = self._session
+            if session is None:
+                return {"error": "bad_change"}
+            try:
+                title = session.book_view()["title"]
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
+        strings = _strings()
+        labels = strings.get(self._settings.language, strings["he"])
+        stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title).strip(" .")[:80] or labels["untitled"]
+        chosen = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename=f"{stem}.txt",
+                                                 file_types=(f"{labels['textFile']} (*.txt)",))
+        if not chosen:
+            return None
+        target = Path(chosen if isinstance(chosen, str) else chosen[0])
+        if target.suffix.lower() != ".txt":
+            return {"error": "txt_extension"}
+        with self._lock:
+            if self._session is not session or self._closing.is_set():
+                return {"error": "bad_change"}
+            try:
+                result = session.export_text(target, keep_marks=keep_marks)
+                self._last_export = target
+                return {**result, "path": str(target)}
+            except PartError as error:
+                return {"error": error.code}
+            except OSError:
+                return {"error": "unreadable"}
+
     def credits(self) -> dict:
         with self._lock:
             if self._credits is None:

@@ -253,6 +253,9 @@ INLINE_ICONS
       <button id="delete-line" type="button" class="quiet-button" data-t="deleteLine"></button>
       <button id="dismiss-unread" type="button" data-t="dismissUnread" aria-keyshortcuts="Alt+X" hidden></button>
       <button id="word-sup" type="button" class="quiet-button" data-t="wordSup" data-title="wordSupHelp"></button>
+      <button id="mark-bold" type="button" class="quiet-button" data-t="markBold" data-title="markBoldHelp"></button>
+      <button id="mark-raised" type="button" class="quiet-button" data-t="markRaised" data-title="markRaisedHelp"></button>
+      <button id="mark-note" type="button" class="quiet-button" data-t="markNote" data-title="markNoteHelp"></button>
       <button id="word-note" type="button" class="quiet-button" data-t="wordNote"></button>
       <button id="editor-next" type="button" class="quiet-button" data-t="skip"></button>
     </div>
@@ -583,6 +586,8 @@ INLINE_ICONS
   <div class="dialog-actions">
     <button id="close-export" data-t="close"></button>
     <button id="reveal-export" data-t="revealExport" hidden></button>
+    <label class="inline-check"><input id="text-marks" type="checkbox" checked><span data-t="textKeepMarks"></span></label>
+    <button id="save-text"><span data-t="saveText"></span></button>
     <button id="save-export" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="chooseWordFile"></span></button>
   </div>
 </dialog>

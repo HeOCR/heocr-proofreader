@@ -103,7 +103,7 @@ const state = {libraryBooks: [], epoch: 0}, window = {}, document = {};
 const elements = {}, $ = id => elements[id] ??= {};
 const t = key => key, calls = [];
 const noop = () => {}, status = noop, translate = noop, setFace = noop, setSize = noop, setShare = noop;
-const poll = noop, setTimeout = noop, showConsent = () => calls.push("consent");
+const poll = noop, setTimeout = noop, setInterval = noop, refreshContribute = noop, showConsent = () => calls.push("consent");
 let finish, rendered;
 const drawLibrary = books => { rendered = books; };
 const request = async name => {

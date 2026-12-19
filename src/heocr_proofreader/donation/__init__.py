@@ -467,12 +467,13 @@ def finished_pages(stores: Iterable[Store]) -> list[tuple[Store, str]]:
     return found
 
 
-def pending_pages(stores: Iterable[Store]) -> list[dict]:
+def pending_pages(stores: Iterable[Store], consent: bool = True) -> list[dict]:
     """Pages of public-domain books not yet donated, with why each waits.
 
     ``reason`` is "queued" (waiting to upload), "finished" (marked done but never queued: finished before the yes,
-    or on an older version) or "refused" (the server turned it down as invalid or too large). ``number`` counts
-    from 1 in the book's page order."""
+    or on an older version), "refused" (the server turned it down as invalid or too large) or, whatever the page's
+    state and only without ``consent`` (the current yes), "consent" (nothing is sent until the person says yes).
+    ``number`` counts from 1 in the book's page order."""
     found = []
     refused = app_folder() / 'donation-refused'
     for store in stores:
@@ -498,6 +499,8 @@ def pending_pages(stores: Iterable[Store]) -> list[dict]:
                     reason = 'refused'
                 else:
                     reason = 'finished'
+                if not consent and reason != 'refused':
+                    reason = 'consent'
                 found.append({'book': book.id, 'title': book.title or '', 'page': page, 'number': number,
                               'reason': reason})
         except (OSError, ValueError, TypeError, AttributeError):
@@ -510,6 +513,33 @@ def queue_finished(stores: Iterable[Store], settings: Settings) -> int:
     if not _consented(settings):
         return 0
     return sum(page_done(store, page, settings) for store, page in finished_pages(stores))
+
+
+def retry_refused(stores: Iterable[Store], settings: Settings, book: str | None = None, page: str | None = None) -> int:
+    """Queue again the pages the server refused (one page with ``book`` and ``page``, else all). Needs the current yes.
+
+    The refusal marker goes first, so a page that fails again is listed as refused again. Returns how many were queued."""
+    if not _consented(settings):
+        return 0
+    queued = 0
+    for item in pending_pages(stores):
+        if item['reason'] != 'refused' or (book, page) not in ((None, None), (item['book'], item['page'])):
+            continue
+        for store in stores:
+            try:
+                if store.book().id != item['book']:
+                    continue
+            except (OSError, ValueError, TypeError, AttributeError):
+                continue
+            try:
+                ident = _id_file(item['book'], item['page']).read_text(encoding='utf-8')
+                if _valid_id(ident):
+                    (app_folder() / 'donation-refused' / ident).unlink(missing_ok=True)
+            except (OSError, ValueError):
+                continue
+            queued += bool(page_done(store, item['page'], settings))
+            break
+    return queued
 
 
 def status() -> dict:

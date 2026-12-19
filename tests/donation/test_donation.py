@@ -156,6 +156,13 @@ def test_wire_privacy_title_and_replacement(book, consent, receiver, monkeypatch
     raised = json.loads(received[-1][2])['log'][-1]
     assert raised == {'do': 'superscripts', 'lines': [{'line': 0, 'ranges': [[3, 4], [5, 6]]}], 'source': 'human'}
     assert revision['lines'][0]['text'] == 'אחרת'
+    # typed marks stay in the text and the page says which markup version they are
+    book.save_text(PageText('p1', [TextLine('a', [Token('t', '**אחרת**'), Token('u', 'מילה^{12}')])]))
+    assert donation.page_done(book, 'p1', consent)
+    assert donation.send_waiting(consent, threading.Event()) == 1
+    marked = json.loads(received[-1][2])
+    assert marked['markup_version'] == 1 and marked['lines'][0]['text'] == '**אחרת** מילה^{12}'
+    assert 'markup_version' not in revision
 
 
 def test_obsolete_consent_and_queue(book, consent, monkeypatch):

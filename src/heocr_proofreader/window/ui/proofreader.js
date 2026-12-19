@@ -15,7 +15,7 @@ const state = {
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
-  "bad_change", "bad_key", "bug", "docx_extension", "encrypted", "key_access", "file_missing", "file_open", "no_pages", "no_such_place",
+  "bad_change", "bad_key", "bug", "docx_extension", "txt_extension", "encrypted", "key_access", "file_missing", "file_open", "no_pages", "no_such_place",
   "not_read_yet", "not_supported", "page_open", "read_first", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
@@ -247,6 +247,29 @@ function paintSup(node, token) {
   add(end, token.text.length, false);
 }
 
+function paintMarks(node, token) {
+  // Typed marks are shown as they will print: **bold** (inside one word; stars across words stay visible), ^{12} raised,
+  // [^1] a raised footnote marker. Digits stay inside the word's own isolate, so they stay attached in right-to-left text.
+  if (!token.text || token.sup?.length || !/\*\*.+\*\*|\^\{[^{}\s]+\}|\[\^[^\[\]\s]+\]/u.test(token.text)) return;
+  node.textContent = "";
+  const pattern = /\*\*(.+?)\*\*|\^\{([^{}\s]+)\}|\[\^([^\[\]\s]+)\]/gu;
+  let end = 0;
+  const add = (text, tag) => {
+    if (!text) return;
+    const part = document.createElement(tag);
+    part.textContent = text;
+    node.append(part);
+  };
+  for (const match of token.text.matchAll(pattern)) {
+    add(token.text.slice(end, match.index), "span");
+    if (match[1] !== undefined) add(match[1], "strong");
+    else if (match[2] !== undefined) add(match[2], "sup");
+    else add(match[3], "sup");
+    end = match.index + match[0].length;
+  }
+  add(token.text.slice(end), "span");
+}
+
 function paintWord(word, token, noted) {
   const unread = isUnread(token);
   const label = token.text || t(unread ? "unread_line" : "missingWord");
@@ -257,6 +280,7 @@ function paintWord(word, token, noted) {
   word.classList.toggle("has-note", noted);
   bidiText(word.querySelector("bdi"), unread ? label : token.text || "□");
   paintSup(word.querySelector("bdi"), token);
+  paintMarks(word.querySelector("bdi"), token);
   word.setAttribute("aria-label", token.mark ? `${label} · ${t(token.mark)}` : label);
   const tip = [token.mark && token.why && t(token.why), signHint(token.text)].filter(Boolean).join(" · ");
   if (tip) word.title = tip;
@@ -2504,6 +2528,14 @@ $("save-export").onclick = () => act(async () => {
     $("save-export").hidden = true;
   }
 });
+$("save-text").onclick = () => act(async () => {
+  const result = await request("export_text", $("text-marks").checked);
+  if (result) {
+    showMessage($("export-result"), "textSaved", {}, "check");
+    $("export-path").textContent = result.path ?? "";
+    $("export-path").hidden = $("reveal-export").hidden = !result.path;
+  }
+});
 $("close-readers").onclick = $("close-reader-footer").onclick = () => $("readers-dialog").close();
 $("readers-dialog").onclose = () => $("key-forms").replaceChildren();
 $("key-panel").ontoggle = () => {
@@ -2745,6 +2777,19 @@ $("word-sup").onclick = async () => {
   await changeText({do: "superscript", token: token.id, start, end});
   field.focus({preventScroll: true});
 };
+function typeMark(before, after, whole) {
+  // Put a typed mark around the letters picked in the edit box (or the whole box), or at the cursor; save with Enter.
+  const field = $("editor-input");
+  let {selectionStart: start, selectionEnd: end, value} = field;
+  if (whole && start === end) [start, end] = [0, value.length];
+  field.value = value.slice(0, start) + before + value.slice(start, end) + after + value.slice(end);
+  const at = end + before.length + (start === end ? 0 : after.length);
+  field.setSelectionRange(start === end ? start + before.length : at, start === end ? start + before.length : at);
+  field.focus({preventScroll: true});
+}
+$("mark-bold").onclick = () => typeMark("**", "**", true);
+$("mark-raised").onclick = () => typeMark("^{", "}", false);
+$("mark-note").onclick = () => typeMark("[^", "]", false);
 $("editor-form").onsubmit = event => {
   event.preventDefault();
   act(() => saveEditor($("editor-input").value));

@@ -21,3 +21,7 @@ The image and text go in two HTTPS requests to donate.heocr.org (`/v4/page/<id>/
 Changes to the consent text or the fields sent require a new consent version in settings, the client and the endpoint. The app asks again and discards payloads queued under older versions. For version 2, the window should write the explicitly entered title to `Book.donation_title`. The display title is also used for imported books and cannot establish consent to donate a title.
 
 The Contribute buttons (welcome screen and book view) show how many pages were sent from this computer and how many wait, and their tooltip says whether sending is on. The Contribute window lists each waiting page with why: waiting for the current yes, queued, finished but not sent yet, or refused by the server. A refused page has a Try again button, which needs the current yes. The consent rules are unchanged.
+
+## Typed marks (markup version 1)
+
+Proofread text may carry three typed marks: `**bold**`, `^{12}` (a raised number) and `[^1]` with its note on its own line, `[^1]: the note`. A contribution keeps them in each line's text exactly as typed, and a page whose text has any carries `markup_version: 1` (a page without marks has no such field, so the payload stays as before). The training import strips them to plain text with `heocr_proofreader.marks.strip_marks`: bold stars and footnote markers go, a raised number stays as digits, a note line keeps its words. The endpoint must accept the `markup_version` field.

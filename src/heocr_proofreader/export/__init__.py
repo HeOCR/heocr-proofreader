@@ -12,7 +12,9 @@ from heocr_proofreader.model import TextLine, Token
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import Store
 
+from heocr_proofreader import marks as typed
 from ._notes import paired_notes, part_notes
+from ._text import export_text  # noqa: F401
 from ._paragraphs import BODY_KINDS, MARGIN_KINDS, continues_page, printed_body
 from ._speakers import inline_end, label_end, standalone
 from ._verse import printed_rows
@@ -27,8 +29,12 @@ TAB = f'<w:r>{RPR}<w:tab/></w:r>'
 NOTE_LABEL_CONTROL = '\u200b'
 
 
-def run(text: str, raised: bool = False) -> str:
-    props = RPR.replace('<w:rtl/>', '<w:vertAlign w:val="superscript"/><w:rtl/>') if raised else RPR
+def run(text: str, raised: bool = False, bold: bool = False) -> str:
+    props = RPR
+    if bold:
+        props = props.replace('<w:rtl/>', '<w:b/><w:bCs/><w:rtl/>')
+    if raised:
+        props = props.replace('<w:rtl/>', '<w:vertAlign w:val="superscript"/><w:rtl/>')
     return f'<w:r>{props}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
 
 
@@ -92,11 +98,52 @@ def _verse_subtitle(title: TextLine, line: TextLine | None, following: TextLine 
             and 0 < top - title_top <= .10)
 
 
-def _line_runs(line, text, comments, anchored, *, split=None, references=None, cue=0):
+class Marking:
+    """One page's typed marks (**bold**, ^{12}, [^1]): whether they count, bold still open, and the page's notes by label."""
+
+    def __init__(self, lines=(), footnotes=None):
+        self.on = typed.paired(token.text for line in lines for token in line.tokens)
+        self.bold = False
+        self.notes: dict[str, int] = {}
+        self.skip: set[int] = set()
+        if not self.on or footnotes is None:
+            return
+        used = {p.note for line in lines if not typed.NOTE_LINE.match(line.text)
+                for p in typed.pieces(line.text)[0] if p.note}
+        for row, line in enumerate(lines):
+            found = typed.NOTE_LINE.match(line.text)
+            if found and found.group(1) in used and found.group(1) not in self.notes:
+                ident = len(footnotes) + 1
+                self.notes[found.group(1)] = ident
+                self.skip.add(row)
+                label = (f'<w:bookmarkStart w:id="{2 * ident - 1}" w:name="ProofreaderFootnote_{ident}"/>'
+                         f'<w:bookmarkEnd w:id="{2 * ident - 1}"/>')
+                body, _ = typed.pieces(found.group(2))
+                footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(label + "".join(self.runs(body)))}</w:footnote>')
+
+    def runs(self, found) -> list[str]:
+        out = []
+        for piece in found:
+            if piece.note is not None and piece.note in self.notes:
+                out.append(footnote_reference(self.notes[piece.note], piece.text))
+            elif piece.note is not None:
+                out.append(run(f'[^{piece.note}]', bold=piece.bold))
+            else:
+                out.append(run(piece.text, piece.raised, piece.bold))
+        return out
+
+    def token(self, value: str) -> list[str]:
+        if not self.on or not (self.bold or typed.has_marks(value)):
+            return [run(value)]
+        found, self.bold = typed.pieces(value, self.bold)
+        return self.runs(found)
+
+
+def _line_runs(line, text, comments, anchored, *, split=None, references=None, cue=0, marking=None):
     refs = references or {}
     parts = []
     tokens = [token for token in line.tokens if token.text.strip()]
-    if cue and not refs and not any(note.token in {token.id for token in tokens} for note in text.notes):
+    if cue and not refs and not (marking and marking.on and typed.has_marks(line.text)) and not any(note.token in {token.id for token in tokens} for note in text.notes):
         # A cue can span several tokens. Keep it in one run and keep the
         # exact separator before any stage direction or speech.
         parts.append(run(line.text[:cue]))
@@ -122,8 +169,10 @@ def _line_runs(line, text, comments, anchored, *, split=None, references=None, c
             parts.append(footnote_reference(ident, value[start:stop]))
             end = stop
         if end < len(value):
-            parts.extend(_raised_runs(value[end:], [[a - end, b - end] for a, b in token.sup if a >= end])
-                         if token.sup else [run(value[end:])])
+            if token.sup:
+                parts.extend(_raised_runs(value[end:], [[a - end, b - end] for a, b in token.sup if a >= end]))
+            else:
+                parts.extend(marking.token(value[end:]) if marking else [run(value[end:])])
         for cid in reversed(range(first_comment, len(comments))):
             parts.append(f'<w:commentRangeEnd w:id="{cid}"/><w:r>{RPR}<w:commentReference w:id="{cid}"/></w:r>')
     return parts
@@ -171,6 +220,8 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False) -> 
             footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(label + content)}</w:footnote>')
             printed_notes.update(dict.fromkeys(range(place, place + len(group))))
             printed_notes[place] = ident
+        marking = Marking(lines, footnotes)
+        printed_notes.update(dict.fromkeys(marking.skip))
         speakers = standalone(lines)
         body = bodies[page_index]
         first_body = body[0] if body else None
@@ -195,7 +246,7 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False) -> 
                 else:
                     note_parts = []
                     paragraphs.append((line.kind, note_parts))
-                note_parts.extend(_line_runs(line, text, comments, anchored, references={}, cue=0))
+                note_parts.extend(_line_runs(line, text, comments, anchored, references={}, cue=0, marking=marking))
                 note_line, page_last = line, note_parts
                 continue
             following = lines[line_index + 1] if line_index + 1 < len(lines) else None
@@ -227,7 +278,7 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False) -> 
                    if line.kind == 'text' and line.id not in splits else 0)
             parts.extend(_line_runs(line, text, comments, anchored, split=splits.get(line.id),
                                     references={col: sorted(spans) for col, spans in references.get(line_index, {}).items()},
-                                    cue=cue))
+                                    cue=cue, marking=marking))
             previous_line, page_last = line, parts
             before_body = before_body and line is not first_body
             after_body = after_body or line is last_body

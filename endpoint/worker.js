@@ -29,9 +29,13 @@ function validOcr(reading) {
 const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function validText(data, page, version) {
+  // markup_version (consent 4 and later) is optional: present only on pages whose text has typed marks. Stored as sent.
+  const marked = version >= 4 && plainObject(data) && Object.hasOwn(data, 'markup_version');
+  if (marked && data.markup_version !== 1) return false;
   const fields = version >= 3
     ? ['page_id', 'book_key', 'contributor', 'title', 'lines', 'print', 'ocr', 'log', 'app_version', 'consent_version']
     : ['page_id', 'title', 'lines', 'print', 'app_version', 'consent_version'];
+  if (marked) fields.push('markup_version');
   return keys(data, fields) &&
     data.page_id === page && data.consent_version === version && str(data.title, 1000) &&
     PRINTS.has(data.print) && str(data.app_version, 100) && data.app_version &&

@@ -237,4 +237,13 @@ test('v4 requires a recognized source for each action and stores it', async () =
   data.log[1].source = 'human';
   assert.equal((await send()).status, 201);
   assert.deepEqual(JSON.parse(new TextDecoder().decode(env.written.get(`v4/${id}/page.json`).content)), data);
+  // markup_version: optional, exactly 1, stored as sent
+  data.markup_version = 2;
+  assert.equal((await send()).status, 400);
+  data.markup_version = '1';
+  assert.equal((await send()).status, 400);
+  data.markup_version = 1;
+  data.lines[0].text = '**אחרת** מילה^{12}';
+  assert.equal((await send()).status, 201);
+  assert.deepEqual(JSON.parse(new TextDecoder().decode(env.written.get(`v4/${id}/page.json`).content)), data);
 });

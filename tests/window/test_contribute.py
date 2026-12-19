@@ -49,7 +49,7 @@ def test_pending_pages_say_why_each_waits(tmp_path, monkeypatch):
 
     # Done before any yes: listed as finished, by page number; the protected book and the open page are not.
     listed = api.donation_pages()
-    assert [(p['number'], p['reason']) for p in listed['pages']] == [(1, 'finished'), (2, 'finished')]
+    assert [(p['number'], p['reason']) for p in listed['pages']] == [(1, 'consent'), (2, 'consent')]  # no yes yet
     assert {p['book'] for p in listed['pages']} == {store.book().id}
 
     api.preference('consent', 'yes')
@@ -65,3 +65,28 @@ def test_pending_pages_say_why_each_waits(tmp_path, monkeypatch):
     pages = api.donation_pages()['pages']
     assert [(p['number'], p['reason']) for p in pages] in ([(2, 'refused')], [(1, 'refused')])
     assert api.donation_pages()['sent'] == 1
+
+
+def test_a_refused_page_can_be_retried_with_a_yes_only(tmp_path, monkeypatch):
+    library = tmp_path / 'library'
+    store = book(library, 'ספר חופשי', states=('done', 'ready'))
+    monkeypatch.setattr(donation, 'send_waiting', lambda settings, cancel: 0)
+    api = Api(Settings(consent='unasked', library=str(library)))
+    api.preference('consent', 'yes')
+    assert api.send_finished()['queued'] == 1
+    answers = iter([(201, '"e"'), (400, None)])
+    monkeypatch.setattr(donation, '_post', lambda *args, **kwargs: next(answers))
+    settings = Settings(consent='yes')
+    settings.consent_version = CONSENT_VERSION
+    assert donation._send(settings, __import__('threading').Event()) == 0
+    (refused,) = api.donation_pages()['pages']
+    assert refused['reason'] == 'refused'
+
+    api.preference('consent', 'no')  # without the yes nothing is queued again, and the page keeps its reason
+    assert api.retry_donation() == {'error': 'bad_change'}
+    assert [p['reason'] for p in api.donation_pages()['pages']] == ['refused']
+
+    api.preference('consent', 'yes')
+    assert api.retry_donation(refused['book'], refused['page'])['queued'] == 1
+    assert [p['reason'] for p in api.donation_pages()['pages']] == ['queued']
+    assert api.retry_donation()['queued'] == 0  # nothing refused is left

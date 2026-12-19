@@ -509,6 +509,11 @@
     "pendingQueued": "ממתין להעלאה",
     "pendingFinished": "הסתיים ועוד לא נשלח",
     "pendingRefused": "השרת לא קיבל את העמוד",
+    "pendingConsent": "ממתין להסכמה שלך",
+    "retryPage": "ניסיון חוזר",
+    "contributeSent": "נשלחו {count}",
+    "contributeWaiting": "ממתינים {count}",
+    "contributeWaitingConsent": "{count} ממתינים להסכמה",
     "sendNow": "שליחה עכשיו",
     "donationAllSent": "כל העמודים שסומנו כגמורים בספרים שבנחלת הכלל נשלחו.",
     "donationWhatIsSent": "נשלחים רק עמודים שסימנתם כגמורים, בספרים שסומנו כנחלת הכלל."
@@ -1023,6 +1028,11 @@
     "pendingQueued": "waiting to upload",
     "pendingFinished": "finished, not sent yet",
     "pendingRefused": "the server could not accept it",
+    "pendingConsent": "waiting for your consent",
+    "retryPage": "Try again",
+    "contributeSent": "{count} sent",
+    "contributeWaiting": "{count} waiting",
+    "contributeWaitingConsent": "{count} waiting for consent",
     "sendNow": "Send now",
     "donationAllSent": "Every page marked done in a public-domain book has been sent.",
     "donationWhatIsSent": "Only pages you mark as done, in books marked public domain, are sent."

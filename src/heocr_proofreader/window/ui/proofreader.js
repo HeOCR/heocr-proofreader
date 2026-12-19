@@ -89,6 +89,7 @@ function translate() {
   }
   const pageIndex = state.book?.pages.findIndex(page => page.id === state.page) ?? -1;
   if (pageIndex >= 0) $("image").alt = t("scanOfPage", {number: pageIndex + 1});
+  contributeLabel();
   if (state.size) applyTextSize(state.size);
   $("language").lang = $("book-language").lang = state.language === "he" ? "en" : "he";
   for (const [id, bulk] of [["line-kind-buttons", false], ["bulk-kind-buttons", true]]) {
@@ -2167,7 +2168,34 @@ function showConsent() {
   $("consent-title").focus();
 }
 
-const PENDING_REASONS = {queued: "pendingQueued", finished: "pendingFinished", refused: "pendingRefused"};
+const PENDING_REASONS = {queued: "pendingQueued", finished: "pendingFinished", refused: "pendingRefused",
+  consent: "pendingConsent"};
+
+// The Contribute buttons say how much was sent and how much waits, and the tooltip says whether sending is on.
+function contributeLabel() {
+  const info = state.donation;
+  const waiting = info ? info.waiting + info.finished : 0;
+  const parts = [t("contribute"), info?.sent && t("contributeSent", {count: info.sent}),
+    waiting && t(state.consent === "yes" ? "contributeWaiting" : "contributeWaitingConsent", {count: waiting})]
+    .filter(Boolean);
+  const tip = [t(state.consent === "yes" ? "consentCurrentYes" : state.consent === "no" ? "consentCurrentNo" : "contributeHelp"),
+    t("contributeHelp")].filter((text, index, all) => all.indexOf(text) === index).join(" · ");
+  for (const id of ["contribute", "book-contribute"]) {
+    const button = $(id);
+    button.querySelector("span").textContent = parts.join(" · ");
+    button.title = tip;
+    button.setAttribute("aria-label", `${parts.join(" · ")}. ${tip}`);
+  }
+}
+
+async function refreshContribute() {
+  try {
+    state.donation = await request("donation_status");
+  } catch {
+    return;
+  }
+  contributeLabel();
+}
 
 async function drawContribute() {
   // What was sent, and each page still waiting with why: the counts in Settings, made findable.
@@ -2187,6 +2215,16 @@ async function drawContribute() {
   $("contribute-pages").replaceChildren(...pages.map(page => {
     const item = el("li", t("donationPage", {title: page.title, number: page.number}) + " — ");
     item.append(el("span", t(PENDING_REASONS[page.reason] ?? "pendingFinished"), "why"));
+    if (page.reason === "refused" && state.consent === "yes") {
+      const retry = el("button", t("retryPage"), "quiet-button");
+      retry.type = "button";
+      retry.onclick = () => act(async () => {
+        await request("retry_donation", page.book, page.page);
+        await drawContribute();
+        refreshContribute();
+      });
+      item.append(" ", retry);
+    }
     return item;
   }));
   $("contribute-send").hidden = state.consent !== "yes" || !pages.some(page => page.reason !== "refused");
@@ -2197,6 +2235,7 @@ function sendNow() {
   act(async () => {
     await request("send_finished");
     await drawContribute();
+    refreshContribute();
     drawSettings();
   });
 }
@@ -2206,6 +2245,7 @@ function chooseConsent(choice) {
     const first = state.consent === "unasked";
     state.consent = (await request("preference", "consent", choice)).consent;
     consentSummary();
+    refreshContribute();
     drawSettings();
     if (first) $("consent-dialog").close();
     else drawContribute();
@@ -2641,7 +2681,7 @@ function reviewFromStart() {
 $("review-page").onclick = reviewFromStart;
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
 $("confirm-blank").onclick = () => act(() => finishPage(false, true));
-$("done").onclick = () => act(finishPage);
+$("done").onclick = () => act(finishPage).then(() => setTimeout(refreshContribute, 1500));
 const finishDialog = $("finish-dialog");
 finishDialog.querySelector("form").onsubmit = event => {
   const answer = event.submitter?.value;
@@ -2917,6 +2957,8 @@ async function ready() {
   });
   // The shared action guard must already be free when any library I/O begins.
   loadLibrary(window.previewOpen && state.consent !== "unasked");
+  refreshContribute();
+  setInterval(refreshContribute, 60000);
   setTimeout(poll, 400);
 }
 if (window.pywebview?.api?.preferences) ready();

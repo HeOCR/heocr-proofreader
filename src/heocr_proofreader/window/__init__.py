@@ -628,6 +628,22 @@ class Api:
             Thread(target=donation.send_waiting, args=(self._settings, self._closing), daemon=True).start()
         return {**self.donation_status(), "queued": queued}
 
+    def retry_donation(self, book: str | None = None, page: str | None = None) -> dict:
+        """Queue again the pages the server refused (one, or all), and start sending. Only with the current yes."""
+        if self.preferences()["consent"] != "yes":
+            return {"error": "bad_change"}
+        donation = self._donation()
+        try:
+            queued = donation.retry_refused(self._library_stores(), self._settings, book, page)
+        except OSError:
+            return {"error": "unreadable"}
+        session = self._session
+        if session is not None:
+            session.send_now()
+        elif queued:
+            Thread(target=donation.send_waiting, args=(self._settings, self._closing), daemon=True).start()
+        return {**self.donation_status(), "queued": queued}
+
     def consent_seen(self) -> dict:
         """The update's one-time consent screen was shown: never offer it again on its own."""
         with self._lock:
@@ -643,7 +659,7 @@ class Api:
         """``donation_status`` plus the pages behind its counts: each done public-domain page not yet sent, and why."""
         donation = self._donation()
         try:
-            pages = donation.pending_pages(self._library_stores())
+            pages = donation.pending_pages(self._library_stores(), self.preferences()["consent"] == "yes")
         except OSError:
             return {"error": "unreadable"}
         return {**self.donation_status(), "pages": pages}

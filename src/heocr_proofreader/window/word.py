@@ -44,3 +44,22 @@ def read_word(path: Path) -> str:
     if not text.strip():
         raise PartError("no_pages")
     return text
+
+
+def read_word_anchors(path: Path) -> list[str]:
+    """The first words of each page as a typist marked them: runs highlighted light blue (cyan). Empty when there are none."""
+    from heocr_proofreader.imported import anchors_in
+
+    try:
+        with ZipFile(path) as archive:
+            with archive.open("word/document.xml") as content:
+                body = parse(content).getroot().find(W + "body")
+    except (BadZipFile, KeyError, OSError, ParseError, DefusedXmlException):
+        return []
+    runs: list[tuple[str, bool]] = []
+    for run in (body.iter(W + "r") if body is not None else ()):
+        shade = run.find(f"{W}rPr/{W}highlight")
+        text = "".join(t.text or "" for t in run.iter(W + "t"))
+        if text:
+            runs.append((text, shade is not None and shade.get(W + "val") == "cyan"))
+    return anchors_in(runs)

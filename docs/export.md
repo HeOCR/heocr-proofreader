@@ -26,3 +26,16 @@ The Word and text exports of the app default to the **proofreading-ready** prese
 - No space before `? ! : ; . , )` and none after `(`.
 - Letter-spaced emphasis (four or more single letters separated by spaces, such as מ ו ד ג ש) becomes one word marked bold (`**מודגש**`), real bold in Word. Shorter runs are left alone.
 - Proofreader notes (Word comments) and the printed layout (verse halves, tabs) are not part of this preset.
+
+## Importing an existing transcription
+
+Menu → "Import an existing transcription" lays a typed version of the book (.docx or .txt) over the pages heocr has read.
+The transcription is the default for every word. Only where its letters differ from the OCR is a place marked ("strong"),
+with the transcription's word first and the OCR's second; the word's crop from the scan is shown as for any marked word,
+and Next steps through the suspects only. Differences in niqqud, punctuation and full or defective spelling are not
+suspects. Words the proofreader already settled are never touched. The export is the proofreading-ready export.
+
+The file is cut into pages by the words that match each page's OCR; in a Word file, words highlighted light blue are read as
+the first words of each page and cut the book exactly when their count fits the pages. `&&&` (start of a work) and
+`[a title added by the typist]` are editing marks and are dropped. The optional integrity check marks quotation marks and
+brackets that were opened and not closed (soft). Code: `imported.py`.

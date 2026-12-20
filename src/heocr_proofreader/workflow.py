@@ -14,7 +14,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from heocr_proofreader import editing
+from heocr_proofreader import editing, imported
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
@@ -542,6 +542,32 @@ class Session:
             return {"pages": list(cut.pages), "left": cut.left, "unsure": cut.unsure,
                     "unread": [p for p in book.pages if p not in read]}
 
+    def import_transcription(self, text: str, anchors: list[str] | None = None, integrity: bool = False) -> dict:
+        """An existing transcription of the whole book, laid over the pages heocr has read: the transcription's words are
+        the draft, and only where it differs from the OCR is a place marked. {"pages", "left", "unsure", "unread", "suspects"}."""
+        with self._lock:
+            book = self.store.book()
+            pages = [(p, r) for p in book.pages for r in self._heocr(p)]
+            if not pages:
+                raise PartError("read_first")
+            text = imported.clean(text)
+            cut = imported.split(text, anchors or [], len(book.pages)) if anchors and len(pages) == len(book.pages) else None
+            if cut is not None:
+                found = {book.pages[k]: part for k, part in cut.items()}
+                left, unsure = [], []
+            else:
+                matched = self.parts.deciding.split_pasted(text, pages)
+                found, left, unsure = matched.pages, matched.left, matched.unsure
+            self.store.save_transcription(text, found, integrity)
+            read = {p for p, _ in pages}
+            changed = [p for p in book.pages if p in read and self._draft(p)]
+            suspects = sum(1 for p in book.pages if (t := self.store.text(p)) is not None
+                           for tok in t.tokens() if tok.mark == "strong" and tok.why.startswith("transcription"))
+        for page in changed:
+            self._notify("page", {"page": page})
+        return {"pages": list(found), "left": left, "unsure": unsure, "suspects": suspects,
+                "unread": [p for p in book.pages if p not in read], "anchored": cut is not None}
+
     def reference_diff(self, page: str) -> dict:
         """This page's lines beside its part of the reference text: {"reference": bool, "lines", "compared"}."""
         with self._lock:
@@ -945,6 +971,9 @@ class Session:
         weights = self._visible_weights if page == self._visible else self.store.weights().for_vote()
         draft = self.parts.deciding.decide(page, good, self._print(page), weights, current, **self._folio_hint(page))
         draft.readings = sorted(good)
+        transcription = self.store.transcription(page)
+        if transcription is not None:
+            draft = imported.apply(draft, transcription[0], integrity=transcription[1])
         if page != self._visible:
             self._revotes.pop(page, None)
         if current and replace(draft, revision=current.revision) == current:

@@ -23,7 +23,7 @@ from heocr_proofreader.workflow import UNDO, Session, set_consent
 
 from .credits import catalog
 from .search import BookSearch
-from .word import read_word
+from .word import read_word, read_word_anchors
 
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
@@ -747,6 +747,30 @@ class Api:
                 return {"error": "bad_change"}
             try:
                 return session.import_reference(text)
+            except PartError as error:
+                return {"error": error.code}
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
+
+    def import_transcription(self, integrity: bool = False) -> dict | None:
+        """Open a native picker for an existing transcription (.docx or .txt) and lay it over the pages heocr has read."""
+        with self._lock:
+            session = self._session
+            if session is None:
+                return {"error": "bad_change"}
+        path = self._pick_reference()
+        if path is None:
+            return None
+        try:
+            text = read_reference(path)
+            anchors = read_word_anchors(path) if path.suffix.lower() == ".docx" else []
+        except (OSError, ValueError):
+            return {"error": "unreadable"}
+        with self._lock:
+            if self._session is not session or self._closing.is_set():
+                return {"error": "bad_change"}
+            try:
+                return session.import_transcription(text, anchors, bool(integrity))
             except PartError as error:
                 return {"error": error.code}
             except (OSError, ValueError):

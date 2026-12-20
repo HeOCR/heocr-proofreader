@@ -87,3 +87,27 @@ def test_unclosed_brackets_and_quotes_are_soft_marked_when_asked():
     assert {t.text for t in out.tokens() if t.why == 'unclosed'} == {'(שלום', '"הביתה'}
     plain = imported.apply(page('הוא אמר (שלום'), 'הוא אמר (שלום')
     assert not any(t.why == 'unclosed' for t in plain.tokens())
+
+
+def test_clean_drops_quote_marks():
+    assert imported.clean("אמר התחלהה ציטוט כאן סוףף ואז הלך") == "אמר ציטוט כאן ואז הלך"
+    assert imported.clean("התחלה וסוף") == "התחלה וסוף"
+
+
+def test_split_global_keeps_boundaries_in_step():
+    pages = [["אחד", "שניים", "שלושה", "ארבעה"], ["חמישה", "ששה", "שבעה", "שמונה"], ["תשעה", "עשרה", "אחת", "שתים"]]
+    text = "אחד שניים שלושה ארבעה חמישה ששה נוסף שבעה שמונה תשעה עשרה אחת שתים"
+    cut = imported.split_global(text, pages)
+    assert cut == {0: "אחד שניים שלושה ארבעה", 1: "חמישה ששה נוסף שבעה שמונה", 2: "תשעה עשרה אחת שתים"}
+
+
+def test_split_global_none_when_nothing_matches():
+    assert imported.split_global("אלף בית גימל דלת", [["זזזז", "חחחח"], ["טטטט", "יייי"]]) is None
+
+
+def test_unmatched_first_line_becomes_running_head():
+    draft = page("גיליון 8 קיץ 2004", "היא הלכה אל הים")
+    out = imported.apply(draft, "היא הלכה אל הים")
+    assert out.lines[0].kind == "running_head"
+    assert all(not t.mark for t in out.lines[0].tokens) and out.lines[0].tokens[0].text == "גיליון"
+    assert not [t for t in out.tokens() if t.mark]

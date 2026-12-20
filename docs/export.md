@@ -61,3 +61,5 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
 - Right to left everywhere; font Narkisim 12 pt; headings use Word's Heading 1.
 
 Not in this version: pictures are not cut from the scan and placed in the file.
+
+Look-alike letters of other scripts inside a Hebrew word (an Arabic waw for a vav, a Cyrillic letter) are replaced by the Hebrew letter when the match is unambiguous; any other foreign-script letter stuck to Hebrew, or character outside the usual set, is highlighted yellow for a last check. The result of the export has an `odd` count of such characters.

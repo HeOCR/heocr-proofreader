@@ -1421,7 +1421,7 @@ async function showExport() {
   $("close-export").classList.remove("primary");
   $("export-path").hidden = $("reveal-export").hidden = true;
   $("export-dialog").querySelector(".dialog-status").textContent = "";
-  $("save-export").hidden = false;
+  $("save-export").hidden = $("save-export-by").hidden = false;
   $("export-dialog").showModal();
 }
 
@@ -2515,8 +2515,8 @@ $("finished-word").onclick = () => {
 $("reveal-export").onclick = () => act(() => request("reveal_export"));
 $("export").onclick = () => act(showExport);
 $("close-export").onclick = $("dismiss-export").onclick = () => $("export-dialog").close();
-$("save-export").onclick = () => act(async () => {
-  const result = await request("export_word", $("export-layout").checked);
+const saveExport = benYehuda => act(async () => {
+  const result = await request("export_word", $("export-layout").checked, benYehuda);
   if (result) {
     exportCounts(result.undone.length, result.strong);
     $("export-counts").hidden = $("export-ready").hidden = true;
@@ -2525,9 +2525,15 @@ $("save-export").onclick = () => act(async () => {
     $("export-path").textContent = result.path ?? "";
     $("export-path").hidden = $("reveal-export").hidden = !result.path;
     $("close-export").focus();
-    $("save-export").hidden = true;
+    $("save-export").hidden = $("save-export-by").hidden = true;
   }
 });
+$("save-export").onclick = () => saveExport(false);
+$("save-export-by").onclick = () => saveExport(true);
+$("menu-export-by").onclick = () => {
+  $("book-menu").open = false;
+  act(showExport);
+};
 $("save-text").onclick = () => act(async () => {
   const result = await request("export_text", $("text-marks").checked, $("export-layout").checked);
   if (result) {

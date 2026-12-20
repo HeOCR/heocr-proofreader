@@ -799,11 +799,12 @@ class Api:
             except (OSError, ValueError):
                 return {"error": "unreadable"}
 
-    def export_word(self, layout: bool = False) -> dict | None:
-        """Save the book as Word: the proofreading-ready text (default) or, with ``layout``, the printed lines and layout."""
+    def export_word(self, layout: bool = False, ben_yehuda: bool = False) -> dict | None:
+        """Save the book as Word: the proofreading-ready text (default), with ``layout`` the printed lines and layout, or with
+        ``ben_yehuda`` a file that follows the Project Ben-Yehuda digitisation rules."""
         import webview
 
-        if not isinstance(layout, bool):
+        if not isinstance(layout, bool) or not isinstance(ben_yehuda, bool):
             return {"error": "bad_change"}
         with self._lock:
             session = self._session
@@ -827,7 +828,8 @@ class Api:
             if self._session is not session or self._closing.is_set():
                 return {"error": "bad_change"}
             try:
-                result = (session.export(target, preserve_lines=True) if layout
+                result = (session.export(target, preset="ben-yehuda") if ben_yehuda
+                          else session.export(target, preserve_lines=True) if layout
                           else session.export(target, preset="proofreading-ready"))
                 self._last_export = target
                 return {**result, "path": str(target)}

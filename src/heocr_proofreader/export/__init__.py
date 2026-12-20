@@ -14,7 +14,7 @@ from heocr_proofreader.store import Store
 
 from heocr_proofreader import marks as typed
 from ._notes import paired_notes, part_notes
-from . import _ready
+from . import _ready, _benyehuda
 from ._text import export_text  # noqa: F401
 from ._paragraphs import BODY_KINDS, MARGIN_KINDS, continues_page, printed_body
 from ._speakers import inline_end, label_end, standalone
@@ -191,6 +191,8 @@ def _check_editor_lock(target: Path) -> None:
 def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, preset: str = _ready.LAYOUT) -> dict:
     target = Path(target)
     _check_editor_lock(target)
+    if preset == _benyehuda.BEN_YEHUDA:
+        return _benyehuda.export(store, target)
     if preset not in _ready.PRESETS:
         raise ValueError(preset)
     if preset == _ready.READY:

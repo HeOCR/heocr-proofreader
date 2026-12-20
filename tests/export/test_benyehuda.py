@@ -1,0 +1,110 @@
+"""The Ben-Yehuda Word export, on invented pages only."""
+
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+from heocr_proofreader.export import _benyehuda, export_docx
+from heocr_proofreader.model import Page, PageText, TextLine, Token
+from heocr_proofreader.store import Store
+
+W = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
+
+
+def line(ident, text, kind='text', paragraph=1, starts=None):
+    return TextLine(ident, [Token(f'{ident}-{i}', word) for i, word in enumerate(text.split())], kind=kind, paragraph=paragraph, starts=starts)
+
+
+def book(tmp_path, *pages):
+    store = Store.create(tmp_path, 'ספר בדיקה')
+    store.change_book(pages=[f'p{i}' for i in range(1, len(pages) + 1)])
+    for number, lines in enumerate(pages, 1):
+        store.save_page(Page(f'p{number}', state='done'))
+        store.save_text(PageText(f'p{number}', lines))
+    return store
+
+
+def read(target, part='word/document.xml'):
+    with ZipFile(target) as archive:
+        return ET.fromstring(archive.read(part))
+
+
+def texts(root, tag='p'):
+    return [''.join(t.text or '' for t in p.iter(W + 't')) for p in root.iter(W + tag)]
+
+
+def test_tidy_rules():
+    assert _benyehuda.tidy('אמר: “שלום”, ‘כן’ ...') == 'אמר: "שלום", \'כן\'...'
+    assert _benyehuda.tidy('בית-ספר ועל-ידי') == 'בית־ספר ועל־ידי'
+    assert _benyehuda.tidy('בשנים 1948-1967 - הן') == 'בשנים 1948–1967 – הן'
+    assert _benyehuda.tidy('מה ? טוב , כן') == 'מה? טוב, כן'
+    assert _benyehuda.tidy('ה״ם') == 'ה"ם'
+
+
+def test_paragraphs_join_over_pages_and_drop_heads_and_numbers(tmp_path):
+    store = book(tmp_path, [
+        line('r', 'כותרת רצה', 'running_head'),
+        line('a', 'פסקה ראשונה שלמה .', paragraph=1),
+        line('b', 'פסקה שנייה שלא נגמרת', paragraph=2, starts=True),
+        line('n', '17', 'page_number'),
+    ], [
+        line('c', 'וממשיכה בעמוד הבא .', paragraph=1),
+        line('d', 'פסקה שלישית', paragraph=2, starts=True),
+    ])
+    target = tmp_path / 'out.docx'
+    assert export_docx(store, target, preset='ben-yehuda')['pages'] == 2
+    out = texts(read(target))
+    assert out == ['פסקה ראשונה שלמה.', 'פסקה שנייה שלא נגמרת וממשיכה בעמוד הבא.', 'פסקה שלישית']
+    assert not any('כותרת' in t or '17' in t for t in out)
+
+
+def test_footnotes_are_real_and_anchored(tmp_path):
+    store = book(tmp_path, [
+        line('a', 'המילה¹ היא כאן .'),
+        line('f', '¹ זו ההערה על המילה .', 'footnote', paragraph=9),
+    ])
+    target = tmp_path / 'out.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    document = read(target)
+    refs = list(document.iter(W + 'footnoteReference'))
+    assert len(refs) == 1
+    notes = read(target, 'word/footnotes.xml')
+    real = [n for n in notes.iter(W + 'footnote') if n.get(W + 'type') is None]
+    assert len(real) == 1 and real[0].get(W + 'id') == refs[0].get(W + 'id')
+    assert 'זו ההערה על המילה.' in ''.join(t.text or '' for t in real[0].iter(W + 't'))
+    assert 'ההערה' not in ''.join(texts(document))  # the note is not left in the body
+
+
+def test_poem_stanzas_numbers_and_bold(tmp_path):
+    store = book(tmp_path, [
+        line('v1', 'שורה ראשונה', 'verse', 1),
+        line('v2', 'שורה **שנייה** באה', 'verse', 1),
+        line('v3', '{5} שורה שלישית', 'verse', 2),
+    ])
+    target = tmp_path / 'out.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    document = read(target)
+    assert texts(document) == ['שורה ראשונה', 'שורה שנייה באה', '5שורה שלישית']
+    assert len(list(document.iter(W + 'b'))) == 1
+    spacing = [p.find(f'{W}pPr/{W}spacing').get(W + 'after') for p in document.iter(W + 'p')]
+    assert spacing == ['0', '240', '240']
+
+
+def test_latin_text_is_its_own_ltr_run_and_the_document_is_rtl(tmp_path):
+    store = book(tmp_path, [line('a', 'קראתי את Python היום .')])
+    target = tmp_path / 'out.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    document = read(target)
+    assert document.find(f'.//{W}sectPr/{W}bidi') is not None
+    assert all(p.find(f'{W}pPr/{W}bidi') is not None for p in document.iter(W + 'p'))
+    latin = [r for r in document.iter(W + 'r') if r.find(f'{W}rPr/{W}lang') is not None]
+    assert [''.join(t.text for t in r.iter(W + 't')) for r in latin] == ['Python']
+
+
+def test_caption_is_green_and_headings_use_the_heading_style(tmp_path):
+    store = book(tmp_path, [line('h', 'כותרת', 'heading'), line('c', 'איור 1 כיתוב', 'caption', 2)])
+    target = tmp_path / 'out.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    document = read(target)
+    paragraphs = list(document.iter(W + 'p'))
+    assert paragraphs[0].find(f'{W}pPr/{W}pStyle').get(W + 'val') == 'Heading1'
+    assert paragraphs[1].find(f'{W}pPr/{W}shd').get(W + 'fill') == 'E2F0D9'

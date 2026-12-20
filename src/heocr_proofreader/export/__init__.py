@@ -14,6 +14,7 @@ from heocr_proofreader.store import Store
 
 from heocr_proofreader import marks as typed
 from ._notes import paired_notes, part_notes
+from . import _ready
 from ._text import export_text  # noqa: F401
 from ._paragraphs import BODY_KINDS, MARGIN_KINDS, continues_page, printed_body
 from ._speakers import inline_end, label_end, standalone
@@ -187,9 +188,16 @@ def _check_editor_lock(target: Path) -> None:
         raise PartError("file_open")
 
 
-def export_docx(store: Store, target: Path, *, preserve_lines: bool = False) -> dict:
+def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, preset: str = _ready.LAYOUT) -> dict:
     target = Path(target)
     _check_editor_lock(target)
+    if preset not in _ready.PRESETS:
+        raise ValueError(preset)
+    if preset == _ready.READY:
+        pages, undone, strong = _ready.ready_pages(store)
+        footnotes: list[str] = []
+        paragraphs = [(kind, [content]) for kind, content in _ready.ready_paragraphs(pages, footnotes)]
+        return _package(target, store, paragraphs, footnotes, [], undone, strong)
     book, undone, strong = store.book(), [], 0
     paragraphs: list[tuple[str, list[str]]] = []
     footnotes: list[str] = []
@@ -292,6 +300,11 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False) -> 
             cid = len(comments)
             comments.append(f'<w:comment w:id="{cid}" w:author="Proofreader">{paragraph(run(note.text))}</w:comment>')
             page_last.append(f'<w:commentRangeStart w:id="{cid}"/>{run(" ")}<w:commentRangeEnd w:id="{cid}"/><w:r>{RPR}<w:commentReference w:id="{cid}"/></w:r>')
+    return _package(target, store, paragraphs, footnotes, comments, undone, strong)
+
+
+def _package(target, store, paragraphs, footnotes, comments, undone, strong) -> dict:
+    book = store.book()
     body = ''.join(paragraph(''.join(content), kind) for kind, content in paragraphs)
     types = [('document', 'document.main'), ('styles', 'styles'), ('footnotes', 'footnotes'), ('comments', 'comments')]
     overrides = ''.join(f'<Override PartName="/word/{name}.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.{typ}+xml"/>' for name, typ in types)

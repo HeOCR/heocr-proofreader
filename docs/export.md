@@ -15,3 +15,14 @@ The screen-to-Word test checks each word of the invented book in order, includin
 ## Typed marks and the text export
 
 `**bold**`, `^{12}` and `[^1]` with a `[^1]: note` line (`heocr_proofreader.marks`) are kept in the saved text. The Word export turns them into real bold, real superscript and real footnotes. The printed marker is kept as typed (per page, not renumbered): a footnote marker uses Word's custom mark, so a book whose notes are not 1..n keeps its own signs. A mark with no partner (an odd number of `**` on a page, a `[^9]` with no note line) stays plain text. The text export (`export_text`) writes a UTF-8 `.txt` of the book without running heads and page numbers; the marks are kept by default, or stripped with `strip_marks`.
+
+## The proofreading-ready preset
+
+The Word and text exports of the app default to the **proofreading-ready** preset (`heocr_proofreader.export._ready`). The checkbox "Keep the printed lines and layout" in the export dialog gives the older layout export instead; the library functions `export_docx` and `export_text` still default to the layout, and take `preset="proofreading-ready"`.
+
+- Hard paragraph breaks only. The prose lines of one paragraph become one paragraph, with no soft line breaks. In a poem every line is a paragraph of its own. A paragraph that goes on over a page boundary is not joined: the page marker closes the page.
+- The printed page number is a separate marker paragraph, `[עמ׳ 17]`, at the end of its page, never inside the page text. The page's lines are in the draft's reading order, so a two-column page flows on from its first column into the next. Running heads are left out.
+- A word split at the end of a line by a hyphen or a maqaf is joined when the two halves make a word of the lexicon (`deciding/hebrew_words.txt.gz`, with prefixes). A maqaf whose halves are both words and whose join is not a word (a real compound such as על־ידי) keeps its maqaf, with no space. A hyphen that makes no word stays as printed.
+- No space before `? ! : ; . , )` and none after `(`.
+- Letter-spaced emphasis (four or more single letters separated by spaces, such as מ ו ד ג ש) becomes one word marked bold (`**מודגש**`), real bold in Word. Shorter runs are left alone.
+- Proofreader notes (Word comments) and the printed layout (verse halves, tabs) are not part of this preset.

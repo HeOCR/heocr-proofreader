@@ -62,6 +62,9 @@ class Blk:
     starts: bool | None = None  # the line opened a paragraph (printed indent), when the draft knows
     stanza: int = 0
     last: bool = False  # the last line of a stanza
+    y: float | None = None  # where the block opens on its page (0 to 1), when the lines have places
+    image: bytes = b''  # a 'figure': the picture as JPEG
+    size: tuple[int, int] = (0, 0)  # and its size in pixels
 
 
 # -- foreign letters ---------------------------------------------------------------------------------------------------------
@@ -242,14 +245,14 @@ def _page(lines, notes: list[str]) -> list[Blk]:
         text = text_of(row, line).strip()
         kind = {'footnote': 'text'}.get(line.kind, line.kind)
         if kind == 'verse':
-            blocks.append(Blk('verse', text, stanza=line.paragraph))
+            blocks.append(Blk('verse', text, stanza=line.paragraph, y=line.box[1] if line.box else None))
         else:
             same = (previous is not None and kind in ('text',) and previous.kind in ('text', 'footnote') and line.starts is not True
                     and previous.paragraph == line.paragraph and blocks and blocks[-1].kind == 'text')
             if same:
                 blocks[-1].text = _ready.join(blocks[-1].text, text)
             else:
-                blocks.append(Blk(kind, text, starts=line.starts))
+                blocks.append(Blk(kind, text, starts=line.starts, y=line.box[1] if line.box else None))
         previous = line
     for index, block in enumerate(blocks):
         if block.kind == 'verse' and (index + 1 == len(blocks) or blocks[index + 1].kind != 'verse'
@@ -280,6 +283,31 @@ def typed_notes(blocks: list[Blk], notes: list[str]) -> list[Blk]:
     return out
 
 
+def _page_figures(scan, lines) -> list[Blk]:
+    """The pictures of a page cut from its scan, as blocks; none when there is no scan or it cannot be read."""
+    from . import _figures
+
+    try:
+        if not scan.is_file():
+            return []
+        found = _figures.find(scan, lines)
+        blocks = []
+        for box in found:
+            data, size = _figures.crop(scan, box)
+            blocks.append(Blk('figure', '', y=box[1], image=data, size=size))
+        return blocks
+    except (OSError, ValueError):
+        return []
+
+
+def _place(blocks: list[Blk], figures: list[Blk]) -> list[Blk]:
+    """Each picture goes before the first block that opens lower on the page than the picture's top."""
+    for figure in figures:
+        at = next((i for i, b in enumerate(blocks) if b.y is not None and b.y > figure.y), len(blocks))
+        blocks.insert(at, figure)
+    return blocks
+
+
 def pages_of(store) -> tuple[list[list[Blk]], list[str], int, list[str]]:
     book, undone, strong, pages, notes = store.book(), [], 0, [], []
     for page in book.pages:
@@ -289,7 +317,10 @@ def pages_of(store) -> tuple[list[list[Blk]], list[str], int, list[str]]:
         if not text:
             continue
         strong += sum(t.mark == 'strong' for t in text.tokens())
-        if blocks := _page(text.lines, notes):
+        blocks = _page(text.lines, notes)
+        if figures := _page_figures(store.scan(page), text.lines):
+            blocks = _place(blocks, figures)
+        if blocks:
             pages.append(blocks)
     return pages, undone, strong, notes
 
@@ -306,6 +337,9 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
                 out.append(block)
     kept = []
     for block in out:
+        if block.kind == 'figure':
+            kept.append(block)
+            continue
         if block.kind != 'verse':
             block.text = tidy(block.text)
         if tidy(_NUMBER.sub('', block.text)):
@@ -399,12 +433,35 @@ def _para(content: str, style='', jc='', after=None, shade=False, indent='') -> 
 NUMBER_WIDTH = 680
 
 
-def document_parts(blocks: list[Blk], notes: list[str]) -> tuple[str, list[str]]:
-    """The body xml and the footnotes' xml, one footnote per reference, in the order of the references."""
+EMU = 9525  # per pixel at 96 dpi
+MAX_WIDTH, MAX_HEIGHT = 5_700_000, 7_000_000  # the text area of the page, in EMU
+
+
+def _drawing(number: int, size: tuple[int, int]) -> str:
+    width, height = size[0] * EMU, size[1] * EMU
+    shrink = min(1.0, MAX_WIDTH / width, MAX_HEIGHT / height)
+    width, height = round(width * shrink), round(height * shrink)
+    return (f'<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">'
+            f'<wp:extent cx="{width}" cy="{height}"/><wp:docPr id="{number}" name="Picture {number}"/>'
+            '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+            '<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">'
+            f'<pic:nvPicPr><pic:cNvPr id="{number}" name="image{number}.jpg"/><pic:cNvPicPr/></pic:nvPicPr>'
+            f'<pic:blipFill><a:blip r:embed="img{number}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>'
+            f'<pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{width}" cy="{height}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr>'
+            '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>')
+
+
+def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | None = None) -> tuple[str, list[str]]:
+    """The body xml and the footnotes' xml, one footnote per reference, in the order of the references. The pictures' bytes are
+    added to ``media``: picture n is ``word/media/image{n}.jpg``, related as ``img{n}``."""
     numbered = any(_NUMBER.match(block.text) for block in blocks if block.kind == 'verse')
     body, used = [], []
+    media = media if media is not None else []
     for block in blocks:
-        if block.kind == 'verse':
+        if block.kind == 'figure':
+            media.append(block.image)
+            body.append(_para(_drawing(len(media), block.size), jc='center', after=60))
+        elif block.kind == 'verse':
             match = _NUMBER.match(block.text)
             line = tidy(_NUMBER.sub('', block.text))
             after = 240 if block.last else 0
@@ -458,13 +515,15 @@ def export(store, target: Path) -> dict:
     _check_editor_lock(target)
     ODD[0] = 0
     pages, undone, strong, notes = pages_of(store)
-    body, footnotes = document_parts(paragraphs(pages), notes)
+    media: list[bytes] = []
+    body, footnotes = document_parts(paragraphs(pages), notes, media)
     ns = (f'xmlns:w="{W}" xmlns:r="{R}"')
     content_types = 'application/vnd.openxmlformats-officedocument.wordprocessingml.'
     files = {
         '[Content_Types].xml': (f'{XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
                                 '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
                                 '<Default Extension="xml" ContentType="application/xml"/>'
+                                '<Default Extension="jpg" ContentType="image/jpeg"/>'
                                 f'<Override PartName="/word/document.xml" ContentType="{content_types}document.main+xml"/>'
                                 f'<Override PartName="/word/styles.xml" ContentType="{content_types}styles+xml"/>'
                                 f'<Override PartName="/word/footnotes.xml" ContentType="{content_types}footnotes+xml"/>'
@@ -473,7 +532,9 @@ def export(store, target: Path) -> dict:
         'word/_rels/document.xml.rels': (f'{XML}<Relationships xmlns="{P}">'
                                          f'<Relationship Id="s" Type="{R}/styles" Target="styles.xml"/>'
                                          f'<Relationship Id="f" Type="{R}/footnotes" Target="footnotes.xml"/>'
-                                         f'<Relationship Id="t" Type="{R}/settings" Target="settings.xml"/></Relationships>'),
+                                         f'<Relationship Id="t" Type="{R}/settings" Target="settings.xml"/>'
+                                         + ''.join(f'<Relationship Id="img{n}" Type="{R}/image" Target="media/image{n}.jpg"/>'
+                                                   for n in range(1, len(media) + 1)) + '</Relationships>'),
         'word/settings.xml': f'{XML}<w:settings {ns}><w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr></w:settings>',
         'word/styles.xml': XML + STYLES,
         'word/footnotes.xml': (f'{XML}<w:footnotes {ns}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>'
@@ -487,6 +548,8 @@ def export(store, target: Path) -> dict:
         with os.fdopen(fd, 'w+b') as handle, zipfile.ZipFile(handle, 'w', zipfile.ZIP_DEFLATED) as archive:
             for name, data in files.items():
                 archive.writestr(name, data)
+            for number, data in enumerate(media, 1):
+                archive.writestr(f'word/media/image{number}.jpg', data)
         try:
             _check_editor_lock(target)
             os.replace(temp, target)

@@ -326,6 +326,36 @@ class Store:
         except FileNotFoundError:
             return None
 
+    # -- an existing transcription, laid over the draft of each page -----------------------------------
+
+    def save_transcription(self, text: str, pages: dict[str, str], integrity: bool = False) -> None:
+        """Keep the transcription as it came, its part for each page, and the option; a new one replaces the old."""
+        with self._lock:
+            folder = self.folder / "transcription"
+            parts = folder / "pages"
+            parts.mkdir(parents=True, exist_ok=True)
+            for old in parts.glob("*.txt"):
+                old.unlink()
+            for page, part in pages.items():
+                self.page_folder(page)  # checks the id
+                (parts / f"{page}.txt").write_text(part, "utf-8")
+            (folder / "book.txt").write_text(text, "utf-8")
+            self._write(folder / "options.json", {"integrity": bool(integrity)})
+
+    def transcription(self, page: str) -> tuple[str, bool] | None:
+        """This page's part of the transcription and whether unclosed quotes and brackets are marked."""
+        self.page_folder(page)
+        folder = self.folder / "transcription"
+        try:
+            part = (folder / "pages" / f"{page}.txt").read_text("utf-8")
+        except FileNotFoundError:
+            return None
+        options = self._read(folder / "options.json") if (folder / "options.json").is_file() else {}
+        return part, bool((options or {}).get("integrity"))
+
+    def has_transcription(self) -> bool:
+        return (self.folder / "transcription" / "book.txt").is_file()
+
     def save_pasted(self, text: str) -> Path:
         """Keep pasted text as it came."""
         with self._lock:

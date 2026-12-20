@@ -2557,6 +2557,29 @@ $("read-all").onclick = () => act(async () => {
 });
 $("open-paste").onclick = $("menu-paste").onclick = showPaste;
 $("menu-reference").onclick = $("compare-reference").onclick = () => act(showReference);
+$("menu-transcription").onclick = () => {
+  $("book-menu").open = false;
+  closeEditor(false);
+  $("transcription-report").hidden = true;
+  $("transcription-dialog").showModal();
+};
+$("close-transcription").onclick = () => $("transcription-dialog").close();
+$("transcription-file").onclick = () => act(async () => {
+  const report = await request("import_transcription", $("transcription-integrity").checked);
+  if (!report) return;
+  state.book = await call("book_view");
+  const box = $("transcription-report");
+  pasteReport(report, box);
+  const line = el("p");
+  line.append(icon("info"), document.createTextNode(t("transcriptionSuspects", {count: report.suspects})));
+  box.append(line);
+  if (report.unread?.length) {
+    const more = el("p");
+    more.append(icon("info"), document.createTextNode(t("referenceUnread", {count: report.unread.length})));
+    box.append(more);
+  }
+  drawPage(await call("page_view", state.page, true));
+});
 $("close-reference").onclick = () => $("reference-dialog").close();
 $("reference-letters").onchange = () => act(drawReferenceDiff);
 $("reference-file").onclick = () => act(async () => {

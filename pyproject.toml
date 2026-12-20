@@ -4,12 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "heocr-proofreader"
-version = "0.1.0b25"
+version = "0.1.0b26"
 description = "HeOCR Proofreader: a first draft of a scanned Hebrew book, and exactly where to look."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_LICENSES.md"]
+license-files = ["LICENSE", "NOTICE", "NOTICE-scan2word.md", "THIRD_PARTY_LICENSES.md"]
 authors = [{ name = "HeOCR maintainers" }]
 # The pins are in the Briefcase section and, for a checkout, in the "app" extra.
 dependencies = []
@@ -43,7 +43,7 @@ project_name = "HeOCR Proofreader"
 bundle = "io.github.heocr"
 # Windows replaces an installed version only by one whose first three numbers are higher, so this grows with every
 # published beta: beta.1 was 0.1.0, beta.2 0.1.1.
-version = "0.1.25"
+version = "0.1.26"
 url = "https://heocr.github.io"
 license = "Apache-2.0"
 author = "HeOCR maintainers"

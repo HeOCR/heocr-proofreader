@@ -8,3 +8,6 @@ each under its own permissive licence. It bundles no copyleft component.
 
 Portions of this software are copyright © 2025 The FreeType Project (www.freetype.org).
 All rights reserved.
+
+The "Export to Word in Ben-Yehuda format" function is adapted from scan2word by Boris Segal (MIT licence): see
+NOTICE-scan2word.md.

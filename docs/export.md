@@ -39,3 +39,25 @@ The file is cut into pages by the words that match each page's OCR; in a Word fi
 the first words of each page and cut the book exactly when their count fits the pages. `&&&` (start of a work) and
 `[a title added by the typist]` are editing marks and are dropped. The optional integrity check marks quotation marks and
 brackets that were opened and not closed (soft). Code: `imported.py`.
+
+## Export to Word in Ben-Yehuda format
+
+The export dialog (and the book menu) has a button "Export to Word in Ben-Yehuda format" (ייצוא לוורד בפורמט פב"י). It writes a Word file that
+follows the Project Ben-Yehuda digitisation rules (`preset="ben-yehuda"`, code in `export/_benyehuda.py`). The rules and the way the
+Word file is built are adapted, with credit, from **scan2word** by Boris Segal (MIT licence, see `NOTICE-scan2word.md`); the part of
+his tool that talks to Gemini is not used: the input is heocr's reading as the proofreader corrected it.
+
+- Paragraphs by the source, joined over a page break when the paragraph is not finished (no closing mark, and the next page does not
+  open with an indented line). Running heads and page numbers are left out.
+- Real Word footnotes, anchored where the page refers to them (a printed note at the foot is paired with its one reference in the
+  text; the proofreader's typed `[^1]` notes work the same). A note that cannot be paired stays in the text.
+- Poetry: every line is a paragraph, stanzas are set apart; a printed line number typed as `{5} text` stays as the number in the
+  margin with a hanging indent.
+- A word split at the end of a line is joined (lexicon, as in the proofreading-ready export).
+- One kind of quotation marks (`"` and `'`), gershayim, maqaf (`־` inside a word) and dash (`–` with a space each side, none between
+  numbers); no space before `, . ; : ! ?`; Hebrew letter ligatures and doubled niqqud marks are normalised.
+- `**bold**` is bold, `^{12}` is superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
+- A caption (text beside a picture) has a green background. Latin text is a left-to-right run inside the right-to-left paragraph.
+- Right to left everywhere; font Narkisim 12 pt; headings use Word's Heading 1.
+
+Not in this version: pictures are not cut from the scan and placed in the file.

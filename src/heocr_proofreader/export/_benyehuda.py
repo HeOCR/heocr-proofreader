@@ -1,0 +1,394 @@
+"""The Ben-Yehuda Word export: a Word file that follows the Project Ben-Yehuda rules for digitised text.
+
+The rules and the way the Word file is put together are adapted from ``scan2word``, a browser tool by Boris Segal (a Ben-Yehuda
+volunteer) that turns a Gemini reading into a Word file. His code is MIT licensed, and so is this adaptation (see
+``NOTICE-scan2word.md`` in the repository). All of the Gemini part is left out: the input here is heocr's reading as the
+proofreader corrected it.
+
+Copyright (c) 2026 Boris Segal (scan2word); adapted by the HeOCR maintainers. MIT licence.
+
+What the file has:
+
+* paragraphs by the source, joined over a page break when the paragraph is not finished, and no running heads or page numbers;
+* real Word footnotes, anchored where the page refers to them;
+* poetry: every line a paragraph of its own, stanzas apart, printed line numbers ``{5}`` kept in the margin;
+* a word cut at the end of a line is joined (with the lexicon, as in the proofreading-ready export);
+* one kind of quotation marks, gershayim, maqaf and dash; no space before ``, . ; : ! ?``;
+* bold (``**bold**``), superscript (``^{12}``) and Rashi script (``<r>text</r>``, the font Noto Rashi Hebrew);
+* a caption (text beside a picture) on a green background; Latin text as its own left-to-right run;
+* right-to-left throughout, in the font Narkisim.
+"""
+from __future__ import annotations
+
+import os
+import re
+import tempfile
+import unicodedata
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from heocr_proofreader import marks as typed
+from heocr_proofreader.layout_marks import note_key, note_start
+from heocr_proofreader.parts import PartError
+
+from . import _ready
+from ._notes import paired_notes, part_notes
+
+BEN_YEHUDA = 'ben-yehuda'
+
+W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+P = 'http://schemas.openxmlformats.org/package/2006/relationships'
+XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+FONT = 'Narkisim'
+RASHI = 'Noto Rashi Hebrew'
+REF_OPEN, REF_CLOSE = '\ue010', '\ue011'  # a footnote reference in the text: REF_OPEN n REF_CLOSE
+_SKIP = ('running_head', 'page_number')
+_NIQQUD = '\u0591-\u05c7'
+_LTR = re.compile(r"[A-Za-z\u00c0-\u024f][A-Za-z0-9\u00c0-\u024f]*(?:[ .,:;/'\u2019&@%+\-\u2013_()]+[A-Za-z0-9\u00c0-\u024f]+)*")
+_REF = re.compile(f'{REF_OPEN}(\\d+){REF_CLOSE}')
+_NUMBER = re.compile(r'^\s*\{(\d{1,4})\}\s*')
+_OPEN_END = re.compile(r'[.!?:;\u2026"\u05f4\'\u2019)\]]$')
+_MAQAF_AFTER = re.compile(rf'([\u05d0-\u05ea][{_NIQQUD}]*)-(?=[\u05d0-\u05ea0-9A-Za-z])')
+_MAQAF_BEFORE = re.compile(r'(?<=[0-9A-Za-z])-(?=[\u05d0-\u05ea])')
+
+
+@dataclass
+class Blk:
+    kind: str  # 'text', 'heading', 'verse' or 'caption'
+    text: str
+    starts: bool | None = None  # the line opened a paragraph (printed indent), when the draft knows
+    stanza: int = 0
+    last: bool = False  # the last line of a stanza
+
+
+# -- text rules --------------------------------------------------------------------------------------------------------------
+
+def _unligate(text: str) -> str:
+    text = re.sub('[\ufb1d-\ufb4f]', lambda m: unicodedata.normalize('NFKD', m.group()), text)
+    text = re.sub(f'[\u05d0-\u05ea][{_NIQQUD}]{{2,}}', lambda m: unicodedata.normalize('NFD', m.group()), text)
+    return re.sub(f'([{_NIQQUD}])\\1+', r'\1', text)
+
+
+def _simplify(text: str) -> str:
+    text = re.sub('[\u201c\u201d\u201e\u201f\u2033\u05f4]', '"', text)
+    text = re.sub('[\u2018\u2019\u201a\u201b\u2032\u05f3]', "'", text)
+    text = text.replace('\u2026', '...').replace('\u2014', '\u2013').replace('\u2015', '\u2013')
+    return re.sub('[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b\u2060\ufeff\u00ad]', '', text)
+
+
+def _dashes(text: str) -> str:
+    text = re.sub('[\u2010\u2011\u2012\u2212]', '-', text)
+    text = _MAQAF_AFTER.sub('\\1\u05be', text)
+    text = _MAQAF_BEFORE.sub('\u05be', text)
+    text = re.sub(r'\s+-\s+', ' \u2013 ', text)
+    text = re.sub(r'\d+(?:[-\u2013]\d+)+', lambda m: '\u2013'.join(re.split('[-\u2013]', m.group())) if len(re.split('[-\u2013]', m.group())) == 2 else m.group(), text)
+    text = re.sub(r'^[-\u2013]\s*(?=[^\s\d])', '\u2013 ', text)
+
+    def between(match):
+        before, after = match.group(1), text[match.end():match.end() + 1]
+        return before + '\u2013' if before.isdigit() and after.isdigit() else before + ' \u2013 '
+
+    text = re.sub(r'(\S)\s*\u2013\s*(?=\S)', between, text)
+    return re.sub(r'\s*\u05be\s*', '\u05be', text)
+
+
+def tidy(text: str) -> str:
+    """The Ben-Yehuda rules for the characters of one paragraph."""
+    text = _simplify(_unligate(text))
+    text = re.sub('[\u200e\u200f\u202a-\u202e]', '', text)
+    text = re.sub(r'\s*\n\s*', ' ', text)
+    text = re.sub('[\t\u00a0\u2000-\u200a]+', ' ', text)
+    text = re.sub(' {2,}', ' ', text)
+    text = _dashes(text)
+    text = re.sub(r' +([,.;:!?)\]}])', r'\1', text)
+    text = re.sub(r'([(\[{]) +', r'\1', text)
+    return re.sub(' {2,}', ' ', text).strip()
+
+
+def _open(text: str) -> bool:
+    """A paragraph that has not ended: no closing mark at its end (bold stars and note references do not count)."""
+    text = re.sub(f'(?:{REF_OPEN}\\d+{REF_CLOSE}|\\*\\*)+\\s*$', '', text.strip()).strip()
+    return bool(text) and not _OPEN_END.search(text)
+
+
+# -- the pages ---------------------------------------------------------------------------------------------------------------
+
+def _footnote_text(group) -> str:
+    text = ''
+    for line in group:
+        text = _ready.join(text, line.text.strip()) if text else line.text.strip()
+    mark = note_start(text)
+    return text[len(mark):].strip() if mark else text
+
+
+def _page(lines, notes: list[str]) -> list[Blk]:
+    lines = part_notes([line for line in lines if line.text.strip()])
+    refs: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
+    skip: set[int] = set()
+    for (row, col, start, stop), place, group in paired_notes(lines):
+        notes.append(_footnote_text(group))
+        refs.setdefault((row, col), []).append((start, stop, len(notes)))
+        skip.update(range(place, place + len(group)))
+
+    def text_of(row: int, line) -> str:
+        words = []
+        for col, token in enumerate(t for t in line.tokens if t.text.strip()):
+            value = token.text
+            for start, stop, number in sorted(refs.get((row, col), ()), reverse=True):
+                value = value[:start] + f'{REF_OPEN}{number}{REF_CLOSE}' + value[stop:]
+            words.append(value)
+        return ' '.join(words)
+
+    blocks: list[Blk] = []
+    previous = None
+    for row, line in enumerate(lines):
+        if row in skip or line.kind in _SKIP:
+            continue
+        text = text_of(row, line).strip()
+        kind = {'footnote': 'text'}.get(line.kind, line.kind)
+        if kind == 'verse':
+            blocks.append(Blk('verse', text, stanza=line.paragraph))
+        else:
+            same = (previous is not None and kind in ('text',) and previous.kind in ('text', 'footnote') and line.starts is not True
+                    and previous.paragraph == line.paragraph and blocks and blocks[-1].kind == 'text')
+            if same:
+                blocks[-1].text = _ready.join(blocks[-1].text, text)
+            else:
+                blocks.append(Blk(kind, text, starts=line.starts))
+        previous = line
+    for index, block in enumerate(blocks):
+        if block.kind == 'verse' and (index + 1 == len(blocks) or blocks[index + 1].kind != 'verse'
+                                      or blocks[index + 1].stanza != block.stanza):
+            block.last = True
+    return typed_notes(blocks, notes)
+
+
+def typed_notes(blocks: list[Blk], notes: list[str]) -> list[Blk]:
+    """The proofreader's typed notes (``[^1]`` with a ``[^1]: note`` line) become the same references as printed ones."""
+    found = {}
+    for block in blocks:
+        if match := typed.NOTE_LINE.match(block.text):
+            found.setdefault(match.group(1), match.group(2))
+    used = {m.group(1) for block in blocks if not typed.NOTE_LINE.match(block.text) for m in re.finditer(r'\[\^([^\[\]\s]{1,12})\]', block.text)}
+    numbers = {}
+    for key in found:
+        if key in used:
+            notes.append(found[key])
+            numbers[key] = len(notes)
+    out = []
+    for block in blocks:
+        if typed.NOTE_LINE.match(block.text) and typed.NOTE_LINE.match(block.text).group(1) in numbers:
+            continue
+        block.text = re.sub(r'\[\^([^\[\]\s]{1,12})\]',
+                            lambda m: f'{REF_OPEN}{numbers[m.group(1)]}{REF_CLOSE}' if m.group(1) in numbers else m.group(0), block.text)
+        out.append(block)
+    return out
+
+
+def pages_of(store) -> tuple[list[list[Blk]], list[str], int, list[str]]:
+    book, undone, strong, pages, notes = store.book(), [], 0, [], []
+    for page in book.pages:
+        if store.page(page).state != 'done':
+            undone.append(page)
+        text = store.text(page)
+        if not text:
+            continue
+        strong += sum(t.mark == 'strong' for t in text.tokens())
+        if blocks := _page(text.lines, notes):
+            pages.append(blocks)
+    return pages, undone, strong, notes
+
+
+def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
+    """All the pages' blocks in order; an unfinished paragraph goes on over the page break."""
+    out: list[Blk] = []
+    for blocks in pages:
+        for index, block in enumerate(blocks):
+            if (index == 0 and out and out[-1].kind == 'text' and block.kind == 'text' and block.starts is not True
+                    and _open(out[-1].text)):
+                out[-1].text = _ready.join(out[-1].text, block.text)
+            else:
+                out.append(block)
+    kept = []
+    for block in out:
+        if block.kind != 'verse':
+            block.text = tidy(block.text)
+        if tidy(_NUMBER.sub('', block.text)):
+            kept.append(block)
+    return kept
+
+
+# -- Word --------------------------------------------------------------------------------------------------------------------
+
+def _rpr(bold=False, raised=False, rashi=False, italic=False, latin=False) -> str:
+    props = ''
+    if rashi:
+        props += f'<w:rFonts w:ascii="{RASHI}" w:hAnsi="{RASHI}" w:cs="{RASHI}"/>'
+    if bold:
+        props += '<w:b/><w:bCs/>'
+    if italic:
+        props += '<w:i/><w:iCs/>'
+    if raised:
+        props += '<w:vertAlign w:val="superscript"/>'
+    language = '<w:lang w:val="en-US"/>' if latin else '<w:rtl/>'
+    return f'<w:rPr>{props}{language}</w:rPr>'
+
+
+def _run(text: str, **style) -> str:
+    return f'<w:r>{_rpr(**style)}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
+
+
+def _runs(text: str, **style) -> str:
+    """Text as runs: Latin text is a left-to-right run with a right-to-left mark on each side, so the line stays right-to-left."""
+    out, at = '', 0
+    for match in _LTR.finditer(text):
+        if match.start() > at:
+            out += _run(text[at:match.start()], **style)
+        out += _run('\u200f', **style) + _run(match.group(), latin=True, **{k: v for k, v in style.items() if k != 'latin'}) + _run('\u200f', **style)
+        at = match.end()
+    return out + (_run(text[at:], **style) if at < len(text) or not out else '')
+
+
+_MARKS = re.compile(r'\*\*|\^\{([^{}\s]{1,12})\}|</?r>')
+
+
+def _inline(text: str, notes_in: list, *, italic=False, bold=False) -> str:
+    """A paragraph's runs: bold, superscript and Rashi script from the typed marks, and the footnote references."""
+    out, rashi, at = '', False, 0
+    pieces = re.split(f'({REF_OPEN}\\d+{REF_CLOSE})', text)
+    for piece in pieces:
+        if found := _REF.fullmatch(piece):
+            number = int(found.group(1))
+            notes_in.append(number)
+            out += f'<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/><w:rtl/></w:rPr><w:footnoteReference w:id="{number}"/></w:r>'
+            continue
+        at = 0
+        for match in _MARKS.finditer(piece):
+            if match.start() > at:
+                out += _runs(piece[at:match.start()], bold=bold, rashi=rashi, italic=italic)
+            token = match.group()
+            if token == '**':
+                bold = not bold
+            elif token == '<r>':
+                rashi = True
+            elif token == '</r>':
+                rashi = False
+            else:
+                out += _run(match.group(1), raised=True, bold=bold, italic=italic)
+            at = match.end()
+        if at < len(piece):
+            out += _runs(piece[at:], bold=bold, rashi=rashi, italic=italic)
+    return out
+
+
+def _para(content: str, style='', jc='', after=None, shade=False, indent='') -> str:
+    pstyle = {'FT': '<w:pStyle w:val="FootnoteText"/>', 'H1': '<w:pStyle w:val="Heading1"/>'}.get(style, '')
+    shading = '<w:shd w:val="clear" w:color="auto" w:fill="E2F0D9"/>' if shade else ''
+    spacing = f'<w:spacing w:after="{after}"/>' if after is not None else ''
+    indent = indent or '<w:ind w:left="0" w:right="0" w:firstLine="0"/>'
+    align = f'<w:jc w:val="{jc}"/>' if jc else ''
+    return f'<w:p><w:pPr>{pstyle}{shading}<w:bidi/>{spacing}{indent}{align}</w:pPr>{content}</w:p>'
+
+
+NUMBER_WIDTH = 680
+
+
+def document_parts(blocks: list[Blk], notes: list[str]) -> tuple[str, list[str]]:
+    """The body xml and the footnotes' xml, one footnote per reference, in the order of the references."""
+    numbered = any(_NUMBER.match(block.text) for block in blocks if block.kind == 'verse')
+    body, used = [], []
+    for block in blocks:
+        if block.kind == 'verse':
+            match = _NUMBER.match(block.text)
+            line = tidy(_NUMBER.sub('', block.text))
+            after = 240 if block.last else 0
+            content = _inline(line, used)
+            if not numbered:
+                body.append(_para(content, after=after))
+            elif match:
+                body.append(_para(_run(match.group(1)) + '<w:r><w:tab/></w:r>' + content, after=after,
+                                  indent=f'<w:ind w:left="{NUMBER_WIDTH}" w:right="0" w:hanging="{NUMBER_WIDTH}"/>'))
+            else:
+                body.append(_para(content, after=after, indent=f'<w:ind w:left="{NUMBER_WIDTH}" w:right="0" w:firstLine="0"/>'))
+        elif block.kind == 'caption':
+            body.append(_para(_inline(block.text, used, italic=True), shade=True))
+        elif block.kind == 'heading':
+            body.append(_para(_inline(block.text, used, bold=True), 'H1'))
+        else:
+            body.append(_para(_inline(block.text, used), jc='both'))
+    order = {number: index + 1 for index, number in enumerate(dict.fromkeys(used))}
+    xml = ''.join(body)
+    xml = re.sub(r'<w:footnoteReference w:id="(\d+)"/>', lambda m: f'<w:footnoteReference w:id="{order[int(m.group(1))]}"/>', xml)
+    footnotes = []
+    for number in dict.fromkeys(used):
+        text = tidy(notes[number - 1])
+        footnotes.append(f'<w:footnote w:id="{order[number]}">'
+                         + _para('<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r>' + _run(' ')
+                                 + _inline(re.sub(f'{REF_OPEN}\\d+{REF_CLOSE}', '', text), []), 'FT')
+                         + '</w:footnote>')
+    return xml, footnotes
+
+
+STYLES = (
+    f'<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="{FONT}" w:hAnsi="{FONT}" w:cs="{FONT}"/>'
+    '<w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:bidi="he-IL"/></w:rPr></w:rPrDefault>'
+    '<w:pPrDefault><w:pPr><w:bidi/><w:spacing w:after="120"/></w:pPr></w:pPrDefault></w:docDefaults>'
+    '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:pPr><w:bidi/></w:pPr></w:style>'
+    '<w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/>'
+    '<w:uiPriority w:val="9"/><w:qFormat/><w:pPr><w:keepNext/><w:bidi/><w:spacing w:before="240" w:after="120"/><w:outlineLvl w:val="0"/></w:pPr>'
+    '<w:rPr><w:b/><w:bCs/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr></w:style>'
+    '<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/><w:uiPriority w:val="99"/>'
+    '<w:pPr><w:bidi/><w:spacing w:after="0"/></w:pPr><w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr></w:style>'
+    '<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:uiPriority w:val="99"/>'
+    '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style></w:styles>'
+)
+
+
+def export(store, target: Path) -> dict:
+    """Write the book as a Ben-Yehuda Word file. Returns {"pages", "undone", "strong"} like the other Word exports."""
+    from . import _check_editor_lock
+
+    target = Path(target)
+    _check_editor_lock(target)
+    pages, undone, strong, notes = pages_of(store)
+    body, footnotes = document_parts(paragraphs(pages), notes)
+    ns = (f'xmlns:w="{W}" xmlns:r="{R}"')
+    content_types = 'application/vnd.openxmlformats-officedocument.wordprocessingml.'
+    files = {
+        '[Content_Types].xml': (f'{XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                                '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                                '<Default Extension="xml" ContentType="application/xml"/>'
+                                f'<Override PartName="/word/document.xml" ContentType="{content_types}document.main+xml"/>'
+                                f'<Override PartName="/word/styles.xml" ContentType="{content_types}styles+xml"/>'
+                                f'<Override PartName="/word/footnotes.xml" ContentType="{content_types}footnotes+xml"/>'
+                                f'<Override PartName="/word/settings.xml" ContentType="{content_types}settings+xml"/></Types>'),
+        '_rels/.rels': f'{XML}<Relationships xmlns="{P}"><Relationship Id="r1" Type="{R}/officeDocument" Target="word/document.xml"/></Relationships>',
+        'word/_rels/document.xml.rels': (f'{XML}<Relationships xmlns="{P}">'
+                                         f'<Relationship Id="s" Type="{R}/styles" Target="styles.xml"/>'
+                                         f'<Relationship Id="f" Type="{R}/footnotes" Target="footnotes.xml"/>'
+                                         f'<Relationship Id="t" Type="{R}/settings" Target="settings.xml"/></Relationships>'),
+        'word/settings.xml': f'{XML}<w:settings {ns}><w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr></w:settings>',
+        'word/styles.xml': XML + STYLES,
+        'word/footnotes.xml': (f'{XML}<w:footnotes {ns}><w:footnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:footnote>'
+                               '<w:footnote w:type="continuationSeparator" w:id="0"><w:p><w:r><w:continuationSeparator/></w:r></w:p></w:footnote>'
+                               + ''.join(footnotes) + '</w:footnotes>'),
+        'word/document.xml': (f'{XML}<w:document {ns}><w:body>{body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
+                              '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/><w:bidi/></w:sectPr></w:body></w:document>'),
+    }
+    fd, temp = tempfile.mkstemp(prefix='.' + target.name + '.', suffix='.tmp', dir=target.parent)
+    try:
+        with os.fdopen(fd, 'w+b') as handle, zipfile.ZipFile(handle, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for name, data in files.items():
+                archive.writestr(name, data)
+        try:
+            _check_editor_lock(target)
+            os.replace(temp, target)
+        except PermissionError as error:
+            raise PartError('file_open') from error
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+    return {'pages': len(store.book().pages), 'undone': undone, 'strong': strong}

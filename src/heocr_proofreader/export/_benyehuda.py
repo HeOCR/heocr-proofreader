@@ -63,6 +63,9 @@ class Blk:
     stanza: int = 0
     last: bool = False  # the last line of a stanza
     y: float | None = None  # where the block opens on its page (0 to 1), when the lines have places
+    x: tuple[float, float] | None = None  # the first line's left and right edge (0 to 1)
+    rows: int = 1  # how many lines the block has been joined from
+    end: float = 0.0  # a 'figure': where it ends on the page (0 to 1)
     image: bytes = b''  # a 'figure': the picture as JPEG
     size: tuple[int, int] = (0, 0)  # and its size in pixels
 
@@ -219,7 +222,7 @@ def _footnote_text(group) -> str:
     return text[len(mark):].strip() if mark else text
 
 
-def _page(lines, notes: list[str]) -> list[Blk]:
+def _page(lines, notes: list[str], cuts=()) -> list[Blk]:
     lines = part_notes([line for line in lines if line.text.strip()])
     refs: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
     skip: set[int] = set()
@@ -248,17 +251,29 @@ def _page(lines, notes: list[str]) -> list[Blk]:
             blocks.append(Blk('verse', text, stanza=line.paragraph, y=line.box[1] if line.box else None))
         else:
             same = (previous is not None and kind in ('text',) and previous.kind in ('text', 'footnote') and line.starts is not True
-                    and previous.paragraph == line.paragraph and blocks and blocks[-1].kind == 'text')
+                    and previous.paragraph == line.paragraph and blocks and blocks[-1].kind == 'text'
+                    and not _cut(previous, line, cuts))
             if same:
                 blocks[-1].text = _ready.join(blocks[-1].text, text)
+                blocks[-1].rows += 1
             else:
-                blocks.append(Blk(kind, text, starts=line.starts, y=line.box[1] if line.box else None))
+                blocks.append(Blk(kind, text, starts=line.starts, y=line.box[1] if line.box else None,
+                                  x=(line.box[0], line.box[2]) if line.box else None))
         previous = line
     for index, block in enumerate(blocks):
         if block.kind == 'verse' and (index + 1 == len(blocks) or blocks[index + 1].kind != 'verse'
                                       or blocks[index + 1].stanza != block.stanza):
             block.last = True
     return typed_notes(blocks, notes)
+
+
+def _cut(before, line, cuts) -> bool:
+    """A picture lies between two lines: they are not one paragraph."""
+    if not (before.box and line.box):
+        return False
+    # and a short line right under a picture (its caption) does not run on into the text after it
+    return any(before.box[1] < cut <= line.box[1] or (cut - .01 <= before.box[1] <= cut + .09 and before.box[2] - before.box[0] < .3)
+               or (cut - .09 <= line.box[1] < cut and line.box[2] - line.box[0] < .3) for cut in cuts)
 
 
 def typed_notes(blocks: list[Blk], notes: list[str]) -> list[Blk]:
@@ -294,7 +309,7 @@ def _page_figures(scan, lines) -> list[Blk]:
         blocks = []
         for box in found:
             data, size = _figures.crop(scan, box)
-            blocks.append(Blk('figure', '', y=box[1], image=data, size=size))
+            blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size))
         return blocks
     except (OSError, ValueError):
         return []
@@ -303,8 +318,18 @@ def _page_figures(scan, lines) -> list[Blk]:
 def _place(blocks: list[Blk], figures: list[Blk]) -> list[Blk]:
     """Each picture goes before the first block that opens lower on the page than the picture's top."""
     for figure in figures:
+        # a stray mark or a label the reader found inside the picture belongs to the picture
+        blocks = [b for b in blocks if not (b.kind == 'text' and b.rows == 1 and b.y is not None and figure.y <= b.y < figure.end
+                                            and len(b.text.split()) <= 2 and b.x and figure.x[0] <= b.x[0] and b.x[1] <= figure.x[1])]
         at = next((i for i, b in enumerate(blocks) if b.y is not None and b.y > figure.y), len(blocks))
         blocks.insert(at, figure)
+        # a short line centred just under or just over the picture is its caption, whatever the reader made of its letters
+        for near in (blocks[at + 1] if at + 1 < len(blocks) else None, blocks[at - 1] if at else None):
+            if (near is not None and near.kind == 'text' and near.rows == 1 and near.x and near.y is not None
+                    and figure.y - .09 <= near.y <= figure.end + .09 and len(near.text.split()) <= 6
+                    and near.x[1] - near.x[0] <= .6 * (figure.x[1] - figure.x[0])
+                    and abs((near.x[0] + near.x[1]) / 2 - (figure.x[0] + figure.x[1]) / 2) <= .1):
+                near.kind = 'caption'
     return blocks
 
 
@@ -317,8 +342,9 @@ def pages_of(store) -> tuple[list[list[Blk]], list[str], int, list[str]]:
         if not text:
             continue
         strong += sum(t.mark == 'strong' for t in text.tokens())
-        blocks = _page(text.lines, notes)
-        if figures := _page_figures(store.scan(page), text.lines):
+        figures = _page_figures(store.scan(page), text.lines)
+        blocks = _page(text.lines, notes, [f.y for f in figures] + [f.end for f in figures])
+        if figures:
             blocks = _place(blocks, figures)
         if blocks:
             pages.append(blocks)

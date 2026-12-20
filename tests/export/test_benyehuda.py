@@ -181,3 +181,25 @@ def test_lines_of_text_the_reader_missed_are_not_taken_for_a_picture(tmp_path):
     export_docx(store, target, preset='ben-yehuda')
     with ZipFile(target) as archive:
         assert not [n for n in archive.namelist() if n.startswith('word/media')]
+
+
+def test_a_real_scan_with_a_picture_and_a_caption(tmp_path):
+    """Page 86 of a Hebrew popular-astronomy book of 1898 (public domain): one engraving of the moon, its caption under it."""
+    import json
+    import shutil
+    from pathlib import Path
+
+    folder = Path(__file__).parent / 'fixtures'
+    rows = json.loads((folder / 'palmarion-1898-moon.lines.json').read_text('utf-8'))
+    store = book(tmp_path, [boxed(f'l{i}', row[4], tuple(row[:4])) for i, row in enumerate(rows)])
+    shutil.copy(folder / 'palmarion-1898-moon.jpg', store.scan('p1'))
+    target = tmp_path / 'out.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    with ZipFile(target) as archive:
+        assert [n for n in archive.namelist() if n.startswith('word/media')] == ['word/media/image1.jpg']
+    document = read(target)
+    paragraphs = list(document.iter(W + 'p'))
+    at = next(i for i, p in enumerate(paragraphs) if p.find(f'.//{W}drawing') is not None)
+    caption = paragraphs[at + 1]
+    assert caption.find(f'{W}pPr/{W}shd').get(W + 'fill') == 'E2F0D9'
+    assert at > 0 and len(paragraphs) > at + 2  # text before the picture and after its caption

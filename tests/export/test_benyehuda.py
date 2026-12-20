@@ -120,3 +120,86 @@ def test_lookalike_letters_are_fixed_and_stray_foreign_letters_highlighted(tmp_p
     assert list(read(target).iter(W + 'highlight'))
     clean = book(tmp_path / 'c', [line('l1', 'שלום עולם')])
     assert _benyehuda.export(clean, tmp_path / 'c.docx')['odd'] == 0
+
+
+def boxed(ident, text, box, kind='text', paragraph=1):
+    made = line(ident, text, kind, paragraph)
+    made.box = box
+    return made
+
+
+def test_pictures_are_cut_from_the_scan_and_placed_with_their_caption(tmp_path):
+    import io
+    import random
+
+    from PIL import Image
+
+    store = book(tmp_path, [
+        boxed('a', 'פסקה לפני התמונה .', (.1, .05, .9, .09)),
+        boxed('c', 'איור 1: כיתוב לתמונה', (.3, .62, .7, .66), 'caption', 2),
+        boxed('b', 'פסקה אחרי התמונה .', (.1, .75, .9, .79), paragraph=3),
+    ])
+    random.seed(1)
+    scan = Image.new('RGB', (800, 1000), 'white')
+    scan.paste(Image.effect_noise((400, 300), 90).convert('RGB'), (200, 300))
+    scan.save(store.scan('p1'))
+    target = tmp_path / 'out.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    with ZipFile(target) as archive:
+        names = archive.namelist()
+        picture = Image.open(io.BytesIO(archive.read('word/media/image1.jpg')))
+        rels = archive.read('word/_rels/document.xml.rels').decode()
+    assert 'word/media/image1.jpg' in names and 'media/image1.jpg' in rels
+    assert 380 <= picture.width <= 440 and 280 <= picture.height <= 340
+    document = read(target)
+    order = [('drawing' if p.find(f'.//{W}drawing') is not None else ''.join(t.text or '' for t in p.iter(W + 't'))) for p in document.iter(W + 'p')]
+    assert order == ['פסקה לפני התמונה.', 'drawing', 'איור 1: כיתוב לתמונה', 'פסקה אחרי התמונה.']
+
+
+def test_a_page_with_only_text_has_no_pictures(tmp_path):
+    from PIL import Image
+
+    store = book(tmp_path, [boxed('a', 'רק טקסט .', (.1, .05, .9, .09))])
+    Image.new('RGB', (800, 1000), 'white').save(store.scan('p1'))
+    target = tmp_path / 'out.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    with ZipFile(target) as archive:
+        assert not [n for n in archive.namelist() if n.startswith('word/media')]
+
+
+def test_lines_of_text_the_reader_missed_are_not_taken_for_a_picture(tmp_path):
+    from PIL import Image, ImageDraw
+
+    store = book(tmp_path, [boxed('a', 'פסקה .', (.1, .05, .9, .09))])
+    scan = Image.new('RGB', (800, 1000), 'white')
+    draw = ImageDraw.Draw(scan)
+    for row in range(10):  # ten rows of "text" with no line for them
+        for x in range(120, 700, 14):
+            draw.rectangle((x, 300 + row * 30, x + 9, 318 + row * 30), fill='black')
+    scan.save(store.scan('p1'))
+    target = tmp_path / 'out.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    with ZipFile(target) as archive:
+        assert not [n for n in archive.namelist() if n.startswith('word/media')]
+
+
+def test_a_real_scan_with_a_picture_and_a_caption(tmp_path):
+    """Page 86 of a Hebrew popular-astronomy book of 1898 (public domain): one engraving of the moon, its caption under it."""
+    import json
+    import shutil
+    from pathlib import Path
+
+    folder = Path(__file__).parent / 'fixtures'
+    rows = json.loads((folder / 'palmarion-1898-moon.lines.json').read_text('utf-8'))
+    store = book(tmp_path, [boxed(f'l{i}', row[4], tuple(row[:4])) for i, row in enumerate(rows)])
+    shutil.copy(folder / 'palmarion-1898-moon.jpg', store.scan('p1'))
+    target = tmp_path / 'out.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    with ZipFile(target) as archive:
+        assert [n for n in archive.namelist() if n.startswith('word/media')] == ['word/media/image1.jpg']
+    document = read(target)
+    paragraphs = list(document.iter(W + 'p'))
+    at = next(i for i, p in enumerate(paragraphs) if p.find(f'.//{W}drawing') is not None)
+    caption = paragraphs[at + 1]
+    assert caption.find(f'{W}pPr/{W}shd').get(W + 'fill') == 'E2F0D9'
+    assert at > 0 and len(paragraphs) > at + 2  # text before the picture and after its caption

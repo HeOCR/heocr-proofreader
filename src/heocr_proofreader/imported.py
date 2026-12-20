@@ -91,6 +91,49 @@ def split(text: str, anchors: list[str], pages: int) -> dict[int, str] | None:
     return {k: text[words[a].start():words[b - 1].end()] for k, (a, b) in enumerate(zip(starts, ends)) if b > a}
 
 
+def split_global(text: str, pages: list[list[str]]) -> dict[int, str] | None:
+    """The transcription cut at the page boundaries of one alignment of the whole book's OCR words (``pages``: each page's words in
+    order, running heads left out) against the whole text. Where the page-by-page word matching drifts, this keeps the boundaries
+    in step. None when too little of the OCR matches (the caller then matches page by page)."""
+    words = list(re.finditer(r"\S+", text))
+    theirs = [_loose(m.group()) for m in words]
+    mine, owner = [], []
+    for index, page in enumerate(pages):
+        for word in page:
+            mine.append(_loose(word))
+            owner.append(index)
+    if not mine or not theirs:
+        return None
+    blocks = difflib.SequenceMatcher(None, mine, theirs, autojunk=False).get_matching_blocks()
+    where: dict[int, int] = {}  # OCR word -> transcription word
+    for i, j, n in blocks:
+        for k in range(n):
+            where[i + k] = j + k
+    if len(where) < 0.5 * min(len(mine), len(theirs)):
+        return None
+    first: dict[int, int] = {}
+    last: dict[int, int] = {}
+    for i in sorted(where):
+        first.setdefault(owner[i], i)
+        last[owner[i]] = i
+    counts = [len(page) for page in pages]
+    active = sorted(first)
+    cuts = [0]
+    for before, after in zip(active, active[1:]):
+        end_before = where[last[before]] + 1
+        start_after = where[first[after]]
+        gap = start_after - end_before
+        trail = sum(counts[:before + 1]) - 1 - last[before]  # unmatched OCR words after the last match of ``before``
+        cuts.append(end_before + max(0, min(trail, gap)) if gap > 0 else end_before)
+    cuts.append(len(words))
+    out = {}
+    for n, page in enumerate(active):
+        a, b = cuts[n], cuts[n + 1]
+        if b > a:
+            out[page] = text[words[a].start():words[b - 1].end()]
+    return out or None
+
+
 def _slots(text: PageText) -> list[tuple[int, int]]:
     return [(li, ti) for li, line in enumerate(text.lines) if line.kind not in SKIP_KINDS
             for ti, token in enumerate(line.tokens) if token.text]
@@ -145,9 +188,24 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False) -> Pa
             _put(token, word, "", "transcription_extra")
             new.append(token)
         line.tokens[ti + 1:ti + 1] = new
+    _heads(text, [li for li, _ in slots])
     if integrity:
         _unclosed(text)
     return text
+
+
+def _heads(text: PageText, lines: list[int]) -> None:
+    """A first or last line of the page that none of the transcription's words matches is the page's head or foot (the issue,
+    the date, the page number), not a missing text: it is kept as the OCR read it, as a running head, with no suspect."""
+    for li in sorted({lines[0], lines[-1]}) if lines else []:
+        line = text.lines[li]
+        words = [t for t in line.tokens if t.text or t.why == "transcription_missing"]
+        if not words or any(t.why != "transcription_missing" or t.by == "user" for t in words):
+            continue
+        for token in words:
+            token.text = token.choices[1].text
+            token.choices, token.mark, token.why = [Choice(token.text, ["heocr"])], "", ""
+        line.kind = "running_head"
 
 
 def _unclosed(text: PageText) -> None:

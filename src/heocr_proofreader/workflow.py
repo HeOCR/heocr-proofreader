@@ -555,6 +555,9 @@ class Session:
             if cut is not None:
                 found = {book.pages[k]: part for k, part in cut.items()}
                 left, unsure = [], []
+            elif (whole := imported.split_global(text, self._ocr_words(book.pages))) is not None:
+                found = {book.pages[k]: part for k, part in whole.items()}
+                left, unsure = [], []
             else:
                 matched = self.parts.deciding.split_pasted(text, pages)
                 found, left, unsure = matched.pages, matched.left, matched.unsure
@@ -567,6 +570,16 @@ class Session:
             self._notify("page", {"page": page})
         return {"pages": list(found), "left": left, "unsure": unsure, "suspects": suspects,
                 "unread": [p for p in book.pages if p not in read], "anchored": cut is not None}
+
+    def _ocr_words(self, pages: list[str]) -> list[list[str]]:
+        """Each page's words as heocr read them, running heads and page numbers left out; [] for a page not read."""
+        out = []
+        for page in pages:
+            readings = self._heocr(page)
+            text = self.store.text(page)
+            out.append([t.text for line in text.lines if line.kind not in imported.SKIP_KINDS for t in line.tokens if t.text]
+                       if readings and text is not None else [])
+        return out
 
     def reference_diff(self, page: str) -> dict:
         """This page's lines beside its part of the reference text: {"reference": bool, "lines", "compared"}."""

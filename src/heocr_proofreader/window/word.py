@@ -25,6 +25,27 @@ def _paragraph(node: Element) -> str:
     return "".join(words)
 
 
+def _edge(node: Element, last: bool) -> bool:
+    """Whether the first (or last) run with text of a paragraph is highlighted yellow."""
+    runs = [r for r in node.iter(W + "r") if "".join(t.text or "" for t in r.iter(W + "t")).strip()]
+    if not runs:
+        return False
+    shade = runs[-1 if last else 0].find(f"{W}rPr/{W}highlight")
+    return shade is not None and shade.get(W + "val") == "yellow"
+
+
+def _join(paragraphs: list[Element]) -> str:
+    """Paragraphs apart by a blank line, except where the typist marked a wrong soft paragraph break: yellow over the end of
+    one paragraph and the start of the next. That mark is metadata, the two are one paragraph, and no word changes."""
+    out: list[str] = []
+    for index, node in enumerate(paragraphs):
+        if index:
+            glued = _edge(paragraphs[index - 1], True) and _edge(node, False)
+            out.append(" " if glued else "\n\n")
+        out.append(_paragraph(node))
+    return "".join(out)
+
+
 def read_word(path: Path) -> str:
     """Read printed text without extracting files or altering spelling and niqqud."""
     if path.suffix.lower() != ".docx":
@@ -40,7 +61,7 @@ def read_word(path: Path) -> str:
         raise PartError("unreadable") from error
     if body is None:
         raise PartError("unreadable")
-    text = "\n\n".join(_paragraph(node) for node in body.iter(W + "p"))
+    text = _join(list(body.iter(W + "p")))
     if not text.strip():
         raise PartError("no_pages")
     return text

@@ -23,6 +23,7 @@ READER = "transcript"
 WHY = ("transcription", "transcription_missing", "transcription_extra", "unclosed")
 
 _WORK_MARK = re.compile(r"&{3}\s*")
+_QUOTE_MARK = re.compile(r"(?<![\w\u0590-\u05ff])(?:התחלהה|סוףף)(?![\w\u0590-\u05ff])\s*")
 _TITLE = re.compile(r"\[[^\]\n]*\]\s*(?:/\s*)?")
 _HEADING = re.compile(r"^\s*#{1,6}\s*", re.M)
 OPENERS = {"(": ")", "[": "]", "{": "}", "«": "»", "“": "”", "‘": "’"}
@@ -31,9 +32,10 @@ STRAIGHT = ('"', "״", "'")
 
 
 def clean(text: str) -> str:
-    """Editing marks that are not in the print: ``&&&`` (start of a work), ``[a title added by the typist]``, a Markdown heading mark."""
+    """Editing marks that are not in the print: ``&&&`` (start of a work), ``[a title added by the typist]``, the marks around an indented quote (התחלהה, סוףף), a Markdown heading mark."""
     text = _HEADING.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
     text = _WORK_MARK.sub("", text)
+    text = _QUOTE_MARK.sub("", text)
     return _TITLE.sub("", text)
 
 

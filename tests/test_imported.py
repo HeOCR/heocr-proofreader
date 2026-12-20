@@ -87,3 +87,8 @@ def test_unclosed_brackets_and_quotes_are_soft_marked_when_asked():
     assert {t.text for t in out.tokens() if t.why == 'unclosed'} == {'(שלום', '"הביתה'}
     plain = imported.apply(page('הוא אמר (שלום'), 'הוא אמר (שלום')
     assert not any(t.why == 'unclosed' for t in plain.tokens())
+
+
+def test_clean_drops_quote_marks():
+    assert imported.clean("אמר התחלהה ציטוט כאן סוףף ואז הלך") == "אמר ציטוט כאן ואז הלך"
+    assert imported.clean("התחלה וסוף") == "התחלה וסוף"

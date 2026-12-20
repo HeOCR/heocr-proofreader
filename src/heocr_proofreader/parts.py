@@ -154,7 +154,7 @@ class Services(Protocol):
 
 
 class Export(Protocol):
-    def export_docx(self, store: Store, target: Path, *, preserve_lines: bool = False) -> dict:
+    def export_docx(self, store: Store, target: Path, *, preserve_lines: bool = False, preset: str = "layout") -> dict:
         """The whole book as Word. Returns {"pages": n, "undone": [page ids not marked done], "strong": number of places still marked}."""
 
 

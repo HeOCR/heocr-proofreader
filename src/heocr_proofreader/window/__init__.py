@@ -775,9 +775,12 @@ class Api:
             except (OSError, ValueError):
                 return {"error": "unreadable"}
 
-    def export_word(self) -> dict | None:
+    def export_word(self, layout: bool = False) -> dict | None:
+        """Save the book as Word: the proofreading-ready text (default) or, with ``layout``, the printed lines and layout."""
         import webview
 
+        if not isinstance(layout, bool):
+            return {"error": "bad_change"}
         with self._lock:
             session = self._session
             if session is None:
@@ -800,7 +803,8 @@ class Api:
             if self._session is not session or self._closing.is_set():
                 return {"error": "bad_change"}
             try:
-                result = session.export(target, preserve_lines=True)
+                result = (session.export(target, preserve_lines=True) if layout
+                          else session.export(target, preset="proofreading-ready"))
                 self._last_export = target
                 return {**result, "path": str(target)}
             except PartError as error:
@@ -809,11 +813,11 @@ class Api:
                 return {"error": "unreadable"}
 
 
-    def export_text(self, keep_marks: bool = True) -> dict | None:
+    def export_text(self, keep_marks: bool = True, layout: bool = False) -> dict | None:
         """Save the book as a plain .txt, the typed marks (bold, superscript, footnotes) kept or stripped."""
         import webview
 
-        if not isinstance(keep_marks, bool):
+        if not isinstance(keep_marks, bool) or not isinstance(layout, bool):
             return {"error": "bad_change"}
         with self._lock:
             session = self._session
@@ -837,7 +841,8 @@ class Api:
             if self._session is not session or self._closing.is_set():
                 return {"error": "bad_change"}
             try:
-                result = session.export_text(target, keep_marks=keep_marks)
+                result = session.export_text(target, keep_marks=keep_marks,
+                                             preset="layout" if layout else "proofreading-ready")
                 self._last_export = target
                 return {**result, "path": str(target)}
             except PartError as error:

@@ -9,12 +9,21 @@ from heocr_proofreader.marks import strip_marks
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import Store
 
+from . import _ready
+
 SKIP = ('running_head', 'page_number')
 
 
-def export_text(store: Store, target: Path, *, keep_marks: bool = True) -> dict:
+def export_text(store: Store, target: Path, *, keep_marks: bool = True, preset: str = _ready.LAYOUT) -> dict:
     target = Path(target)
+    if preset not in _ready.PRESETS:
+        raise ValueError(preset)
     book, undone, pages = store.book(), [], []
+    if preset == _ready.READY:
+        blocks, undone, _ = _ready.ready_pages(store)
+        pages = ['\n\n'.join(block.text for block in page) for page in blocks]
+        book_pages = len(book.pages)
+        return _write(target, pages, book_pages, undone, keep_marks)
     for page in book.pages:
         if store.page(page).state != 'done':
             undone.append(page)
@@ -22,6 +31,10 @@ def export_text(store: Store, target: Path, *, keep_marks: bool = True) -> dict:
         rows = [line.text for line in (text.lines if text else []) if line.text.strip() and line.kind not in SKIP]
         if rows:
             pages.append('\n'.join(rows))
+    return _write(target, pages, len(book.pages), undone, keep_marks)
+
+
+def _write(target: Path, pages: list[str], count: int, undone: list[str], keep_marks: bool) -> dict:
     body = '\n\n'.join(pages) + '\n'
     if not keep_marks:
         body = strip_marks(body)
@@ -36,4 +49,4 @@ def export_text(store: Store, target: Path, *, keep_marks: bool = True) -> dict:
     finally:
         if os.path.exists(temp):
             os.unlink(temp)
-    return {'pages': len(book.pages), 'undone': undone, 'marks': keep_marks}
+    return {'pages': count, 'undone': undone, 'marks': keep_marks}

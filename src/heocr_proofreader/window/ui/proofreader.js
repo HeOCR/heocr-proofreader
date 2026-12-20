@@ -2516,7 +2516,7 @@ $("reveal-export").onclick = () => act(() => request("reveal_export"));
 $("export").onclick = () => act(showExport);
 $("close-export").onclick = $("dismiss-export").onclick = () => $("export-dialog").close();
 $("save-export").onclick = () => act(async () => {
-  const result = await request("export_word");
+  const result = await request("export_word", $("export-layout").checked);
   if (result) {
     exportCounts(result.undone.length, result.strong);
     $("export-counts").hidden = $("export-ready").hidden = true;
@@ -2529,7 +2529,7 @@ $("save-export").onclick = () => act(async () => {
   }
 });
 $("save-text").onclick = () => act(async () => {
-  const result = await request("export_text", $("text-marks").checked);
+  const result = await request("export_text", $("text-marks").checked, $("export-layout").checked);
   if (result) {
     showMessage($("export-result"), "textSaved", {}, "check");
     $("export-path").textContent = result.path ?? "";

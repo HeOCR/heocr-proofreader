@@ -284,8 +284,13 @@ def _rebuild_bands(image, lines, bands, recognize, cancel):
                 words = [word for line in sorted(visible, key=lambda line: -line.box[2]) for word in line.words]
                 kept.append(Line(words, box=box))
     replaced = {id(line) for group in groups for line in group}
-    lines[:] = sorted([line for line in lines if id(line) not in replaced] + kept,
-                      key=lambda line: (_centre(line.box), -line.box[2]) if line.box else (0, 0))
+    rebuilt = sorted([line for line in lines if id(line) not in replaced] + kept,
+                     key=lambda line: (_centre(line.box), -line.box[2]) if line.box else (0, 0))
+    # Rows of a tilted or tight page can run into one band, and a crop of two lines reads only part of them: a rebuild
+    # that loses words keeps what OCR had.
+    if sum(len(line.words) for line in rebuilt) < .9 * sum(len(line.words) for line in lines):
+        return []
+    lines[:] = rebuilt
     return bands
 
 

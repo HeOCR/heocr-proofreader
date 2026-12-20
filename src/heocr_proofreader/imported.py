@@ -195,9 +195,10 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False) -> Pa
 
 
 def _heads(text: PageText, lines: list[int]) -> None:
-    """A first or last line of the page that none of the transcription's words matches is the page's head or foot (the issue,
+    """The first or last two lines of the page that none of the transcription's words matches is the page's head or foot (the issue,
     the date, the page number), not a missing text: it is kept as the OCR read it, as a running head, with no suspect."""
-    for li in sorted({lines[0], lines[-1]}) if lines else []:
+    distinct = sorted(set(lines))
+    for li in distinct[:2] + distinct[-2:]:
         line = text.lines[li]
         words = [t for t in line.tokens if t.text or t.why == "transcription_missing"]
         if not words or any(t.why != "transcription_missing" or t.by == "user" for t in words):

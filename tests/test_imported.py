@@ -111,3 +111,10 @@ def test_unmatched_first_line_becomes_running_head():
     assert out.lines[0].kind == "running_head"
     assert all(not t.mark for t in out.lines[0].tokens) and out.lines[0].tokens[0].text == "גיליון"
     assert not [t for t in out.tokens() if t.mark]
+
+
+def test_a_two_line_foot_becomes_running_heads():
+    draft = page("היא הלכה אל הים", "גיליון 8 קיץ", "2004 106")
+    out = imported.apply(draft, "היא הלכה אל הים")
+    assert [l.kind for l in out.lines] == ["text", "running_head", "running_head"]
+    assert not [t for t in out.tokens() if t.mark]

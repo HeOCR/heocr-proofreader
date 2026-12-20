@@ -108,3 +108,15 @@ def test_caption_is_green_and_headings_use_the_heading_style(tmp_path):
     paragraphs = list(document.iter(W + 'p'))
     assert paragraphs[0].find(f'{W}pPr/{W}pStyle').get(W + 'val') == 'Heading1'
     assert paragraphs[1].find(f'{W}pPr/{W}shd').get(W + 'fill') == 'E2F0D9'
+
+
+def test_lookalike_letters_are_fixed_and_stray_foreign_letters_highlighted(tmp_path):
+    assert _benyehuda.tidy('שלوם עולם') == 'שלום עולם'  # an Arabic waw inside a Hebrew word
+    assert _benyehuda.tidy('hello world') == 'hello world'
+    store = book(tmp_path, [line('l1', 'מילה עם ა תקועה בתוך שלושა')])
+    target = tmp_path / 'out.docx'
+    result = _benyehuda.export(store, target)
+    assert result['odd'] > 0
+    assert list(read(target).iter(W + 'highlight'))
+    clean = book(tmp_path / 'c', [line('l1', 'שלום עולם')])
+    assert _benyehuda.export(clean, tmp_path / 'c.docx')['odd'] == 0

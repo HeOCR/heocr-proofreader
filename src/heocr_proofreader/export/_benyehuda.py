@@ -64,6 +64,98 @@ class Blk:
     last: bool = False  # the last line of a stanza
 
 
+# -- foreign letters ---------------------------------------------------------------------------------------------------------
+# (from the HeOCR Word export prototype: look-alike letters of other scripts inside Hebrew words, and odd characters)
+
+# Foreign letters that stand for a Hebrew letter inside a mostly-Hebrew word (Arabic, Cyrillic, Latin look-alikes).
+_FOR2HE = {
+    **{"ا": "א", "أ": "א", "إ": "א", "آ": "א", "ٱ": "א", "ب": "ב", "پ": "פ", "ت": "ת", "ح": "ח", "د": "ד", "ر": "ר",
+       "ز": "ז", "ش": "ש", "ص": "צ", "ط": "ט", "ع": "ע", "ف": "פ", "ق": "ק", "ك": "כ", "ک": "כ", "ل": "ל", "م": "מ",
+       "ن": "נ", "ه": "ה", "ہ": "ה", "ھ": "ה", "و": "ו", "ؤ": "ו", "ي": "י", "ى": "י", "ی": "י", "ئ": "י", "گ": "ג",
+       "چ": "צ"},
+    **{"б": "ב", "г": "ג", "д": "ד", "з": "ז", "и": "י", "й": "י", "л": "ל", "м": "מ", "н": "נ", "о": "ו", "п": "פ",
+       "р": "ר", "у": "ו", "ф": "פ", "ц": "צ", "ш": "ש"},
+    **{"u": "ו", "o": "ו", "i": "י", "y": "י", "m": "מ", "n": "נ", "d": "ד", "b": "ב", "r": "ר", "p": "פ", "g": "ג",
+       "z": "ז", "h": "ה"},
+}
+_FINAL = {"כ": "ך", "מ": "ם", "נ": "ן", "פ": "ף", "צ": "ץ"}
+_FORLET = re.compile("[a-zA-Z\u0370-\u058f\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]")
+_WORD = re.compile("[\u0590-\u05ffa-zA-Z\u0370-\u058f\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]+")
+
+
+def fix_foreign_letters(text: str) -> str:
+    """Inside a word that is mostly Hebrew, replace an unambiguous look-alike letter of another script."""
+
+    def word(m: re.Match) -> str:
+        w = m.group(0)
+        he = sum(1 for c in w if "\u05d0" <= c <= "\u05ea")
+        fo = sum(1 for c in w if _FORLET.match(c))
+        if not fo or he <= fo:
+            return w
+        src = list(w)
+        out = []
+        for c in src:
+            n = unicodedata.normalize("NFKC", c)
+            low = n.lower()
+            if n in _FOR2HE:
+                out.append(_FOR2HE[n])
+            elif low in _FOR2HE:
+                out.append(_FOR2HE[low])
+            elif c == "\u0640":
+                out.append("")
+            else:
+                out.append(c)
+        k = len(src) - 1
+        while k >= 0 and not ("\u05d0" <= out[k] <= "\u05ea") and not _FORLET.match(out[k] or " "):
+            k -= 1
+        if k >= 0 and out[k] in _FINAL and out[k] != src[k]:
+            out[k] = _FINAL[out[k]]
+        return "".join(out)
+
+    return _WORD.sub(word, text)
+
+
+_FS = ((0x370, 0x58F), (0x600, 0x6FF), (0x750, 0x77F), (0x900, 0xDFF), (0xE00, 0xE7F), (0x10A0, 0x10FF))
+_ALLOWED = (
+    (0x20, 0x7E), (0xA0, 0xA0), (0xA7, 0xA7), (0xA9, 0xA9), (0xAE, 0xAE), (0xB0, 0xB1), (0xB7, 0xB7),
+    (0xC0, 0x24F), (0x370, 0x3FF), (0x400, 0x4FF), (0x590, 0x5FF), (0x600, 0x6FF), (0x750, 0x77F),
+    (0x2013, 0x2013), (0x2022, 0x2023), (0x2043, 0x2043), (0x2219, 0x2219), (0x25A0, 0x25FF),
+    (0x200C, 0x200D), (0x200F, 0x200F), (0x20AA, 0x20AA), (0x20AC, 0x20AC),
+)
+
+
+def _in(c: str, ranges) -> bool:
+    o = ord(c)
+    return any(a <= o <= b for a, b in ranges)
+
+
+def _is_he(c: str) -> bool:
+    return "\u0590" <= c <= "\u05ff"
+
+
+def suspect_flags(t: str) -> list[bool]:
+    """Per character: a letter of a foreign script stuck to Hebrew, or a character outside the allowed set."""
+    n = len(t)
+    flags = [not _in(c, _ALLOWED) for c in t]
+    i = 0
+    while i < n:
+        if _in(t[i], _FS):
+            j = i
+            while j < n and _in(t[j], _FS):
+                j += 1
+            if (i > 0 and _is_he(t[i - 1])) or (j < n and _is_he(t[j])):
+                for k in range(i, j):
+                    flags[k] = True
+            i = j
+        else:
+            i += 1
+    return flags
+
+
+
+ODD = [0]  # characters highlighted by the export in progress
+
+
 # -- text rules --------------------------------------------------------------------------------------------------------------
 
 def _unligate(text: str) -> str:
@@ -97,7 +189,7 @@ def _dashes(text: str) -> str:
 
 def tidy(text: str) -> str:
     """The Ben-Yehuda rules for the characters of one paragraph."""
-    text = _simplify(_unligate(text))
+    text = _simplify(_unligate(fix_foreign_letters(text)))
     text = re.sub('[\u200e\u200f\u202a-\u202e]', '', text)
     text = re.sub(r'\s*\n\s*', ' ', text)
     text = re.sub('[\t\u00a0\u2000-\u200a]+', ' ', text)
@@ -223,7 +315,7 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
 
 # -- Word --------------------------------------------------------------------------------------------------------------------
 
-def _rpr(bold=False, raised=False, rashi=False, italic=False, latin=False) -> str:
+def _rpr(bold=False, raised=False, rashi=False, italic=False, latin=False, odd=False) -> str:
     props = ''
     if rashi:
         props += f'<w:rFonts w:ascii="{RASHI}" w:hAnsi="{RASHI}" w:cs="{RASHI}"/>'
@@ -231,6 +323,8 @@ def _rpr(bold=False, raised=False, rashi=False, italic=False, latin=False) -> st
         props += '<w:b/><w:bCs/>'
     if italic:
         props += '<w:i/><w:iCs/>'
+    if odd:
+        props += '<w:highlight w:val="yellow"/>'
     if raised:
         props += '<w:vertAlign w:val="superscript"/>'
     language = '<w:lang w:val="en-US"/>' if latin else '<w:rtl/>'
@@ -238,7 +332,16 @@ def _rpr(bold=False, raised=False, rashi=False, italic=False, latin=False) -> st
 
 
 def _run(text: str, **style) -> str:
-    return f'<w:r>{_rpr(**style)}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
+    """One run; characters of a foreign script stuck to Hebrew, or outside the allowed set, get a yellow highlight."""
+    flags, out, at = suspect_flags(text), '', 0
+    while at < len(text):
+        stop = at
+        while stop < len(text) and flags[stop] == flags[at]:
+            stop += 1
+        ODD[0] += (stop - at) if flags[at] else 0
+        out += f'<w:r>{_rpr(odd=flags[at], **style)}<w:t xml:space="preserve">{escape(text[at:stop])}</w:t></w:r>'
+        at = stop
+    return out or f'<w:r>{_rpr(**style)}<w:t xml:space="preserve"></w:t></w:r>'
 
 
 def _runs(text: str, **style) -> str:
@@ -353,6 +456,7 @@ def export(store, target: Path) -> dict:
 
     target = Path(target)
     _check_editor_lock(target)
+    ODD[0] = 0
     pages, undone, strong, notes = pages_of(store)
     body, footnotes = document_parts(paragraphs(pages), notes)
     ns = (f'xmlns:w="{W}" xmlns:r="{R}"')
@@ -391,4 +495,4 @@ def export(store, target: Path) -> dict:
     finally:
         if os.path.exists(temp):
             os.unlink(temp)
-    return {'pages': len(store.book().pages), 'undone': undone, 'strong': strong}
+    return {'pages': len(store.book().pages), 'undone': undone, 'strong': strong, 'odd': ODD[0]}

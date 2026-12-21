@@ -10,7 +10,7 @@ For volunteers who proofread scanned Hebrew books and journals. It gives them a 
 
 For macOS and Windows, free, Apache-2.0.
 
-> **In development.** There's no release yet.
+> **Beta.** Download the current Mac or Windows installer from [heocr.org](https://heocr.org/en/proofreader.html), or see [all releases](https://github.com/HeOCR/heocr-proofreader/releases).
 
 ## Run from a checkout
 

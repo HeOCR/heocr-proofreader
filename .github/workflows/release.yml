@@ -202,7 +202,7 @@ jobs:
             if [[ "$GITHUB_REF_TYPE" == tag ]]; then
               gh release create "$DRAFT_TAG" --draft --prerelease --verify-tag \
                 --title "HeOCR Proofreader $VERSION" \
-                --notes "Built from $GITHUB_SHA. Attach the signed, notarized Mac installer and update SHA256SUMS.txt before publishing."
+                --notes "Beta of HeOCR Proofreader for macOS and Windows. SHA256SUMS.txt lists the checksum of each installer. Built from $GITHUB_SHA."
             else
               gh release create "$DRAFT_TAG" --draft --prerelease --target "$GITHUB_SHA" \
                 --title "HeOCR Proofreader $VERSION rehearsal" \

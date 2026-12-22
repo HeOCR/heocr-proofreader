@@ -16,12 +16,13 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Callable
 
 from heocr_proofreader import editing, imported, typed_word
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
-from heocr_proofreader.model import Page, PageText, Reading, Token, Weights, dump, reading_from_text
+from heocr_proofreader.model import Book, Page, PageText, Reading, Token, Weights, dump, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Reader
 from heocr_proofreader.settings import CONSENT_VERSION, Settings
 from heocr_proofreader.store import StaleText, Store, now
@@ -42,17 +43,87 @@ class _FinishUndo:
 
 
 class _ReviewExport:
-    """Read the same book text as the proofreader, including repeat choices."""
+    """The book as the proofreader sees it now, repeat choices included, for an export to write from. All pages are as they
+    were when it began. The book is let go between pages, so the person can work on while the file is made: a page about to change
+    is taken first (``Session._about_to_change``), and the choices made until then are the ones repeated.
 
-    def __init__(self, session, pages: tuple[int, int] | None = None):
-        self.page = session.store.page
-        self.text = session._reviewed
-        self.scan = session.store.scan  # the Ben-Yehuda export cuts pictures from the scans
-        if pages is None:
-            self.book = session.store.book
-        else:  # only pages first to last (1 = the first page of the book): the book as the export sees it
+    ``progress`` is called with the part done, 0 to 1, page by page. What it raises ends the export before a file is written."""
+
+    def __init__(self, session, pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None,
+                 pictures: bool = False):
+        self._session, self._progress = session, progress
+        self._book = session.store.book()
+        if pages is not None:  # only pages first to last (1 = the first page of the book): the book as the export sees it
             first, last = pages
-            self.book = lambda: replace(session.store.book(), pages=session.store.book().pages[first - 1:last])
+            self._book = replace(self._book, pages=self._book.pages[first - 1:last])
+        self._pages: dict[str, tuple[Page, PageText | None]] = {}
+        self._scans: set[str] = set()  # the pages that have a scan to cut pictures from
+        self._pictures = pictures
+        self._steps, self._step = max(1, len(self._book.pages) * (2 if pictures else 1)), 0
+        with session._lock:
+            session._repeat_answers(self._book.pages[0]) if self._book.pages else None  # finds the choices of the whole book
+            self._choices = dict(session._repeat_sources or {})
+            self._cuts = dict(session._cut)
+            session._exports.append(self)
+        try:
+            for page in self._book.pages:
+                self.take(page)
+                self._went_on()
+                session._closing.wait(.002)  # whoever waits for the book goes first
+        finally:
+            with session._lock:
+                session._exports.remove(self)
+        self.complete()
+
+    def take(self, page: str) -> None:
+        session = self._session
+        with session._lock:
+            if page in self._pages or page not in self._book.pages:
+                return
+            self._same_cut(page)
+            self._pages[page] = session.store.page(page), None  # taken, also for a draft that _reviewed makes
+            self._pages[page] = self._pages[page][0], _for_export(session._reviewed(page, self._choices))
+            if self._pictures and session.store.scan(page).is_file():
+                self._scans.add(page)
+
+    def _same_cut(self, page: str) -> None:
+        if self._cuts.get(page, 0) != self._session._cut.get(page, 0):
+            raise PartError("bad_change", "cut")
+
+    def complete(self) -> None:
+        """Raises when the file can't be the book as it was: a scan was cut again meanwhile, or the book was removed."""
+        with self._session._lock:
+            for page in self._book.pages:
+                self._same_cut(page)
+        for page in self._scans:
+            if not self._session.store.scan(page).is_file():
+                raise FileNotFoundError(self._session.store.scan(page))
+
+    def _went_on(self) -> None:
+        self._step += 1
+        if self._progress is not None:
+            self._progress(min(1.0, self._step / self._steps))
+
+    def book(self) -> Book:
+        return self._book
+
+    def page(self, page: str) -> Page:
+        return self._pages[page][0]
+
+    def text(self, page: str) -> PageText | None:
+        return self._pages[page][1]
+
+    def scan(self, page: str) -> Path:  # the Ben-Yehuda export cuts pictures from the scans, page after page
+        self._went_on()
+        self.complete()
+        return self._session.store.scan(page)
+
+
+def _for_export(text: PageText | None) -> PageText | None:
+    """No export uses the other readings of a word, and a long book has very many."""
+    for token in text.tokens() if text else ():
+        token.choices = []
+    return text
 
 
 def set_consent(settings: Settings, consent: str, parts: Parts | None = None) -> None:
@@ -145,6 +216,7 @@ class Session:
         self._related_sources: dict[str, dict[str, set[tuple[str, str]]]] = {}
         self._other_pages: list[str] | None = None  # pages that also have a text from another computer
         self._counts: dict[str, tuple] = {}  # what each page has to check, and what that was counted from
+        self._exports: list[_ReviewExport] = []  # files being made that have not taken all their pages yet
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
         self._scans = threading.RLock()  # scans are made, and pages cut, one at a time
         self._ready: dict[str, tuple[float, str]] = {}
@@ -218,7 +290,7 @@ class Session:
             return known[3]
         if not count:
             return {"strong": 0, "soft": 0, "reader_family_count": 0, "counted": False}
-        text = self.store.text(page)
+        text = self._whole_text(page)
         if text is None:
             return {"strong": 0, "soft": 0, "reader_family_count": 0}
         keys = frozenset() if done else frozenset(filter(None, (editing.repeat_key(t) for t in text.tokens() if t.mark and t.by != "user")))
@@ -252,7 +324,7 @@ class Session:
         """One page: its text with all choices and marks, and how each reader did."""
         with self._lock:
             record = self.store.page(page)
-            text = self._review_text(self.store.text(page), record)
+            text = self._review_text(self._whole_text(page), record)
             return self._page_view(record, text, compact)
 
     def _page_view(self, record: Page, text: PageText | None, compact: bool, *, patch: dict | None = None) -> dict:
@@ -457,8 +529,12 @@ class Session:
                     raise PartError("stale_page", page)
                 self._read_page(page, text or PageText(page), change)
                 return self.page_view(page)
-            text = self.store.text(page) or PageText(page) if action in ("insert_line", "undo", "redo") else self._text(page)
+            text = self._whole_text(page) or PageText(page) if action in ("insert_line", "undo", "redo") else self._text(page)
             finish = None
+            if self.store.changed_elsewhere(page) and (page in self._undo_revision or page in self._redo_revision):
+                self._clear_undo(page)  # the steps belong to this computer's text, and would take the other one's words out
+                if action in ("undo", "redo"):
+                    raise PartError("undo_changed")
             if page in self._undo_revision and self._undo_revision[page] != text.revision:
                 self._clear_undo(page)
                 if action in ("undo", "redo"):
@@ -602,8 +678,16 @@ class Session:
                     count += matches
         return {"pages": changed, "count": count}
 
+    def _about_to_change(self, page: str) -> None:
+        """A file being made has each page as it was when the saving began."""
+        for export in self._exports:
+            export.take(page)
+
     def _save_with_undo_revision(self, text: PageText, change: dict | None = None) -> None:
+        self._about_to_change(text.page)
         previous = text.revision
+        if self.store.changed_elsewhere(text.page):
+            self._clear_undo(text.page)
         self.store.save_text(text, change, check_revision=True)
         if self._undo_revision.get(text.page) == previous:
             self._undo_revision[text.page] = text.revision
@@ -846,7 +930,7 @@ class Session:
             compared = undone = 0
             for number, page in enumerate(book.pages, 1):
                 part = self.store.transcription(page)
-                text = self.store.text(page)
+                text = self._reviewed(page)  # as the window shows it, with the choices repeated from other pages
                 if part is None or text is None:
                     continue
                 compared += 1
@@ -1021,21 +1105,23 @@ class Session:
             return pages
 
     def export(self, target: str | Path, *, preserve_lines: bool = False, preset: str = 'layout',
-               pages: tuple[int, int] | None = None) -> dict:
-        with self._lock:
-            self._laid()
-            source = _ReviewExport(self, self._range(pages))
-            if preset != 'layout':
-                return self.parts.export.export_docx(source, Path(target), preset=preset)
-            if preserve_lines:
-                return self.parts.export.export_docx(source, Path(target), preserve_lines=True)
-            return self.parts.export.export_docx(source, Path(target))
+               pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None) -> dict:
+        source = self._export_source(pages, progress, preset)
+        if preset != 'layout':
+            return self.parts.export.export_docx(source, Path(target), preset=preset)
+        if preserve_lines:
+            return self.parts.export.export_docx(source, Path(target), preserve_lines=True)
+        return self.parts.export.export_docx(source, Path(target))
 
     def export_text(self, target: str | Path, *, keep_marks: bool = True, preset: str = 'layout',
-                    pages: tuple[int, int] | None = None) -> dict:
+                    pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None) -> dict:
+        return self.parts.export.export_text(self._export_source(pages, progress, preset), Path(target), keep_marks=keep_marks, preset=preset)
+
+    def _export_source(self, pages: tuple[int, int] | None, progress: Callable[[float], None] | None, preset: str) -> _ReviewExport:
         with self._lock:
             self._laid()
-            return self.parts.export.export_text(_ReviewExport(self, self._range(pages)), Path(target), keep_marks=keep_marks, preset=preset)
+            chosen = self._range(pages)
+        return _ReviewExport(self, chosen, progress, pictures=preset == 'ben-yehuda')
 
     def _range(self, pages: tuple[int, int] | None) -> tuple[int, int] | None:
         """Pages first to last as numbers from 1, kept inside the book; None for the whole book."""
@@ -1052,35 +1138,45 @@ class Session:
 
     # -- helpers -----------------------------------------------------------------------------------
 
-    def _repeat_answers(self, page: str) -> dict[str, tuple[str, str]]:
-        if self._repeat_sources is None:
+    def _repeat_answers(self, page: str, sources: dict[str, dict[str, str]] | None = None) -> dict[str, tuple[str, str]]:
+        """What was chosen for a doubtful word, for the same word on this page. ``sources``: the choices as they were earlier."""
+        if sources is None and self._repeat_sources is None:
             self._repeat_sources = {
                 p: answers for p in self.store.book().pages
                 if (answers := self.store.repeat_answers(p))
             }
+        sources = self._repeat_sources if sources is None else sources
         answers = {}
         conflicts = set()
-        for source, choices in self._repeat_sources.items():
+        for source, choices in sources.items():
             for key, value in choices.items():
                 previous = answers.setdefault(key, (value, source))
                 if previous[0] != value:
                     conflicts.add(key)
         for key in conflicts:
             del answers[key]
-        answers.update((key, (value, page)) for key, value in self._repeat_sources.get(page, {}).items())
+        answers.update((key, (value, page)) for key, value in sources.get(page, {}).items())
         return answers
 
-    def _reviewed(self, page: str) -> PageText | None:
+    def _reviewed(self, page: str, choices: dict[str, dict[str, str]] | None = None) -> PageText | None:
         with self._lock:
-            text = self.store.text(page)
+            text = self._whole_text(page)
             if text and self.store.page(page).state != "done":
-                editing.apply_repeats(text, self._repeat_answers(page))
+                editing.apply_repeats(text, self._repeat_answers(page, choices))
             return text
 
     def _text(self, page: str) -> PageText:
-        text = self.store.text(page)
+        with self._lock:
+            text = self._whole_text(page)
         if text is None:
             raise PartError("not_read_yet", page)
+        return text
+
+    def _whole_text(self, page: str) -> PageText | None:
+        """The page's text. When its file was damaged and there is no finished text to go back to, it is drafted again."""
+        text = self.store.text(page)
+        if text is None and self.store.text_lost(page) and self._good(page) and self._draft(page):
+            text = self.store.text(page)
         return text
 
     def _print(self, page: str) -> str:
@@ -1349,6 +1445,7 @@ class Session:
             self._revotes.pop(page, None)
         if current and replace(draft, revision=current.revision) == current:
             return False
+        self._about_to_change(page)
         try:
             self.store.save_text(draft, check_revision=True)
         except StaleText:

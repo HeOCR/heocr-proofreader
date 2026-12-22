@@ -787,6 +787,11 @@ class Store:
     def has_typed_file(self) -> bool:
         return (self._laid / "typed.docx").is_file()
 
+    def transcription_stamp(self) -> tuple:
+        """Another one for every typed text that is laid over the book."""
+        found = (self._laid / "book.txt").stat()
+        return found.st_ino, found.st_mtime_ns, found.st_size
+
     def has_transcription(self) -> bool:
         return (self._laid / "book.txt").is_file()
 

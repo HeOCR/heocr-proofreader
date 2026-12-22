@@ -2833,7 +2833,7 @@ async function saveExport() {
   showMessage($("export-result"), "exportSaving");
   $("export-progress").value = 0;
   $("cancel-export").disabled = false;
-  $("export-running").hidden = $("export-kind").value === "typed";  // the typed file is given back in one step
+  $("export-running").hidden = false;
   let saved = null;
   try {
     saved = await writeExport();

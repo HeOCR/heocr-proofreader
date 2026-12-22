@@ -237,6 +237,40 @@ def test_check_key_lists_models(server, service):
     assert check_service_key(service, store, endpoint) == "no_quota"
 
 
+@pytest.mark.parametrize("service", ["gemini", "claude"])
+def test_check_key_gives_up_soon_when_the_service_never_answers(service, monkeypatch):
+    # The window waits for the check before any other action runs, so it must not take the reading timeout.
+    from heocr_proofreader.services import readers
+
+    hold = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hold.wait(30)
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setattr(readers, "KEY_CHECK_TIMEOUT", 0.5, raising=False)
+    store = Memory()
+    store.set(service, "invented-secret-for-test")
+    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=http.serve_forever, daemon=True)
+    thread.start()
+    result = []
+    try:
+        check = threading.Thread(target=lambda: result.append(
+            readers.check_service_key(service, store, ("127.0.0.1", http.server_port, False))), daemon=True)
+        check.start()
+        check.join(5)
+        assert result == ["no_network"]
+    finally:
+        hold.set()
+        http.shutdown()
+        http.server_close()
+        thread.join()
+
+
 def test_cancel_during_picture_preparation(tmp_path, monkeypatch):
     import time
     from heocr_proofreader.services import readers

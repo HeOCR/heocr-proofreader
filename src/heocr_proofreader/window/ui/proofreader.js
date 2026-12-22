@@ -3055,6 +3055,8 @@ $("settings-updates").onchange = event => act(() => setUpdates(event.target.chec
 $("update-open").onclick = () => act(() => request("open_updates", "release"));
 $("update-dismiss").onclick = () => { $("update-banner").hidden = true; };
 $("releases-page").onclick = () => act(() => request("open_updates", "releases"));
+$("report-mail").onclick = () => act(() => request("report_problem", "mail"));
+$("report-page").onclick = () => act(() => request("report_problem", "page"));
 $("word-note").onclick = () => openNote(state.editor.id);
 $("word-sup").onclick = async () => {
   const editor = state.editor;

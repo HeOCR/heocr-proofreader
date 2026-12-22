@@ -17,7 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock, Thread
 
-from heocr_proofreader import __version__, intake, services, typed_word, updates
+from heocr_proofreader import __version__, intake, report, services, typed_word, updates
 from heocr_proofreader.parts import Notify, PartError
 from heocr_proofreader.settings import CONSENT_VERSION, Settings, app_folder
 from heocr_proofreader.store import Store, now
@@ -1194,6 +1194,19 @@ class Api:
         except (OSError, webbrowser.Error):
             pass
         return {"error": "creditLinkFailed"}
+
+    def report_problem(self, how: str) -> None | dict:
+        """Open a letter to us in the person's mail program ("mail"), or our page about it ("page"). Nothing is sent here."""
+        language = "en" if self._settings.language == "en" else "he"
+        url = {"mail": report.letter(language), "page": report.PAGE[language]}.get(how) if isinstance(how, str) else None
+        if url is None:
+            return {"error": "bad_change"}
+        try:
+            if webbrowser.open(url, new=2):
+                return None
+        except (OSError, webbrowser.Error):
+            pass
+        return {"error": "reportMailFailed" if how == "mail" else "creditLinkFailed"}
 
     def reveal_export(self) -> None | dict:
         """Reveal the last successful export, with no path argument from the page."""

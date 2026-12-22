@@ -183,13 +183,18 @@ class Session:
         for page in book.pages:
             with self._lock:
                 record = self.store.page(page)
-                pages.append({**dump(record), **self._page_counts(record, count)})
+                pages.append({**dump(record), **self._page_counts(record, count), "empty": self._read_and_empty(record)})
         # Reuse the authoritative states we just read. Listing a library never migrates a book.
         self.store.sync_progress()
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
                 "typed_file": self.store.has_typed_file(), "review": self.review_view(),
                 "reference": self.store.has_reference(), "other_texts": self._other_texts(),
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
+
+    def _read_and_empty(self, record: Page) -> bool:
+        """A reader read the page and found no text on it: it has no draft, and its state stays "reading"."""
+        return (record.state == "reading" and self.store.text_stamp(record.id) is None
+                and any(reading.status == "empty" for reading in self.store.readings(record.id).values()))
 
     def _other_texts(self) -> list[str]:
         if self._other_pages is None:  # looked for once: a page that is shown looks again for itself
@@ -381,6 +386,9 @@ class Session:
         with self._wake:
             before = self.store.book()
             self.store.change_book(**changes)
+            if before.public_domain == "yes" and changes.get("public_domain", "yes") != "yes":
+                for page in before.pages:  # finished pages still waiting to be sent: the "yes" they waited under was taken back
+                    self.parts.donation.page_reopened(self.store, page)
             if changes.get("print", before.print) != before.print:
                 for page in before.pages:
                     record = self.store.page(page)

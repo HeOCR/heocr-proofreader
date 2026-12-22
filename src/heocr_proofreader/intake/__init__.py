@@ -166,6 +166,7 @@ def create_book(paths: list[Path], library: Path, title: str | None = None,
     suffix = files[0].suffix.lower()
     kind = 'pdf' if suffix == '.pdf' else 'docx' if suffix == '.docx' else 'images' if len(files) > 1 else 'image'
     names = []
+    store = None
     try:
         if kind == 'pdf':
             import pypdfium2 as pdfium
@@ -221,9 +222,12 @@ def create_book(paths: list[Path], library: Path, title: str | None = None,
                     on_pages(len(pages))
         store.change_book(pages=pages)
         return store
-    except PartError:
-        raise
-    except Exception as exc:
+    except BaseException as exc:
+        # A book that failed half-way is no book: the library would list it without pages, once for each try.
+        if store is not None:
+            shutil.rmtree(store.folder, ignore_errors=True)
+        if isinstance(exc, PartError) or not isinstance(exc, Exception):
+            raise
         raise PartError('unreadable') from exc
 
 

@@ -146,3 +146,23 @@ def test_a_small_page_is_enlarged_for_the_readers(tmp_path):
             sizes.append(image.size)
         assert (store.page(page).width, store.page(page).height) == sizes[-1]
     assert sizes == [(1917, 2560), (1300, 2000), (200, 300)]
+
+
+def test_a_failed_import_leaves_no_book_behind(tmp_path):
+    # The second scan was cut short (a broken download): its header reads, its pixels don't, so the import fails only
+    # after the book's folder was made. Each failed try must not add a book without pages to the library.
+    import io
+
+    from heocr_proofreader.store import Store
+
+    scans, library = tmp_path / 'scans', tmp_path / 'library'
+    scans.mkdir()
+    Image.new('RGB', (1600, 2200), 'white').save(scans / 'a1.jpg')
+    whole = io.BytesIO()
+    Image.effect_noise((1600, 2200), 60).convert('RGB').save(whole, 'JPEG')
+    (scans / 'a2.jpg').write_bytes(whole.getvalue()[:len(whole.getvalue()) // 3])
+    for _ in range(2):
+        with pytest.raises(PartError):
+            intake.create_book([scans], library)
+    assert Store.books(library) == []
+    assert not library.exists() or list(library.iterdir()) == []

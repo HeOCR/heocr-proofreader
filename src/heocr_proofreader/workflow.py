@@ -368,6 +368,9 @@ class Session:
         with self._wake:
             before = self.store.book()
             self.store.change_book(**changes)
+            if before.public_domain == "yes" and changes.get("public_domain", "yes") != "yes":
+                for page in before.pages:  # finished pages still waiting to be sent: the "yes" they waited under was taken back
+                    self.parts.donation.page_reopened(self.store, page)
             if changes.get("print", before.print) != before.print:
                 for page in before.pages:
                     record = self.store.page(page)

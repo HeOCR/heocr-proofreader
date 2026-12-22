@@ -1992,6 +1992,32 @@ function closeEditor(focus = true) {
   if (focus) (anchor ?? $("text")).focus({preventScroll: true});
 }
 
+// Text typed in the editor and not saved yet. It shows in the page as it is typed, so leaving it must never drop it in silence:
+// the editor stays open until the person saves it (Enter) or cancels it (Escape, or the close button).
+function unsavedEdit() {
+  return Boolean(state.editor) && $("editor-input").value !== state.editor.text;
+}
+
+function keepUnsavedEdit() {
+  if (!unsavedEdit()) return false;
+  status("unsavedEdit");
+  $("editor-input").focus({preventScroll: true});
+  return true;
+}
+
+// Buttons outside the editor lead away from it, except these: how the page looks, and the two that ask by themselves.
+const staysBeside = "#zoom-out, #zoom-in, #zoom-fit, #text-smaller, #text-larger, #size-menu *, #book-menu > summary, #done, #find-book, dialog *";
+const leavesEditor = "#edit-line, #word-note, #insert-above, #insert-below, #join-next, #split-line, #editor-next, #notes button";
+
+function guardUnsavedEdit(event) {
+  const control = unsavedEdit() && event.target.closest?.("button, summary, a");
+  if (!control || control.matches($("editor").contains(control) ? `:not(${leavesEditor})` : staysBeside)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  keepUnsavedEdit();
+}
+document.addEventListener("click", guardUnsavedEdit, true);  // before the button's own handler
+
 function restoreWord(id) {
   const token = tokenById(id);
   const word = wordNode(id);
@@ -2516,7 +2542,7 @@ function scanWord(x, y) {
     const dy = Math.max(y0 - fy, 0, fy - y1) * rect.height;
     return {token, distance: Math.hypot(dx, dy), area: (x1 - x0) * (y1 - y0)};
   }).sort((a, b) => a.distance - b.distance || a.area - b.area)[0];
-  if (hit?.distance <= 12) selectWord(hit.token.id);
+  if (hit?.distance <= 12 && !keepUnsavedEdit()) selectWord(hit.token.id);
 }
 
 // ⌘/Ctrl with a letter, by the key's place: with a Hebrew layout on, Ctrl+Z gives event.key "ז".
@@ -2635,8 +2661,12 @@ function keyboard(event) {
     handler = () => act(() => state.view.text && !state.view.review.places.length && !state.reviewAll &&
       state.view.page.state !== "done" ? finishPage() : moveNext(false));
   }
+  // With text typed in the editor, only what keeps or saves it: this word's Enter, a choice, the line's kind, back to the field.
+  const keeps = kind || key === "F2" || editor?.choices?.[Number(key) - 1]
+    || key === "Enter" && !event.altKey && editor?.mode === "word" && editor.id === word?.dataset.token;
   if (handler) {
     event.preventDefault();
+    if (!keeps && keepUnsavedEdit()) return;
     handler();
   }
 }

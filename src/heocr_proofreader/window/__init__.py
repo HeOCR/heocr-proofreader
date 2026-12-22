@@ -268,13 +268,12 @@ class Api:
     def search(self, query: str, page: str | None = None, whole_words: bool = False, offset: int = 0) -> dict:
         if not isinstance(query, str) or not isinstance(whole_words, bool) or type(offset) is not int or offset < 0:
             return {"error": "bad_change"}
+        if page is None:
+            self._read_for_search()
         with self._lock:
             if self._session is None:
                 return {"error": "bad_change"}
-            with self._event_lock:
-                dirty, self._changed_transcripts = self._changed_transcripts, set()
-            for changed_page in dirty:
-                self._search.invalidate(changed_page)
+            self._forget_changed_pages()
             try:
                 if page is not None and page not in self._page_ids:
                     return {"error": "no_such_place"}
@@ -282,6 +281,27 @@ class Api:
                                          self._session.page_view, whole_words=whole_words, offset=offset)
             except (OSError, ValueError):
                 return {"error": "unreadable"}
+
+    def _forget_changed_pages(self) -> None:
+        with self._event_lock:
+            dirty, self._changed_transcripts = self._changed_transcripts, set()
+        for page in dirty:
+            self._search.invalidate(page)
+
+    def _read_for_search(self) -> None:
+        """The first search in a long book reads every page. The window is let go between them, so other buttons don't wait."""
+        with self._lock:
+            self._forget_changed_pages()
+            session, pages = self._session, self._search.missing(self._page_ids)
+        for page in pages:
+            with self._lock:
+                if self._session is not session or session is None or self._closing.is_set() or page not in self._page_ids:
+                    return  # what is left, the search itself reads
+                try:
+                    self._search.add(page, session.page_view)
+                except (OSError, ValueError):
+                    return  # the search says so
+            self._closing.wait(.001)  # whoever waits for the window goes first
 
     def _register_drop(self) -> None:
         from webview.dom import DOMEventHandler

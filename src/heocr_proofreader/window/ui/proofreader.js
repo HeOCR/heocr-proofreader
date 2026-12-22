@@ -2460,10 +2460,7 @@ function stepWord(node, direction) {
 
 // ⌘/Ctrl+Y or ⌘/Ctrl+Shift+Z, by the key's place too: with a Hebrew layout on, the letters are ט and ז.
 function isRedo(event) {
-  if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
-  const y = event.code === "KeyY" || event.key.toLowerCase() === "y";
-  const z = event.code === "KeyZ" || event.key.toLowerCase() === "z";
-  return y && !event.shiftKey || z && event.shiftKey;
+  return shortcut(event, "y") && !event.shiftKey || shortcut(event, "z") && event.shiftKey;
 }
 
 function keyboard(event) {

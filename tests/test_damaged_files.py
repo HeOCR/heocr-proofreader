@@ -69,3 +69,26 @@ def test_the_book_opens_and_exports_with_a_damaged_page(tmp_path):
         wait_for(lambda: reading.is_file())  # the reader read that page again
     finally:
         session.close()
+
+
+def test_moving_a_damaged_file_aside_waits_while_windows_has_it_open(tmp_path, monkeypatch):
+    # The sync client that cut the file short may still hold it for a moment when the page is opened again.
+    import heocr_proofreader.store as store_module
+    store = Store.create(tmp_path, "ספר")
+    store.save_text(_text("מילה"))
+    store.keep_done("p0001")
+    (store.page_folder("p0001") / "text.json").write_bytes(b"{")
+    real, calls, waits = store_module.os.replace, [], []
+
+    def busy_once(new, path):
+        calls.append(path)
+        if len(calls) == 1:
+            error = PermissionError(13, "in use")
+            error.winerror = 32
+            raise error
+        real(new, path)
+
+    monkeypatch.setattr(store_module.os, "replace", busy_once)
+    monkeypatch.setattr(store_module.time, "sleep", waits.append)
+    assert store.text("p0001").lines[0].tokens[0].text == "מילה"
+    assert len(waits) == 1 and (store.page_folder("p0001") / "text.json.damaged").read_bytes() == b"{"

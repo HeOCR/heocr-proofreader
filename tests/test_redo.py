@@ -116,7 +116,8 @@ def test_redo_button_and_help_are_in_the_window():
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node runs the key rule")
 def test_redo_keys_with_any_layout():
-    rule = SOURCE[SOURCE.index("function isRedo("):SOURCE.index("function keyboard(")]
+    rule = (SOURCE[SOURCE.index("function shortcut("):SOURCE.index("function zoom(")]
+            + SOURCE[SOURCE.index("function isRedo("):SOURCE.index("function keyboard(")])
     cases = [
         ({"ctrlKey": True, "key": "y", "code": "KeyY"}, True),
         ({"ctrlKey": True, "key": "ט", "code": "KeyY"}, True),      # Hebrew layout

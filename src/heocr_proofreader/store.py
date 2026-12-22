@@ -101,8 +101,8 @@ class Store:
         self.folder = Path(folder)
         self._lock = threading.RLock()
         self._text_saves: dict[str, int] = {}
-        self._lost_texts: set[str] = set()  # pages whose damaged text was put aside, and that have no text yet
         self._seen: dict[str, str] = {}
+        self._lost_texts: set[str] = set()  # pages whose damaged text was put aside, and that have no text yet
 
     # -- making and finding books ------------------------------------------------------------------
 

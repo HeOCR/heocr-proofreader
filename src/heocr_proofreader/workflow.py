@@ -1049,13 +1049,6 @@ class Session:
         answers.update((key, (value, page)) for key, value in self._repeat_sources.get(page, {}).items())
         return answers
 
-    def _whole_text(self, page: str) -> PageText | None:
-        """The page's text. When its file was damaged and there is no finished text to go back to, it is drafted again."""
-        text = self.store.text(page)
-        if text is None and self.store.text_lost(page) and self._good(page) and self._draft(page):
-            text = self.store.text(page)
-        return text
-
     def _reviewed(self, page: str) -> PageText | None:
         with self._lock:
             text = self._whole_text(page)
@@ -1068,6 +1061,13 @@ class Session:
             text = self._whole_text(page)
         if text is None:
             raise PartError("not_read_yet", page)
+        return text
+
+    def _whole_text(self, page: str) -> PageText | None:
+        """The page's text. When its file was damaged and there is no finished text to go back to, it is drafted again."""
+        text = self.store.text(page)
+        if text is None and self.store.text_lost(page) and self._good(page) and self._draft(page):
+            text = self.store.text(page)
         return text
 
     def _print(self, page: str) -> str:

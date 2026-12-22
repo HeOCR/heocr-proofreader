@@ -90,6 +90,27 @@ def page_html(bridge: str = "") -> str:
             .replace("INLINE_SCRIPT", script))
 
 
+class _Download:
+    """A book's files brought back from iCloud in a daemon thread: one per book, however often the window asks."""
+
+    def __init__(self, store: Store) -> None:
+        self.left = self.total = 0
+        self.failed = False
+        self.done = Event()
+        Thread(target=self._run, args=(store,), daemon=True).start()
+
+    def _progress(self, left: int, total: int) -> None:
+        self.left, self.total = left, total
+
+    def _run(self, store: Store) -> None:
+        try:
+            store.download(self._progress)
+        except OSError:
+            self.failed = True  # no network, or iCloud refused: asking again starts a new download
+        finally:
+            self.done.set()
+
+
 class Api:
     """Only public methods are callable from the page."""
 
@@ -101,6 +122,8 @@ class Api:
         self._closing = Event()
         self._library_lock = Lock()
         self._library_done = Event()
+        self._downloads: dict[str, _Download] = {}  # books being brought back from iCloud before they open
+        self._download_lock = Lock()
         self._library_done.set()
         self._library_stale = False
         self._library_result: list[dict] | dict = []
@@ -340,7 +363,34 @@ class Api:
             if not self._closing.is_set():
                 self._pending["import_progress", None, None] = {"name": "import_progress", "count": count}
 
+    def book_download(self, name: str) -> dict:
+        """Bring back from iCloud a library book's files that are only in the cloud, off the bridge: {"loading": True, "left",
+        "total"} while they come, asked again as often as needed (one download per book), then {"loading": False}. It
+        changes nothing in the window, so the window asks it outside its action guard and every button keeps working."""
+        if not isinstance(name, str):
+            return {"error": "unreadable"}
+        try:
+            path = next((path for path in Store.books(self._settings.library_folder) if path.name == name), None)
+        except OSError:
+            return {"error": "unreadable"}
+        if path is None:
+            return {"error": "unreadable"}
+        with self._download_lock:
+            download = self._downloads.get(name)
+            if download is None:
+                download = self._downloads[name] = _Download(Store(path))
+        if not download.done.wait(0.2):
+            return {"loading": True, "cloud": True, "left": download.left, "total": download.total}
+        with self._download_lock:
+            if self._downloads.get(name) is download:
+                del self._downloads[name]
+        return {"error": "cloud_unavailable"} if download.failed else {"loading": False}
+
     def open_book(self, name: str) -> dict:
+        """Open a book from the library; a book still in iCloud answers as ``book_download`` does, and is not waited for."""
+        ready = self.book_download(name)
+        if ready.get("loading") or "error" in ready:
+            return ready
         with self._lock:
             try:
                 for path in Store.books(self._settings.library_folder):
@@ -366,8 +416,8 @@ class Api:
             self._stop()
             removed = 0
             for path in found:
-                try:
-                    ident = Store(path).book().id
+                try:  # a book still in iCloud is removed without downloading it
+                    ident = path.name if Store(path).cloud_only() else Store(path).book().id
                 except (OSError, ValueError):
                     ident = path.name
                 try:

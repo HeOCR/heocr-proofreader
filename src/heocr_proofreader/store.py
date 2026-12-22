@@ -34,7 +34,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from heocr_proofreader.model import Book, LibraryProgress, Page, PageText, Reading, Source, Weights, dump, load
 
@@ -70,6 +70,11 @@ def replace_file(new: Path, path: Path) -> None:
 
 class StaleText(Exception):
     """The page changed since the caller read its revision."""
+
+
+def _dataless(path: Path) -> bool:
+    """A file whose contents are only in iCloud: a metadata query, which downloads nothing."""
+    return bool(getattr(path.stat(), "st_flags", 0) & getattr(stat, "SF_DATALESS", 0x40000000))
 
 
 class Store:
@@ -178,8 +183,21 @@ class Store:
 
     def cloud_only(self) -> bool:
         """A metadata query only. Opening the file may start a long iCloud download."""
-        flags = getattr((self.folder / "book.json").stat(), "st_flags", 0)
-        return bool(flags & getattr(stat, "SF_DATALESS", 0x40000000))
+        return _dataless(self.folder / "book.json")
+
+    def download(self, progress: Callable[[int, int], None] = lambda left, total: None) -> None:
+        """Bring back the book's files that iCloud keeps only in the cloud (macOS evicts them when the disk is short), by
+        reading each one. Each read can wait for its download as long as iCloud takes, so this is called off the bridge.
+        ``progress(left, total)`` is told before each file."""
+        evicted = []
+        for root, folders, files in os.walk(self.folder):  # listing an evicted folder downloads its listing
+            evicted += [Path(root, name) for name in files if _dataless(Path(root, name))]
+        for left, path in zip(range(len(evicted), 0, -1), evicted):
+            progress(left, len(evicted))
+            with open(path, "rb") as f:
+                while f.read(1 << 20):
+                    pass
+        progress(0, len(evicted))
 
     def book(self) -> Book:
         return load(Book, self._read(self.folder / "book.json"))

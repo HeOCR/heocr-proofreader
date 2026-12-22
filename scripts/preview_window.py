@@ -23,7 +23,7 @@ from support import SCANS, all_read, parts, wait_for
 
 METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key",
            "preferences", "preference", "donation_status", "send_finished", "donation_pages", "consent_seen", "import_reference", "credits", "open_credit_link", "export_word", "export_text", "delete_books", "library_folder", "reveal_export", "paste_word", "remember", "page_summaries", "search", "replace_words",
-           "new_version", "open_updates"}
+           "new_version", "open_updates", "book_download"}
 BRIDGE = """
 window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (...args) => {
   const response = await fetch("/bridge", {

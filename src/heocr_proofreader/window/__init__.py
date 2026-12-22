@@ -744,6 +744,35 @@ class Api:
             setattr(self._settings, name, value)
             return self.preferences()
 
+    def library_folder(self, action: str = "show") -> dict | None:
+        """The folder with the books: ``show`` it, ``choose`` another with the system's folder picker, or go back to the ``default``.
+
+        Books already in the old folder stay there; the library lists the books of the folder in use."""
+        import webview
+
+        if action not in ("show", "choose", "default"):
+            return {"error": "bad_change"}
+        if action != "show":
+            if action == "choose":
+                chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER)
+                if not chosen:
+                    return None
+                folder = Path(chosen if isinstance(chosen, str) else chosen[0])
+                if not folder.is_dir() or not os.access(folder, os.W_OK):
+                    return {"error": "unreadable"}
+                value = str(folder)
+            else:
+                value = ""
+            with self._lock:
+                try:
+                    replace(self._settings, library=value).save()
+                except OSError:
+                    return {"error": "unreadable"}
+                self._settings.library = value
+                with self._library_lock:
+                    self._library_stale = True
+        return {"path": str(self._settings.library_folder), "default": not self._settings.library}
+
     def _pick_pasted_word(self) -> Path | None:
         import webview
 

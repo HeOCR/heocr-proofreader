@@ -2376,6 +2376,7 @@ function drawSettings() {
   $("app-version").textContent = `${t("app")} ${APP_VERSION}`;
   drawDonation();
   $("settings-updates").checked = state.updates === "yes";
+  drawLibraryFolder();
   const custom = $("settings-custom");
   const field = custom.querySelector("input");
   custom.hidden = [0, 18, 20, 24, 28].includes(state.textSize);
@@ -2386,6 +2387,16 @@ function drawSettings() {
     for (const radio of $(id).querySelectorAll("input")) radio.checked = radio.value === value;
   }
 }
+
+async function drawLibraryFolder(action = "show") {
+  const folder = await request("library_folder", action);
+  if (!folder) return;
+  $("library-path").textContent = folder.path;
+  $("library-default").hidden = folder.default;
+  if (action !== "show" && !state.book) loadLibrary();
+}
+$("library-choose").onclick = () => act(() => drawLibraryFolder("choose"));
+$("library-default").onclick = () => act(() => drawLibraryFolder("default"));
 
 let settingsOpener;
 

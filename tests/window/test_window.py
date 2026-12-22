@@ -14,7 +14,7 @@ from heocr_proofreader.window import UI, Api, page_html
 
 def test_only_expected_bridge_methods_are_public():
     assert {name for name, _ in inspect.getmembers(Api) if not name.startswith("_")} == {
-        "library", "open_book", "new_book", "delete_books", "call", "scan", "updates", "key", "preferences", "preference",
+        "library", "open_book", "new_book", "delete_books", "library_folder", "call", "scan", "updates", "key", "preferences", "preference",
         "donation_status", "send_finished", "retry_donation", "donation_pages", "consent_seen", "import_reference", "import_transcription",
         "export_word", "export_text", "reveal_export", "credits", "open_credit_link", "paste_word", "remember", "page_summaries", "search",
         "new_version", "open_updates",
@@ -189,5 +189,26 @@ def test_delete_books_removes_only_the_books_asked_for(tmp_path):
         assert api.delete_books(["keep"]) == {"error": "unreadable"}
         assert api.delete_books(["a.heocrbook", "b.heocrbook"]) == {"removed": 2}
         assert sorted(p.name for p in tmp_path.iterdir()) == ["c.heocrbook", "export.docx", "keep"]
+    finally:
+        api._stop()
+
+
+def test_library_folder_is_chosen_saved_and_restored(tmp_path, monkeypatch):
+    monkeypatch.setenv("HEOCR_PROOFREADER_HOME", str(tmp_path / "app"))
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN=10, FOLDER=20, SAVE=30)))
+    elsewhere = tmp_path / "other drive" / "books"
+    elsewhere.mkdir(parents=True)
+    picked = [str(elsewhere)]
+    api = Api(Settings())
+    api._window = SimpleNamespace(create_file_dialog=lambda mode, **_kwargs: picked.pop() if picked else ())
+    try:
+        assert api.library_folder("bad") == {"error": "bad_change"}
+        assert api.library_folder()["default"] is True
+        assert api.library_folder("choose") == {"path": str(elsewhere), "default": False}
+        assert Settings.read().library == str(elsewhere)  # kept for the next start
+        assert api.library_folder("choose") is None  # the person closed the picker
+        assert api.library_folder()["path"] == str(elsewhere)
+        assert api.library_folder("default")["default"] is True
+        assert Settings.read().library == ""
     finally:
         api._stop()

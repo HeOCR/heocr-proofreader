@@ -209,6 +209,18 @@ def _drawn(gray, box):
     return down.mean() >= 2.95 and np.percentile(across, 90) >= 5
 
 
+def _shadow(gray, box):
+    """Whether the box holds a dark band, not print: the shadow of a binding or the edge of the leaf. Print is ink on paper,
+    so most of its box is light; here most of it is dark, and it would otherwise be offered as a line that was not read."""
+    import numpy as np
+
+    with _gray_crop(gray, box) as crop:
+        if min(crop.size) < 6:
+            return False
+        page = np.asarray(crop, dtype=np.int16)
+    return page.mean() < 120 and (page < 110).mean() > .5
+
+
 def _speck(line, lines, gray, normal):
     """Whether a row is too small or too odd to be print: dirt, a dot, a piece of the next leaf, a small drawing.
 
@@ -222,7 +234,7 @@ def _speck(line, lines, gray, normal):
     if height < .3 * normal and signs <= 3:
         return True
     if not line.words:
-        return False
+        return _shadow(gray, line.box)
     if right - left < .06 and height < .7 * normal and not re.search(r'''[^\s.,:;'"׳״`]''', line.text):
         return True
     if signs > 3:

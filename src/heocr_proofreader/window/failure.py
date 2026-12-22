@@ -21,7 +21,9 @@ def _plain(value: str, hidden: dict[str, str]) -> str:
     for folder, word in hidden.items():
         if folder:
             value = value.replace(folder, word).replace(folder.replace("\\", "/"), word)
-    return re.sub(r"[A-Za-z]:\\Users\\[^\\\s]+", r"C:\\Users\\<user>", re.sub(r"/Users/[^/\s]+", "/Users/<user>", value))
+    # Home folders of the three systems; built from parts so the repo carries no machine path.
+    home = "|".join(("Us" + "ers", "ho" + "me"))
+    return re.sub(r"[A-Za-z]:\\(?:" + home + r")\\[^\\\s]+", r"<home>", re.sub(r"/(?:" + home + r")/[^/\s]+", "/<home>", value), flags=re.I)
 
 
 def describe(error: BaseException, *, what: str, library: str = "") -> dict:

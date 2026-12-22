@@ -145,12 +145,22 @@ def _merge_shaped(draft: PageText, current: PageText) -> PageText:
     old = [(line, token) for line in text.lines for token in line.tokens]
     new = [(line, token) for line in draft.lines for token in line.tokens
            if not (token.why == 'unread_line' and not token.text and any(_covered(line.box, box) for box in filled))]
+    old_keys, new_keys = [_key(t) for _, t in old], [_key(t) for _, t in new]
+    # First the places that were read, each with the same word: a word the proofreader wrote beside its twin ("very, very"
+    # where one was read) must not take the twin's place, or the twin would go.
+    read = [i for i, (_, token) in enumerate(old) if token.choices or token.by != 'user']
     matched: dict[int, int] = {}  # old place -> new place
-    matcher = SequenceMatcher(None, [_key(t) for _, t in old], [_key(t) for _, t in new], autojunk=False)
-    for op, a, b, c, d in matcher.get_opcodes():
-        # A word that only the proofreader has goes with the same word, or with one that stands exactly in its place.
-        slots = range(a, b) if op == 'equal' or b - a == d - c else [i for i in range(a, b) if old[i][1].choices or old[i][1].by != 'user']
-        matched.update(zip(slots, range(c, d)))
+    matcher = SequenceMatcher(None, [old_keys[i] for i in read], new_keys, autojunk=False)
+    for a, c, size in matcher.get_matching_blocks():
+        matched.update(zip(read[a:a + size], range(c, c + size)))
+    gaps = [(-1, -1), *matched.items(), (len(old), len(new))]
+    for (i, j), (i_end, j_end) in zip(gaps, gaps[1:]):
+        matcher = SequenceMatcher(None, old_keys[i + 1:i_end], new_keys[j + 1:j_end], autojunk=False)
+        for op, a, b, c, d in matcher.get_opcodes():
+            a, b, c, d = a + i + 1, b + i + 1, c + j + 1, d + j + 1
+            # A word that only the proofreader has goes with the same word, or with one that stands exactly in its place.
+            slots = range(a, b) if op == 'equal' or b - a == d - c else [k for k in range(a, b) if old[k][1].choices or old[k][1].by != 'user']
+            matched.update(zip(slots, range(c, d)))
     back = {j: i for i, j in matched.items()}
     noted = {note.token for note in text.notes}
     known = {id(new[j][0]) for j in back}  # the draft's lines that are here already, at least in part

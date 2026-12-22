@@ -15,7 +15,7 @@ const state = {
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
-  "bad_change", "bad_key", "bug", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "file_missing", "file_open", "no_pages", "no_such_place",
+  "bad_change", "bad_key", "bug", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "file_missing", "file_open", "no_pages", "no_such_place",
   "not_read_yet", "not_supported", "page_open", "read_first", "rights_question", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
@@ -2229,9 +2229,18 @@ async function saveEditor(text) {
     return;
   }
   const change = mode === "note" && editor.noteId ? {do: "edit_note", note: editor.noteId, text}
-    : mode === "line" || mode === "unread_line" ? {do: "line", line: id, text}
+    : mode === "line" || mode === "unread_line" ? {do: "line", line: id, text, was: editor.text}
     : {do: mode === "note" ? "note" : "type", token: id, text};
-  await changeText(change);
+  try {
+    await changeText(change);
+  } catch (error) {
+    if (error.message !== "line_changed") throw error;
+    drawPage(await call("page_view", state.page));  // the line as it is now, above what was typed
+    const line = lines().find(line => line.id === id);
+    if (state.editor === editor && line) editor.text = line.tokens.map(word => word.text).filter(Boolean).join(" ");
+    status("line_changed");
+    return;
+  }
   closeEditor();
   if (mode === "unread_line") {
     const first = lines().find(line => line.id === id)?.tokens[0];

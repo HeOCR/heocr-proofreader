@@ -508,6 +508,11 @@ class Session:
                 working = replace(text, lines=rows, repeat_answers=text.repeat_answers.copy())
                 new = editing.apply(working, change, before, copy_page=False)
             else:
+                if action == "line" and "was" in change:
+                    line = next((line for line in self._reviewed(page).lines if line.id == change["line"]), None)
+                    if line is None or line.text != change["was"]:
+                        raise PartError("line_changed")  # while it was open: saving it would put the old words back
+                    change = {key: value for key, value in change.items() if key != "was"}
                 read = any(line.id == change.get("line") and line.text for line in text.lines)
                 new = (self.parts.deciding.replace_line(text, change["line"], change["text"]) if action == "line" and read
                        else editing.apply(text, change, self._repeat_answers(page)

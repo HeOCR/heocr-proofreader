@@ -77,6 +77,23 @@ def test_a_button_answers_between_the_pages_of_a_replacement_and_each_page_can_b
         assert count(page, "הנמל") == before[page]
 
 
+def test_a_line_left_open_during_a_replacement_does_not_put_the_old_word_back(api):
+    page = next(p for p in api._session.store.book().pages if "הנמל" in api._session.store.text(p).text)
+    line = next(line for line in api.call("page_view", page)["text"]["lines"] if any("הנמל" in t["text"] for t in line["tokens"]))
+    shown = lambda: " ".join(t["text"] for row in api.call("page_view", page)["text"]["lines"] if row["id"] == line["id"]
+                             for t in row["tokens"] if t["text"])
+    was = shown()
+    api.call("replace_words", "הנמל", "החוף", None)
+    now, typed = shown(), was + " מאד"
+    assert now != was
+    assert api.call("edit", page, {"do": "line", "line": line["id"], "text": typed, "was": was}) == {"error": "line_changed"}
+    assert shown() == now
+    api.call("edit", page, {"do": "line", "line": line["id"], "text": now + " מאד", "was": now})  # compared, and saved again
+    assert shown() == now + " מאד"
+    log = (api._session.store.page_folder(page) / "log.jsonl").read_text("utf-8")
+    assert '"was"' not in log
+
+
 def test_a_replacement_waits_for_a_typed_text_that_is_being_laid(api):
     api._session._to_lay = {api._session.store.book().pages[0]: True}
     assert api.call("replace_words", "הנמל", "החוף", None) == {"error": "laying"}

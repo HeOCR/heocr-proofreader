@@ -27,6 +27,7 @@ read again. A damaged ``book.json`` or ``page.json`` is put together from the bo
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import os
 import queue
@@ -101,6 +102,7 @@ class Store:
         self.folder = Path(folder)
         self._lock = threading.RLock()
         self._text_saves: dict[str, int] = {}
+        self._text_written: dict[str, str] = {}  # what this app last wrote as each page's text (its sha256)
         self._seen: dict[str, str] = {}
 
     # -- making and finding books ------------------------------------------------------------------
@@ -176,15 +178,18 @@ class Store:
             aside = path.with_name(f"{path.name}.damaged{n}")
         return aside
 
-    def _write(self, path: Path, value: Any, *, indent: int | None = 1) -> None:
+    def _write(self, path: Path, value: Any, *, indent: int | None = 1) -> str:
+        """Returns what was written."""
         with self._lock:
             path.parent.mkdir(parents=True, exist_ok=True)
             new = path.with_name(path.name + ".new")
+            written = json.dumps(dump(value), ensure_ascii=False, indent=indent)
             with open(new, "w", encoding="utf-8") as f:
-                f.write(json.dumps(dump(value), ensure_ascii=False, indent=indent))
+                f.write(written)
                 f.flush()
                 os.fsync(f.fileno())
             replace_file(new, path)
+            return written
 
     def _write_bytes(self, path: Path, data: bytes) -> None:
         with self._lock:
@@ -531,6 +536,17 @@ class Store:
             return None
         return self._text_saves.get(page, 0), found.st_mtime_ns, found.st_size
 
+    def changed_elsewhere(self, page: str) -> bool:
+        """The page's text is not what this app last wrote: a sync client brought another computer's. Its revision may be the
+        same, when both computers changed the page as many times."""
+        known = self._text_written.get(page)
+        if known is None:
+            return False
+        try:
+            return hashlib.sha256((self.page_folder(page) / "text.json").read_bytes()).hexdigest() != known
+        except OSError:
+            return False
+
     def repeat_answers(self, page: str) -> dict[str, str]:
         """Read the draft's repeat decisions without loading its lines and choices."""
         path = self.page_folder(page) / "text.json"
@@ -562,7 +578,8 @@ class Store:
                 if text.revision != revision:
                     raise StaleText
             text.revision += 1
-            self._write(path, text, indent=None)
+            written = self._write(path, text, indent=None)
+            self._text_written[text.page] = hashlib.sha256(written.encode("utf-8")).hexdigest()
             self._text_saves[text.page] = self._text_saves.get(text.page, 0) + 1
             if change is not None:
                 # Each change keeps the moment it was made (UTC, to the second).

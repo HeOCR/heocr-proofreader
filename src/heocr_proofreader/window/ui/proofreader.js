@@ -2439,6 +2439,12 @@ function scanWord(x, y) {
   if (hit?.distance <= 12) selectWord(hit.token.id);
 }
 
+// ⌘/Ctrl with a letter, by the key's place: with a Hebrew layout on, Ctrl+Z gives event.key "ז".
+function shortcut(event, letter) {
+  return (event.ctrlKey || event.metaKey) && !event.altKey
+    && (event.code === `Key${letter.toUpperCase()}` || event.key.toLowerCase() === letter);
+}
+
 function zoom(factor) {
   state.zoom = factor === 0 ? 1 : Math.max(.5, Math.min(4, state.zoom * factor));
   paintWordsOnScan();
@@ -2482,7 +2488,7 @@ function keyboard(event) {
     if (!state.busy) act(() => saveEditor(node.value));
     return;
   }
-  if (!state.busy && (event.ctrlKey || event.metaKey) && (event.code === "KeyF" || event.key.toLowerCase() === "f")) {
+  if (!state.busy && shortcut(event, "f")) {
     event.preventDefault();
     showFind();
     return;
@@ -2509,7 +2515,7 @@ function keyboard(event) {
     handler = () => act(() => reshapeLine({do: "split_line", line: row, after: word.dataset.token}));
   } else if (state.view?.line_edits && event.altKey && event.code === "KeyJ" && row && index < lines().length - 1) {
     handler = () => act(() => reshapeLine({do: "join_line", line: row}));
-  } else if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === "z" && state.view?.undo) {
+  } else if (shortcut(event, "z") && state.view?.undo) {
     handler = () => act(() => changeText({do: "undo"}));
   } else if (word && !event.altKey && key === "Enter") {
     handler = () => {

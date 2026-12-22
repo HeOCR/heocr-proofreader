@@ -1182,10 +1182,10 @@ class Api:
         return found
 
     def open_updates(self, what: str) -> None | dict:
-        """Open a page in the browser: "release" (the newer one found), "releases" or "email" (the sign-up)."""
+        """Open a page in the browser: "release" (the newer one found), "releases", "email" (the sign-up) or "guide"."""
         with self._lock:
-            url = {"release": self._update_url or updates.RELEASES, "releases": updates.RELEASES,
-                   "email": updates.EMAIL_SIGNUP or updates.RELEASES}.get(what) if isinstance(what, str) else None
+            url = {"release": self._update_url or updates.DOWNLOAD_PAGE, "releases": updates.DOWNLOAD_PAGE,
+                   "email": updates.EMAIL_SIGNUP or updates.DOWNLOAD_PAGE, "guide": updates.GUIDE}.get(what) if isinstance(what, str) else None
         if url is None:
             return {"error": "bad_change"}
         try:

@@ -1542,6 +1542,7 @@ function showKeyboardHelp() {
     item.append(el("kbd", `Alt+${index + 1}`), el("span", t(kind)));
     return item;
   }));
+  $("guide").hidden = state.language !== "he";  // the guide is in Hebrew only
   $("keyboard-dialog").showModal();
   $("close-key-help").focus();
 }
@@ -2712,6 +2713,7 @@ $("library").onclick = () => act(showLibrary);
 $("book-details").onclick = () => showBookDetails();
 $("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
 $("key-help").onclick = showKeyboardHelp;
+$("guide-open").onclick = () => act(() => request("open_updates", "guide"));
 $("close-key-help").onclick = $("close-key-help-footer").onclick = () => $("keyboard-dialog").close();
 $("close-book-complete").onclick = () => $("book-complete-dialog").close();
 $("finished-library").onclick = () => {

@@ -32,7 +32,7 @@ UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "related_word", "looked",
     "set_book", "set_page_print", "replace_words", "set_split", "read_all", "read_again", "paste", "completion", "history",
-    "reference_diff",
+    "reference_diff", "keep_text",
 }
 REFERENCE_MAX_BYTES = 32 * 1024 * 1024
 

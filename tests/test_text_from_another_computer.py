@@ -1,0 +1,70 @@
+"""A book in iCloud that was edited on two computers: the sync client keeps the second text of a page beside the first."""
+
+import json
+
+import pytest
+
+from support import all_read, open_madeup, wait_for
+
+PAGE = "p0002"
+
+
+@pytest.fixture
+def session(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    session.read_all()
+    wait_for(lambda: all_read(session, 2) and session.store.text(PAGE) and not session._busy)
+    session.show(PAGE)
+    yield session
+    session.close()
+
+
+def words(session):
+    return [token.text for token in session.store.text(PAGE).tokens() if token.text]
+
+
+def corrected_elsewhere(session, name="text 2.json", word="תיקון"):
+    """The page's text as another computer saved it, with its first word corrected there."""
+    value = json.loads((session.store.page_folder(PAGE) / "text.json").read_text("utf-8"))
+    token = next(token for line in value["lines"] for token in line["tokens"] if token["text"])
+    token.update(text=word, by="user", mark="")
+    (session.store.page_folder(PAGE) / name).write_text(json.dumps(value, ensure_ascii=False), "utf-8")
+
+
+def test_a_second_copy_of_a_reading_is_not_another_reader(session):
+    folder = session.store.page_folder(PAGE) / "readings"
+    (folder / "heocr 2.json").write_bytes((folder / "heocr.json").read_bytes())
+    assert sorted(session.store.readings(PAGE)) == ["heocr", "heocr-n2"]
+    assert len(session.page_view(PAGE)["readings"]) == 2
+
+
+@pytest.mark.parametrize("name", ["text 2.json", "text (1).json", "text(1).json", "text (conflicted copy 2026-12-22).json"])
+def test_the_other_text_is_told_of_shown_and_undone(session, name):
+    corrected_elsewhere(session, name)
+    mine = words(session)
+    assert session.book_view()["other_texts"] == [PAGE]
+    assert session.show(PAGE)["other_text"] and not session.show("p0001r")["other_text"]
+    session.edit(PAGE, {"do": "other_text"})
+    assert words(session)[0] == "תיקון" and words(session)[1:] == mine[1:]
+    session.edit(PAGE, {"do": "undo"})
+    assert words(session) == mine and session.page_view(PAGE)["other_text"]
+
+
+def test_after_the_choice_both_texts_are_still_in_the_book(session):
+    first = next(token for token in session.store.text(PAGE).tokens() if token.text)
+    session.edit(PAGE, {"do": "type", "token": first.id, "text": "כאן"})
+    corrected_elsewhere(session)
+    session.edit(PAGE, {"do": "other_text"})
+    assert session.page_view(PAGE)["other_text"]  # now this computer's text is the other one
+    assert not session.keep_text(PAGE)["other_text"]
+    assert words(session)[0] == "תיקון"
+    kept = " ".join(path.read_text("utf-8") for path in session.store.page_folder(PAGE).glob("text*.kept*"))
+    assert "תיקון" in kept and "כאן" in kept
+
+
+def test_a_copy_with_the_same_words_and_a_damaged_one_are_not_told_of(session):
+    folder = session.store.page_folder(PAGE)
+    (folder / "text 2.json").write_bytes((folder / "text.json").read_bytes())
+    (folder / "text 3.json").write_text('{"page": "p00', "utf-8")
+    assert not session.page_view(PAGE)["other_text"]
+    assert (folder / "text 3.json").is_file()

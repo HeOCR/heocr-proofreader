@@ -221,6 +221,19 @@ function drawStats(view, previous) {
   }
 }
 
+// The book was edited on two computers: this page, or another one, also has the text of the other computer.
+function drawOtherText(view) {
+  const pages = new Set(state.book.other_texts ?? []);
+  if (view.other_text) pages.add(state.page);
+  else pages.delete(state.page);
+  state.book.other_texts = Array.from(pages);
+  $("other-text").hidden = !pages.size;
+  $("other-text-show").hidden = $("other-text-keep").hidden = !view.other_text;
+  if (!pages.size) return;
+  const numbers = state.book.pages.flatMap((page, index) => pages.has(page.id) ? [index + 1] : []);
+  $("other-text-note").textContent = view.other_text ? t("otherTextHere") : t("otherTextPages", {pages: numbers.join(", ")});
+}
+
 function updatePageStatus(view) {
   const previous = state.view;
   state.view = view;
@@ -241,6 +254,7 @@ function updatePageStatus(view) {
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, reader_family_count: families};
   drawSavedPage();
+  drawOtherText(view);
   state.dirtyCards.delete(state.page);
   drawStrip();
 
@@ -3005,6 +3019,8 @@ $("consent-dialog").oncancel = event => {
 };
 $("language").onclick = $("book-language").onclick = () => act(() => changeLanguage(state.language === "he" ? "en" : "he"));
 $("undo").onclick = () => act(() => changeText({do: "undo"}));
+$("other-text-show").onclick = () => act(() => changeText({do: "other_text"}));
+$("other-text-keep").onclick = () => act(async () => drawPage(await call("keep_text", state.page)));
 $("redo").onclick = () => act(() => changeText({do: "redo"}));
 $("note").onclick = () => openNote();
 function reviewFromStart() {

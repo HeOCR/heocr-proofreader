@@ -39,11 +39,13 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 from heocr_proofreader.model import Book, LibraryProgress, Page, PageText, Reading, Source, Weights, dump, load
 
 SUFFIX = ".heocrbook"
+_READER = re.compile(r"[a-z0-9-]+")
+_OTHER_TEXT = re.compile(r"text ?(?:\d+|\(.+\))\.json")
 _PAGE = re.compile(r"p(\d{4,})([rl]?)")  # a page's id: its place in the source, and which half of a spread
 
 
@@ -86,6 +88,10 @@ class StaleText(Exception):
 def _dataless(path: Path) -> bool:
     """A file whose contents are only in iCloud: a metadata query, which downloads nothing."""
     return bool(getattr(path.stat(), "st_flags", 0) & getattr(stat, "SF_DATALESS", 0x40000000))
+
+
+def _words(text: PageText) -> list[str]:
+    return [token.text for token in text.tokens() if token.text]
 
 
 class Store:
@@ -442,11 +448,12 @@ class Store:
         if not folder.is_dir():
             return {}
         # A damaged reading is put aside, so the reader reads the page again.
-        found = {p.stem: self._recover(p) for p in sorted(folder.glob("*.json"))}
+        # A sync client's second copy ("heocr 2.json") is not one more reader.
+        found = {p.stem: self._recover(p) for p in sorted(folder.glob("*.json")) if _READER.fullmatch(p.stem)}
         return {reader: load(Reading, value) for reader, value in found.items() if value is not None}
 
     def save_reading(self, page: str, reading: Reading) -> None:
-        if not re.fullmatch(r"[a-z0-9-]+", reading.reader):
+        if not _READER.fullmatch(reading.reader):
             raise ValueError(f"not a reader id: {reading.reader!r}")
         self._write(self.page_folder(page) / "readings" / f"{reading.reader}.json", reading)
 
@@ -465,6 +472,56 @@ class Store:
         if done is not None:
             self._write(path, done, indent=None)
         return done
+
+    # When a book in iCloud (or another synced folder) was edited on two computers, the sync client keeps one text.json and puts
+    # the other beside it as "text 2.json" or "text (1).json". Its corrections are someone's work: the window tells of it.
+
+    def _other_texts(self, page: str) -> list[Path]:
+        try:
+            return sorted(p for p in self.page_folder(page).iterdir() if _OTHER_TEXT.fullmatch(p.name))
+        except OSError:
+            return []
+
+    def pages_with_other_text(self) -> list[str]:
+        """The pages that may have one, by the names of their files only."""
+        return [page for page in self.book().pages if self._other_texts(page)]
+
+    def other_text(self, page: str) -> PageText | None:
+        """The page's text from another computer, when its words are not the same as this one's."""
+        others = self._other_texts(page)
+        if not others:
+            return None
+        text = self.text(page)
+        words = _words(text) if text else []
+        return next((other for other in self._loaded(page, others) if _words(other) != words), None)
+
+    def _loaded(self, page: str, paths: list[Path]) -> Iterator[PageText]:
+        for path in paths:
+            try:
+                other = load(PageText, self._read(path))
+                if other.page == page:
+                    yield other
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                continue  # still coming from the cloud, or damaged: it stays where it is
+
+    def keep_other_text(self, page: str, text: PageText) -> None:
+        """Put the text shown now beside the other one, before the other takes its place."""
+        if any(_words(other) == _words(text) for other in self._loaded(page, self._other_texts(page))):
+            return
+        n = 1
+        while (path := self.page_folder(page) / f"text (this computer {n}).json").exists():
+            n += 1
+        self._write(path, text, indent=None)
+
+    def settle_other_texts(self, page: str) -> None:
+        """The editor chose. The files are not deleted, only no longer told of."""
+        with self._lock:
+            for path in self._other_texts(page):
+                aside, n = path.with_name(path.name + ".kept"), 1
+                while aside.exists():
+                    n += 1
+                    aside = path.with_name(f"{path.name}.kept{n}")
+                replace_file(path, aside)
 
     def text_stamp(self, page: str) -> tuple | None:
         """Changes with every save of the page's text, also one by another window or a sync client. Cheap: the file is not read."""

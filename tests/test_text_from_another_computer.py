@@ -78,6 +78,28 @@ def test_a_long_book_opens_without_looking_for_them_and_the_window_is_told_after
         again.close()
 
 
+@pytest.mark.parametrize("error", [PermissionError("held by a sync client"), TypeError("a text of a form not known here")])
+def test_the_window_is_told_also_when_a_page_can_not_be_counted_but_not_of_a_page_settled_meanwhile(session, monkeypatch, error):
+    corrected_elsewhere(session)
+    other = session.store.page_folder("p0001r") / "text 2.json"
+    other.write_text((session.store.page_folder(PAGE) / "text 2.json").read_text("utf-8").replace(PAGE, "p0001r"), "utf-8")
+    store, told, real = session.store, [], session.store.has_other_text
+    monkeypatch.setattr(Session, "_page_counts", lambda *_args: (_ for _ in ()).throw(error))
+
+    def look(page):
+        found = real(page)
+        if page == "p0001r":
+            store.settle_other_texts(page)  # "keep" was pressed
+        return found
+    monkeypatch.setattr(store, "has_other_text", look)
+    again = Session(store, session.settings, lambda name, data: told.append((name, data)), session.parts)
+    try:
+        wait_for(lambda: any(name == "other_texts" for name, _ in told))
+        assert ("other_texts", {"pages": [PAGE]}) in told
+    finally:
+        again.close()
+
+
 def test_after_the_choice_both_texts_are_still_in_the_book(session):
     first = next(token for token in session.store.text(PAGE).tokens() if token.text)
     session.edit(PAGE, {"do": "type", "token": first.id, "text": "כאן"})

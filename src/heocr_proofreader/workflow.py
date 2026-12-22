@@ -250,7 +250,7 @@ class Session:
         """The book, every page's state and how many places it still has to check, and what the services cost.
 
         Without ``count`` no page's text is read: a page not counted yet has "counted": False and zeros. Texts from another
-        computer are not looked for either: the window is told of them a moment later (``_count_pages``)."""
+        computer are not looked for either: the window is told of them a moment later (``_look_for_other_texts``)."""
         book = self.store.book()
         pages = []
         for page in book.pages:
@@ -305,8 +305,7 @@ class Session:
         return {key: value for key, value in self._repeat_answers(page).items() if key in keys} if keys else {}
 
     def _count_pages(self) -> None:
-        """Count a long book's pages behind the window's back, a page at a time, so no action has to wait for all of them. Then
-        look for texts from another computer: that opens every page's folder, and opening the book does not wait for it."""
+        """Count a long book's pages behind the window's back, a page at a time, so no action has to wait for all of them."""
         try:
             for page in self.store.book().pages:
                 with self._lock:
@@ -314,17 +313,25 @@ class Session:
                         return
                     self._page_counts(self.store.page(page))
                 self._closing.wait(.002)  # whoever waits for the book goes first
-            found = []
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):  # held by a sync client, or of a form not known here
+            traceback.print_exc()  # the page is counted, or told of, when it is asked for
+        self._look_for_other_texts()  # also when a page could not be counted
+
+    def _look_for_other_texts(self) -> None:
+        """Texts from another computer. Looking opens every page's folder, so opening the book does not wait for it."""
+        found = []
+        try:
             for page in self.store.book().pages:
                 if self._closing.wait(.002):
                     return
                 if self.store.has_other_text(page):
                     found.append(page)
-            if found:  # else the next full ``book_view`` looks once more: one may arrive after the book was opened
-                self._other_pages = found
-                self._notify("other_texts", {"pages": found})
         except (OSError, ValueError):
-            traceback.print_exc()  # the page is counted, or told of, when it is asked for
+            traceback.print_exc()
+        found = [page for page in found if self.store.has_other_text(page)]  # the person may have chosen meanwhile
+        if found:  # else the next full ``book_view`` looks once more: one may arrive after the book was opened
+            self._other_pages = found
+            self._notify("other_texts", {"pages": found})
 
     def completion(self) -> dict:
         """Completion figures for the open book."""

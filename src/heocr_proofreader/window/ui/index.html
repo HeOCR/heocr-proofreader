@@ -30,7 +30,7 @@ INLINE_ICONS
   </div>
   <div id="book-actions" class="book-actions" hidden>
     <select id="page-print" data-label="printKind" data-title="printHelp">
-      <option value="unknown" data-t="unknown"></option>
+      <option value="unknown" data-t="printUnknown"></option>
       <option value="modern" data-t="modern"></option>
       <option value="old" data-t="old"></option>
       <option value="pointed" data-t="pointed"></option>
@@ -108,8 +108,14 @@ INLINE_ICONS
 <main id="book" hidden>
   <div id="book-progress" class="bookline" aria-hidden="true"><span></span><i></i></div>
   <p id="review-banner" class="review-banner" role="status" hidden></p>
+  <div id="other-text" class="update-banner" role="status" hidden>
+    <span id="other-text-note"></span>
+    <button id="other-text-show" type="button" class="quiet-button" data-t="otherTextShow"></button>
+    <button id="other-text-keep" type="button" class="quiet-button" data-t="otherTextKeep"></button>
+  </div>
   <div id="stats-bar" class="stats-bar">
     <span id="page-stats"></span>
+    <button id="book-rights" type="button" class="quiet-button" aria-haspopup="dialog" data-title="bookDetails"></button>
     <button id="show-history" type="button" class="quiet-button" aria-haspopup="dialog" data-t="history"></button>
     <span class="spacer"></span>
     <button id="book-contribute" type="button" class="quiet-button" aria-haspopup="dialog" data-title="contributeHelp"><svg class="ico" aria-hidden="true"><use href="#icon-donate"/></svg><span data-t="contribute"></span></button>
@@ -281,6 +287,14 @@ INLINE_ICONS
     <button value="finish" data-t="finishAnyway"></button>
   </form>
 </dialog>
+<dialog id="rights-dialog" role="alertdialog" aria-labelledby="rights-title">
+  <h2 id="rights-title"></h2>
+  <p id="rights-question"></p>
+  <form method="dialog" class="dialog-actions">
+    <button value="cancel" class="primary" autofocus data-t="rightsDontSend"></button>
+    <button value="send" data-t="rightsSend"></button>
+  </form>
+</dialog>
 <p id="live" class="visually-hidden" role="status"></p>
 <dialog id="book-dialog" aria-labelledby="book-dialog-title">
   <form id="book-form" class="fields">
@@ -308,8 +322,10 @@ INLINE_ICONS
         <label><input type="radio" name="print" value="pointed"><span data-t="pointed"></span></label>
       </div>
     </fieldset>
-    <label for="instructions" data-t="instructions"></label>
-    <textarea id="instructions" rows="2" dir="auto"></textarea>
+    <div id="instructions-field" class="fields">
+      <label for="instructions" data-t="instructions"></label>
+      <textarea id="instructions" rows="2" dir="auto"></textarea>
+    </div>
     <p class="dialog-status quiet" role="status"></p>
     <div class="dialog-actions">
       <button id="cancel-book" type="button" data-t="close"></button>
@@ -652,6 +668,10 @@ INLINE_ICONS
   <p id="export-result" class="result-line" aria-live="polite"></p>
   <p id="export-path" dir="auto" hidden></p>
   <ul id="export-counts" class="figures"></ul>
+  <div id="export-unread" class="problem" role="status" hidden>
+    <p id="export-unread-pages"></p>
+    <button id="export-read-all" type="button" data-t="exportReadAll"></button>
+  </div>
   <fieldset id="export-range" class="export-range">
     <legend data-t="exportPages"></legend>
     <label><span data-t="exportFrom"></span> <input id="export-first" type="number" min="1" step="1" inputmode="numeric"></label>
@@ -670,6 +690,7 @@ INLINE_ICONS
         <option value="textby" data-t="exportKindTextBy"></option>
         <option value="typed" id="export-kind-typed" hidden></option>
       </select></label>
+    <p id="export-kind-hint" class="quiet"></p>
     <label id="layout-option" class="inline-check"><input id="export-layout" type="checkbox"><span data-t="exportLayout"></span></label>
     <label id="marks-option" class="inline-check" hidden><input id="text-marks" type="checkbox" checked><span data-t="textKeepMarks"></span></label>
     <button id="save-export" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="chooseWordFile"></span></button>

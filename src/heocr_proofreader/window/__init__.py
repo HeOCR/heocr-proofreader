@@ -32,7 +32,7 @@ UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "related_word", "looked",
     "set_book", "set_page_print", "replace_words", "set_split", "read_all", "read_again", "paste", "completion", "history",
-    "reference_diff",
+    "reference_diff", "keep_text",
 }
 REFERENCE_MAX_BYTES = 32 * 1024 * 1024
 
@@ -101,6 +101,7 @@ class _Download:
     def __init__(self, store: Store) -> None:
         self.left = self.total = 0
         self.failed = False
+        self.file = ""  # the one that did not come, within the book's folder
         self.done = Event()
         Thread(target=self._run, args=(store,), daemon=True).start()
 
@@ -110,8 +111,10 @@ class _Download:
     def _run(self, store: Store) -> None:
         try:
             store.download(self._progress)
-        except OSError:
-            self.failed = True  # no network, or iCloud refused: asking again starts a new download
+        except OSError as error:  # no network, or iCloud refused: asking again starts a new download
+            self.failed = True
+            if error.filename and Path(error.filename) != store.folder:
+                self.file = os.path.relpath(error.filename, store.folder).replace(os.sep, "/")
         finally:
             self.done.set()
 
@@ -406,7 +409,8 @@ class Api:
 
     def book_download(self, name: str) -> dict:
         """Bring back from iCloud a library book's files that are only in the cloud, off the bridge: {"loading": True, "left",
-        "total"} while they come, asked again as often as needed (one download per book), then {"loading": False}. It
+        "total"} while they come, asked again as often as needed (one download per book), then {"loading": False}, or the
+        error with the "file" that did not come. It
         changes nothing in the window, so the window asks it outside its action guard and every button keeps working."""
         if not isinstance(name, str):
             return {"error": "unreadable"}
@@ -427,7 +431,7 @@ class Api:
                 del self._downloads[name]
             if not download.failed:
                 self._ready[name] = time.monotonic()
-        return {"error": "cloud_unavailable"} if download.failed else {"loading": False}
+        return {"error": "cloud_unavailable", "file": download.file} if download.failed else {"loading": False}
 
     def open_book(self, name: str) -> dict:
         """Open a book from the library; a book still in iCloud answers as ``book_download`` does, and is not waited for."""
@@ -523,8 +527,10 @@ class Api:
         return self._add_book([Path(p) for p in chosen], pending)
 
     def _set_book(self, changes: dict) -> dict:
-        if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS:
+        if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS | {"rights_ok"}:
             return {"error": "bad_change"}
+        changes = dict(changes)
+        rights_ok = changes.pop("rights_ok", False) is True
         if "title" in changes and (not isinstance(changes["title"], str) or not changes["title"].strip()):
             return {"error": "bad_change"}
         if any(not isinstance(changes.get(field, ""), str) for field in ("scan_from", "instructions")):
@@ -543,10 +549,22 @@ class Api:
             if not isinstance(families, list) or not set(families) <= {"heocr"} | PAID:
                 return {"error": "bad_change"}
             changes = {**changes, "families": ["heocr", *(service for service in sorted(PAID) if service in families)]}
+        if not rights_ok and self._rights_question(changes):
+            return {"error": "rights_question"}
         book = self._session.set_book(**changes)
         if "title" in changes:
             self._set_window_title(book.get("title"))
         return book
+
+    def _rights_question(self, changes: dict) -> bool:
+        """Would this begin to send a book that is not known to be in the public domain to an outside service? The person is
+        asked when a service is switched on for such a book, and when the answer changes while one is on."""
+        if not changes.keys() & {"public_domain", "families"}:
+            return False
+        book = self._session.store.book()
+        domain = changes.get("public_domain", book.public_domain)
+        services = PAID & set(changes.get("families", book.families))
+        return domain != "yes" and bool(services) and (domain != book.public_domain or bool(services - set(book.families)))
 
     def _page_with_undo(self, page: str, view: dict) -> dict:
         if view.get("redo") is False:

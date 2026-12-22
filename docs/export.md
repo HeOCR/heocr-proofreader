@@ -54,6 +54,8 @@ a list of the changes (page, line, typed, after proofreading, decided by).
   or follows. Code: `typed_word.py`, `export/_changes.py`.
 - Settings → "Reviewing a typed file": the corrected file is the typed file itself (default) or a new Ben-Yehuda file; the
   list of changes is Word (default), CSV (UTF-8 with a byte-order mark, for Excel) or text.
+- The save dialog asks only about the typed file. A list with that name that is already there, and that this window did not
+  write or that someone changed since, is kept: the new one gets a number ("book - changes 2.docx").
 
 ## Export to Word in Ben-Yehuda format
 

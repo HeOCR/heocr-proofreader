@@ -40,6 +40,26 @@ def test_tidy_rules():
     assert _benyehuda.tidy('ה״ם') == 'ה"ם'
 
 
+def test_letter_spaced_emphasis_is_one_bold_word():
+    # The Ben-Yehuda rule: printed letter-spacing becomes bold.
+    assert _benyehuda.tidy('הוא אמר: ש ל ו ם לכולם, ו ה ו ל ך.') == 'הוא אמר: **שלום** לכולם, **והולך**.'
+    assert _benyehuda.tidy('שָׁ ל וֹ ם רב') == '**שָׁלוֹם** רב'
+    assert _benyehuda.tidy('**ש ל ו ם** כאן') == '**שלום** כאן'  # bold already: collapsed, not bolded twice
+    assert _benyehuda.tidy('זה ה ב ית') == 'זה ה ב ית'  # three letters or fewer stay
+    once = _benyehuda.tidy('ש ל ו ם')
+    assert _benyehuda.tidy(once) == once == '**שלום**'
+
+
+def test_letter_spaced_word_is_bold_in_the_word_file(tmp_path):
+    store = book(tmp_path, [line('a', 'הוא קרא ש ל ו ם בקול .')])
+    target = tmp_path / 'out.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    document = read(target)
+    assert texts(document) == ['הוא קרא שלום בקול.']
+    bold = [''.join(t.text or '' for t in r.iter(W + 't')) for r in document.iter(W + 'r') if r.find(f'{W}rPr/{W}b') is not None]
+    assert bold == ['שלום']
+
+
 def test_paragraphs_join_over_pages_and_drop_heads_and_numbers(tmp_path):
     store = book(tmp_path, [
         line('r', 'כותרת רצה', 'running_head'),

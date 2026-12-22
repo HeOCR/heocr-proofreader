@@ -15,9 +15,9 @@ from heocr_proofreader.window import UI, Api, page_html
 def test_only_expected_bridge_methods_are_public():
     assert {name for name, _ in inspect.getmembers(Api) if not name.startswith("_")} == {
         "library", "open_book", "new_book", "new_review", "delete_books", "library_folder", "call", "scan", "updates", "key", "preferences", "preference",
-        "donation_status", "send_finished", "retry_donation", "donation_pages", "consent_seen", "import_reference", "import_transcription",
+        "donation_status", "send_finished", "retry_donation", "donation_pages", "consent_seen", "import_reference", "import_transcription", "cancel_export",
         "export_word", "export_text", "export_typed", "reveal_export", "credits", "open_credit_link", "paste_word", "remember", "page_summaries", "search",
-        "new_version", "open_updates", "report_problem", "book_download",
+        "new_version", "open_updates", "report_problem", "book_download", "unsaved",
     }
 
 
@@ -44,7 +44,7 @@ def test_open_scan_edit_and_close_without_calling_js(tmp_path, monkeypatch):
         assert api.call("set_book", {"instructions": "נוסח לדוגמה", "print": "old"})["print"] == "old"
         assert api.call("set_book", {"pages": []}) == {"error": "bad_change"}
         assert api.call("set_book", {"cap_usd": -1}) == {"error": "bad_change"}
-        assert api.call("set_book", {"families": ["gemini"], "cap_usd": 3})["families"] == ["heocr", "gemini"]
+        assert api.call("set_book", {"families": ["gemini"], "cap_usd": 3, "rights_ok": True})["families"] == ["heocr", "gemini"]
         assert api.call("read_again", page, "../../elsewhere") == {"error": "bad_change"}
         assert api.key("unrecognised", "status") == {"error": "bad_change"}
         assert api.call("show", page)["page"]["id"] == page

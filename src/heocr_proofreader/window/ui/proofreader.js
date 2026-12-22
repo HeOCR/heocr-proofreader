@@ -15,8 +15,8 @@ const state = {
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
-  "bad_change", "bad_key", "bug", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "file_missing", "file_open", "no_pages", "no_such_place",
-  "not_read_yet", "not_supported", "page_open", "read_first", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
+  "bad_change", "bad_key", "bug", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "file_missing", "file_open", "no_pages", "no_such_place",
+  "not_read_yet", "not_supported", "page_open", "read_first", "rights_question", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
 const pageStateMark = {new: "○", reading: "…", ready: "●", open: "◐", done: "✓"};
@@ -143,7 +143,7 @@ function showMessage(target, key, values, sign = problems.has(key) ? "warning" :
 
 async function request(name, ...args) {
   const result = await api()[name](...args);
-  if (result?.error) throw Object.assign(new Error(result.error), {reason: result.reason, code: result.code, details: result.details});
+  if (result?.error) throw Object.assign(new Error(result.error), {reason: result.reason, code: result.code, details: result.details, file: result.file});
   return result;
 }
 
@@ -221,6 +221,19 @@ function drawStats(view, previous) {
   }
 }
 
+// The book was edited on two computers: this page, or another one, also has the text of the other computer.
+function drawOtherText(view) {
+  const pages = new Set(state.book.other_texts ?? []);
+  if (view.other_text) pages.add(state.page);
+  else pages.delete(state.page);
+  state.book.other_texts = Array.from(pages);
+  $("other-text").hidden = !pages.size;
+  $("other-text-show").hidden = $("other-text-keep").hidden = !view.other_text;
+  if (!pages.size) return;
+  const numbers = state.book.pages.flatMap((page, index) => pages.has(page.id) ? [index + 1] : []);
+  $("other-text-note").textContent = view.other_text ? t("otherTextHere") : t("otherTextPages", {pages: numbers.join(", ")});
+}
+
 function updatePageStatus(view) {
   const previous = state.view;
   state.view = view;
@@ -241,6 +254,7 @@ function updatePageStatus(view) {
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, reader_family_count: families};
   drawSavedPage();
+  drawOtherText(view);
   state.dirtyCards.delete(state.page);
   drawStrip();
 
@@ -786,7 +800,7 @@ async function showLibrary() {
 // action guard, so every other button keeps working; another open, or opening a file, ends the wait. Only the open itself,
 // with every file here, is an action.
 let libraryOpening = 0;
-let downloadingBook = null;  // {id, ticket, left, total}: the book whose files are coming from iCloud, shown on its row
+let downloadingBook = null;  // {id, ticket, done, total}: the book whose files are coming from iCloud, shown on its row
 const libraryRows = new Map();
 
 // The row of the book being downloaded says so, and why it does not open yet; the rest of the screen works as always.
@@ -816,15 +830,17 @@ async function downloadThenOpen(id, ticket) {
   try {
     for (let download = await request("book_download", id); download.loading; download = await request("book_download", id)) {
       if (ticket !== libraryOpening || state.book) return;
-      downloadingBook = {id, ticket, left: download.left, total: download.total};
+      downloadingBook = {id, ticket, done: download.total - download.left, total: download.total};
       markDownloading();
-      status(download.total ? "bookCloudFiles" : "bookCloud", {left: download.left, total: download.total});
+      status(download.total ? "bookCloudFiles" : "bookCloud", downloadingBook);
       await new Promise(resolve => setTimeout(resolve, 500));
     }
   } catch (error) {
-    if (ticket === libraryOpening && !state.book) status(error.message);
+    if (ticket === libraryOpening && !state.book)
+      status(error.file ? "cloudFileFailed" : error.message, {file: `\u2068${error.file}\u2069`});
     return;
   }
+  while (state.busy) await new Promise(resolve => setTimeout(resolve, 50));  // act() would drop the open without a word
   if (ticket !== libraryOpening || state.book) return;
   await act(async () => {
     const book = await request("open_book", id);
@@ -942,6 +958,7 @@ function showBookDetails(first = false) {
   $("scan-from").value = book.scan_from;
   form.elements.print.value = book.print;
   $("instructions").value = book.instructions;
+  $("instructions-field").hidden = !book.instructions && !book.families.some(family => family !== "heocr");  // only the services read them
   $("save-book").textContent = t(first ? "continueToPage" : "save");
   $("book-dialog").showModal();
 }
@@ -952,6 +969,7 @@ function pageStatus(page) {
 
 function drawStrip() {
   if (!state.book) return;
+  drawRights();
   const pages = state.book.pages;
   const active = pages.findIndex(page => page.id === state.page);
   if (active >= 0) $("image").alt = t("scanOfPage", {number: active + 1});
@@ -1212,7 +1230,12 @@ function drawReaders() {
         const turnedOff = !input.checked && families.has(reader.family);
         if (input.checked) families.add(reader.family);
         else families.delete(reader.family);
-        await setReaderBook({families: Array.from(families)});
+        const changes = {families: Array.from(families)};
+        if (input.checked && state.book.public_domain !== "yes") {
+          if (!await askRights(state.book.public_domain, [reader.family])) return drawReaders();
+          changes.rights_ok = true;
+        }
+        await setReaderBook(changes);
         if (turnedOff && $("readers-dialog").open) status("noticeOff", {reader: title});
       });
       const rail = el("span", "", "switch-rail");
@@ -1257,6 +1280,24 @@ function drawReaders() {
   if (current) {
     ($("reader-results").querySelector(`[data-reader-control="${current}"]:not(:disabled)`) ?? $("read-all")).focus({preventScroll: true});
   }
+}
+
+// Pages of a book not known to be in the public domain go to an outside service only after this question.
+function askRights(domain, services) {
+  const dialog = $("rights-dialog"), names = {services: services.map(id => t(id)).join(t("listAnd"))};
+  $("rights-title").textContent = t("rightsTitle", names);
+  $("rights-question").textContent = t(domain === "no" ? "rightsQuestionNo" : "rightsQuestionUnknown", names);
+  dialog.returnValue = "cancel";
+  return new Promise(resolve => {
+    dialog.onclose = () => resolve(dialog.returnValue === "send");
+    dialog.showModal();
+  });
+}
+
+function drawRights() {
+  const domain = state.book.public_domain;
+  $("book-rights").replaceChildren(icon(domain === "yes" ? "check" : "info"),
+    el("span", t({yes: "rightsYes", no: "rightsNo"}[domain] ?? "rightsUnknown")));
 }
 
 async function setReaderBook(changes) {
@@ -1447,7 +1488,7 @@ function findScope() {
 
 let currentFind = null;
 function updateReplaceControls() {
-  const enabled = currentFind && currentFind.count > 0 && currentFind.query === $("find-text").value.trim()
+  const enabled = !state.replacing && currentFind && currentFind.count > 0 && currentFind.query === $("find-text").value.trim()
     && currentFind.scope === findScope() && Boolean($("find-replacement").value.trim());
   $("replace-all").disabled = !enabled;
   for (const button of $("find-results").querySelectorAll(".replace-match")) button.disabled = !enabled;
@@ -1542,8 +1583,18 @@ function showKeyboardHelp() {
     item.append(el("kbd", `Alt+${index + 1}`), el("span", t(kind)));
     return item;
   }));
+  $("guide").hidden = state.language !== "he";  // the guide is in Hebrew only
   $("keyboard-dialog").showModal();
   $("close-key-help").focus();
+}
+
+function drawUnread() {
+  const typed = $("export-kind").value === "typed";
+  const unread = typed ? "" : unreadPages(state.book.pages, $("export-first").valueAsNumber || 1,
+                                          $("export-last").valueAsNumber || state.book.pages.length);
+  $("export-unread").hidden = !unread;
+  $("export-unread-pages").textContent = t(state.book.reading_all ? "exportUnreadRunning" : "exportUnread", {pages: `\u2068${unread}\u2069`});
+  $("export-read-all").hidden = state.book.reading_all;
 }
 
 async function showExport() {
@@ -1552,7 +1603,7 @@ async function showExport() {
   const pages = state.book.pages;
   exportCounts(pages.filter(page => page.state !== "done").length,
                pages.reduce((sum, page) => sum + page.strong, 0));
-  $("export-result").textContent = "";
+  showMessage($("export-result"), state.exporting ? "exportSaving" : null);
   $("export-counts").hidden = false;
   $("export-ready").hidden = pages.some(page => page.state !== "done");
   showMessage($("export-ready"), "saveWordReady", {}, "check");
@@ -1567,6 +1618,7 @@ async function showExport() {
   $("export-first").max = $("export-last").max = pages.length;
   $("export-first").value = 1;
   $("export-last").value = pages.length;
+  drawUnread();
   $("export-dialog").showModal();
 }
 
@@ -2001,6 +2053,7 @@ function closeEditor(focus = true) {
   const anchor = editorAnchor();
   if (state.editor.mode === "word") restoreWord(state.editor.id);
   state.editor = null;
+  tellUnsaved();
   $("editor").hidden = true;
   drawScanBand();
   paintSelection();
@@ -2012,6 +2065,16 @@ function closeEditor(focus = true) {
 // the editor stays open until the person saves it (Enter) or cancels it (Escape, or the close button).
 function unsavedEdit() {
   return Boolean(state.editor) && $("editor-input").value !== state.editor.text;
+}
+
+// The app has to know before the window is closed: it can't ask the page then.
+let unsavedTold = false;
+let unsavedSent = Promise.resolve();
+function tellUnsaved() {
+  const now = unsavedEdit();
+  if (now === unsavedTold) return;
+  unsavedTold = now;
+  unsavedSent = unsavedSent.then(() => request("unsaved", now)).catch(() => {});  // in order
 }
 
 function keepUnsavedEdit() {
@@ -2047,6 +2110,7 @@ function updateEditorInput() {
   const editor = state.editor;
   $("editor-input").dir = textDir($("editor-input").value);
   if (!editor) return;
+  tellUnsaved();
   const typed = $("editor-input").value;
   const hint = signHint(typed);
   $("sign-hint").textContent = hint;
@@ -2177,9 +2241,18 @@ async function saveEditor(text) {
     return;
   }
   const change = mode === "note" && editor.noteId ? {do: "edit_note", note: editor.noteId, text}
-    : mode === "line" || mode === "unread_line" ? {do: "line", line: id, text}
+    : mode === "line" || mode === "unread_line" ? {do: "line", line: id, text, was: editor.text}
     : {do: mode === "note" ? "note" : "type", token: id, text};
-  await changeText(change);
+  try {
+    await changeText(change);
+  } catch (error) {
+    if (error.message !== "line_changed") throw error;
+    drawPage(await call("page_view", state.page));  // the line as it is now, above what was typed
+    const line = lines().find(line => line.id === id);
+    if (state.editor === editor && line) editor.text = line.tokens.map(word => word.text).filter(Boolean).join(" ");
+    status("line_changed");
+    return;
+  }
   closeEditor();
   if (mode === "unread_line") {
     const first = lines().find(line => line.id === id)?.tokens[0];
@@ -2712,6 +2785,7 @@ $("library").onclick = () => act(showLibrary);
 $("book-details").onclick = () => showBookDetails();
 $("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
 $("key-help").onclick = showKeyboardHelp;
+$("guide-open").onclick = () => act(() => request("open_updates", "guide"));
 $("close-key-help").onclick = $("close-key-help-footer").onclick = () => $("keyboard-dialog").close();
 $("close-book-complete").onclick = () => $("book-complete-dialog").close();
 $("finished-library").onclick = () => {
@@ -2738,27 +2812,61 @@ function showExportKind() {
   $("layout-option").hidden = kind === "by" || kind === "textby" || kind === "typed";
   $("marks-option").hidden = !["text", "textby"].includes(kind);
   $("export-range").hidden = kind === "typed";  // the typed file is given back whole
+  const hint = {ready: "exportHintReady", by: "exportHintBy", text: "exportHintText", textby: "exportHintText"}[kind];
+  $("export-kind-hint").textContent = hint ? t(hint) : "";
+  drawUnread();
 }
 $("export-kind").onchange = showExportKind;
+$("export-first").oninput = $("export-last").oninput = drawUnread;
+$("export-read-all").onclick = () => act(async () => {
+  await call("read_all", true);
+  state.book = await call("book_view");
+  $("export-dialog").close();
+  status("readAllOn");
+});
 
-const saveExport = () => act(async () => {
+// A long book takes a while to save. The window is not held meanwhile: this one can be closed, and the work goes on.
+async function saveExport() {
+  if (state.busy || state.exporting) return;
+  state.exporting = $("save-export").disabled = true;
+  status();
+  showMessage($("export-result"), "exportSaving");
+  $("export-progress").value = 0;
+  $("cancel-export").disabled = false;
+  $("export-running").hidden = false;
+  let saved = null;
+  try {
+    saved = await writeExport();
+    if (!saved) $("export-result").textContent = "";  // no place was chosen
+  } catch (error) {
+    $("export-result").textContent = "";
+    if (error.details) showFailure(error);
+    else status(error.message);
+  } finally {
+    state.exporting = $("save-export").disabled = false;
+    $("export-running").hidden = true;
+  }
+  if (saved && !$("export-dialog").open) status("exportSavedAt", {path: `\u2068${saved.path}\u2069`});
+}
+
+async function writeExport() {
   const kind = $("export-kind").value;
   if (kind === "typed") {
     const result = await request("export_typed");
-    if (!result) return;
+    if (!result) return null;
     $("export-counts").hidden = $("export-ready").hidden = true;
     $("close-export").classList.add("primary");
     showMessage($("export-result"), "typedSaved", {rows: result.rows}, "check");
     $("export-path").textContent = [result.path, result.changes].filter(Boolean).join("\n");
     $("export-path").hidden = $("reveal-export").hidden = !result.path;
     $("close-export").focus();
-    return;
+    return result;
   }
   const [first, last] = exportRange();
   const result = kind === "text" || kind === "textby"
     ? await request("export_text", $("text-marks").checked, $("export-layout").checked, first, last, kind === "textby")
     : await request("export_word", $("export-layout").checked, kind === "by", first, last);
-  if (!result) return;
+  if (!result) return null;
   if (kind === "text") {
     showMessage($("export-result"), "textSaved", {}, "check");
     $("export-path").textContent = result.path ?? "";
@@ -2772,8 +2880,13 @@ const saveExport = () => act(async () => {
     $("export-path").hidden = $("reveal-export").hidden = !result.path;
     $("close-export").focus();
   }
-});
+  return result;
+}
 $("save-export").onclick = saveExport;
+$("cancel-export").onclick = () => {
+  $("cancel-export").disabled = true;
+  request("cancel_export").catch(error => status(error.message));
+};
 $("close-readers").onclick = $("close-reader-footer").onclick = () => $("readers-dialog").close();
 $("readers-dialog").onclose = () => $("key-forms").replaceChildren();
 $("key-panel").ontoggle = () => {
@@ -2839,9 +2952,21 @@ async function laidOver(report) {
 }
 $("close-reference").onclick = () => $("reference-dialog").close();
 $("reference-letters").onchange = () => act(drawReferenceDiff);
-$("reference-file").onclick = () => act(async () => {
-  const report = await request("import_reference");
-  if (!report) return;
+$("reference-file").onclick = async () => {
+  if (state.busy) return;
+  // Not in act(): over a long book this takes a while, and the other buttons go on working.
+  const id = state.book.id, choose = $("reference-file");
+  let report;
+  choose.disabled = true;
+  try {
+    report = await request("import_reference");
+  } catch (error) {
+    if (state.book?.id === id) status(error.message);
+  }
+  choose.disabled = false;
+  if (report && state.book?.id === id) await compared(report).catch(error => status(error.message));
+};
+async function compared(report) {
   state.book = await call("book_view");
   compareLabel();
   pasteReport(report, $("reference-report"));
@@ -2851,7 +2976,7 @@ $("reference-file").onclick = () => act(async () => {
     $("reference-report").append(line);
   }
   await drawReferenceDiff();
-});
+}
 $("close-paste").onclick = () => $("paste-dialog").close();
 $("paste-word").onclick = () => act(async () => showPasteReport(await request("paste_word", pasteTarget())));
 $("paste-form").onsubmit = event => {
@@ -2872,12 +2997,18 @@ $("book-form").onsubmit = event => {
     };
     const title = $("book-title-input").value.trim();
     if (title && title !== state.book.donation_title) changes.title = title;
+    const services = state.book.families.filter(family => family !== "heocr");
+    if (services.length && changes.public_domain !== "yes" && changes.public_domain !== state.book.public_domain) {
+      if (await askRights(changes.public_domain, services)) changes.rights_ok = true;
+      else changes.families = ["heocr"];
+    }
     state.book = await call("set_book", changes);
     showBookTitle(state.book.title);
     $("book-dialog").close();
     drawStrip();
   });
 };
+$("book-rights").onclick = () => showBookDetails();
 $("previous-page").onclick = () => nearbyPage(-1);
 $("next-page").onclick = () => nearbyPage(1);
 $('page-print').onchange = () => act(async () => {
@@ -2906,15 +3037,27 @@ $("find-text").oninput = () => {
 $("more-results").onclick = () => act(() => runFind(true));
 $("find-scope").onchange = () => { if ($("find-text").value.trim()) act(runFind); };
 $("find-replacement").oninput = updateReplaceControls;
-$("replace-all").onclick = () => act(async () => {
+$("replace-all").onclick = async () => {
   const query = $("find-text").value.trim(), replacement = $("find-replacement").value.trim();
-  if (!query || !replacement) return;
-  $("replace-all").disabled = true;
-  const result = await call("replace_words", query, replacement, findScope());
-  if (result.pages.includes(state.page)) drawPage(await call("page_view", state.page));
-  await runFind();
+  if (!query || !replacement || state.busy || state.replacing) return;
+  // Not in act(): in a long book this takes a while, and the other buttons go on working.
+  const id = state.book.id;
+  state.replacing = $("replace-all").disabled = true;
+  if (findScope() === null) $("find-report").textContent = t("replacingWords");
+  let result;
+  try {
+    result = await call("replace_words", query, replacement, findScope());
+  } catch (error) {
+    $("find-report").textContent = "";
+    if (state.book?.id === id) status(error.message);
+  }
+  state.replacing = false;
+  updateReplaceControls();
+  if (!result || state.book?.id !== id) return;
+  if (result.pages.includes(state.page)) state.refresh = true;  // poll() draws the page again, not over an open editor
+  if ($("find-text").value.trim() === query) await act(runFind);
   $("find-report").textContent = t("replacedWords", {count: result.count});
-});
+};
 $("page-strip").onkeydown = event => {
   const index = Number(event.target.dataset.pageIndex);
   if (!Number.isInteger(index) || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -3001,6 +3144,8 @@ $("consent-dialog").oncancel = event => {
 };
 $("language").onclick = $("book-language").onclick = () => act(() => changeLanguage(state.language === "he" ? "en" : "he"));
 $("undo").onclick = () => act(() => changeText({do: "undo"}));
+$("other-text-show").onclick = () => act(() => changeText({do: "other_text"}));
+$("other-text-keep").onclick = () => act(async () => drawPage(await call("keep_text", state.page)));
 $("redo").onclick = () => act(() => changeText({do: "redo"}));
 $("note").onclick = () => openNote();
 function reviewFromStart() {
@@ -3168,13 +3313,20 @@ frame.onpointercancel = () => {
 
 async function poll() {
   try {
+    tellUnsaved();
     if (!state.busy) {
       const epoch = state.epoch;
       const bookId = state.book?.id;
       const page = state.page;
       const events = await request("updates");
+      const written = events.find(event => event.name === "export_progress");
+      if (written) $("export-progress").value = written.percent;
       const progress = events.find(event => event.name === "import_progress");
       if (state.importing && progress) $("opening-book").textContent = t("openingFile", {pages: progress.count});
+      if (events.some(event => event.name === "close_refused")) {
+        status(unsavedEdit() ? "closeUnsaved" : "closeNow");  // closeNow: it was being saved when the window was closed
+        if (unsavedEdit()) $("editor-input").focus({preventScroll: true});
+      }
       state.dropped ||= events.some(event => event.name === "drop");
       if (state.dropped && state.epoch === epoch) {
         state.dropped = false;
@@ -3189,6 +3341,10 @@ async function poll() {
           if (event.name === "laying") {
             state.laying = event.read < event.pages || !event.pages ? event : null;
             drawReviewBanner();
+          }
+          if (event.name === "other_texts") {
+            state.book.other_texts = [...(state.book.other_texts ?? []), ...event.pages];  // a page shown meanwhile may have added itself
+            if (state.view) drawOtherText(state.view);
           }
           if (event.name === "review") {
             state.book.review = event;

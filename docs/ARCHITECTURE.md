@@ -150,8 +150,14 @@ Parts never write sentences for the person. They give codes, and the window has 
 | Code | Where | Meaning |
 |---|---|---|
 | `not_supported`, `no_pages`, `unreadable`, `encrypted` | `create_book` | the file can't be opened as a book |
+| `line_changed` | `Session.edit`, a line sent with `was`, its text when the editor opened | the line is another one now; nothing was saved |
 | `page_open` | `set_split` | a page was already worked on |
 | `file_open` | `export_docx` | the Word file can't be replaced: it's open somewhere |
+<<<<<<< HEAD
+| `export_cancelled` | the window's exports | the person cancelled; no file was written |
+=======
+| `line_changed` | `Session.edit`, a line sent with `was`, its text when the editor opened | the line is another one now; nothing was saved |
+>>>>>>> origin/fix/no-long-waits
 | `not_read_yet`, `read_first`, `no_such_place`, `bad_change` | `Session` | too early, or the place is gone |
 | `no_key`, `no_model`, `no_tesseract` | `Reader.ready` | the reader can't be used now |
 | `model_fallback` | an `ok` local Reading | the requested model was unavailable and a different model read the page |
@@ -170,7 +176,7 @@ A part that needs another code asks for it in its PR.
 
 - `workflow.set_consent(settings, "yes" | "no")` is the one way to change the consent, with or without an open book. "no" deletes what waits before it returns (`donation.forget`).
 - The consented payload contains the page image, line text and layout, print type, optional title, versions and random page, book and contributor codes. It includes the local OCR draft and action log with per-action source tags. Page note text stays local. See [donation.md](donation.md) for the format and safeguards.
-- Who changes the words or the fields changes both in the same PR, and counts `settings.CONSENT_VERSION` up. A yes to older words is asked for again.
+- Who changes the words or the fields changes both in the same PR, and counts `settings.CONSENT_VERSION` up. A yes to older words is asked for again. Owner's exception, 22 December 2026: the sentence about random codes was corrected within version 4. The older one named only the contributor code, while the page, the book and the kind of print were sent too. What is sent did not change, and nobody is asked again.
 - A page settled through `read_page` is a finished page under the same consent. The local finished snapshot used to prepare the donation retains `settled_by` and `looked`; the consented payload sends the existing line text and layout fields.
 - The endpoint stores no time, address or header of its own. R2 notes the moment of each upload, which can't be switched off; only the account's owner sees it, and the privacy text says so. A Worker's binding to a bucket can always read: so the bucket is private, holds nothing else, and the Worker has no route that reads.
 - The endpoint checks a picture's structure and size, not every pixel. Whoever works with the donated pages decodes them as untrusted files.

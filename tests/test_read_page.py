@@ -274,3 +274,14 @@ def test_prepared_page_is_reused_only_if_the_draft_and_scan_match(session, tmp_p
     changed = api.call('show', 'p1', True, True, True)
     assert changed['text']['lines'][0]['tokens'][0]['text'] == 'עננים'
     assert changed['scan'].startswith('data:image/jpeg;base64,')
+
+
+def test_a_blank_page_that_was_read_is_not_a_page_still_to_read(session):
+    """Its state stays "reading"; the export's list of pages not read yet looks at "empty"."""
+    store = session.store
+    store.change_book(pages=['p1', 'p2', 'blank', 'waiting', 'failed'])
+    for page in ('blank', 'waiting', 'failed'):
+        store.save_page(Page(page, state='reading'))
+    store.save_reading('blank', Reading('heocr', 'heocr', status='empty'))
+    store.save_reading('failed', Reading('heocr', 'heocr', status='failed', reason='bug'))
+    assert [page['id'] for page in session.book_view()['pages'] if page['empty']] == ['blank']

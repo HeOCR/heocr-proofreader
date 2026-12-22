@@ -676,6 +676,8 @@ class Api:
 
     def call(self, name: str, *args) -> object:
         """The page-facing subset of Session's commands."""
+        if name == "replace_words" and len(args) == 3 and args[2] is None:
+            return self._replace_in_book(*args[:2])
         with self._lock:
             if self._session is None or not isinstance(name, str) or name not in SESSION_CALLS:
                 return {"error": "bad_change"}
@@ -730,6 +732,38 @@ class Api:
                 return {"error": "bad_change"}
             except OSError:
                 return {"error": "unreadable"}
+
+    def _replace_in_book(self, query: str, replacement: str) -> dict:
+        """Replace on every page, one page at a time: over a long book this takes seconds, and another button is not to wait."""
+        with self._lock:
+            session = self._session
+        changed, count = [], 0
+        try:
+            if session is None:
+                raise PartError("bad_change")
+            with self._lock:
+                session.whole_book()
+                pages = session.store.book().pages
+            for page in pages:
+                with self._lock:
+                    if self._session is not session or self._closing.is_set():
+                        raise PartError("bad_change")
+                    if page not in session.store.book().pages:
+                        continue  # the scan was cut elsewhere meanwhile
+                    found = session.replace_words(query, replacement, page)
+                    if found["count"]:
+                        self._record_undo(page, 1)
+                        self._search.invalidate(page)
+                        changed.append(page)
+                        count += found["count"]
+                self._closing.wait(.001)  # whoever waits for the book goes first
+        except PartError as error:
+            return {"error": error.code}
+        except (KeyError, IndexError, TypeError, ValueError):
+            return {"error": "bad_change"}
+        except OSError:
+            return {"error": "unreadable"}
+        return {"pages": changed, "count": count}
 
     def scan(self, page: str) -> str | dict:
         with self._lock:
@@ -972,15 +1006,13 @@ class Api:
             text = read_reference(path)
         except (OSError, ValueError):
             return {"error": "unreadable"}
-        with self._lock:
-            if self._session is not session or self._closing.is_set():
-                return {"error": "bad_change"}
-            try:
-                return session.import_reference(text)
-            except PartError as error:
-                return {"error": error.code}
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+        try:  # not under the lock: over a long book this takes seconds
+            report = session.import_reference(text)
+        except PartError as error:
+            return {"error": error.code}
+        except (OSError, ValueError):
+            return {"error": "unreadable"}
+        return report if self._session is session else None
 
     def import_transcription(self, integrity: bool = False) -> dict | None:
         """Open a native picker for an existing transcription (.docx or .txt) and lay it over the pages heocr has read."""

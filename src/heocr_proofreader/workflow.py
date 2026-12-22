@@ -578,6 +578,11 @@ class Session:
             reader in ("gemini", PASTED) for reader in chosen.readers) else "reader"
         return {**change, "source": source}
 
+    def whole_book(self) -> None:
+        """Raises "laying" while a typed text is still being laid over the book: what is about all of it waits for that."""
+        with self._lock:
+            self._laid()
+
     def replace_words(self, query: str, replacement: str, page: str | None) -> dict:
         """Replace matching words on the requested page or on every already-read page."""
         if not isinstance(query, str) or not query.strip() or not isinstance(replacement, str) or not replacement.strip():
@@ -665,14 +670,19 @@ class Session:
 
     def import_reference(self, text: str) -> dict:
         """A reference text for the whole book (e.g. from Project Ben-Yehuda), matched to the pages heocr has read, like a
-        whole-book paste. Only compared, never a reading: {"pages", "left", "unsure", "unread"}."""
-        with self._lock:
+        whole-book paste. Only compared, never a reading: {"pages", "left", "unsure", "unread"}. The book is free meanwhile."""
+        while True:
             book = self.store.book()
             pages = [(p, r) for p in book.pages for r in self._heocr(p)]
             if not pages:
                 raise PartError("read_first")
             cut = self.parts.deciding.split_pasted(text, pages)
-            self.store.save_reference(text, cut.pages)
+            with self._lock:
+                if self._closing.is_set():
+                    raise PartError("bad_change")
+                if self.store.book().pages != book.pages:
+                    continue  # a spread was cut meanwhile: the pages are others now
+                self.store.save_reference(text, cut.pages)
             read = {p for p, _ in pages}
             return {"pages": list(cut.pages), "left": cut.left, "unsure": cut.unsure,
                     "unread": [p for p in book.pages if p not in read]}

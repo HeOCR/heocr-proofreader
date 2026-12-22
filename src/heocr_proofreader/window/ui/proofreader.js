@@ -1488,7 +1488,7 @@ function findScope() {
 
 let currentFind = null;
 function updateReplaceControls() {
-  const enabled = currentFind && currentFind.count > 0 && currentFind.query === $("find-text").value.trim()
+  const enabled = !state.replacing && currentFind && currentFind.count > 0 && currentFind.query === $("find-text").value.trim()
     && currentFind.scope === findScope() && Boolean($("find-replacement").value.trim());
   $("replace-all").disabled = !enabled;
   for (const button of $("find-results").querySelectorAll(".replace-match")) button.disabled = !enabled;
@@ -2902,9 +2902,21 @@ async function laidOver(report) {
 }
 $("close-reference").onclick = () => $("reference-dialog").close();
 $("reference-letters").onchange = () => act(drawReferenceDiff);
-$("reference-file").onclick = () => act(async () => {
-  const report = await request("import_reference");
-  if (!report) return;
+$("reference-file").onclick = async () => {
+  if (state.busy) return;
+  // Not in act(): over a long book this takes a while, and the other buttons go on working.
+  const id = state.book.id, choose = $("reference-file");
+  let report;
+  choose.disabled = true;
+  try {
+    report = await request("import_reference");
+  } catch (error) {
+    if (state.book?.id === id) status(error.message);
+  }
+  choose.disabled = false;
+  if (report && state.book?.id === id) await compared(report).catch(error => status(error.message));
+};
+async function compared(report) {
   state.book = await call("book_view");
   compareLabel();
   pasteReport(report, $("reference-report"));
@@ -2914,7 +2926,7 @@ $("reference-file").onclick = () => act(async () => {
     $("reference-report").append(line);
   }
   await drawReferenceDiff();
-});
+}
 $("close-paste").onclick = () => $("paste-dialog").close();
 $("paste-word").onclick = () => act(async () => showPasteReport(await request("paste_word", pasteTarget())));
 $("paste-form").onsubmit = event => {
@@ -2975,15 +2987,25 @@ $("find-text").oninput = () => {
 $("more-results").onclick = () => act(() => runFind(true));
 $("find-scope").onchange = () => { if ($("find-text").value.trim()) act(runFind); };
 $("find-replacement").oninput = updateReplaceControls;
-$("replace-all").onclick = () => act(async () => {
+$("replace-all").onclick = async () => {
   const query = $("find-text").value.trim(), replacement = $("find-replacement").value.trim();
-  if (!query || !replacement) return;
-  $("replace-all").disabled = true;
-  const result = await call("replace_words", query, replacement, findScope());
-  if (result.pages.includes(state.page)) drawPage(await call("page_view", state.page));
-  await runFind();
+  if (!query || !replacement || state.busy || state.replacing) return;
+  // Not in act(): in a long book this takes a while, and the other buttons go on working.
+  const id = state.book.id;
+  state.replacing = $("replace-all").disabled = true;
+  let result;
+  try {
+    result = await call("replace_words", query, replacement, findScope());
+  } catch (error) {
+    if (state.book?.id === id) status(error.message);
+  }
+  state.replacing = false;
+  updateReplaceControls();
+  if (!result || state.book?.id !== id) return;
+  if (result.pages.includes(state.page)) state.refresh = true;  // poll() draws the page again, not over an open editor
+  if ($("find-text").value.trim() === query) await act(runFind);
   $("find-report").textContent = t("replacedWords", {count: result.count});
-});
+};
 $("page-strip").onkeydown = event => {
   const index = Number(event.target.dataset.pageIndex);
   if (!Number.isInteger(index) || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;

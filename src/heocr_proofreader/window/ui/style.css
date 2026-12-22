@@ -64,6 +64,7 @@ button.primary:disabled { background: var(--bg); color: var(--muted); border-col
   stroke-width: 2; stroke-linecap: square; stroke-linejoin: miter }
 .ico .f { fill: currentColor; stroke: none }
 [dir=rtl] .ico.flip { transform: scaleX(-1) }
+[dir=ltr] .ico.mirror { transform: scaleX(-1) } /* redo: undo's arrow the other way */
 .icon-button, .quiet-button { display: inline-flex; align-items: center; justify-content: center;
   gap: 7px; min-width: 32px; min-height: 32px; background: transparent; border-color: transparent; white-space: nowrap }
 .icon-button { padding: 0; cursor: pointer }

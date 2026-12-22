@@ -71,6 +71,15 @@ def _copy_word(token: Token, selected: str) -> Token:
     return replace(token) if token.mark or token.id == selected else token
 
 
+def _keep_looked(current: PageText, new: PageText) -> PageText:
+    """Visits recorded since ``new`` was saved stay recorded when undo or redo puts it back."""
+    looked = {(token.id, token.text, token.why) for token in current.tokens() if token.looked}
+    for token in new.tokens():
+        if (token.id, token.text, token.why) in looked:
+            token.looked = True
+    return new
+
+
 def _window_word(token: Token) -> dict:
     # The transcript needs display fields. Its review metadata is sent separately.
     word = {"id": token.id, "text": token.text, "mark": token.mark}
@@ -117,6 +126,9 @@ class Session:
         self._undo: dict[str, list[tuple[PageText, _FinishUndo | None]]] = {}
         self._undo_votes: dict[str, PageText] = {}
         self._undo_revision: dict[str, int] = {}
+        # What undo took back, to put again; it holds while the page is as the last undo or redo left it.
+        self._redo: dict[str, list[PageText]] = {}
+        self._redo_revision: dict[str, int] = {}
         self._repeat_sources: dict[str, dict[str, str]] | None = None
         self._related_sources: dict[str, dict[str, set[tuple[str, str]]]] = {}
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
@@ -187,7 +199,8 @@ class Session:
                 "review": editing.page_review(text), "stats": editing.page_stats(text),
                 "continuation": self._continuation(page, text),
                 "repeated_places": editing.repeated_places(text) if text else [],
-                "readings": readings, "busy": busy, "undo": bool(self._undo.get(page)), "line_edits": True}
+                "readings": readings, "busy": busy, "undo": bool(self._undo.get(page)),
+                "redo": bool(self._redo.get(page)), "line_edits": True}
 
     def _review_text(self, text: PageText | None, record: Page) -> PageText | None:
         if text and record.state != "done":
@@ -353,7 +366,7 @@ class Session:
             self._wake.notify_all()
 
     def edit(self, page: str, change: dict, compact: bool = False) -> dict:
-        """One change to the text, {"do": "read_page"}, or {"do": "undo"}."""
+        """One change to the text, {"do": "read_page"}, {"do": "undo"} or {"do": "redo"}."""
         with self._lock:
             action = change.get("do")
             if action == "read_page" and change.get("blank") is True:
@@ -362,12 +375,17 @@ class Session:
                     raise PartError("stale_page", page)
                 self._read_page(page, text or PageText(page), change)
                 return self.page_view(page)
-            text = self.store.text(page) or PageText(page) if action in ("insert_line", "undo") else self._text(page)
+            text = self.store.text(page) or PageText(page) if action in ("insert_line", "undo", "redo") else self._text(page)
             finish = None
             if page in self._undo_revision and self._undo_revision[page] != text.revision:
                 self._clear_undo(page)
-                if action == "undo":
+                if action in ("undo", "redo"):
                     raise PartError("undo_changed")
+            if page in self._redo_revision and self._redo_revision[page] != text.revision:
+                self._drop_redo(page)
+                if action == "redo":
+                    raise PartError("undo_changed")
+            redo = self._redo.get(page, [])
             word_patch = compact and action in ("confirm", "choose", "type")
             if word_patch:
                 if change.get("revision") != text.revision:
@@ -389,11 +407,11 @@ class Session:
                 previous, finish = self._undo[page][-1]
                 if page in self._undo_votes:
                     previous = self.parts.deciding.refresh_weights(self._undo_votes[page], previous)
-                new = replace(previous, revision=text.revision)
-                looked = {(token.id, token.text, token.why) for token in text.tokens() if token.looked}
-                for token in new.tokens():
-                    if (token.id, token.text, token.why) in looked:
-                        token.looked = True
+                new = _keep_looked(text, replace(previous, revision=text.revision))
+            elif action == "redo":
+                if not redo:
+                    return self.page_view(page)
+                new = _keep_looked(text, replace(redo[-1], revision=text.revision))
             elif word_patch:
                 # The saved draft is private to this call. Only marked words and the
                 # selected word can change as the confirmation and its repeats are shown.
@@ -413,7 +431,12 @@ class Session:
             change = self._tag_change(page, text, change)
             self._save_edit(new, change)
             if action != "undo":
-                self._remember(page, text, new.revision)
+                self._remember(page, text, new.revision, keep_redo=action == "redo")
+            if action == "redo":
+                self._redo[page] = redo[:-1]
+                self._redo_revision[page] = new.revision
+                if not self._redo[page]:
+                    self._drop_redo(page)
             if self._repeat_sources is not None:
                 if new.repeat_answers:
                     self._repeat_sources[page] = new.repeat_answers.copy()
@@ -436,6 +459,11 @@ class Session:
                 self._undo[page].pop()
                 if not self._undo[page]:
                     self._clear_undo(page)
+                if finish is None:  # a finished page undone is finished again with "page done", not with redo
+                    self._redo[page] = (redo + [text])[-UNDO:]
+                    self._redo_revision[page] = new.revision
+                else:
+                    self._drop_redo(page)
             record = self.store.page(page)
             if word_patch:
                 prior = {token.id: editing.with_repeated_choice(token, before) for token in text.tokens()}
@@ -487,6 +515,8 @@ class Session:
         self.store.save_text(text, change, check_revision=True)
         if self._undo_revision.get(text.page) == previous:
             self._undo_revision[text.page] = text.revision
+        if self._redo_revision.get(text.page) == previous:
+            self._redo_revision[text.page] = text.revision
 
     def _save_edit(self, text: PageText, change: dict) -> None:
         try:
@@ -500,10 +530,18 @@ class Session:
         self._undo.pop(page, None)
         self._undo_votes.pop(page, None)
         self._undo_revision.pop(page, None)
+        self._drop_redo(page)
 
-    def _remember(self, page: str, text: PageText, revision: int, finish: _FinishUndo | None = None) -> None:
+    def _drop_redo(self, page: str) -> None:
+        self._redo.pop(page, None)
+        self._redo_revision.pop(page, None)
+
+    def _remember(self, page: str, text: PageText, revision: int, finish: _FinishUndo | None = None, *,
+                  keep_redo: bool = False) -> None:
         self._undo[page] = (self._undo.get(page, []) + [(text, finish)])[-UNDO:]
         self._undo_revision[page] = revision
+        if not keep_redo:  # a new change: what was undone before it can't be put back
+            self._drop_redo(page)
 
     def _read_page(self, page: str, text: PageText, change: dict) -> None:
         before = self.store.page(page)
@@ -785,6 +823,7 @@ class Session:
                 self._save_with_undo_revision(updated)
             except StaleText:
                 return False
+            self._drop_redo(page)  # the undone texts were voted with the old weights
             return True
         return False
 

@@ -68,3 +68,52 @@ def test_many_pages_reuse_resolved_field_types(monkeypatch):
         page = load(PageWords, {"words": ["אור", "בוקר"], "future_field": 1})
         assert page == PageWords(["אור", "בוקר"])
     assert lookups == [PageWords]
+
+
+def _in_use(code: int = 32) -> PermissionError:
+    error = PermissionError(13, "in use")
+    error.winerror = code  # what Windows sets; other systems never do
+    return error
+
+
+def test_a_save_waits_while_windows_says_another_program_has_the_file(tmp_path, monkeypatch):
+    # A sync client or an antivirus opens the file just written for a moment; the save goes through once it lets go.
+    import heocr_proofreader.store as store_module
+    store = Store.create(tmp_path, "ספר")
+    real, calls, waits = store_module.os.replace, [], []
+
+    def busy_twice(new, path):
+        calls.append(path)
+        if len(calls) <= 2:
+            raise _in_use()
+        real(new, path)
+
+    monkeypatch.setattr(store_module.os, "replace", busy_twice)
+    monkeypatch.setattr(store_module.time, "sleep", waits.append)
+    store.change_book(title="ספר אחר")
+    assert len(calls) == 3 and len(waits) == 2
+    assert store.book().title == "ספר אחר"
+
+
+def test_a_file_that_stays_locked_or_a_real_refusal_still_fails(tmp_path, monkeypatch):
+    import heocr_proofreader.store as store_module
+    store = Store.create(tmp_path, "ספר")
+    waits = []
+    monkeypatch.setattr(store_module.time, "sleep", waits.append)
+
+    def always(error):
+        def replace(new, path):
+            raise error
+        return replace
+
+    monkeypatch.setattr(store_module.os, "replace", always(_in_use()))
+    with pytest.raises(PermissionError):
+        store.change_book(title="ספר אחר")
+    assert len(waits) == len(store_module._WAITS)
+    waits.clear()
+    monkeypatch.setattr(store_module.os, "replace", always(PermissionError(13, "denied")))  # not Windows' "in use"
+    with pytest.raises(PermissionError):
+        store.change_book(title="ספר אחר")
+    assert waits == []
+    monkeypatch.undo()
+    assert store.book().title == "ספר"  # the old file is whole

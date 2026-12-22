@@ -137,13 +137,13 @@ class Store:
             while aside.exists():
                 n += 1
                 aside = path.with_name(f"{path.name}.damaged{n}")
-            os.replace(path, aside)
+            replace_file(path, aside)
             new = path.with_name(path.name + ".new")
             try:
                 value = json.loads(new.read_text("utf-8"))
             except (OSError, ValueError):
                 return None
-            os.replace(new, path)
+            replace_file(new, path)
             return value
 
     def _write(self, path: Path, value: Any, *, indent: int | None = 1) -> None:

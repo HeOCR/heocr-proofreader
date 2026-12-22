@@ -20,7 +20,8 @@ last text of a page before each "page done" is kept as ``text.done.json``.
 
 A page file that is damaged all the same (a power cut on a drive that reorders writes, a sync client's half copy) costs that
 page at most: a whole ``.new`` copy takes its place, a text goes back to ``text.done.json`` or is drafted again, a reading is
-read again. The damaged file is kept beside it as ``<name>.damaged``.
+read again. A damaged ``book.json`` or ``page.json`` is put together from the book's folder. The damaged file is kept beside it as
+``<name>.damaged``.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import stat
 import threading
 import time
@@ -40,6 +42,7 @@ from typing import Any, Callable
 from heocr_proofreader.model import Book, LibraryProgress, Page, PageText, Reading, Source, Weights, dump, load
 
 SUFFIX = ".heocrbook"
+_PAGE = re.compile(r"p(\d{4,})([rl]?)")  # a page's id: its place in the source, and which half of a spread
 
 
 def now() -> str:
@@ -141,11 +144,7 @@ class Store:
                 return self._read(path)
             except ValueError:  # bad JSON or bad UTF-8
                 pass
-            aside, n = path.with_name(path.name + ".damaged"), 1
-            while aside.exists():
-                n += 1
-                aside = path.with_name(f"{path.name}.damaged{n}")
-            replace_file(path, aside)
+            replace_file(path, self._aside(path))
             new = path.with_name(path.name + ".new")
             try:
                 value = json.loads(new.read_text("utf-8"))
@@ -153,6 +152,15 @@ class Store:
                 return None
             replace_file(new, path)
             return value
+
+    @staticmethod
+    def _aside(path: Path) -> Path:
+        """A free name beside a damaged file, to keep it under."""
+        aside, n = path.with_name(path.name + ".damaged"), 1
+        while aside.exists():
+            n += 1
+            aside = path.with_name(f"{path.name}.damaged{n}")
+        return aside
 
     def _write(self, path: Path, value: Any, *, indent: int | None = 1) -> None:
         with self._lock:
@@ -177,8 +185,25 @@ class Store:
     def _append(self, path: Path, value: dict) -> None:
         with self._lock:
             path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "a", encoding="utf-8") as f:
-                f.write(json.dumps({"at": now(), **value}, ensure_ascii=False) + "\n")
+            with open(path, "a+b") as f:
+                cut = False  # a last line cut short when the computer stopped: this one must not be glued to it
+                if f.seek(0, os.SEEK_END):
+                    f.seek(-1, os.SEEK_END)
+                    cut = f.read(1) != b"\n"
+                f.write(("\n" * cut + json.dumps({"at": now(), **value}, ensure_ascii=False) + "\n").encode("utf-8"))
+
+    def _rows(self, path: Path) -> list[dict]:
+        """The whole lines of a file written by ``_append``; one cut short is passed over."""
+        with self._lock:
+            if not path.is_file():
+                return []
+            rows = []
+            for line in path.read_bytes().splitlines():
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue
+            return [row for row in rows if isinstance(row, dict)]
 
     # -- the book ----------------------------------------------------------------------------------
 
@@ -201,7 +226,38 @@ class Store:
         progress(0, len(evicted))
 
     def book(self) -> Book:
-        return load(Book, self._read(self.folder / "book.json"))
+        """A damaged book.json (cut short by a crash, a full disk or a sync client) must not keep the person from their pages:
+        a whole copy that was being written then is taken, and otherwise the book is put together from its folder. The
+        details typed for the book go back to their defaults, so nothing is donated by mistake."""
+        path = self.folder / "book.json"
+        with self._lock:
+            try:
+                return load(Book, self._read(path))
+            except ValueError:
+                pass
+            try:
+                book = load(Book, self._read(path.with_name("book.json.new")))
+            except (OSError, ValueError):
+                book = self._found_book()
+            try:  # book.json itself stays in its place until the new one is whole: without it the library doesn't list the book
+                shutil.copyfile(path, self._aside(path))
+                self._write(path, book)
+            except OSError:
+                pass  # a full disk: the book opens all the same, and is put together again the next time
+            return book
+
+    def _found_book(self) -> Book:
+        """The book as its folder shows it, without book.json."""
+        pages = sorted((p.name for p in (self.folder / "pages").glob("p*") if _PAGE.fullmatch(p.name)),
+                       key=lambda p: (int(p[1:].rstrip("rl")), p.endswith("l")))  # the right page of a spread comes first
+        files = sorted((p.name for p in self.source.glob("*") if p.is_file() and not p.name.startswith(".")),
+                       key=lambda name: [int(part) if part.isdigit() else part.casefold() for part in re.split(r"(\d+)", name)])
+        suffix = Path(files[0]).suffix.lower() if files else ""
+        kind = suffix[1:] if suffix in (".pdf", ".docx") else "images" if len(files) > 1 else "image"
+        if kind == "image" and pages:  # the pages of one picture file (TIFF)
+            files *= int(pages[-1][1:].rstrip("rl"))
+        return Book(id=secrets.token_hex(8), title=self.folder.name.removesuffix(SUFFIX), pages=pages, created=now(),
+                    source=Source(kind=kind, files=files), progress=LibraryProgress())
 
     def save_book(self, book: Book) -> None:
         with self._lock:
@@ -223,9 +279,33 @@ class Store:
 
     def page(self, page: str) -> Page:
         with self._lock:
-            found = load(Page, self._read(self.page_folder(page) / "page.json"))
+            path = self.page_folder(page) / "page.json"
+            value = self._recover(path)
+            found = load(Page, value) if value is not None else self._found_page(page)
+            if value is None:
+                self._write(path, found)
             self._seen[page] = found.state
             return found
+
+    def _found_page(self, page: str) -> Page:
+        """A page whose page.json was damaged, from its name, its other half and the book's index. Its text is a file of its own."""
+        match = _PAGE.fullmatch(page)
+        if match is None:
+            raise ValueError(f"damaged page: {page}")
+        state = (self.book().progress or LibraryProgress()).states.get(page)
+        if state not in ("open", "done"):
+            state = "open" if (self.page_folder(page) / "text.json").is_file() else "new"
+        found = Page(page, int(match[1]) - 1, state=state)
+        if match[2]:
+            cut, rotation = 0.5, 0
+            try:
+                other = load(Page, self._read(self.page_folder(page[:-1] + ("l" if match[2] == "r" else "r")) / "page.json"))
+                cut, rotation = other.crop[2 if match[2] == "r" else 0], other.rotation
+            except (OSError, ValueError):
+                pass
+            found.side, found.rotation = "right" if match[2] == "r" else "left", rotation
+            found.crop = (cut, 0.0, 1.0, 1.0) if match[2] == "r" else (0.0, 0.0, cut, 1.0)
+        return found
 
     def sync_progress(self) -> None:
         """Repair an old or stale index using pages already read for the open book."""
@@ -363,7 +443,8 @@ class Store:
 
     def weights(self) -> Weights:
         path = self.folder / "weights.json"
-        return load(Weights, self._read(path)) if path.is_file() else Weights()
+        value = self._recover(path) if path.is_file() else None
+        return load(Weights, value) if value is not None else Weights()  # damaged: learned again from the next pages
 
     def save_weights(self, weights: Weights) -> None:
         self._write(self.folder / "weights.json", weights)
@@ -373,26 +454,14 @@ class Store:
 
     def spent(self) -> float:
         """What the services have cost for this book so far, in US dollars."""
-        path = self.folder / "costs.jsonl"
-        with self._lock:
-            return sum(json.loads(line)["usd"] for line in path.read_text("utf-8").splitlines() if line.strip()) if path.is_file() else 0.0
+        return sum((row["usd"] for row in self._rows(self.folder / "costs.jsonl") if isinstance(row.get("usd"), (int, float))), 0.0)
 
     def add_history(self, row: dict) -> None:
         """One finished page and what happened to its marked places (``editing.page_stats``)."""
         self._append(self.folder / "history.jsonl", row)
 
     def history(self) -> list[dict]:
-        path = self.folder / "history.jsonl"
-        with self._lock:
-            if not path.is_file():
-                return []
-            rows = []
-            for line in path.read_text("utf-8").splitlines():
-                try:
-                    rows.append(json.loads(line))
-                except ValueError:
-                    continue  # a line cut short when the computer stopped
-            return [row for row in rows if isinstance(row, dict)]
+        return self._rows(self.folder / "history.jsonl")
 
     # -- the reference text: another edition of the book, for comparison only ------------------------
 

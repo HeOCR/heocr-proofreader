@@ -2,7 +2,7 @@
 
 from heocr_proofreader.model import PageText, TextLine, Token
 from heocr_proofreader.store import Store
-from support import PAGES, canned, open_madeup, wait_for
+from support import PAGES, all_read, canned, open_madeup, wait_for
 
 
 def _text(word: str) -> PageText:
@@ -92,3 +92,82 @@ def test_moving_a_damaged_file_aside_waits_while_windows_has_it_open(tmp_path, m
     monkeypatch.setattr(store_module.time, "sleep", waits.append)
     assert store.text("p0001").lines[0].tokens[0].text == "מילה"
     assert len(waits) == 1 and (store.page_folder("p0001") / "text.json.damaged").read_bytes() == b"{"
+
+
+def _cut(path):
+    path.write_bytes(path.read_bytes()[:40])
+
+
+def test_a_damaged_book_file_does_not_lock_the_book(tmp_path):
+    session = open_madeup(tmp_path, services=False, title="ספר לדוגמה", public_domain="yes")
+    store = session.store
+    page = store.book().pages[0]
+    try:
+        session.read_all()
+        wait_for(lambda: all(store.text(p) is not None for p in PAGES))
+        token = next(t.id for t in store.text(page).tokens() if t.text)
+        session.edit(page, {"do": "type", "token": token, "text": "תוקן"})
+        session.done(page)
+        source = store.book().source
+    finally:
+        session.close()
+    _cut(store.folder / "book.json")
+    assert Store.books(tmp_path) == [store.folder]
+    again = Store(store.folder)
+    book = again.book()
+    assert (book.pages, book.source, book.title) == (PAGES, source, "ספר לדוגמה")
+    assert book.public_domain == "unknown"  # the person says again whether its pages may be donated
+    assert again.page(page).state == "done"
+    assert next(t.text for t in again.text(page).tokens() if t.id == token) == "תוקן"
+    assert (store.folder / "book.json.damaged").is_file()
+    assert again.book() == book  # saved whole: the next reading gives the same book
+
+
+def test_a_book_file_that_was_being_written_is_taken_whole(tmp_path):
+    store = Store.create(tmp_path, "ספר")
+    store.change_book(title="השם שנכתב", public_domain="yes")
+    path = store.folder / "book.json"
+    path.with_name("book.json.new").write_bytes(path.read_bytes())
+    _cut(path)
+    assert (store.book().title, store.book().public_domain) == ("השם שנכתב", "yes")
+    assert not path.with_name("book.json.new").exists()
+
+
+def test_a_book_opens_while_a_full_disk_keeps_its_file_from_being_mended(tmp_path, monkeypatch):
+    store = Store.create(tmp_path, "ספר")
+    _cut(store.folder / "book.json")
+
+    def full(*args, **more):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(store, "_write", full)
+    assert store.book().title == "ספר"
+    assert Store.books(tmp_path) == [store.folder]  # still in the library
+
+
+def test_a_damaged_page_file_costs_neither_the_book_nor_the_pages_text(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    store = session.store
+    try:
+        session.read_all()
+        wait_for(lambda: all_read(session, 2))
+        session.done(PAGES[1])
+    finally:
+        session.close()
+    pages, texts = {p: store.page(p) for p in PAGES}, {p: store.text(p) for p in PAGES}  # once no reader writes any more
+    for page in (PAGES[1], PAGES[2]):
+        _cut(store.page_folder(page) / "page.json")
+    again = Store(store.folder)
+    left, whole = again.page(PAGES[1]), again.page(PAGES[2])
+    assert (left.source_index, left.side, left.crop, left.state) == (0, "left", pages[PAGES[1]].crop, "done")
+    assert (whole.source_index, whole.side, whole.crop) == (1, "whole", (0.0, 0.0, 1.0, 1.0))
+    assert {p: again.text(p) for p in PAGES} == texts
+
+
+def test_a_cut_line_in_the_costs_costs_that_line_only(tmp_path):
+    store = Store.create(tmp_path, "ספר")
+    store.add_cost("gemini", "p0001", 0.25)
+    with open(store.folder / "costs.jsonl", "a", encoding="utf-8") as f:
+        f.write('{"at": "2026-01')
+    assert store.spent() == 0.25
+    store.add_cost("gemini", "p0002", 0.5)  # not glued to the cut line
+    assert store.spent() == 0.75

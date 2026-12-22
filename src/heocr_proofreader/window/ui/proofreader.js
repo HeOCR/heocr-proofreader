@@ -143,7 +143,7 @@ function showMessage(target, key, values, sign = problems.has(key) ? "warning" :
 
 async function request(name, ...args) {
   const result = await api()[name](...args);
-  if (result?.error) throw Object.assign(new Error(result.error), {reason: result.reason, code: result.code, details: result.details});
+  if (result?.error) throw Object.assign(new Error(result.error), {reason: result.reason, code: result.code, details: result.details, file: result.file});
   return result;
 }
 
@@ -221,6 +221,19 @@ function drawStats(view, previous) {
   }
 }
 
+// The book was edited on two computers: this page, or another one, also has the text of the other computer.
+function drawOtherText(view) {
+  const pages = new Set(state.book.other_texts ?? []);
+  if (view.other_text) pages.add(state.page);
+  else pages.delete(state.page);
+  state.book.other_texts = Array.from(pages);
+  $("other-text").hidden = !pages.size;
+  $("other-text-show").hidden = $("other-text-keep").hidden = !view.other_text;
+  if (!pages.size) return;
+  const numbers = state.book.pages.flatMap((page, index) => pages.has(page.id) ? [index + 1] : []);
+  $("other-text-note").textContent = view.other_text ? t("otherTextHere") : t("otherTextPages", {pages: numbers.join(", ")});
+}
+
 function updatePageStatus(view) {
   const previous = state.view;
   state.view = view;
@@ -241,6 +254,7 @@ function updatePageStatus(view) {
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, reader_family_count: families};
   drawSavedPage();
+  drawOtherText(view);
   state.dirtyCards.delete(state.page);
   drawStrip();
 
@@ -786,7 +800,7 @@ async function showLibrary() {
 // action guard, so every other button keeps working; another open, or opening a file, ends the wait. Only the open itself,
 // with every file here, is an action.
 let libraryOpening = 0;
-let downloadingBook = null;  // {id, ticket, left, total}: the book whose files are coming from iCloud, shown on its row
+let downloadingBook = null;  // {id, ticket, done, total}: the book whose files are coming from iCloud, shown on its row
 const libraryRows = new Map();
 
 // The row of the book being downloaded says so, and why it does not open yet; the rest of the screen works as always.
@@ -816,15 +830,17 @@ async function downloadThenOpen(id, ticket) {
   try {
     for (let download = await request("book_download", id); download.loading; download = await request("book_download", id)) {
       if (ticket !== libraryOpening || state.book) return;
-      downloadingBook = {id, ticket, left: download.left, total: download.total};
+      downloadingBook = {id, ticket, done: download.total - download.left, total: download.total};
       markDownloading();
-      status(download.total ? "bookCloudFiles" : "bookCloud", {left: download.left, total: download.total});
+      status(download.total ? "bookCloudFiles" : "bookCloud", downloadingBook);
       await new Promise(resolve => setTimeout(resolve, 500));
     }
   } catch (error) {
-    if (ticket === libraryOpening && !state.book) status(error.message);
+    if (ticket === libraryOpening && !state.book)
+      status(error.file ? "cloudFileFailed" : error.message, {file: `\u2068${error.file}\u2069`});
     return;
   }
+  while (state.busy) await new Promise(resolve => setTimeout(resolve, 50));  // act() would drop the open without a word
   if (ticket !== libraryOpening || state.book) return;
   await act(async () => {
     const book = await request("open_book", id);
@@ -1543,6 +1559,7 @@ function showKeyboardHelp() {
     item.append(el("kbd", `Alt+${index + 1}`), el("span", t(kind)));
     return item;
   }));
+  $("guide").hidden = state.language !== "he";  // the guide is in Hebrew only
   $("keyboard-dialog").showModal();
   $("close-key-help").focus();
 }
@@ -2723,6 +2740,7 @@ $("library").onclick = () => act(showLibrary);
 $("book-details").onclick = () => showBookDetails();
 $("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
 $("key-help").onclick = showKeyboardHelp;
+$("guide-open").onclick = () => act(() => request("open_updates", "guide"));
 $("close-key-help").onclick = $("close-key-help-footer").onclick = () => $("keyboard-dialog").close();
 $("close-book-complete").onclick = () => $("book-complete-dialog").close();
 $("finished-library").onclick = () => {
@@ -3022,6 +3040,8 @@ $("consent-dialog").oncancel = event => {
 };
 $("language").onclick = $("book-language").onclick = () => act(() => changeLanguage(state.language === "he" ? "en" : "he"));
 $("undo").onclick = () => act(() => changeText({do: "undo"}));
+$("other-text-show").onclick = () => act(() => changeText({do: "other_text"}));
+$("other-text-keep").onclick = () => act(async () => drawPage(await call("keep_text", state.page)));
 $("redo").onclick = () => act(() => changeText({do: "redo"}));
 $("note").onclick = () => openNote();
 function reviewFromStart() {

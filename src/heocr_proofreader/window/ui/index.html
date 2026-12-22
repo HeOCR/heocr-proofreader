@@ -108,6 +108,11 @@ INLINE_ICONS
 <main id="book" hidden>
   <div id="book-progress" class="bookline" aria-hidden="true"><span></span><i></i></div>
   <p id="review-banner" class="review-banner" role="status" hidden></p>
+  <div id="other-text" class="update-banner" role="status" hidden>
+    <span id="other-text-note"></span>
+    <button id="other-text-show" type="button" class="quiet-button" data-t="otherTextShow"></button>
+    <button id="other-text-keep" type="button" class="quiet-button" data-t="otherTextKeep"></button>
+  </div>
   <div id="stats-bar" class="stats-bar">
     <span id="page-stats"></span>
     <button id="show-history" type="button" class="quiet-button" aria-haspopup="dialog" data-t="history"></button>
@@ -611,6 +616,8 @@ INLINE_ICONS
     <button id="close-key-help" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
   </div>
   <div class="keyboard-body">
+    <p id="guide" class="guide-link"><button id="guide-open" type="button" class="primary" data-t="guideOpen"></button> <span class="quiet" data-t="guideWhere"></span></p>
+    <p class="dialog-status quiet" role="status"></p>
     <dl id="shortcuts"></dl>
     <section class="shortcut-kinds">
       <h3 data-t="lineKind"></h3>

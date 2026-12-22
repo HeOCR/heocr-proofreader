@@ -96,7 +96,7 @@ class Preview(Api):
 
     def new_version(self) -> dict | None:
         """The preview never asks GitHub: after a yes it shows an invented newer version."""
-        return {"version": "9.9.9", "url": "https://github.com/HeOCR/heocr-proofreader/releases"} if self._settings.updates == "yes" else None
+        return {"version": "9.9.9", "url": "https://heocr.org/proofreader.html"} if self._settings.updates == "yes" else None
 
     def open_updates(self, what: str) -> None:
         """The localhost preview never opens an external browser."""

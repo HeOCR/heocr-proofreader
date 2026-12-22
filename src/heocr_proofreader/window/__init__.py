@@ -32,7 +32,7 @@ UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "related_word", "looked",
     "set_book", "set_page_print", "replace_words", "set_split", "read_all", "read_again", "paste", "completion", "history",
-    "reference_diff",
+    "reference_diff", "keep_text",
 }
 REFERENCE_MAX_BYTES = 32 * 1024 * 1024
 
@@ -101,6 +101,7 @@ class _Download:
     def __init__(self, store: Store) -> None:
         self.left = self.total = 0
         self.failed = False
+        self.file = ""  # the one that did not come, within the book's folder
         self.done = Event()
         Thread(target=self._run, args=(store,), daemon=True).start()
 
@@ -110,8 +111,10 @@ class _Download:
     def _run(self, store: Store) -> None:
         try:
             store.download(self._progress)
-        except OSError:
-            self.failed = True  # no network, or iCloud refused: asking again starts a new download
+        except OSError as error:  # no network, or iCloud refused: asking again starts a new download
+            self.failed = True
+            if error.filename and Path(error.filename) != store.folder:
+                self.file = os.path.relpath(error.filename, store.folder).replace(os.sep, "/")
         finally:
             self.done.set()
 
@@ -406,7 +409,8 @@ class Api:
 
     def book_download(self, name: str) -> dict:
         """Bring back from iCloud a library book's files that are only in the cloud, off the bridge: {"loading": True, "left",
-        "total"} while they come, asked again as often as needed (one download per book), then {"loading": False}. It
+        "total"} while they come, asked again as often as needed (one download per book), then {"loading": False}, or the
+        error with the "file" that did not come. It
         changes nothing in the window, so the window asks it outside its action guard and every button keeps working."""
         if not isinstance(name, str):
             return {"error": "unreadable"}
@@ -427,7 +431,7 @@ class Api:
                 del self._downloads[name]
             if not download.failed:
                 self._ready[name] = time.monotonic()
-        return {"error": "cloud_unavailable"} if download.failed else {"loading": False}
+        return {"error": "cloud_unavailable", "file": download.file} if download.failed else {"loading": False}
 
     def open_book(self, name: str) -> dict:
         """Open a book from the library; a book still in iCloud answers as ``book_download`` does, and is not waited for."""
@@ -1182,10 +1186,10 @@ class Api:
         return found
 
     def open_updates(self, what: str) -> None | dict:
-        """Open a page in the browser: "release" (the newer one found), "releases" or "email" (the sign-up)."""
+        """Open a page in the browser: "release" (the newer one found), "releases", "email" (the sign-up) or "guide"."""
         with self._lock:
-            url = {"release": self._update_url or updates.RELEASES, "releases": updates.RELEASES,
-                   "email": updates.EMAIL_SIGNUP or updates.RELEASES}.get(what) if isinstance(what, str) else None
+            url = {"release": self._update_url or updates.DOWNLOAD_PAGE, "releases": updates.DOWNLOAD_PAGE,
+                   "email": updates.EMAIL_SIGNUP or updates.DOWNLOAD_PAGE, "guide": updates.GUIDE}.get(what) if isinstance(what, str) else None
         if url is None:
             return {"error": "bad_change"}
         try:

@@ -18,3 +18,15 @@ function readerNotice(book, view, overCap = new Set()) {
   if (!view.text && enabled.length && enabled.every(reader => reader.ready)) return {key: "noticeUnavailable"};
   return null;
 }
+
+// The numbers of the pages from first to last that no reader has read: an export has nothing of them. As "2, 5–300".
+function unreadPages(pages, first, last) {
+  const runs = [];
+  pages.forEach((page, index) => {
+    const number = index + 1;
+    if (number < first || number > last || !["new", "reading"].includes(page.state) || page.reader_family_count) return;
+    if (runs.length && runs.at(-1)[1] === number - 1) runs.at(-1)[1] = number;
+    else runs.push([number, number]);
+  });
+  return runs.map(([from, to]) => from === to ? `${from}` : `${from}–${to}`).join(", ");
+}

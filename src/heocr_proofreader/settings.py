@@ -44,6 +44,9 @@ class Settings:
     scan_share: int = 46  # percent of the window's width that the scan takes
     updates: Literal["unasked", "yes", "no"] = "unasked"
     """To ask GitHub once a day whether a newer version is out (``updates``). Only the person's own click sets "yes"."""
+    review_file: Literal["typed", "ben-yehuda"] = "typed"
+    """Reviewing a typed Word file, the corrected file is that file with the corrections in it, or a new Ben-Yehuda file."""
+    review_list: Literal["word", "csv", "text"] = "word"  # the list of changes beside it
 
     @property
     def library_folder(self) -> Path:

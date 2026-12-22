@@ -33,10 +33,33 @@ STRAIGHT = ('"', "״", "'")
 
 def clean(text: str) -> str:
     """Editing marks that are not in the print: ``&&&`` (start of a work), ``[a title added by the typist]``, the marks around an indented quote (התחלהה, סוףף), a Markdown heading mark."""
-    text = _HEADING.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
-    text = _WORK_MARK.sub("", text)
-    text = _QUOTE_MARK.sub("", text)
-    return _TITLE.sub("", text)
+    return clean_kept(text)[0]
+
+
+_CR = re.compile(r"\r(?=\n)")
+
+
+def _drop(pattern: re.Pattern, text: str, kept: list[int]) -> tuple[str, list[int]]:
+    out: list[str] = []
+    still: list[int] = []
+    at = 0
+    for m in pattern.finditer(text):
+        out.append(text[at:m.start()])
+        still += kept[at:m.start()]
+        at = m.end()
+    out.append(text[at:])
+    still += kept[at:]
+    return "".join(out), still
+
+
+def clean_kept(text: str) -> tuple[str, list[int]]:
+    """``clean(text)``, and for each of its letters where it was in ``text``: so a typed Word file's words keep their places."""
+    kept = list(range(len(text)))
+    text, kept = _drop(_CR, text, kept)
+    text = text.replace("\r", "\n")
+    for pattern in (_HEADING, _WORK_MARK, _QUOTE_MARK, _TITLE):
+        text, kept = _drop(pattern, text, kept)
+    return text, kept
 
 
 def _key(word: str) -> str:

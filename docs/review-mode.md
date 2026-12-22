@@ -1,6 +1,6 @@
 # Reviewing another proofreader's work
 
-Status: design, for discussion. Requested by Ehud Sutskover and Yossi Levanon (Project Ben-Yehuda).
+Status: being built, on the defaults below until the editors who asked for it answer. Requested by volunteer editors at Project Ben-Yehuda.
 
 ## What people want
 
@@ -36,12 +36,21 @@ So the engine already does the hard part. What is missing is a mode that starts 
 Nothing corrects the typed text on its own. The tool only points at places where the scan and the typing
 differ; spelling, punctuation and niqqud follow the print or the reviewer's choice.
 
-## Open questions for Ehud and Yossi
+## Open questions for the editors who asked for it
 
 - Should a difference only in punctuation or niqqud be shown, hidden, or shown after the others?
 - Is the change list wanted as Word, CSV, or text?
 - Should the typed Word file's own styles (headings, paragraphs) be kept as they are, or rebuilt by the Ben-Yehuda export?
 - Scans larger than the typed file (a title page, blank leaves): skip by page range (this release has it for export).
+
+## Defaults until they answer
+
+Each is a choice the reviewer can change without a new version.
+
+| Question | Default | Where to change it |
+|---|---|---|
+| The corrected file | the typed file itself, its styles kept; only changed letters are written | Settings → Reviewing a typed file |
+| The list of changes | Word table | Settings → Reviewing a typed file (Word, CSV, text) |
 
 ## Work
 

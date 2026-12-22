@@ -157,6 +157,14 @@ class Export(Protocol):
     def export_docx(self, store: Store, target: Path, *, preserve_lines: bool = False, preset: str = "layout") -> dict:
         """The whole book as Word. Returns {"pages": n, "undone": [page ids not marked done], "strong": number of places still marked}."""
 
+    def export_changes(self, rows: list[dict], target: Path, list_format: str = "word", *, title: str = "",
+                       labels: dict | None = None) -> dict:
+        """What review changed in a typed file, one row a place ({"page", "line", "typed", "text", "by"}), as "word", "csv" or
+        "text". Returns {"rows": n}."""
+
+    def write_file(self, target: Path, data: bytes) -> None:
+        """``data`` at ``target``, whole or not at all; PartError("file_open") while a word processor has it open."""
+
 
 class Donation(Protocol):
     def page_done(self, store: Store, page: str, settings: Settings) -> bool:

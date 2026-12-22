@@ -1474,7 +1474,10 @@ async function showExport() {
   $("close-export").classList.remove("primary");
   $("export-path").hidden = $("reveal-export").hidden = true;
   $("export-dialog").querySelector(".dialog-status").textContent = "";
-  $("export-kind").value = "ready";
+  const typed = $("export-kind-typed");
+  typed.hidden = typed.disabled = !state.book.typed_file;
+  typed.textContent = t(state.reviewFile === "ben-yehuda" ? "exportKindTypedRebuilt" : "exportKindTyped");
+  $("export-kind").value = state.book.typed_file ? "typed" : "ready";
   showExportKind();
   $("export-first").max = $("export-last").max = pages.length;
   $("export-first").value = 1;
@@ -2384,7 +2387,7 @@ function drawSettings() {
   field.value = custom.hidden ? "" : String(state.textSize);
   custom.querySelector("span").textContent = field.value;
   for (const [id, value] of [["settings-face", root.dataset.face], ["settings-size", String(state.textSize)],
-    ["settings-language", state.language]]) {
+    ["settings-language", state.language], ["settings-review-file", state.reviewFile], ["settings-review-list", state.reviewList]]) {
     for (const radio of $(id).querySelectorAll("input")) radio.checked = radio.value === value;
   }
 }
@@ -2612,14 +2615,26 @@ function exportRange() {
 
 function showExportKind() {
   const kind = $("export-kind").value;
-  $("layout-option").hidden = kind === "by" || kind === "textby";
+  $("layout-option").hidden = kind === "by" || kind === "textby" || kind === "typed";
   $("marks-option").hidden = !["text", "textby"].includes(kind);
+  $("export-range").hidden = kind === "typed";  // the typed file is given back whole
 }
 $("export-kind").onchange = showExportKind;
 
 const saveExport = () => act(async () => {
-  const [first, last] = exportRange();
   const kind = $("export-kind").value;
+  if (kind === "typed") {
+    const result = await request("export_typed");
+    if (!result) return;
+    $("export-counts").hidden = $("export-ready").hidden = true;
+    $("close-export").classList.add("primary");
+    showMessage($("export-result"), "typedSaved", {rows: result.rows}, "check");
+    $("export-path").textContent = [result.path, result.changes].filter(Boolean).join("\n");
+    $("export-path").hidden = $("reveal-export").hidden = !result.path;
+    $("close-export").focus();
+    return;
+  }
+  const [first, last] = exportRange();
   const result = kind === "text" || kind === "textby"
     ? await request("export_text", $("text-marks").checked, $("export-layout").checked, first, last, kind === "textby")
     : await request("export_word", $("export-layout").checked, kind === "by", first, last);
@@ -2824,6 +2839,14 @@ $("settings-face").onchange = event => act(async () => {
   drawSettings();
 });
 $("settings-size").onchange = event => saveSize(Number(event.target.value));
+$("settings-review-file").onchange = event => act(async () => {
+  state.reviewFile = (await request("preference", "review_file", event.target.value)).review_file;
+  drawSettings();
+});
+$("settings-review-list").onchange = event => act(async () => {
+  state.reviewList = (await request("preference", "review_list", event.target.value)).review_list;
+  drawSettings();
+});
 $("settings-language").onchange = event => act(() => changeLanguage(event.target.value));
 $("consent-yes").onclick = () => chooseConsent("yes");
 $("consent-no").onclick = () => chooseConsent("no");
@@ -3123,6 +3146,8 @@ async function ready() {
     setSize(settings.text_size);
     setShare(settings.scan_share);
     state.updates = settings.updates;
+    state.reviewFile = settings.review_file;
+    state.reviewList = settings.review_list;
     $("updates-ask").hidden = state.updates !== "unasked";
     if (state.updates === "yes") checkForUpdate();
     if (state.consent === "unasked") {

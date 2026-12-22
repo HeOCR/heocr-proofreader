@@ -15,12 +15,13 @@ Signatures are SHA-256 with an RFC 3161 timestamp from Certum, so they stay vali
 
 1. On the Mac: `brew install jsign osslsigncode` and `brew install --cask simplysign`.
 2. Set the repository variable `WINDOWS_SIGNER` to the name (CN) on the certificate, letter for letter. It is not a secret. Until it is set, builds are unsigned, as before. Once it is set, a build is signed by that name or fails.
+3. Check the login: `python3 scripts/sign_windows.py --check --signer "NAME"`. It asks for the login and signs only a small test file.
 
 ## Each release
 
 1. Push the version tag, which starts the Release workflow. To try signing without a tag, start the workflow with `sign`.
-2. The maintainer logs in to SimplySign Desktop with the code from their phone. A session lasts about two hours, so log in when the build is about to offer the app.
-3. Run `python3 scripts/sign_windows.py RUN_ID`. It signs only a Release run of a commit on `main`, and shows that commit and the signer's name first.
+2. Run `python3 scripts/sign_windows.py RUN_ID`. It accepts only a Release run of a commit on `main`, and shows that commit and the signer's name.
+3. When the app is ready, the script says "Log in to SimplySign Desktop now". Only then does the maintainer log in, with the code from their phone. Both signatures are made in that one session.
 4. Log out of SimplySign Desktop when the script says so. While it is logged in, any program of that user on the Mac could sign.
 
 If a signature doesn't arrive in 90 minutes, the run fails and nothing is released. Run it again.

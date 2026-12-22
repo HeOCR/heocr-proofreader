@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Sign one Release run's Windows app and installer, from the maintainer's Mac.
 
+    python3 scripts/sign_windows.py --check     # does the login reach our certificate? Signs nothing we publish
     python3 scripts/sign_windows.py RUN_ID
 
 The certificate's key stays in Certum's SimplySign cloud. The maintainer logs in to SimplySign Desktop with the
-one-time code from their phone; this script never asks for, sees or stores that code. While they are logged in, the
-key is reachable as a PKCS#11 token, so log out as soon as this script says so.
+one-time code from their phone, when this script says so; the script never asks for, sees or stores that code. While
+they are logged in, the key is reachable as a PKCS#11 token, so log out as soon as this script says so.
 
 The Release run builds everything. It offers the app's .exe, waits, packs it into the .msi, offers that, and waits
 again. This script downloads each file, signs it and sends back only the signature, on the branch
@@ -54,6 +55,10 @@ def approved_run(repo, run_id):
     return info
 
 
+class NotLoggedIn(RuntimeError):
+    pass
+
+
 class Token:
     """The certificate named `signer` on the PKCS#11 token, and jsign's way to its key."""
 
@@ -62,8 +67,6 @@ class Token:
         self.keytool = next((k for k in KEYTOOLS if Path(k).exists()), None)
         if not self.keytool:
             raise RuntimeError("Java not found: brew install jsign")
-        if not Path(library).exists():
-            raise RuntimeError("SimplySign Desktop is not installed: brew install --cask simplysign")
         for slot in range(4):
             self.config.write_text(f"name = Signing\nlibrary = {library}\nslotListIndex = {slot}\n")
             for alias in self.aliases():
@@ -73,7 +76,7 @@ class Token:
                     self.alias, self.chain = alias, folder / "chain.pem"
                     self.chain.write_text(self.with_issuer(folder / "leaf.pem", pem))
                     return
-        raise RuntimeError(f"No certificate of '{signer}' is available. Log in to SimplySign Desktop, then run this again.")
+        raise NotLoggedIn(f"No certificate of '{signer}' is available")
 
     def java(self, command, *args):
         return run(self.keytool, command, *args, "-keystore", "NONE", "-storetype", "PKCS11", "-storepass", self.pin,
@@ -112,7 +115,24 @@ class Token:
         try:
             self.sign(probe)
         except RuntimeError as error:
-            raise RuntimeError(f"SimplySign's session has ended. Log out, log in again, and run this again.\n{error}")
+            raise NotLoggedIn(f"The certificate is listed, but its key does not answer: {error}")
+
+
+def log_in(folder, signer, library, pin, deadline):
+    asked = None
+    while True:
+        try:
+            token = Token(folder, signer, library, pin)
+            token.probe(folder)
+            print(f"The certificate of {signer} answers.", flush=True)
+            return token
+        except NotLoggedIn as error:
+            if time.time() > deadline:
+                raise RuntimeError(error)
+            if str(error) != asked:
+                asked = str(error)
+                print(f"\a>>> Log in to SimplySign Desktop now. ({asked[:300]})", flush=True)
+            time.sleep(5)
 
 
 def download(repo, run_id, name, folder, deadline):
@@ -140,7 +160,9 @@ def deliver(repo, branch, base, name, signature):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("run_id")
+    parser.add_argument("run_id", nargs="?")
+    parser.add_argument("--check", action="store_true", help="only check that the login reaches the certificate")
+    parser.add_argument("--signer", help="with --check: the name on the certificate, before WINDOWS_SIGNER is set")
     parser.add_argument("--repo", default=None)
     rehearsal = parser.add_argument_group("rehearsal with a throwaway certificate")
     rehearsal.add_argument("--rehearse-library", help="another PKCS#11 library, for example SoftHSM's")
@@ -150,17 +172,27 @@ def main():
     rehearse = bool(a.rehearse_library)
     if rehearse != bool(a.rehearse_signer):
         parser.error("a rehearsal needs both --rehearse-library and --rehearse-signer")
+    if bool(a.run_id) == a.check:
+        parser.error("give a RUN_ID, or --check")
+    if a.signer and not a.check:
+        parser.error("--signer is only for --check; a run is signed as WINDOWS_SIGNER")
+    library = a.rehearse_library or LIBRARY
+    if not Path(library).exists():
+        raise RuntimeError("SimplySign Desktop is not installed: brew install --cask simplysign")
     repo = a.repo or run("gh", "repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner", cwd=HERE).strip()
+    signer = a.rehearse_signer or a.signer or run("gh", "variable", "get", "WINDOWS_SIGNER", "--repo", repo).strip()
+    deadline = time.time() + WAIT
+    if a.check:
+        with tempfile.TemporaryDirectory(prefix="heocr-sign-") as tmp:
+            log_in(Path(tmp), signer, library, a.rehearse_pin, time.time() + 15 * 60)
+        return
     info = gh(f"repos/{repo}/actions/runs/{a.run_id}") if rehearse else approved_run(repo, a.run_id)
-    signer = a.rehearse_signer or run("gh", "variable", "get", "WINDOWS_SIGNER", "--repo", repo).strip()
     tag = f"{info['id']}-{info['run_attempt']}"
     branch = f"signing/{tag}"
     print(f"{repo}\n  run     {info['html_url']}\n  commit  {info['head_sha']}  {info['display_title']}\n  signer  {signer}", flush=True)
     with tempfile.TemporaryDirectory(prefix="heocr-sign-") as tmp:
         tmp = Path(tmp)
-        token = Token(tmp, signer, a.rehearse_library or LIBRARY, a.rehearse_pin)
-        token.probe(tmp)
-        deadline = time.time() + WAIT
+        token = None
         for kind in ("exe", "msi"):
             print(f"Waiting for the {kind} …", flush=True)
             folder = tmp / kind
@@ -168,6 +200,7 @@ def main():
             file = download(repo, a.run_id, f"to-sign-{kind}-{tag}", folder, deadline)
             if file.suffix.lower() != f".{kind}":
                 raise RuntimeError(f"Expected an .{kind}, got {file.name}")
+            token = token or log_in(tmp, signer, library, a.rehearse_pin, deadline)
             token.sign(file, "--tsaurl", TIMESTAMP, "--tsmode", "RFC3161", "--detached")
             deliver(repo, branch, info["head_sha"], f"{kind}.sig", file.with_name(file.name + ".sig"))
             print(f"Signed {file.name}", flush=True)

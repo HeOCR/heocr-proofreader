@@ -16,9 +16,9 @@ import re
 from bisect import bisect_left
 from copy import deepcopy
 from dataclasses import replace
-from typing import Callable
+from typing import Callable, Container
 
-from heocr_proofreader.model import Choice, PageText, TextLine, Token
+from heocr_proofreader.model import Choice, PageText, TextLine, Token, renumber
 
 SKIP_KINDS = ("running_head", "page_number")
 READER = "transcript"
@@ -204,27 +204,21 @@ def _is_laid(token: Token) -> bool:
     return bool(token.choices) and token.choices[0].readers == [READER]
 
 
-def _stands_for(token: Token, again: bool) -> str:
+def _stands_for(token: Token) -> str:
     """The word by which a place is matched to the transcription, "" for a place that has no part in it. A place the
-    proofreader settled stands for the word that was there, also when they removed or replaced it: else the
-    transcription's word would find no place and be put in again. ``again``: this transcription was laid here before, so a
-    word the proofreader wrote where nothing was typed has no counterpart in it."""
+    proofreader settled stands for the word that was there, also when they removed it: else the transcription's word would
+    find no place and be put in again."""
     first = token.choices[0].text if token.choices else ""
     if token.by != "user":
         return token.text or (first if _is_laid(token) else "")
-    if again and (_is_laid(token) or not token.choices):
-        return first
     return token.text or first
 
 
-def _slots(text: PageText, before: PageText | None = None) -> list[tuple[int, int, str]]:
+def _slots(text: PageText) -> list[tuple[int, int, str]]:
     """The places the transcription's words may take: (line, place in it, the word it stands for). Running heads and page
-    numbers are not typed, except where the proofreader made one of a line that was (``before``: the page until now)."""
-    again = before is not None and any(_is_laid(token) for token in before.tokens())
-    typed = {token.id for line in before.lines if line.kind in SKIP_KINDS for token in line.tokens
-             if _is_laid(token)} if again else set()
+    numbers are not typed."""
     return [(li, ti, word) for li, line in enumerate(text.lines) for ti, token in enumerate(line.tokens)
-            if (line.kind not in SKIP_KINDS or token.id in typed) and (word := _stands_for(token, again))]
+            if line.kind not in SKIP_KINDS and (word := _stands_for(token))]
 
 
 def _put(token: Token, text: str, ocr: str, why: str) -> None:
@@ -245,13 +239,178 @@ def _small(token: Token, small: str) -> None:
     token.mark = SMALL.get(small, "") if token.why else ""
 
 
+def remark(text: PageText, small: str, *, integrity: bool = False) -> PageText:
+    """The page with its small differences marked in another way (``small``, as in ``apply``). Only marks change: no word, line
+    or choice does. A new page is returned."""
+    text = deepcopy(text)
+    was = {token.id: (token.mark, token.why) for token in text.tokens()}
+    for token in text.tokens():
+        if token.by == "user" or not _is_laid(token) or token.why not in ("", "transcription_small", "unclosed"):
+            continue
+        token.mark = token.why = ""
+        if len(token.choices) > 1 and _loose(token.choices[1].text) == _loose(token.text):
+            _small(token, small)
+    if integrity:
+        _unclosed(text)
+    for token in text.tokens():
+        token.looked = token.looked and was[token.id][1] == token.why
+    return text
+
+
+def held(current: PageText) -> PageText:
+    """The page as a new draft should be matched to it: each place by the word that was read there, and the words that only the
+    typist has as words of a person, which stay where they are."""
+    text = deepcopy(current)
+    for token in text.tokens():
+        if not _is_laid(token):
+            continue
+        if token.why == "transcription_extra" and token.by != "user":
+            token.by, token.choices = "user", []
+        else:
+            token.choices = token.choices[1:] or token.choices
+    return text
+
+
+def _lay_word(token: Token, typed: str, ocr: str, small: str) -> None:
+    """The typed word at the place where ``ocr`` is read now. "" is a word that the typist does not have, or none reads."""
+    if not typed:
+        _put(token, "", ocr, "transcription_missing")
+    elif not ocr:
+        _put(token, typed, "", "transcription_extra")
+    elif _loose(typed) == _loose(ocr):
+        _put(token, typed, ocr, "")
+        _small(token, small)
+    else:
+        _put(token, typed, ocr, "transcription")
+
+
+def _over_again(draft: PageText, before: PageText, small: str) -> PageText:
+    """A new draft of a page that the transcription lies over already. The page stays as it was: its words, their order and its
+    lines, all of them typed or the proofreader's. From the draft come the other choice and the marks of each place, and
+    the words that nobody had read before: they are suspects, as words that the typist does not have. (Matching the whole
+    transcription again would undo what the proofreader changed since.) A line of the page's head or foot, which the
+    transcription does not have, is as in every draft."""
+    fresh = {token.id: token for token in draft.tokens()}
+    fresh_lines = {line.id: line for line in draft.lines}
+    was = {token.id for token in before.tokens()}
+    noted = {note.token for note in before.notes}
+    new = [token for line in draft.lines if line.kind not in SKIP_KINDS for token in line.tokens
+           if token.id not in was and token.text]
+    read = _read_at_last(before, fresh, new, draft)
+    taken = {token.id for token in read.values()}
+    counted = all(line.id in fresh_lines for line in before.lines)  # else the draft's paragraph numbers do not fit all lines
+    lines: list[TextLine] = []
+    for prior_line in before.lines:
+        now = fresh_lines.get(prior_line.id)
+        if (now is not None and prior_line.kind in SKIP_KINDS and prior_line.by != "user"
+                and not any(t.by == "user" or _is_laid(t) or t.id in noted for t in prior_line.tokens)):
+            tokens = [deepcopy(token) if now.kind in SKIP_KINDS else _as_read(token) for token in now.tokens]
+            lines.append(replace(deepcopy(now), kind=prior_line.kind, tokens=tokens))
+            continue
+        line = replace(deepcopy(prior_line), tokens=[])
+        if now is not None:
+            line.box, line.paragraph = now.box, now.paragraph if counted else prior_line.paragraph
+            if line.by != "user" and now.kind not in SKIP_KINDS and line.kind not in SKIP_KINDS:
+                line.kind = now.kind
+        for prior in prior_line.tokens:
+            token, found = deepcopy(prior), read.get(prior.id) or fresh.get(prior.id)
+            if found is not None and found.box:
+                token.box, token.exact = found.box, found.exact
+            if prior.by == "user":
+                token.choices = token.choices or (deepcopy(found.choices) if found is not None else [])
+            elif _is_laid(prior):
+                typed = prior.choices[0].text
+                ocr = "" if found is None else found.text if found.by != "user" else found.choices[0].text if found.choices else ""
+                if not typed and not ocr and prior.id not in noted:
+                    continue  # nobody has a word here any more
+                _lay_word(token, typed, ocr, small)
+                token.looked = prior.looked and (prior.text, prior.why) == (token.text, token.why)
+            elif found is not None:
+                token = replace(deepcopy(found), text=found.text or prior.text)
+                if token.text and not prior.text:  # the readers were not sure that there is a word here; now they are
+                    _put(token, "", token.text, "transcription_missing")
+            elif not prior.text and prior.id not in noted:
+                continue
+            line.tokens.append(token)
+        lines.append(line)
+    text = replace(draft, lines=lines)
+    _add_new(text, draft, {token.id for token in new} - taken, was, counted)
+    text.lines = [line for line in text.lines if line.tokens]
+    renumber(text.lines)
+    _heads(text, [li for li, line in enumerate(text.lines) if line.kind not in SKIP_KINDS], {line.id for line in before.lines})
+    return text
+
+
+def _as_read(token: Token) -> Token:
+    """A word of the page's head or foot: no suspect."""
+    token = deepcopy(token)
+    if token.text:
+        token.choices, token.mark, token.why, token.review_cause = [Choice(token.text, ["heocr"])], "", "", ""
+    return token
+
+
+def _read_at_last(before: PageText, fresh: dict[str, Token], new: list[Token], draft: PageText) -> dict[str, Token]:
+    """Typed words that no reader had, or whose place the new draft does not have, by id, with the new word that reads each."""
+    lone = [t for t in before.tokens() if t.by != "user" and t.text and _is_laid(t)
+            and (t.id not in fresh or t.why == "transcription_extra" and not fresh[t.id].choices)]
+    found: dict[str, Token] = {}
+    for a, b, size in difflib.SequenceMatcher(None, [_loose(t.text) for t in lone], [_loose(t.text) for t in new],
+                                              autojunk=False).get_matching_blocks():
+        found.update((lone[a + k].id, new[b + k]) for k in range(size))
+    order = {token.id: n for n, token in enumerate(draft.tokens())}
+    # A word that stands in both, but far from its place, is another word.
+    return {ident: token for ident, token in found.items() if ident not in order or abs(order[ident] - order[token.id]) <= 2}
+
+
+def _add_new(text: PageText, draft: PageText, new: set[str], was: set[str], counted: bool) -> None:
+    """Put the words read for the first time (``new``) where the draft has them, after the word before them."""
+    home = {token.id: line for line in text.lines for token in line.tokens}
+    known = {line.id: line for line in text.lines}
+    last: Token | None = None
+    for source in draft.lines:
+        head = source.kind in SKIP_KINDS
+        if head and source.id in known:
+            continue
+        place = next((home[t.id] for t in source.tokens if t.id in home), None) or known.get(source.id)
+        for token in source.tokens:
+            if token.id in home:
+                last = next(t for t in home[token.id].tokens if t.id == token.id)
+                continue
+            if token.id in was or not head and token.id not in new and token.text:
+                continue
+            token = deepcopy(token)
+            if head:
+                token = _as_read(token)
+            elif token.text:
+                _put(token, "", token.text, "transcription_missing")
+            if place is None:  # a line that nobody had read
+                place = replace(deepcopy(source), tokens=[])
+                at = next((n for n, line in enumerate(text.lines) if last is not None and line is home[last.id]), -1)
+                beside = text.lines[max(at, 0)] if text.lines else None
+                if not counted:
+                    place.paragraph = beside.paragraph if beside is not None and beside.kind == place.kind else -1 - len(known)
+                text.lines.insert(at + 1, place)
+                known[place.id] = place
+            if last is not None and home[last.id] is place:
+                place.tokens.insert(next(n for n, t in enumerate(place.tokens) if t is last) + 1, token)
+            else:
+                place.tokens.insert(0, token)
+            home[token.id] = place
+            last = token
+
+
 def apply(draft: PageText, transcription: str, *, integrity: bool = False, small: str = "hide",
           before: PageText | None = None) -> PageText:
     """The page's draft with the transcription over it. A new draft is returned; the argument is not changed. ``small`` is
-    how a difference only in niqqud, punctuation or ו/י is marked: "after" (softly), "show" (strongly) or "hide". ``before`` is the page until now
-    when this same transcription may lie over it already: what the proofreader took out of it since then stays out."""
+    how a difference only in niqqud, punctuation or ו/י is marked: "after" (softly), "show" (strongly) or "hide". ``before`` is
+    the page until now when this same transcription may lie over it already (the draft is then made from ``held(before)``)."""
     text = deepcopy(draft)
-    slots = _slots(text, before)
+    if before is not None and text.lines and any(_is_laid(token) for token in before.tokens()):
+        text = _over_again(text, before, small)
+        if integrity:
+            _unclosed(text)
+        return text
+    slots = _slots(text)
     theirs = re.findall(r"\S+", clean(transcription))
     if not slots or not theirs:
         return text
@@ -271,16 +430,20 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
                     _put(mine[i], theirs[j], mine[i].text, "")
                 _small(mine[i], small)
             continue
-        paired = min(i2 - i1, j2 - j1) if tag == "replace" else 0
+        places = list(range(i1, i2))
+        if tag == "replace":  # with places to spare, a word that only the proofreader wrote takes no typed word from a read one
+            spare = len(places) - (j2 - j1)
+            written = [i for i in places if mine[i].by == "user" and not mine[i].choices][:max(0, spare)]
+            places = [i for i in places if i not in written]
+        paired = min(len(places), j2 - j1) if tag == "replace" else 0
         for k in range(paired):
-            if mine[i1 + k].by != "user":
-                _put(mine[i1 + k], theirs[j1 + k], mine[i1 + k].text, "transcription")
-        for i in range(i1 + paired, i2):  # OCR words the transcription does not have
+            if mine[places[k]].by != "user":
+                _put(mine[places[k]], theirs[j1 + k], mine[places[k]].text, "transcription")
+        for i in places[paired:]:  # OCR words the transcription does not have
             if mine[i].by != "user":
                 _put(mine[i], "", mine[i].text, "transcription_missing")
         if j1 + paired < j2:  # transcription words the OCR does not have: after the OCR word before them
             inserts.setdefault(i2 - 1, []).extend(theirs[j1 + paired:j2])
-    order = {token.id: n for n, token in enumerate(before.tokens())} if before is not None else {}
     for at in sorted(inserts, reverse=True):
         li, ti = slots[at][:2] if at >= 0 else (slots[0][0], -1)
         line = text.lines[li]
@@ -294,8 +457,6 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
             token = Token(id=ident, text=word, box=box)
             _put(token, word, "", "transcription_extra")
             ti += 1
-            while ti < len(line.tokens) and order.get(line.tokens[ti].id, len(order)) < order.get(ident, 0):
-                ti += 1  # a word the proofreader wrote before this one stays before it
             line.tokens.insert(ti, token)
     _heads(text, [li for li, _, _ in slots])
     if integrity:
@@ -303,12 +464,14 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
     return text
 
 
-def _heads(text: PageText, lines: list[int]) -> None:
+def _heads(text: PageText, lines: list[int], old: Container[str] = ()) -> None:
     """The first or last two lines of the page that none of the transcription's words matches is the page's head or foot (the issue,
-    the date, the page number), not a missing text: it is kept as the OCR read it, as a running head, with no suspect."""
+    the date, the page number), not a missing text: it is kept as the OCR read it, as a running head, with no suspect. The lines in ``old`` were judged before."""
     distinct = sorted(set(lines))
     for li in distinct[:2] + distinct[-2:]:
         line = text.lines[li]
+        if line.id in old:
+            continue
         words = [t for t in line.tokens if t.text or t.why == "transcription_missing"]
         if not words or any(t.why != "transcription_missing" or t.by == "user" for t in words):
             continue

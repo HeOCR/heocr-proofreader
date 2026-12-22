@@ -1,0 +1,162 @@
+"""Saving a long book takes a while. Nothing else in the window waits for it."""
+
+import json
+import random
+import shutil
+import subprocess
+import sys
+from collections import deque
+from threading import Event, Thread
+from types import SimpleNamespace
+
+import pytest
+
+from heocr_proofreader.export import _figures
+from heocr_proofreader.settings import Settings
+from heocr_proofreader.window import Api
+from heocr_proofreader.workflow import Session
+from support import SCANS, all_read, parts, wait_for
+from window.test_library_cloud import HARNESS, UI
+
+
+@pytest.mark.parametrize("how", ["ben-yehuda", "ready", "layout", "text"])
+def test_the_book_can_be_corrected_while_it_is_saved(tmp_path, monkeypatch, how):
+    monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN=10, FOLDER=20, SAVE=30)))
+    target = tmp_path / ("book.txt" if how == "text" else "book.docx")
+    api = Api(Settings(library=str(tmp_path / "books")), position_file=tmp_path / "positions.json")
+    monkeypatch.setattr("heocr_proofreader.window.Session",
+                        lambda store, settings, notify: Session(store, settings, notify, parts(services=False)))
+    api._window = SimpleNamespace(create_file_dialog=lambda mode, **_kwargs: str(target) if mode == 30 else tuple(map(str, SCANS)))
+    api.new_book()
+    session = api._session
+    session.read_all()
+    wait_for(lambda: all_read(session, 2) and not session._busy)
+    page = session.store.book().pages[0]
+    api.call("show", page)
+    writing, go_on = Event(), Event()
+    for name in ("export_docx", "export_text"):
+        real = getattr(session.parts.export, name)
+
+        def slow(*args, real=real, **kwargs):
+            writing.set()
+            assert go_on.wait(20)
+            return real(*args, **kwargs)
+        monkeypatch.setattr(session.parts.export, name, slow)
+    results = []
+    save = Thread(target=lambda: results.append(
+        api.export_text() if how == "text" else api.export_word(layout=how == "layout", ben_yehuda=how == "ben-yehuda")))
+    try:
+        save.start()
+        assert writing.wait(20)
+        token = next(t for t in session.store.text(page).tokens() if t.text == "החמישי")
+        before = token.text
+        answers = []
+        work = Thread(target=lambda: answers.extend([
+            api.call("edit", page, {"do": "type", "token": token.id, "text": "אחרי"}), api.call("page_view", page), api.library()]))
+        work.start()
+        work.join(10)
+        assert len(answers) == 3 and "error" not in answers[0], "it waited for the export"
+        go_on.set()
+        save.join(20)
+        result, = results
+        assert result["path"] == str(target) and target.is_file()
+    finally:
+        go_on.set()
+        api._stop()
+    if how == "text":  # the file has the book as it was when the export began
+        written = target.read_text("utf-8")
+        assert before in written and "אחרי" not in written
+
+
+def test_a_book_removed_while_it_is_saved_is_not_reported_as_saved(tmp_path):
+    api = Api(Settings(library=str(tmp_path)), position_file=tmp_path / "positions.json")
+    folder = tmp_path / "book"
+    folder.mkdir()
+    api._session = session = SimpleNamespace(store=SimpleNamespace(folder=folder))
+    assert api._write_export(session, tmp_path / "a.docx", "", lambda: folder.rmdir() or {}) == {"error": "unreadable"}
+    assert api._last_export is None
+
+
+def one_by_one(marked):
+    """The areas found pixel by pixel, as the export did at first."""
+    height, width = marked.shape
+    seen, found = set(), []
+    for y in range(height):
+        for x in range(width):
+            if not marked[y, x] or (y, x) in seen:
+                continue
+            seen.add((y, x))
+            queue, left, top, right, bottom = deque([(y, x)]), x, y, x, y
+            while queue:
+                cy, cx = queue.popleft()
+                left, right, top, bottom = min(left, cx), max(right, cx), min(top, cy), max(bottom, cy)
+                for ny, nx in ((cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)):
+                    if 0 <= ny < height and 0 <= nx < width and marked[ny, nx] and (ny, nx) not in seen:
+                        seen.add((ny, nx))
+                        queue.append((ny, nx))
+            found.append((left, top, right, bottom))
+    return found
+
+
+def test_the_picture_search_finds_the_same_areas_as_pixel_by_pixel():
+    import numpy as np
+
+    chance = random.Random(3)
+    assert _figures._areas(np.zeros((5, 7), dtype=bool)) == []
+    assert _figures._areas(np.ones((5, 7), dtype=bool)) == [(0, 0, 6, 4)]
+    for _ in range(300):
+        shape = chance.randint(1, 24), chance.randint(1, 24)
+        marked = np.random.default_rng(chance.randrange(10 ** 6)).random(shape) < chance.choice([.2, .4, .5, .6, .7, .9])
+        assert _figures._areas(marked) == one_by_one(marked)
+
+
+def test_the_ink_grows_as_with_the_filter_it_replaced():
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    chance = np.random.default_rng(5)
+    for height, width in [(1, 1), (2, 9), (9, 2), (12, 30), (40, 40), (60, 25)] * 5:
+        ink = chance.random((height, width)) < .02
+        ink[0, 0] = ink[-1, -1] = True
+        with Image.fromarray((ink * 255).astype("uint8")).filter(ImageFilter.MaxFilter(9)) as grown:
+            assert np.array_equal(_figures._grown(ink), np.asarray(grown) > 0)
+
+
+TEST = r"""
+    async ({state}) => {
+  await tick(50);
+  state.book = {id: "b1", pages: [{}, {}], reading_all: true};
+  element("#export-kind").value = "by";
+  element("#export-first").valueAsNumber = 1; element("#export-last").valueAsNumber = 2;
+  element("#export-dialog").open = true;
+  let finish;
+  answers.export_word = () => new Promise(done => { finish = done; });
+  const said = id => element(id).children.at(-1)?.textContent;
+  element("#save-export").onclick(); await tick(5);
+  assert.equal(state.busy, false, "every button waits for the file");
+  assert.equal(element("#save-export").disabled, true);
+  assert.equal(said("#export-result"), STRINGS.he.exportSaving);
+  const asked = calls.filter(name => name === "export_word").length;
+  element("#save-export").onclick(); await tick(5);
+  assert.equal(calls.filter(name => name === "export_word").length, asked, "one file at a time");
+  element("#export-dialog").open = false;  // closed meanwhile
+  finish({undone: [], strong: 0, path: "/x/book.docx"}); await tick(5);
+  assert.ok(said("#status").includes("/x/book.docx"));
+  assert.equal(element("#save-export").disabled, false);
+  // No place chosen: nothing is said to be saved.
+  element("#export-dialog").open = true;
+  element("#save-export").onclick(); await tick(5);
+  finish(null); await tick(5);
+  assert.equal(element("#export-result").textContent, "");
+  assert.equal(element("#save-export").disabled, false);
+}).then(() => process.exit(0), error => { console.error(error); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node runs the window's script")
+def test_the_page_goes_on_working_while_a_file_is_saved():
+    script = "\n".join((UI / name).read_text(encoding="utf-8") for name in ("reader-notice.js", "band.js", "proofreader.js", "credits.js"))
+    page = HARNESS[:HARNESS.index("    async ({state}) => {")]
+    harness = (page + TEST).replace("STRINGS_JSON", (UI / "strings.json").read_text(encoding="utf-8")).replace("SCRIPT", json.dumps(script))
+    result = subprocess.run([shutil.which("node"), "-"], input=harness, text=True, encoding="utf-8", capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr

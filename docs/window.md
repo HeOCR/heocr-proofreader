@@ -45,6 +45,9 @@ From the transcription, press **Ctrl/Cmd+Enter** to mark the page as read. Save 
 
 Open **Keyboard shortcuts** in the book menu for the shortcuts and the number associated with each line kind. In the Hebrew interface it is called **עזרה וקיצורי מקשים**, and starts with a button that opens the guide with pictures on heocr.org in the browser. When all pages are done, the book completion dialog shows the completed pages and the donations recorded on this computer. After saving a Word document, **Show in folder** reveals the file.
 
+A long book takes a while to save. The file has each page as it was when the saving began. Meanwhile every button works, and the
+export dialog can be closed; a line at the bottom then says where the file was saved. One file is saved at a time.
+
 ## Editing lines
 
 A marked unread line opens a line field and enlarges its place on the scan.

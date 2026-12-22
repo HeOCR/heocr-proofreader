@@ -16,6 +16,7 @@ import webbrowser
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock, Thread
+from typing import Callable
 
 from heocr_proofreader import __version__, intake, services, typed_word, updates
 from heocr_proofreader.parts import Notify, PartError
@@ -128,6 +129,7 @@ class Api:
         self._event_lock = Lock()
         self._drop_setup = Lock()
         self._adding = Lock()  # one new book is made at a time
+        self._exporting = Lock()  # one file is written at a time, and nothing else waits for it
         self._closing = Event()
         self._library_lock = Lock()
         self._library_done = Event()
@@ -1066,22 +1068,30 @@ class Api:
         target = Path(chosen if isinstance(chosen, str) else chosen[0])
         if target.suffix.lower() != ".docx":
             return {"error": "docx_extension"}
-        with self._lock:
-            if self._session is not session or self._closing.is_set():
-                return {"error": "bad_change"}
+        return self._write_export(session, target, "export to Word (Ben-Yehuda)" if ben_yehuda else "export to Word", lambda: (
+            session.export(target, preset="ben-yehuda", pages=pages) if ben_yehuda
+            else session.export(target, preserve_lines=True, pages=pages) if layout
+            else session.export(target, preset="proofreading-ready", pages=pages)))
+
+    def _write_export(self, session: Session, target: Path, what: str, write: Callable[[], dict]) -> dict:
+        """Make the file without holding the window: a long book takes a while, and the person works on meanwhile."""
+        with self._exporting:
+            with self._lock:
+                if self._session is not session or self._closing.is_set():
+                    return {"error": "bad_change"}
             try:
-                result = (session.export(target, preset="ben-yehuda", pages=pages) if ben_yehuda
-                          else session.export(target, preserve_lines=True, pages=pages) if layout
-                          else session.export(target, preset="proofreading-ready", pages=pages))
-                self._last_export = target
-                return {**result, "path": str(target)}
+                result = write()
+                if not session.store.folder.is_dir():
+                    return {"error": "unreadable"}  # the book was removed meanwhile: its pictures may be missing from the file
             except PartError as error:
                 return {"error": error.code}
             except OSError:
                 return {"error": "unreadable"}
             except Exception as error:  # anything else: say so, with a code and details to send, not a bare "something went wrong"
-                return describe(error, what="export to Word (Ben-Yehuda)" if ben_yehuda else "export to Word", library=self._settings.library)
-
+                return describe(error, what=what, library=self._settings.library)
+            with self._lock:
+                self._last_export = target
+            return {**result, "path": str(target)}
 
     def export_typed(self) -> dict | None:
         """Save the typed Word file the book was reviewed against with the corrections in it (or, with the setting, a new
@@ -1156,20 +1166,9 @@ class Api:
         target = Path(chosen if isinstance(chosen, str) else chosen[0])
         if target.suffix.lower() != ".txt":
             return {"error": "txt_extension"}
-        with self._lock:
-            if self._session is not session or self._closing.is_set():
-                return {"error": "bad_change"}
-            try:
-                result = session.export_text(target, keep_marks=keep_marks,
-                                             preset="ben-yehuda" if ben_yehuda else "layout" if layout else "proofreading-ready", pages=pages)
-                self._last_export = target
-                return {**result, "path": str(target)}
-            except PartError as error:
-                return {"error": error.code}
-            except OSError:
-                return {"error": "unreadable"}
-            except Exception as error:
-                return describe(error, what="save as text", library=self._settings.library)
+        return self._write_export(session, target, "save as text", lambda: session.export_text(
+            target, keep_marks=keep_marks, pages=pages,
+            preset="ben-yehuda" if ben_yehuda else "layout" if layout else "proofreading-ready"))
 
     def credits(self) -> dict:
         with self._lock:

@@ -2783,24 +2783,44 @@ function showExportKind() {
 }
 $("export-kind").onchange = showExportKind;
 
-const saveExport = () => act(async () => {
+// A long book takes a while to save. The window is not held meanwhile: this one can be closed, and the work goes on.
+async function saveExport() {
+  if (state.busy || state.exporting) return;
+  state.exporting = $("save-export").disabled = true;
+  status();
+  showMessage($("export-result"), "exportSaving");
+  let saved = null;
+  try {
+    saved = await writeExport();
+    if (!saved) $("export-result").textContent = "";  // no place was chosen
+  } catch (error) {
+    $("export-result").textContent = "";
+    if (error.details) showFailure(error);
+    else status(error.message);
+  } finally {
+    state.exporting = $("save-export").disabled = false;
+  }
+  if (saved && !$("export-dialog").open) status("exportSavedAt", {path: `\u2068${saved.path}\u2069`});
+}
+
+async function writeExport() {
   const kind = $("export-kind").value;
   if (kind === "typed") {
     const result = await request("export_typed");
-    if (!result) return;
+    if (!result) return null;
     $("export-counts").hidden = $("export-ready").hidden = true;
     $("close-export").classList.add("primary");
     showMessage($("export-result"), "typedSaved", {rows: result.rows}, "check");
     $("export-path").textContent = [result.path, result.changes].filter(Boolean).join("\n");
     $("export-path").hidden = $("reveal-export").hidden = !result.path;
     $("close-export").focus();
-    return;
+    return result;
   }
   const [first, last] = exportRange();
   const result = kind === "text" || kind === "textby"
     ? await request("export_text", $("text-marks").checked, $("export-layout").checked, first, last, kind === "textby")
     : await request("export_word", $("export-layout").checked, kind === "by", first, last);
-  if (!result) return;
+  if (!result) return null;
   if (kind === "text") {
     showMessage($("export-result"), "textSaved", {}, "check");
     $("export-path").textContent = result.path ?? "";
@@ -2814,7 +2834,8 @@ const saveExport = () => act(async () => {
     $("export-path").hidden = $("reveal-export").hidden = !result.path;
     $("close-export").focus();
   }
-});
+  return result;
+}
 $("save-export").onclick = saveExport;
 $("close-readers").onclick = $("close-reader-footer").onclick = () => $("readers-dialog").close();
 $("readers-dialog").onclose = () => $("key-forms").replaceChildren();

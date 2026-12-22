@@ -388,6 +388,9 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 .export-range { border: 1px solid var(--line, #c9c9c9); border-radius: 8px; padding: .5rem .75rem; margin: .5rem 0 }
 .export-range legend { padding: 0 .4rem }
 .export-range input { width: 5.5em }
+.export-running { display: flex; align-items: center; gap: .75rem; margin: .5rem 0 }
+.export-running[hidden] { display: none }
+.export-running progress { flex: 1; accent-color: var(--accent, currentColor) }
 .export-range label { margin-inline-end: 1rem }
 .export-kind { display: flex; align-items: center; gap: .5rem; flex-basis: 100% }
 .failure-details { display: block; width: 100%; box-sizing: border-box; margin-top: .5rem; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace }

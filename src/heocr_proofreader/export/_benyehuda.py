@@ -160,6 +160,8 @@ def suspect_flags(t: str) -> list[bool]:
 
 
 ODD = [0]  # characters highlighted by the export in progress
+# four or more single letters with one space between: printed letter-spaced. Not inside ** **, so it is never bolded twice.
+_SPACED = re.compile(rf'(?<![\w*{_NIQQUD}])(?:[א-ת][{_NIQQUD}]* ){{3,}}[א-ת][{_NIQQUD}]*(?![\w*{_NIQQUD}])')
 
 
 # -- text rules --------------------------------------------------------------------------------------------------------------
@@ -193,6 +195,12 @@ def _dashes(text: str) -> str:
     return re.sub(r'\s*\u05be\s*', '\u05be', text)
 
 
+def _spaced_bold(text: str) -> str:
+    """Letter-spaced emphasis (מ ו ד ג ש) is one bold word, the Ben-Yehuda way of giving it. Already bold stays as it is."""
+    text = re.sub(rf'\*\*((?:[א-ת][{_NIQQUD}]* ){{3,}}[א-ת][{_NIQQUD}]*)\*\*', lambda m: '**' + m.group(1).replace(' ', '') + '**', text)
+    return _SPACED.sub(lambda m: '**' + m.group().replace(' ', '') + '**', text)
+
+
 def tidy(text: str) -> str:
     """The Ben-Yehuda rules for the characters of one paragraph."""
     text = _simplify(_unligate(fix_foreign_letters(text)))
@@ -200,6 +208,7 @@ def tidy(text: str) -> str:
     text = re.sub(r'\s*\n\s*', ' ', text)
     text = re.sub('[\t\u00a0\u2000-\u200a]+', ' ', text)
     text = re.sub(' {2,}', ' ', text)
+    text = _spaced_bold(text)
     text = _dashes(text)
     text = re.sub(r' +([,.;:!?)\]}])', r'\1', text)
     text = re.sub(r'([(\[{]) +', r'\1', text)

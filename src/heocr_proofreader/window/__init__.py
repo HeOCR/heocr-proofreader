@@ -120,6 +120,13 @@ class _Download:
             self.done.set()
 
 
+def _digest(path: Path) -> bytes | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).digest()
+    except OSError:
+        return None
+
+
 class Api:
     """Only public methods are callable from the page."""
 
@@ -134,6 +141,7 @@ class Api:
         self._closing = Event()
         self._library_lock = Lock()
         self._library_done = Event()
+        self._lists_written: dict[Path, bytes] = {}  # the lists of changes this window saved, as their sha256
         self._downloads: dict[str, _Download] = {}  # books being brought back from iCloud before they open
         self._download_lock = Lock()
         self._ready: dict[str, float] = {}  # books book_download just found ready: when, so open_book need not list them again
@@ -1103,6 +1111,15 @@ class Api:
                 self._last_export = target
             return {**result, "path": str(target)}
 
+    def _list_path(self, path: Path) -> Path:
+        """The save dialog asks only about the typed file. A list beside it that this window did not write, or that someone
+        wrote in since, is not replaced: the new one is saved under the next free number."""
+        found, n = path, 1
+        while found.exists() and (self._lists_written.get(found) is None or self._lists_written[found] != _digest(found)):
+            n += 1
+            found = path.with_name(f"{path.stem} {n}{path.suffix}")
+        return found
+
     def export_typed(self) -> dict | None:
         """Save the typed Word file the book was reviewed against with the corrections in it (or, with the setting, a new
         Ben-Yehuda file), and beside it the list of changes in the format chosen in Settings."""
@@ -1127,7 +1144,8 @@ class Api:
         if target.suffix.lower() != ".docx":
             return {"error": "docx_extension"}
         kind = self._settings.review_list
-        changes = target.with_name(f"{target.stem} - {labels['changesSuffix']}.{ {'word': 'docx', 'csv': 'csv', 'text': 'txt'}[kind] }")
+        changes = self._list_path(target.with_name(
+            f"{target.stem} - {labels['changesSuffix']}.{ {'word': 'docx', 'csv': 'csv', 'text': 'txt'}[kind] }"))
         names = {"page": "changesPage", "line": "changesLine", "typed": "changesTyped", "text": "changesText", "by": "changesBy",
                  "proofreader": "changesByProofreader", "heocr": "changesByHeocr"}
         headers = {key: labels[name] for key, name in names.items()}
@@ -1141,6 +1159,7 @@ class Api:
                 else:
                     result = session.export_typed(target, changes, kind, headers)
                 self._last_export = target
+                self._lists_written[changes] = _digest(changes)
                 return {**result, "path": str(target), "changes": str(changes)}
             except PartError as error:
                 return {"error": error.code}

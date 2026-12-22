@@ -2993,10 +2993,12 @@ $("replace-all").onclick = async () => {
   // Not in act(): in a long book this takes a while, and the other buttons go on working.
   const id = state.book.id;
   state.replacing = $("replace-all").disabled = true;
+  if (findScope() === null) $("find-report").textContent = t("replacingWords");
   let result;
   try {
     result = await call("replace_words", query, replacement, findScope());
   } catch (error) {
+    $("find-report").textContent = "";
     if (state.book?.id === id) status(error.message);
   }
   state.replacing = false;

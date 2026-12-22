@@ -16,6 +16,7 @@ The scan is on the left and the transcription is on the right. Select a word in 
 | F4 / Alt+L | Open readings and options for the current word’s line. |
 | Escape | Close the choices or cancel the confirmation dialog. |
 | Ctrl+Z / Cmd+Z | Undo the most recent change on this page. In a text field, undo typing. |
+| Ctrl+Y, Ctrl+Shift+Z / Cmd+Y, Cmd+Shift+Z | Redo: put back what undo took back. A new change on the page ends it. Also the button beside Undo. |
 
 The word and line editors open under the line at work. The line band's readings and structure tools expand separately. Line numbers open the line’s readings, kind and paragraph options. On the first line, the paragraph option becomes **Continue from the previous page**.
 A dash shows that Word export will use the print and punctuation to decide.

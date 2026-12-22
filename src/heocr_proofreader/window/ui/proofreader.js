@@ -15,7 +15,7 @@ const state = {
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
-  "bad_change", "bad_key", "bug", "docx_extension", "txt_extension", "encrypted", "key_access", "file_missing", "file_open", "no_pages", "no_such_place",
+  "bad_change", "bad_key", "bug", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "file_missing", "file_open", "no_pages", "no_such_place",
   "not_read_yet", "not_supported", "page_open", "read_first", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
@@ -694,6 +694,7 @@ async function openBook(book, fresh = false) {
 }
 
 function chooseFile(source = "files", fresh = true) {
+  libraryOpening++;
   return act(async () => {
     state.importing = true;
     $("import-problem").hidden = true;
@@ -729,13 +730,13 @@ function askRemove(books) {
     await request("delete_books", books.map(book => book.id));
     $("remove-dialog").close();
     if (books.some(book => book.id === state.cameFrom?.id)) state.cameFrom = null;
-    await loadLibrary();
+    loadLibrary();  // not awaited: a library still coming from iCloud must not hold the actions
   });
   $("remove-dialog").showModal();
 }
 $("remove-cancel").onclick = () => $("remove-dialog").close();
 $("remove-all-books").onclick = () => askRemove(state.libraryBooks);
-$("library-back").onclick = () => act(async () => openBook(await request("open_book", state.cameFrom.id)));
+$("library-back").onclick = () => openFromLibrary(state.cameFrom.id);
 
 async function showLibrary() {
   if (state.book?.folder) state.cameFrom = {id: state.book.folder};
@@ -751,6 +752,30 @@ async function showLibrary() {
   document.title = t("app");
   state.refresh = state.bookRefresh = false;
   loadLibrary();
+}
+
+// Open a book from the library. While iCloud brings its files back the window only asks how far it got, outside the
+// action guard, so every other button keeps working; another open, or opening a file, ends the wait. Only the open itself,
+// with every file here, is an action.
+let libraryOpening = 0;
+async function openFromLibrary(id) {
+  const ticket = ++libraryOpening;
+  try {
+    for (let download = await request("book_download", id); download.loading; download = await request("book_download", id)) {
+      if (ticket !== libraryOpening || state.book) return;
+      status(download.total ? "bookCloudFiles" : "bookCloud", {left: download.left, total: download.total});
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  } catch (error) {
+    if (ticket === libraryOpening && !state.book) status(error.message);
+    return;
+  }
+  if (ticket !== libraryOpening || state.book) return;
+  await act(async () => {
+    const book = await request("open_book", id);
+    if (book.loading) status("bookCloud");  // evicted again in the meantime: the next click picks it up
+    else await openBook(book);
+  });
 }
 
 let libraryRequest = 0;
@@ -780,7 +805,7 @@ async function loadLibrary(preview = false) {
         libraryStatus("");
         drawLibrary(result, document.activeElement === document.body);
         if (preview && result.length && !state.importing) {
-          await act(async () => openBook(await request("open_book", result[0].id)));
+          await openFromLibrary(result[0].id);
         }
         return;
       }
@@ -814,7 +839,7 @@ function drawLibrary(books, focus = true) {
     const row = el("li", "", "library-book");
     const group = el("div");
     const completed = book.total > 0 && book.done === book.total;
-    const open = () => act(async () => openBook(await request("open_book", book.id)));
+    const open = () => openFromLibrary(book.id);
     const title = button("", open, "library-title quiet-button");
     title.append(bidiText(el("bdi"), book.title));
     const meta = el("div", "", "book-meta");

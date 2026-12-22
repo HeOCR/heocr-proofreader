@@ -275,7 +275,8 @@ def _heads(text: PageText, lines: list[int]) -> None:
         for token in words:
             token.text = token.choices[1].text
             token.choices, token.mark, token.why = [Choice(token.text, ["heocr"])], "", ""
-        line.kind = "running_head"
+        if line.by != "user":  # what the proofreader called this line stays
+            line.kind = "running_head"
 
 
 def _unclosed(text: PageText) -> None:

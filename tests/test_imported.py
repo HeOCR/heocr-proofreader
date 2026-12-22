@@ -120,6 +120,14 @@ def test_a_two_line_foot_becomes_running_heads():
     assert not [t for t in out.tokens() if t.mark]
 
 
+def test_a_first_line_the_proofreader_called_text_stays_text():
+    draft = page("גיליון 8 קיץ 2004", "היא הלכה אל הים")
+    draft.lines[0].by = "user"
+    out = imported.apply(draft, "היא הלכה אל הים")
+    assert (out.lines[0].kind, out.lines[0].by) == ("text", "user")
+    assert words(out)[:4] == ["גיליון", "8", "קיץ", "2004"] and not [t for t in out.tokens() if t.mark]
+
+
 def marked(text):
     return {t.text: (t.mark, t.why) for t in text.tokens() if t.why}
 

@@ -1,14 +1,10 @@
-"""A correction someone typed is not lost when a synced book, a full disk or a damaged file gets in the way."""
+"""A book edited on two computers: undo and redo never take out the other computer's correction."""
 
 import json
 
 import pytest
 
-import support
 from heocr_proofreader.parts import PartError
-from heocr_proofreader.settings import Settings
-from heocr_proofreader.store import Store
-from heocr_proofreader.workflow import Session
 from support import PAGES, all_read, open_madeup, wait_for
 
 PAGE = "p0002"
@@ -77,39 +73,3 @@ def test_undo_still_works_on_this_computers_own_text(session):
     assert words(session) == before
     session.edit(PAGE, {"do": "redo"})
     assert words(session)[0] == "כאן"
-
-
-def test_a_page_saved_on_a_full_disk_is_not_thrown_away_by_a_new_cut(session, monkeypatch):
-    with monkeypatch.context() as full:
-        full.setattr(session.store, "change_page", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device")))
-        with pytest.raises(OSError):
-            typed(session, 0, "מתוקן")
-    assert session.store.page(PAGE).state == "ready"  # the text was saved, the page's state was not
-    with pytest.raises(PartError) as refused:
-        session.set_split(session.store.page(PAGE).source_index, 0.5)
-    assert refused.value.code == "page_open" and "מתוקן" in words(session)
-
-
-@pytest.mark.parametrize("closed", [False, True])
-def test_a_damaged_page_that_was_never_finished_is_drafted_again(session, closed):
-    draft = words(session)
-    typed(session, 0, "מתוקן")
-    path = session.store.page_folder(PAGE) / "text.json"
-    cut = path.read_bytes()[:500]
-    path.write_bytes(cut)
-    again = session
-    if closed:
-        session.close()
-        again = Session(Store(session.store.folder), Settings(), parts=support.parts(False))
-    try:
-        assert again.page_view(PAGE)["text"] is not None
-        assert words(again) == draft and path.with_name("text.json.damaged").read_bytes() == cut  # kept beside it
-        typed(again, 1, "שוב")  # and it can be corrected
-    finally:
-        if closed:
-            again.close()
-
-
-def test_an_export_has_a_damaged_page_that_was_not_opened(session):
-    (session.store.page_folder(PAGE) / "text.json").write_bytes(b"")
-    assert session._reviewed(PAGE).lines

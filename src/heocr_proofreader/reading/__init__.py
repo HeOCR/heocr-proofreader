@@ -209,16 +209,23 @@ def _drawn(gray, box):
     return down.mean() >= 2.95 and np.percentile(across, 90) >= 5
 
 
-def _shadow(gray, box):
-    """Whether the box holds a dark band, not print: the shadow of a binding or the edge of the leaf. Print is ink on paper,
-    so most of its box is light; here most of it is dark, and it would otherwise be offered as a line that was not read."""
+def _shadow(gray, box, tall=False):
+    """Whether the box holds a dark band, not print: the shadow of a binding or the edge of the leaf, which would otherwise be
+    offered as a line that was not read. Each dark row of print, or of a large letter, crosses strokes with two sharp edges
+    each; a band has a seam at most. Most of a flat band is dark; a tall shadow may instead fade from the paper into the dark,
+    passing through grey, where print is ink on paper with little grey between."""
     import numpy as np
 
     with _gray_crop(gray, box) as crop:
         if min(crop.size) < 6:
             return False
         page = np.asarray(crop, dtype=np.int16)
-    return page.mean() < 120 and (page < 110).mean() > .5
+    dark = (page < 110).any(axis=1)
+    if dark.mean() < .5 or np.percentile((np.abs(np.diff(page[dark], axis=1)) > 40).sum(axis=1), 75) > 2:
+        return False
+    if page.mean() < 120 and (page < 110).mean() > .5:
+        return True
+    return tall and (page < 160).mean() >= .25 and ((page > 110) & (page < 200)).mean() >= .15
 
 
 def _speck(line, lines, gray, normal):
@@ -234,7 +241,7 @@ def _speck(line, lines, gray, normal):
     if height < .3 * normal and signs <= 3:
         return True
     if not line.words:
-        return _shadow(gray, line.box)
+        return _shadow(gray, line.box, tall=height > 3 * normal)
     if right - left < .06 and height < .7 * normal and not re.search(r'''[^\s.,:;'"׳״`]''', line.text):
         return True
     if signs > 3:

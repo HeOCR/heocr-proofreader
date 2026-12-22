@@ -306,10 +306,12 @@ run(document, window, navigator, localStorage, location, ResizeObserver, Interse
       while (calls.length === before && performance.now() - start < LIMIT_MS) await tick(5);
       assert.ok(calls.length > before, `${id} did nothing within ${LIMIT_MS} ms`);
     }
-    while (state.busy && performance.now() - start < LIMIT_MS) await tick(5);  // its own short action ends
-    assert.equal(state.busy, false, `${id} left the actions held`);
+    // Its own short action ends. While a file is being chosen, a click on another "open" button is rightly ignored.
+    while ((state.busy || state.importing) && performance.now() - start < LIMIT_MS) await tick(5);
+    assert.ok(!state.busy && !state.importing, `${id} left the actions held`);
   }
-  assert.ok(calls.includes("new_book") && calls.filter(name => name === "preference").length >= 2);
+  assert.equal(calls.filter(name => name === "new_book").length, 2);  // "open file" and "open folder", each by its own click
+  assert.ok(calls.filter(name => name === "preference").length >= 2);
   // And a remove, with its confirmation.
   element("#remove-all-books").onclick();
   element("#remove-confirm").onclick();

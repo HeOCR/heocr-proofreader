@@ -676,7 +676,7 @@ async function openBook(book, fresh = false) {
   state.book = book;
   state.savedPage = state.savedMoment = null;
   state.overCap.clear();
-  state.dirtyCards.clear();
+  state.dirtyCards = new Set(book.pages.filter(page => page.counted === false).map(page => page.id));  // poll() asks for the ones in view
   state.stripIndex = 0;
   state.refresh = state.bookRefresh = false;
   showBookTitle(book.title);
@@ -962,7 +962,7 @@ function drawStrip() {
     const index = first + offset;
     const label = t("pageShort", {number: index + 1});
     const marks = page.strong + page.soft;
-    const count = t(page.reader_family_count === 1 && !marks ? "compareWholePage" : "pageMarks", {count: marks});
+    const count = page.counted === false ? "" : t(page.reader_family_count === 1 && !marks ? "compareWholePage" : "pageMarks", {count: marks});
     const summary = pageStatus(page);
     const item = button("", () => {
       $("find-dialog").close();

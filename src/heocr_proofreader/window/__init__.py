@@ -185,7 +185,7 @@ class Api:
         self._stop()
         generation = self._generation
         self._session = self._make_session(store, lambda name, data: self._event(generation, name, data))
-        book = self._session.book_view()
+        book = self._session.book_view(count=False)  # a long book opens now; its pages are counted after
         book["folder"] = getattr(getattr(store, "folder", None), "name", "")  # the library's name for this book: to open it again from the library
         self._set_window_title(book.get("title"))
         self._book_id = book["id"]
@@ -1021,7 +1021,7 @@ class Api:
             if session is None:
                 return {"error": "bad_change"}
             try:
-                title = session.book_view()["title"]
+                title = session.store.book().title
             except (OSError, ValueError):
                 return {"error": "unreadable"}
         strings = _strings()
@@ -1061,7 +1061,7 @@ class Api:
             if session is None:
                 return {"error": "bad_change"}
             try:
-                title = session.book_view()["title"]
+                title = session.store.book().title
             except (OSError, ValueError):
                 return {"error": "unreadable"}
         strings = _strings()
@@ -1111,7 +1111,7 @@ class Api:
             if session is None:
                 return {"error": "bad_change"}
             try:
-                title = session.book_view()["title"]
+                title = session.store.book().title
             except (OSError, ValueError):
                 return {"error": "unreadable"}
         strings = _strings()

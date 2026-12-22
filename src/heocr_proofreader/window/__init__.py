@@ -910,11 +910,13 @@ class Api:
                 return describe(error, what="export to Word (Ben-Yehuda)" if ben_yehuda else "export to Word", library=self._settings.library)
 
 
-    def export_text(self, keep_marks: bool = True, layout: bool = False, first: int | None = None, last: int | None = None) -> dict | None:
+    def export_text(self, keep_marks: bool = True, layout: bool = False, first: int | None = None, last: int | None = None,
+                    ben_yehuda: bool = False) -> dict | None:
         """Save the book as a plain .txt, the typed marks (bold, superscript, footnotes) kept or stripped."""
         import webview
 
-        if not isinstance(keep_marks, bool) or not isinstance(layout, bool) or (first is None) != (last is None):
+        if (not isinstance(keep_marks, bool) or not isinstance(layout, bool) or not isinstance(ben_yehuda, bool)
+                or (first is None) != (last is None)):
             return {"error": "bad_change"}
         pages = None if first is None else (first, last)
         with self._lock:
@@ -940,7 +942,7 @@ class Api:
                 return {"error": "bad_change"}
             try:
                 result = session.export_text(target, keep_marks=keep_marks,
-                                             preset="layout" if layout else "proofreading-ready", pages=pages)
+                                             preset="ben-yehuda" if ben_yehuda else "layout" if layout else "proofreading-ready", pages=pages)
                 self._last_export = target
                 return {**result, "path": str(target)}
             except PartError as error:

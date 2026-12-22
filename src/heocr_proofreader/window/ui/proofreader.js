@@ -2592,16 +2592,16 @@ function exportRange() {
 
 function showExportKind() {
   const kind = $("export-kind").value;
-  $("layout-option").hidden = kind === "by";
-  $("marks-option").hidden = kind !== "text";
+  $("layout-option").hidden = kind === "by" || kind === "textby";
+  $("marks-option").hidden = !["text", "textby"].includes(kind);
 }
 $("export-kind").onchange = showExportKind;
 
 const saveExport = () => act(async () => {
   const [first, last] = exportRange();
   const kind = $("export-kind").value;
-  const result = kind === "text"
-    ? await request("export_text", $("text-marks").checked, $("export-layout").checked, first, last)
+  const result = kind === "text" || kind === "textby"
+    ? await request("export_text", $("text-marks").checked, $("export-layout").checked, first, last, kind === "textby")
     : await request("export_word", $("export-layout").checked, kind === "by", first, last);
   if (!result) return;
   if (kind === "text") {

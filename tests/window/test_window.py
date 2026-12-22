@@ -80,6 +80,11 @@ def test_open_scan_edit_and_close_without_calling_js(tmp_path, monkeypatch):
         word_dialog = api._window
         api._window = SimpleNamespace(create_file_dialog=lambda mode, **_kwargs: str(tmp_path / "fixture.txt"))
         assert api.export_text(True, False, 1, 2)["pages"] == 2
+        by_text = api.export_text(True, False, None, None, True)  # the Ben-Yehuda text
+        assert by_text["pages"] == 3 and by_text["marks"] is True
+        saved_text = (tmp_path / "fixture.txt").read_text("utf-8")
+        assert saved_text.strip() and saved_text.endswith("\n") and "\r" not in saved_text
+        assert api.export_text(True, False, None, None, "yes") == {"error": "bad_change"}
         api._window = word_dialog
         assert api.export_word(False, True, 0, 99)["pages"] == 3  # the range is kept inside the book
         assert api.export_word(False, True, 3, 2) == {"error": "bad_change"}

@@ -11,11 +11,15 @@ from heocr_proofreader.store import Store
 
 from . import _ready
 
+BEN_YEHUDA = 'ben-yehuda'
 SKIP = ('running_head', 'page_number')
 
 
 def export_text(store: Store, target: Path, *, keep_marks: bool = True, preset: str = _ready.LAYOUT) -> dict:
     target = Path(target)
+    if preset == BEN_YEHUDA:
+        from . import _benyehuda
+        return _benyehuda.export_text(store, target, keep_marks=keep_marks)
     if preset not in _ready.PRESETS:
         raise ValueError(preset)
     book, undone, pages = store.book(), [], []

@@ -30,7 +30,7 @@ INLINE_ICONS
   </div>
   <div id="book-actions" class="book-actions" hidden>
     <select id="page-print" data-label="printKind" data-title="printHelp">
-      <option value="unknown" data-t="unknown"></option>
+      <option value="unknown" data-t="printUnknown"></option>
       <option value="modern" data-t="modern"></option>
       <option value="old" data-t="old"></option>
       <option value="pointed" data-t="pointed"></option>
@@ -322,8 +322,10 @@ INLINE_ICONS
         <label><input type="radio" name="print" value="pointed"><span data-t="pointed"></span></label>
       </div>
     </fieldset>
-    <label for="instructions" data-t="instructions"></label>
-    <textarea id="instructions" rows="2" dir="auto"></textarea>
+    <div id="instructions-field" class="fields">
+      <label for="instructions" data-t="instructions"></label>
+      <textarea id="instructions" rows="2" dir="auto"></textarea>
+    </div>
     <p class="dialog-status quiet" role="status"></p>
     <div class="dialog-actions">
       <button id="cancel-book" type="button" data-t="close"></button>
@@ -666,6 +668,10 @@ INLINE_ICONS
   <p id="export-result" class="result-line" aria-live="polite"></p>
   <p id="export-path" dir="auto" hidden></p>
   <ul id="export-counts" class="figures"></ul>
+  <div id="export-unread" class="problem" role="status" hidden>
+    <p id="export-unread-pages"></p>
+    <button id="export-read-all" type="button" data-t="exportReadAll"></button>
+  </div>
   <fieldset id="export-range" class="export-range">
     <legend data-t="exportPages"></legend>
     <label><span data-t="exportFrom"></span> <input id="export-first" type="number" min="1" step="1" inputmode="numeric"></label>
@@ -684,6 +690,7 @@ INLINE_ICONS
         <option value="textby" data-t="exportKindTextBy"></option>
         <option value="typed" id="export-kind-typed" hidden></option>
       </select></label>
+    <p id="export-kind-hint" class="quiet"></p>
     <label id="layout-option" class="inline-check"><input id="export-layout" type="checkbox"><span data-t="exportLayout"></span></label>
     <label id="marks-option" class="inline-check" hidden><input id="text-marks" type="checkbox" checked><span data-t="textKeepMarks"></span></label>
     <button id="save-export" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="chooseWordFile"></span></button>

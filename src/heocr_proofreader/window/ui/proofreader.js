@@ -1794,6 +1794,12 @@ function differenceFlags(text, other) {
 
 const segments = new Intl.Segmenter("he", {granularity: "grapheme"});
 
+// Beside a typed transcription the two sides are the typed text and the print (as HeOCR read it).
+function readerLabel(id, choices) {
+  if (!choices.some(choice => choice.readers.includes("transcript"))) return id;
+  return id === "transcript" ? "typedChoice" : id.startsWith("heocr") ? "printChoice" : id;
+}
+
 function drawChoices(choices) {
   $("choices").replaceChildren(...choices.map((choice, index) => {
     const option = button("", () => act(() => chooseEditor(index)), "choice");
@@ -1811,7 +1817,7 @@ function drawChoices(choices) {
       if (flags.some(row => row[at][1])) reading.append(el("span", part, "difference"));
       else reading.append(part);
     });
-    const names = el("span", choice.readers.map(id => t(id)).join(" · "), "reader-names");
+    const names = el("span", choice.readers.map(id => t(readerLabel(id, choices))).join(" · "), "reader-names");
     option.append(number, reading, names);
     if (state.editor.mode === "word" && choice.text === state.editor.text) {
       option.classList.add("current-reading");
@@ -2387,7 +2393,8 @@ function drawSettings() {
   field.value = custom.hidden ? "" : String(state.textSize);
   custom.querySelector("span").textContent = field.value;
   for (const [id, value] of [["settings-face", root.dataset.face], ["settings-size", String(state.textSize)],
-    ["settings-language", state.language], ["settings-review-file", state.reviewFile], ["settings-review-list", state.reviewList]]) {
+    ["settings-language", state.language], ["settings-review-file", state.reviewFile], ["settings-review-list", state.reviewList],
+    ["settings-review-small", state.reviewSmall]]) {
     for (const radio of $(id).querySelectorAll("input")) radio.checked = radio.value === value;
   }
 }
@@ -2840,6 +2847,10 @@ $("settings-review-file").onchange = event => act(async () => {
   state.reviewFile = (await request("preference", "review_file", event.target.value)).review_file;
   drawSettings();
 });
+$("settings-review-small").onchange = event => act(async () => {
+  state.reviewSmall = (await request("preference", "review_small", event.target.value)).review_small;
+  drawSettings();
+});
 $("settings-review-list").onchange = event => act(async () => {
   state.reviewList = (await request("preference", "review_list", event.target.value)).review_list;
   drawSettings();
@@ -3145,6 +3156,7 @@ async function ready() {
     state.updates = settings.updates;
     state.reviewFile = settings.review_file;
     state.reviewList = settings.review_list;
+    state.reviewSmall = settings.review_small;
     $("updates-ask").hidden = state.updates !== "unasked";
     if (state.updates === "yes") checkForUpdate();
     if (state.consent === "unasked") {

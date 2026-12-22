@@ -2,8 +2,9 @@
 
 The transcription is the default: every word shows the transcription's version. Only where the transcription and the OCR
 disagree in letters is the place marked "strong", with the transcription's word first and the OCR's word second, so the
-proofreader steps through the suspects only. Differences in niqqud, punctuation and full or defective spelling (ו, י) are
-not suspects. A word the proofreader already settled is never touched.
+proofreader steps through the suspects only. A difference only in niqqud, punctuation or full or defective spelling (ו, י) is
+a small one (why "transcription_small"): by the person's setting it is marked softly, to look at after the others ("after"),
+strongly ("show"), or not at all ("hide"). A word the proofreader already settled is never touched.
 
 Nothing here reads a file: ``clean`` and ``anchors_in`` work on text, ``apply`` on a page's draft.
 """
@@ -20,7 +21,8 @@ from heocr_proofreader.model import Choice, PageText, TextLine, Token
 
 SKIP_KINDS = ("running_head", "page_number")
 READER = "transcript"
-WHY = ("transcription", "transcription_missing", "transcription_extra", "unclosed")
+WHY = ("transcription", "transcription_missing", "transcription_extra", "transcription_small", "unclosed")
+SMALL = {"after": "soft", "show": "strong", "hide": ""}  # the mark of a small difference, by the setting
 
 _WORK_MARK = re.compile(r"&{3}\s*")
 _QUOTE_MARK = re.compile(r"(?<![\w\u0590-\u05ff])(?:התחלהה|סוףף)(?![\w\u0590-\u05ff])\s*")
@@ -171,8 +173,18 @@ def _put(token: Token, text: str, ocr: str, why: str) -> None:
     token.review_cause = ""
 
 
-def apply(draft: PageText, transcription: str, *, integrity: bool = False) -> PageText:
-    """The page's draft with the transcription over it. A new draft is returned; the argument is not changed."""
+def _small(token: Token, small: str) -> None:
+    """Mark the transcription's word by how it differs from the OCR's in niqqud, punctuation or ו/י only."""
+    if token.why not in ("", "transcription_small"):
+        return  # a mark of another kind (an unclosed bracket) stays
+    ocr = token.choices[1].text if len(token.choices) > 1 else token.text
+    token.why = "transcription_small" if ocr != token.text else ""
+    token.mark = SMALL.get(small, "") if token.why else ""
+
+
+def apply(draft: PageText, transcription: str, *, integrity: bool = False, small: str = "hide") -> PageText:
+    """The page's draft with the transcription over it. A new draft is returned; the argument is not changed. ``small`` is
+    how a difference only in niqqud, punctuation or ו/י is marked: "after" (softly), "show" (strongly) or "hide"."""
     text = deepcopy(draft)
     slots = _slots(text)
     theirs = re.findall(r"\S+", clean(transcription))
@@ -185,8 +197,11 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False) -> Pa
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             for i, j in zip(range(i1, i2), range(j1, j2)):
-                if mine[i].by != "user" and not (mine[i].choices and mine[i].choices[0].readers == [READER]):
+                if mine[i].by == "user":
+                    continue
+                if not (mine[i].choices and mine[i].choices[0].readers == [READER]):
                     _put(mine[i], theirs[j], mine[i].text, "")
+                _small(mine[i], small)
             continue
         paired = min(i2 - i1, j2 - j1) if tag == "replace" else 0
         for k in range(paired):

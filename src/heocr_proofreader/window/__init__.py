@@ -746,6 +746,7 @@ class Api:
             "updates": self._settings.updates,
             "review_file": self._settings.review_file,
             "review_list": self._settings.review_list,
+            "review_small": self._settings.review_small,
         }
 
     def preference(self, name: str, value: str | int) -> dict:
@@ -758,6 +759,7 @@ class Api:
             or name == "updates" and value in ("yes", "no")
             or name == "review_file" and value in ("typed", "ben-yehuda")
             or name == "review_list" and value in ("word", "csv", "text")
+            or name == "review_small" and value in ("after", "show", "hide")
         )
         if not allowed:
             return {"error": "bad_change"}
@@ -773,6 +775,9 @@ class Api:
             except OSError:
                 return {"error": "unreadable"}
             setattr(self._settings, name, value)
+            if name == "review_small" and self._session is not None:
+                self._session.settings.review_small = value
+                self._session.remark_transcription()
             return self.preferences()
 
     def library_folder(self, action: str = "show") -> dict | None:

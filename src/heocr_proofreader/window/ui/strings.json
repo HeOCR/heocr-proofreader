@@ -588,7 +588,14 @@
     "changesByProofreader": "המגיה",
     "changesByHeocr": "HeOCR",
     "no_typed_file": "לספר הזה אין קובץ Word מוקלד. אפשר לייבא אחד מהתפריט.",
-    "no_transcription": "לספר הזה אין תעתיק מוקלד."
+    "no_transcription": "לספר הזה אין תעתיק מוקלד.",
+    "reviewSmall": "הבדל רק בניקוד, בפיסוק או בכתיב (ו/י)",
+    "reviewSmallAfter": "סימון רך, לבדיקה אחרי השאר (ברירת מחדל)",
+    "reviewSmallShow": "סימון כמו כל הבדל",
+    "reviewSmallHide": "בלי סימון",
+    "typedChoice": "המוקלד",
+    "printChoice": "הדפוס (HeOCR)",
+    "transcription_small": "התעתיק שונה ממה שנקרא מהסריקה רק בניקוד, בפיסוק או בכתיב (ו/י)."
   },
   "en": {
     "relatedWord": "Try earlier correction",
@@ -1179,6 +1186,13 @@
     "changesByProofreader": "Proofreader",
     "changesByHeocr": "HeOCR",
     "no_typed_file": "This book has no typed Word file. You can import one from the menu.",
-    "no_transcription": "This book has no typed transcription."
+    "no_transcription": "This book has no typed transcription.",
+    "reviewSmall": "A difference only in niqqud, punctuation or spelling (ו/י)",
+    "reviewSmallAfter": "A soft mark, to look at after the others (default)",
+    "reviewSmallShow": "Marked like any difference",
+    "reviewSmallHide": "Not marked",
+    "typedChoice": "Typed",
+    "printChoice": "Print (HeOCR)",
+    "transcription_small": "The transcription differs from what was read from the scan only in niqqud, punctuation or spelling (ו/י)."
   }
 }

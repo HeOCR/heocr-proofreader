@@ -2031,6 +2031,16 @@ function unsavedEdit() {
   return Boolean(state.editor) && $("editor-input").value !== state.editor.text;
 }
 
+// The app has to know before the window is closed: it can't ask the page then.
+let unsavedTold = false;
+let unsavedSent = Promise.resolve();
+function tellUnsaved() {
+  const now = unsavedEdit();
+  if (now === unsavedTold) return;
+  unsavedTold = now;
+  unsavedSent = unsavedSent.then(() => request("unsaved", now)).catch(() => {});  // in order
+}
+
 function keepUnsavedEdit() {
   if (!unsavedEdit()) return false;
   status("unsavedEdit");
@@ -2064,6 +2074,7 @@ function updateEditorInput() {
   const editor = state.editor;
   $("editor-input").dir = textDir($("editor-input").value);
   if (!editor) return;
+  tellUnsaved();
   const typed = $("editor-input").value;
   const hint = signHint(typed);
   $("sign-hint").textContent = hint;
@@ -3186,6 +3197,7 @@ frame.onpointercancel = () => {
 
 async function poll() {
   try {
+    tellUnsaved();
     if (!state.busy) {
       const epoch = state.epoch;
       const bookId = state.book?.id;
@@ -3193,6 +3205,10 @@ async function poll() {
       const events = await request("updates");
       const progress = events.find(event => event.name === "import_progress");
       if (state.importing && progress) $("opening-book").textContent = t("openingFile", {pages: progress.count});
+      if (events.some(event => event.name === "close_refused") && unsavedEdit()) {
+        status("closeUnsaved");
+        $("editor-input").focus({preventScroll: true});
+      }
       state.dropped ||= events.some(event => event.name === "drop");
       if (state.dropped && state.epoch === epoch) {
         state.dropped = false;

@@ -51,6 +51,9 @@ A marked unread line opens a line field and enlarges its place on the scan.
 Enter saves the line. Use **No text here** or Alt+X if the scan has no text
 there. Escape closes the field, and Ctrl/Cmd+Z undoes a saved edit.
 
+Closing the window with typed text that is not saved is refused once, with a line that says so. Closing it again closes it
+without saving. The page tells the app about such text as it is typed, because the app can't ask the page while closing.
+
 Open a line by its number. Use
 **Add, split and join lines** for the controls. With focus on a line or word,
 Alt+Up inserts above and Alt+Down inserts below. Alt+Enter splits after the

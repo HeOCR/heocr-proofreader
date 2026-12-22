@@ -325,8 +325,11 @@ run(document, window, navigator, localStorage, location, ResizeObserver, Interse
   await tick(50);
   assert.equal(state.busy, false);
   assert.ok(downloading(), "the book's row says it is downloading");
+  state.busy = true;  // another button is at work in the moment the download ends: the open waits for it, and is not dropped
   downloaded = true;
   await tick(600);
+  assert.ok(!calls.includes("open_book"));
+  state.busy = false;
   await again;
   assert.ok(calls.includes("open_book"));
   assert.ok(!downloading(), "the row's wait ends with it");

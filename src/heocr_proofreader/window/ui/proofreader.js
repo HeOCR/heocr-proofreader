@@ -825,6 +825,7 @@ async function downloadThenOpen(id, ticket) {
     if (ticket === libraryOpening && !state.book) status(error.message);
     return;
   }
+  while (state.busy) await new Promise(resolve => setTimeout(resolve, 50));  // act() would drop the open without a word
   if (ticket !== libraryOpening || state.book) return;
   await act(async () => {
     const book = await request("open_book", id);

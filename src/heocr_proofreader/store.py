@@ -50,7 +50,7 @@ def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-DOWNLOADS = 8  # files of a book asked of iCloud at a time
+DOWNLOADS = 24  # files of a book asked of iCloud at a time: they are small, and nearly all of the time is waiting for its answer
 
 
 def folder_name(title: str) -> str:

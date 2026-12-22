@@ -712,26 +712,35 @@ function drawReviewBanner() {
               review.state === "failed" ? "warning" : "info");
 }
 
-function chooseFile(source = "files", fresh = true) {
+// Not in act(): a long PDF takes a while, and the library and its books work meanwhile. Whoever opened another book by then
+// stays in it, and is told that the new one is in the library.
+async function chooseFile(source = "files", fresh = true) {
+  if (state.busy || state.importing) return;
   libraryOpening++;
-  return act(async () => {
-    state.importing = true;
-    $("import-problem").hidden = true;
-    const progress = $("opening-book");
-    $("library-opening").hidden = false;
-    progress.textContent = t(source === "review" ? "reviewChooseBoth" : "openingBook");
-    try {
-      const book = source === "review" ? await request("new_review") : await request("new_book", source);
-      if (book) await openBook(book, fresh);
-    } catch (error) {
-      showMessage($("import-problem"), error.message, {}, "warning");
-      $("import-problem").hidden = false;
-    } finally {
-      state.importing = false;
-      $("library-opening").hidden = true;
-      progress.textContent = "";
-    }
-  });
+  state.importing = true;
+  status();
+  $("import-problem").hidden = true;
+  const progress = $("opening-book"), adding = ["welcome-open", "open-folder", "open-review"];
+  $("library-opening").hidden = false;
+  for (const id of adding) $(id).disabled = true;
+  progress.textContent = t(source === "review" ? "reviewChooseBoth" : "openingBook");
+  try {
+    const book = source === "review" ? await request("new_review") : await request("new_book", source);
+    while (state.busy) await new Promise(resolve => setTimeout(resolve, 50));
+    if (book?.added) {
+      status("bookAdded", {title: book.added});
+      if (!state.book) loadLibrary();
+    } else if (book && !state.book) await act(() => openBook(book, fresh));
+  } catch (error) {
+    showMessage($("import-problem"), error.message, {}, "warning");
+    $("import-problem").hidden = false;
+    if (state.book) status(error.message);
+  } finally {
+    state.importing = false;
+    $("library-opening").hidden = true;
+    for (const id of adding) $(id).disabled = false;
+    progress.textContent = "";
+  }
 }
 
 // The book the library was opened from, so that the person can go back to it.
@@ -3157,19 +3166,17 @@ frame.onpointercancel = () => {
 
 async function poll() {
   try {
-    if (state.importing) {
-      const updates = await request("updates");
-      const progress = updates.find(event => event.name === "import_progress");
-      if (state.importing && progress) $("opening-book").textContent = t("openingFile", {pages: progress.count});
-    } else if (!state.busy) {
+    if (!state.busy) {
       const epoch = state.epoch;
       const bookId = state.book?.id;
       const page = state.page;
       const events = await request("updates");
+      const progress = events.find(event => event.name === "import_progress");
+      if (state.importing && progress) $("opening-book").textContent = t("openingFile", {pages: progress.count});
       state.dropped ||= events.some(event => event.name === "drop");
       if (state.dropped && state.epoch === epoch) {
         state.dropped = false;
-        if (!$("welcome").hidden) await chooseFile("drop");
+        if (!$("welcome").hidden) chooseFile("drop");
       }
       if (bookId && state.book?.id === bookId) {
         for (const event of events) {

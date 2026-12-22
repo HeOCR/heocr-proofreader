@@ -124,6 +124,7 @@ class Api:
         self._lock = Lock()
         self._event_lock = Lock()
         self._drop_setup = Lock()
+        self._adding = Lock()  # one new book is made at a time
         self._closing = Event()
         self._library_lock = Lock()
         self._library_done = Event()
@@ -355,6 +356,8 @@ class Api:
                                  opened=str(saved.get("opened") or ""))
                 except (OSError, ValueError, TypeError, AttributeError):
                     pass  # keep a damaged book available to report its error on open
+                if entry["total"] == 0 and self._adding.locked():
+                    continue  # the book being made now: listed once its pages are there
                 books.append(entry)
             result = sorted(books, key=lambda book: book["opened"], reverse=True)
         except OSError:
@@ -364,7 +367,39 @@ class Api:
                 self._library_result = result
                 self._library_done.set()
 
+    def _add_book(self, chosen: list[Path], typed: dict | None = None) -> dict | None:
+        """Make a book and open it. A long PDF takes a while, so the bridge lock is not held: the window goes on working. If the
+        person opened another book meanwhile, theirs stays open and the answer is {"added": the new book's title}."""
+        if not self._adding.acquire(blocking=False):
+            return {"error": "bad_change"}
+        try:
+            generation = self._generation
+            try:
+                store = intake.create_book(chosen, self._settings.library_folder, on_pages=self._import_progress)
+            finally:
+                self._adding.release()
+            if typed is not None:
+                try:
+                    store.start_review(**typed)
+                except BaseException:
+                    shutil.rmtree(store.folder, ignore_errors=True)  # without its typed file it is not the book that was asked for
+                    raise
+            with self._lock:
+                if self._closing.is_set():
+                    return None
+                if generation == self._generation:
+                    return self._open(store)
+                with self._library_lock:
+                    self._library_stale = True
+                return {"added": store.book().title}
+        except PartError as error:
+            return None if self._closing.is_set() else {"error": error.code}
+        except (OSError, ValueError):
+            return {"error": "unreadable"}
+
     def _import_progress(self, count: int) -> None:
+        if self._closing.is_set():
+            raise PartError("bad_change")  # the app is closing: the half-made book is removed
         with self._event_lock:
             if not self._closing.is_set():
                 self._pending["import_progress", None, None] = {"name": "import_progress", "count": count}
@@ -459,18 +494,7 @@ class Api:
         else:
             return {"error": "bad_change"}
         if chosen:
-            if isinstance(chosen, str):
-                chosen = (chosen,)
-            with self._lock:
-                if self._closing.is_set():
-                    return None
-                try:
-                    return self._open(intake.create_book([Path(p) for p in chosen], self._settings.library_folder,
-                                                        on_pages=self._import_progress))
-                except PartError as error:
-                    return {"error": error.code}
-                except (OSError, ValueError):
-                    return {"error": "unreadable"}
+            return self._add_book([Path(p) for p in ((chosen,) if isinstance(chosen, str) else chosen)])
         return None
 
     def new_review(self) -> dict | None:
@@ -496,18 +520,7 @@ class Api:
                 pending = {"text": read_reference(path)}
         except (OSError, ValueError):
             return {"error": "unreadable"}
-        with self._lock:
-            if self._closing.is_set():
-                return None
-            try:
-                store = intake.create_book([Path(p) for p in chosen], self._settings.library_folder,
-                                           on_pages=self._import_progress)
-                store.start_review(**pending)
-                return self._open(store)
-            except PartError as error:
-                return {"error": error.code}
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+        return self._add_book([Path(p) for p in chosen], pending)
 
     def _set_book(self, changes: dict) -> dict:
         if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS:

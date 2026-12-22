@@ -232,6 +232,7 @@ function updatePageStatus(view) {
   if (!oneReader) state.reviewAll = false;
   drawWaiting(view);
   $("undo").disabled = !view.undo;
+  $("redo").disabled = !view.redo;
   $("note").disabled = $("next").disabled = !view.text;
   $("done").disabled = !view.text || view.page.state === "done";
   $("page-print").value = view.page.print ?? state.book.print;
@@ -1441,7 +1442,7 @@ function showKeyboardHelp() {
   const shortcuts = [
     ["Enter", "helpEnter"], ["Tab / Shift+Tab", "helpTab"], ["1–4", "helpChoice"],
     [t("helpTypeKey"), "helpType"], ["F2", "helpFocus"], ["← / →", "helpArrows"], ["↑ / ↓", "helpPages"], ["Esc", "helpEscape"],
-    ["⌘/Ctrl+Z", "helpUndo"], ["⌘/Ctrl+− / +", "helpSize"], ["⌘/Ctrl+F", "helpFind"],
+    ["⌘/Ctrl+Z", "helpUndo"], ["⌘/Ctrl+Y, ⌘/Ctrl+Shift+Z", "helpRedo"], ["⌘/Ctrl+− / +", "helpSize"], ["⌘/Ctrl+F", "helpFind"],
     ["⌘/Ctrl+Enter", "helpFinish"], ["F4 / Alt+L", "helpLine"], ["Alt+1–7", "helpKind"], ["Alt+X", "helpUnread"],
     ["Alt+↑ / ↓", "helpInsert"], ["Alt+Enter", "helpSplit"], ["Alt+J", "helpJoin"],
     ["Shift+Enter", "helpNewline"], ["Home / End", "helpHome"],
@@ -2451,6 +2452,14 @@ function stepWord(node, direction) {
   if (token) selectWord(token.id, false);
 }
 
+// ⌘/Ctrl+Y or ⌘/Ctrl+Shift+Z, by the key's place too: with a Hebrew layout on, the letters are ט and ז.
+function isRedo(event) {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey) return false;
+  const y = event.code === "KeyY" || event.key.toLowerCase() === "y";
+  const z = event.code === "KeyZ" || event.key.toLowerCase() === "z";
+  return y && !event.shiftKey || z && event.shiftKey;
+}
+
 function keyboard(event) {
   if (!state.page || event.isComposing || document.querySelector("dialog[open]")) return;
   const node = event.target;
@@ -2488,6 +2497,11 @@ function keyboard(event) {
     return;
   }
   if (node.matches("input, textarea, select, [contenteditable]") || state.busy) return;
+  if (isRedo(event)) {  // before undo, which ⌘/Ctrl+Shift+Z would reach too
+    event.preventDefault();
+    if (state.view?.redo) act(() => changeText({do: "redo"}));
+    return;
+  }
   const word = node.closest(".word");
   const line = node.closest(".line-number");
   const place = word || line || node === $("text") || editor && $("editor").contains(node);
@@ -2815,6 +2829,7 @@ $("consent-dialog").oncancel = event => {
 };
 $("language").onclick = $("book-language").onclick = () => act(() => changeLanguage(state.language === "he" ? "en" : "he"));
 $("undo").onclick = () => act(() => changeText({do: "undo"}));
+$("redo").onclick = () => act(() => changeText({do: "redo"}));
 $("note").onclick = () => openNote();
 function reviewFromStart() {
   const first = tokens()[0];

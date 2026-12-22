@@ -113,6 +113,7 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 | `{"do": "join_line", "line"}` | this line and the next one become one |
 | `{"do": "note", "token" or null, "text"}`, `{"do": "edit_note", "note", "text"}`, `{"do": "unnote", "note"}` | add, edit or remove a private remark |
 | `{"do": "undo"}` | back one change |
+| `{"do": "redo"}` | put back the change the last undo took back; any other change, a finished page undone, a new vote or a change from another window ends what can be put back. `page_view.redo` says whether there is one |
 
 `page_view.stats` counts words (`editing.page_stats`): `flagged`, the places the
 draft marked (`Token.flagged` keeps the mark once a place is settled); of those,

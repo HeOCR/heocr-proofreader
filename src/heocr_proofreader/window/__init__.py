@@ -118,6 +118,7 @@ class Api:
         self._page_ids: tuple[str, ...] = ()
         self._search = BookSearch()
         self._undo_groups: dict[str, list[int]] = {}
+        self._redo_groups: dict[str, list[int]] = {}  # the groups undo took back, last first out
         self._changed_transcripts: set[str] = set()
         try:
             saved = json.loads(self._position_file.read_text(encoding="utf-8"))
@@ -139,6 +140,7 @@ class Api:
         self._page_ids = ()
         self._search = BookSearch()
         self._undo_groups.clear()
+        self._redo_groups.clear()
         with self._event_lock:
             self._generation += 1
             self._pending.clear()
@@ -437,6 +439,8 @@ class Api:
         return book
 
     def _page_with_undo(self, page: str, view: dict) -> dict:
+        if view.get("redo") is False:
+            self._redo_groups.pop(page, None)
         if view.get("undo") is False:
             self._undo_groups.pop(page, None)
         elif self._undo_groups.get(page) == []:
@@ -444,23 +448,44 @@ class Api:
             return {**view, "undo": False}
         return view
 
-    def _record_undo(self, page: str, count: int) -> None:
+    def _record_undo(self, page: str, count: int, *, redo: bool = False) -> None:
         changes = self._undo_groups.setdefault(page, [])
         changes.append(count)
         while sum(changes) > UNDO:
             changes.pop(0)
+        if not redo:  # a new change: Session forgets what was undone before it, and so do the groups
+            self._redo_groups.pop(page, None)
 
     def _undo_edit(self, page: str) -> dict:
         groups = self._undo_groups.get(page)
         if groups is None:
-            return self._session.edit(page, {"do": "undo"})
+            view = self._session.edit(page, {"do": "undo"})
+            if view.get("redo"):
+                self._redo_groups.setdefault(page, []).append(1)
+            return view
         view = self._session.page_view(page)
         if not groups or view.get("undo") is False:
             return self._page_with_undo(page, view)
+        count = groups[-1]
         while groups[-1]:
             view = self._session.edit(page, {"do": "undo"})
             groups[-1] -= 1
         groups.pop()
+        if view.get("redo"):
+            self._redo_groups.setdefault(page, []).append(count)
+        return self._page_with_undo(page, view)
+
+    def _redo_edit(self, page: str) -> dict:
+        """Put back what the last undo took back: a group (several lines' kind, a replace on the page) as one step."""
+        groups = self._redo_groups.get(page)
+        count = groups.pop() if groups else 1
+        view = self._session.page_view(page)
+        done = 0
+        while done < count and view.get("redo"):
+            view = self._session.edit(page, {"do": "redo"})
+            done += 1
+        if done:
+            self._record_undo(page, done, redo=True)
         return self._page_with_undo(page, view)
 
     def _edit_page(self, page: str, change: dict, compact: bool = False) -> dict:
@@ -468,6 +493,8 @@ class Api:
             raise PartError("bad_change")
         if change.get("do") == "undo":
             return self._undo_edit(page)
+        if change.get("do") == "redo":
+            return self._redo_edit(page)
         if change.get("do") != "kind" or "lines" not in change:
             view = self._session.edit(page, change, True) if compact else self._session.edit(page, change)
             self._record_undo(page, 1)

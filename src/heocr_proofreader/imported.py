@@ -159,9 +159,32 @@ def split_global(text: str, pages: list[list[str]]) -> dict[int, str] | None:
     return out or None
 
 
-def _slots(text: PageText) -> list[tuple[int, int]]:
-    return [(li, ti) for li, line in enumerate(text.lines) if line.kind not in SKIP_KINDS
-            for ti, token in enumerate(line.tokens) if token.text]
+def _is_laid(token: Token) -> bool:
+    """The transcription was laid over this place before: its first choice is the transcription's word."""
+    return bool(token.choices) and token.choices[0].readers == [READER]
+
+
+def _stands_for(token: Token, again: bool) -> str:
+    """The word by which a place is matched to the transcription, "" for a place that has no part in it. A place the
+    proofreader settled stands for the word that was there, also when they removed or replaced it: else the
+    transcription's word would find no place and be put in again. ``again``: this transcription was laid here before, so a
+    word the proofreader wrote where nothing was typed has no counterpart in it."""
+    first = token.choices[0].text if token.choices else ""
+    if token.by != "user":
+        return token.text or (first if _is_laid(token) else "")
+    if again and (_is_laid(token) or not token.choices):
+        return first
+    return token.text or first
+
+
+def _slots(text: PageText, before: PageText | None = None) -> list[tuple[int, int, str]]:
+    """The places the transcription's words may take: (line, place in it, the word it stands for). Running heads and page
+    numbers are not typed, except where the proofreader made one of a line that was (``before``: the page until now)."""
+    again = before is not None and any(_is_laid(token) for token in before.tokens())
+    typed = {token.id for line in before.lines if line.kind in SKIP_KINDS for token in line.tokens
+             if _is_laid(token)} if again else set()
+    return [(li, ti, word) for li, line in enumerate(text.lines) for ti, token in enumerate(line.tokens)
+            if (line.kind not in SKIP_KINDS or token.id in typed) and (word := _stands_for(token, again))]
 
 
 def _put(token: Token, text: str, ocr: str, why: str) -> None:
@@ -182,16 +205,18 @@ def _small(token: Token, small: str) -> None:
     token.mark = SMALL.get(small, "") if token.why else ""
 
 
-def apply(draft: PageText, transcription: str, *, integrity: bool = False, small: str = "hide") -> PageText:
+def apply(draft: PageText, transcription: str, *, integrity: bool = False, small: str = "hide",
+          before: PageText | None = None) -> PageText:
     """The page's draft with the transcription over it. A new draft is returned; the argument is not changed. ``small`` is
-    how a difference only in niqqud, punctuation or ו/י is marked: "after" (softly), "show" (strongly) or "hide"."""
+    how a difference only in niqqud, punctuation or ו/י is marked: "after" (softly), "show" (strongly) or "hide". ``before`` is the page until now
+    when this same transcription may lie over it already: what the proofreader took out of it since then stays out."""
     text = deepcopy(draft)
-    slots = _slots(text)
+    slots = _slots(text, before)
     theirs = re.findall(r"\S+", clean(transcription))
     if not slots or not theirs:
         return text
-    mine = [text.lines[li].tokens[ti] for li, ti in slots]
-    matcher = difflib.SequenceMatcher(None, [_loose(t.text) for t in mine], [_loose(w) for w in theirs], autojunk=False)
+    mine = [text.lines[li].tokens[ti] for li, ti, _ in slots]
+    matcher = difflib.SequenceMatcher(None, [_loose(word) for _, _, word in slots], [_loose(w) for w in theirs], autojunk=False)
     inserts: dict[int, list[str]] = {}
     existing = {t.id for t in text.tokens()}
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
@@ -199,7 +224,10 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
             for i, j in zip(range(i1, i2), range(j1, j2)):
                 if mine[i].by == "user":
                     continue
-                if not (mine[i].choices and mine[i].choices[0].readers == [READER]):
+                if not mine[i].text:  # an extra word kept only as the place of the proofreader's note: it shows again
+                    _put(mine[i], theirs[j], "", "transcription_extra")
+                    continue
+                if not _is_laid(mine[i]):
                     _put(mine[i], theirs[j], mine[i].text, "")
                 _small(mine[i], small)
             continue
@@ -212,21 +240,24 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
                 _put(mine[i], "", mine[i].text, "transcription_missing")
         if j1 + paired < j2:  # transcription words the OCR does not have: after the OCR word before them
             inserts.setdefault(i2 - 1, []).extend(theirs[j1 + paired:j2])
+    order = {token.id: n for n, token in enumerate(before.tokens())} if before is not None else {}
     for at in sorted(inserts, reverse=True):
-        li, ti = slots[at] if at >= 0 else (slots[0][0], -1)
+        li, ti = slots[at][:2] if at >= 0 else (slots[0][0], -1)
         line = text.lines[li]
-        before = line.tokens[ti] if ti >= 0 else None
-        box = before.box if before else None
-        new = []
-        for n, word in enumerate(inserts[at]):
-            ident = f"tx-{before.id if before else 'start'}-{n}"
-            if ident in existing:
-                continue
+        beside = line.tokens[ti] if ti >= 0 else None
+        box = beside.box if beside else None
+        n = 0
+        for word in inserts[at]:
+            while (ident := f"tx-{beside.id if beside else 'start'}-{n}") in existing:
+                n += 1  # settled by the proofreader before: another word
+            existing.add(ident)
             token = Token(id=ident, text=word, box=box)
             _put(token, word, "", "transcription_extra")
-            new.append(token)
-        line.tokens[ti + 1:ti + 1] = new
-    _heads(text, [li for li, _ in slots])
+            ti += 1
+            while ti < len(line.tokens) and order.get(line.tokens[ti].id, len(order)) < order.get(ident, 0):
+                ti += 1  # a word the proofreader wrote before this one stays before it
+            line.tokens.insert(ti, token)
+    _heads(text, [li for li, _, _ in slots])
     if integrity:
         _unclosed(text)
     return text

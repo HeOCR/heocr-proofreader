@@ -200,3 +200,17 @@ def test_changing_how_small_differences_are_marked_redraws_the_pages_and_keeps_t
         assert {"ספינה", "הישנות", "מַנְעוּל"} <= fixed
     finally:
         session.close()
+
+
+def test_changing_how_small_differences_are_marked_leaves_the_removed_words_and_lines_out(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        review(session, typed_file())
+        page = session.store.book().pages[1]
+        session.edit(page, {"do": "delete_line", "line": session.store.text(page).lines[3].id})
+        texts = [[t.text for t in session.store.text(p).tokens() if t.text] for p in session.store.book().pages]
+        session.settings.review_small = "show"
+        session.remark_transcription()
+        assert [[t.text for t in session.store.text(p).tokens() if t.text] for p in session.store.book().pages] == texts
+    finally:
+        session.close()

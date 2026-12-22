@@ -520,7 +520,10 @@ class Store:
 
     def pages_with_other_text(self) -> list[str]:
         """The pages that may have one, by the names of their files only."""
-        return [page for page in self.book().pages if self._other_texts(page)]
+        return [page for page in self.book().pages if self.has_other_text(page)]
+
+    def has_other_text(self, page: str) -> bool:
+        return bool(self._other_texts(page))
 
     def other_text(self, page: str) -> PageText | None:
         """The page's text from another computer, when it is not the same as this one's (``_work``)."""

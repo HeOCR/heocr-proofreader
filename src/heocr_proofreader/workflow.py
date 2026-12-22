@@ -249,7 +249,8 @@ class Session:
     def book_view(self, count: bool = True) -> dict:
         """The book, every page's state and how many places it still has to check, and what the services cost.
 
-        Without ``count`` no page's text is read: a page not counted yet has "counted": False and zeros."""
+        Without ``count`` no page's text is read: a page not counted yet has "counted": False and zeros. Texts from another
+        computer are not looked for either: the window is told of them a moment later (``_look_for_other_texts``)."""
         book = self.store.book()
         pages = []
         for page in book.pages:
@@ -260,7 +261,7 @@ class Session:
         self.store.sync_progress()
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
                 "typed_file": self.store.has_typed_file(), "review": self.review_view(),
-                "reference": self.store.has_reference(), "other_texts": self._other_texts(),
+                "reference": self.store.has_reference(), "other_texts": self._other_texts() if count else self._other_pages or [],
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
 
     def _read_and_empty(self, record: Page) -> bool:
@@ -312,8 +313,25 @@ class Session:
                         return
                     self._page_counts(self.store.page(page))
                 self._closing.wait(.002)  # whoever waits for the book goes first
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):  # held by a sync client, or of a form not known here
             traceback.print_exc()  # the page is counted, or told of, when it is asked for
+        self._look_for_other_texts()  # also when a page could not be counted
+
+    def _look_for_other_texts(self) -> None:
+        """Texts from another computer. Looking opens every page's folder, so opening the book does not wait for it."""
+        found = []
+        try:
+            for page in self.store.book().pages:
+                if self._closing.wait(.002):
+                    return
+                if self.store.has_other_text(page):
+                    found.append(page)
+        except (OSError, ValueError):
+            traceback.print_exc()
+        found = [page for page in found if self.store.has_other_text(page)]  # the person may have chosen meanwhile
+        if found:  # else the next full ``book_view`` looks once more: one may arrive after the book was opened
+            self._other_pages = found
+            self._notify("other_texts", {"pages": found})
 
     def completion(self) -> dict:
         """Completion figures for the open book."""

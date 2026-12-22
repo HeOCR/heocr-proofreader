@@ -3340,6 +3340,10 @@ async function poll() {
             state.laying = event.read < event.pages || !event.pages ? event : null;
             drawReviewBanner();
           }
+          if (event.name === "other_texts") {
+            state.book.other_texts = [...(state.book.other_texts ?? []), ...event.pages];  // a page shown meanwhile may have added itself
+            if (state.view) drawOtherText(state.view);
+          }
           if (event.name === "review") {
             state.book.review = event;
             drawReviewBanner();

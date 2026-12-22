@@ -1,10 +1,12 @@
 """A book in iCloud that was edited on two computers: the sync client keeps the second text of a page beside the first."""
 
 import json
+import threading
 from types import SimpleNamespace
 
 import pytest
 
+from heocr_proofreader.workflow import Session
 from support import all_read, open_madeup, wait_for
 
 PAGE = "p0002"
@@ -51,6 +53,51 @@ def test_the_other_text_is_told_of_shown_and_undone(session, name):
     assert words(session)[0] == "תיקון" and words(session)[1:] == mine[1:]
     session.edit(PAGE, {"do": "undo"})
     assert words(session) == mine and session.page_view(PAGE)["other_text"]
+
+
+def test_a_long_book_opens_without_looking_for_them_and_the_window_is_told_after(session, monkeypatch):
+    """Looking opens every page's folder. While the reader starts up, that held the window for a second in a long book."""
+    corrected_elsewhere(session)
+    store, looking, go_on, told = session.store, threading.Event(), threading.Event(), []
+    real = store.has_other_text
+
+    def slow(page):
+        looking.set()
+        assert go_on.wait(20)
+        return real(page)
+    monkeypatch.setattr(store, "has_other_text", slow)
+    again = Session(store, session.settings, lambda name, data: told.append((name, data)), session.parts)
+    try:
+        assert looking.wait(20)
+        assert again.book_view(count=False)["other_texts"] == []  # the book is there while the pages are looked through
+        go_on.set()
+        wait_for(lambda: ("other_texts", {"pages": [PAGE]}) in told)
+        assert again.book_view(count=False)["other_texts"] == again.book_view()["other_texts"] == [PAGE]
+    finally:
+        go_on.set()
+        again.close()
+
+
+@pytest.mark.parametrize("error", [PermissionError("held by a sync client"), TypeError("a text of a form not known here")])
+def test_the_window_is_told_also_when_a_page_can_not_be_counted_but_not_of_a_page_settled_meanwhile(session, monkeypatch, error):
+    corrected_elsewhere(session)
+    other = session.store.page_folder("p0001r") / "text 2.json"
+    other.write_text((session.store.page_folder(PAGE) / "text 2.json").read_text("utf-8").replace(PAGE, "p0001r"), "utf-8")
+    store, told, real = session.store, [], session.store.has_other_text
+    monkeypatch.setattr(Session, "_page_counts", lambda *_args: (_ for _ in ()).throw(error))
+
+    def look(page):
+        found = real(page)
+        if page == "p0001r":
+            store.settle_other_texts(page)  # "keep" was pressed
+        return found
+    monkeypatch.setattr(store, "has_other_text", look)
+    again = Session(store, session.settings, lambda name, data: told.append((name, data)), session.parts)
+    try:
+        wait_for(lambda: any(name == "other_texts" for name, _ in told))
+        assert ("other_texts", {"pages": [PAGE]}) in told
+    finally:
+        again.close()
 
 
 def test_after_the_choice_both_texts_are_still_in_the_book(session):

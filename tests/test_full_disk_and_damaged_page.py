@@ -117,3 +117,35 @@ def test_a_finished_page_comes_back_whoever_finds_its_damaged_file_first(session
     (session.store.page_folder(PAGE) / "text.json").write_bytes(b"{")
     assert not session.store.repeat_answers(PAGE)  # asked about every page when a book opens
     assert "מתוקן" in words(session)
+
+
+def test_a_damaged_page_is_drafted_again_also_by_a_later_window(session):
+    """Opening the book finds the damaged file. The person closes it without going to that page."""
+    typed(session, 0, "מתוקן")
+    session.close()
+    folder = session.store.page_folder(PAGE)
+    (folder / "text.json").write_bytes(b"{")
+    for page in ("p0001r", PAGE):
+        again = Session(Store(session.store.folder), Settings(), parts=support.parts(False))
+        try:
+            again.store.repeat_answers(PAGE)
+            shown = again.page_view(page)["text"]
+        finally:
+            again.close()
+    assert shown is not None and (folder / "text.json.damaged").read_bytes() == b"{"
+    (folder / "text.json").unlink()  # the next time the text is only not there: it may be on its way from another computer
+    again = Session(Store(session.store.folder), Settings(), parts=support.parts(False))
+    try:
+        assert again.page_view(PAGE)["text"] is None and not (folder / "text.json").exists()
+    finally:
+        again.close()
+
+
+def test_a_draft_refused_by_a_full_disk_is_made_the_next_time(session, monkeypatch):
+    path = session.store.page_folder(PAGE) / "text.json"
+    path.write_bytes(b"{")
+    with monkeypatch.context() as full:
+        full.setattr(session.store, "_write", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+        with pytest.raises(OSError):
+            session.page_view(PAGE)
+    assert session.page_view(PAGE)["text"] is not None and path.with_name("text.json.damaged").read_bytes() == b"{"

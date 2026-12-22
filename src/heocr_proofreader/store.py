@@ -109,7 +109,6 @@ class Store:
         self._text_saves: dict[str, int] = {}
         self._text_written: dict[str, str] = {}  # what this app last wrote as each page's text (its sha256)
         self._seen: dict[str, str] = {}
-        self._lost_texts: set[str] = set()  # pages whose damaged text was put aside, and that have no text yet
 
     # -- making and finding books ------------------------------------------------------------------
 
@@ -160,19 +159,22 @@ class Store:
     def _recover(self, path: Path) -> Any | None:
         """A page's JSON file, or None when it is damaged (cut short by a crash, a full disk or a sync client) and the copy
         that was being written then (``<name>.new``) is not whole either. A whole ``.new`` takes its place. The damaged file
-        is never deleted: it is kept beside as ``<name>.damaged``, so the page opens again and nothing is lost."""
+        is never deleted: it is kept beside as ``<name>.damaged``, so the page opens again and nothing is lost. A page's text is
+        kept as ``text.json.damaged-lost`` until another text took its place (``text_lost``)."""
         with self._lock:
             try:
                 return self._read(path)
             except ValueError:  # bad JSON or bad UTF-8
                 pass
-            replace_file(path, self._aside(path))
+            aside = self._aside(path)
+            replace_file(path, aside)
             new = path.with_name(path.name + ".new")
             try:
                 value = json.loads(new.read_text("utf-8"))
             except (OSError, ValueError):
                 if path.name == "text.json":
-                    self._lost_texts.add(path.parent.name)
+                    self._not_lost(path.parent.name)
+                    replace_file(aside, path.with_name("text.json.damaged-lost"))
                 return None
             replace_file(new, path)
             return value
@@ -486,13 +488,19 @@ class Store:
         done = self.done_text(page)
         if done is not None:
             self._write(path, done, indent=None)
-            self._lost_texts.discard(page)
+            self._not_lost(page)
         return done
 
     def text_lost(self, page: str) -> bool:
-        """This window put the page's damaged text aside, and nothing took its place yet. A text that is only not there may
-        still be on its way from another computer: a new draft must not take its name."""
-        return page in self._lost_texts
+        """The page's damaged text was put aside, in this window or an earlier one, and nothing took its place yet. A text that
+        is only not there may still be on its way from another computer: a new draft must not take its name."""
+        return (self.page_folder(page) / "text.json.damaged-lost").is_file()
+
+    def _not_lost(self, page: str) -> None:
+        """Another text took the place of the lost one, which is kept like any damaged file."""
+        lost = self.page_folder(page) / "text.json.damaged-lost"
+        if lost.is_file():
+            replace_file(lost, self._aside(lost.with_name("text.json")))
 
     def changed(self, page: str) -> bool:
         """The proofreader changed something on the page: each change is in its log."""
@@ -604,7 +612,7 @@ class Store:
             written = self._write(path, text, indent=None)
             self._text_written[text.page] = hashlib.sha256(written.encode("utf-8")).hexdigest()
             self._text_saves[text.page] = self._text_saves.get(text.page, 0) + 1
-            self._lost_texts.discard(text.page)
+            self._not_lost(text.page)
             if change is not None:
                 # Each change keeps the moment it was made (UTC, to the second).
                 self._append(self.page_folder(text.page) / "log.jsonl", {**change, "at": change.get("at") or now()})

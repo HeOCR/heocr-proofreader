@@ -531,6 +531,10 @@ class Session:
                 return self.page_view(page)
             text = self.store.text(page) or PageText(page) if action in ("insert_line", "undo", "redo") else self._text(page)
             finish = None
+            if self.store.changed_elsewhere(page) and (page in self._undo_revision or page in self._redo_revision):
+                self._clear_undo(page)  # the steps belong to this computer's text, and would take the other one's words out
+                if action in ("undo", "redo"):
+                    raise PartError("undo_changed")
             if page in self._undo_revision and self._undo_revision[page] != text.revision:
                 self._clear_undo(page)
                 if action in ("undo", "redo"):
@@ -682,6 +686,8 @@ class Session:
     def _save_with_undo_revision(self, text: PageText, change: dict | None = None) -> None:
         self._about_to_change(text.page)
         previous = text.revision
+        if self.store.changed_elsewhere(text.page):
+            self._clear_undo(text.page)
         self.store.save_text(text, change, check_revision=True)
         if self._undo_revision.get(text.page) == previous:
             self._undo_revision[text.page] = text.revision
@@ -903,7 +909,7 @@ class Session:
             compared = undone = 0
             for number, page in enumerate(book.pages, 1):
                 part = self.store.transcription(page)
-                text = self.store.text(page)
+                text = self._reviewed(page)  # as the window shows it, with the choices repeated from other pages
                 if part is None or text is None:
                     continue
                 compared += 1

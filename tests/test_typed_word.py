@@ -2,8 +2,11 @@
 
 import csv
 import io
+import random
+from copy import deepcopy
 
 from heocr_proofreader import typed_word
+from heocr_proofreader.imported import SKIP_KINDS
 from support import all_read, open_madeup, wait_for
 from typed_fixture import parts_of, typed_file
 
@@ -233,3 +236,54 @@ def test_a_head_line_the_proofreader_called_text_stays_text_when_the_page_is_dra
         assert (again.kind, again.by, again.text) == ("text", "user", head.text)
     finally:
         session.close()
+
+
+def test_a_letter_added_to_a_word_stays_in_it_when_a_word_is_added_after_it(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        review(session, typed_file())
+        token = next(t for t in session.store.text("p0001r").tokens() if t.text == "ירוק")
+        session.edit("p0001r", {"do": "type", "token": token.id, "text": "ירוקה חדשה"})
+        session.export_typed(tmp_path / "מתוקן.docx", None)
+    finally:
+        session.close()
+    assert "ודגל ירוקה חדשה בראש" in typed_word.read((tmp_path / "מתוקן.docx").read_bytes()).text
+
+
+def test_whatever_is_typed_the_file_given_back_has_the_same_words(tmp_path):
+    """Letters and words added, taken out and changed, one on top of the other: after each, the typed file has the page's words."""
+    chance, session = random.Random(7), open_madeup(tmp_path, services=False)
+    page, target = "p0001r", tmp_path / "מתוקן.docx"
+    try:
+        review(session, typed_file())
+        for _ in range(25):
+            token = chance.choice([t for t in session.store.text(page).tokens() if len(t.text) > 2 and " " not in t.text])
+            word = token.text
+            session.edit(page, {"do": "type", "token": token.id, "text": chance.choice(
+                [word + "ה", "ו" + word, word + "ה חדשה", "כל " + word, "כל " + word + "ם", word[1:], word[:-1] + " עוד", "אחר"])})
+            shown = [w for line in session.store.text(page).lines if line.kind not in SKIP_KINDS for t in line.tokens for w in t.text.split()]
+            session.export_typed(target, None)
+            given = typed_word.read(target.read_bytes()).text.split()
+            assert any(given[at:at + len(shown)] == shown for at in range(len(given))), word
+    finally:
+        session.close()
+
+
+def test_a_choice_repeated_from_another_page_is_in_the_file_and_the_list_as_the_window_shows_it(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        review(session, typed_file())
+        first = next(t for t in session.store.text("p0001r").tokens() if t.text == "הסלעים.")
+        text = session.store.text("p0002")  # the same doubtful word on another page, not done yet
+        again = next(t for line in text.lines if line.kind not in SKIP_KINDS for t in line.tokens if t.text and t.by != "user" and not t.mark)
+        again.text, again.choices, again.mark, again.why = first.text, deepcopy(first.choices), first.mark, first.why
+        session.store.save_text(text)
+        session.show("p0001r")
+        session.edit("p0001r", {"do": "choose", "token": first.id, "choice": 1})
+        shown = next(t["text"] for line in session.page_view("p0002")["text"]["lines"] for t in line["tokens"] if t["id"] == again.id)
+        assert shown == "הסלעיס."
+        assert shown in [row["text"] for row in session.review_changes()["rows"] if row["page"] == 3]
+        session.export_typed(tmp_path / "מתוקן.docx", None)
+    finally:
+        session.close()
+    assert typed_word.read((tmp_path / "מתוקן.docx").read_bytes()).text.count(shown) == 2  # both pages

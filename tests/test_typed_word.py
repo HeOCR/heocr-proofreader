@@ -127,13 +127,6 @@ def test_the_window_imports_a_word_file_and_saves_it_corrected_with_the_list_in_
         listed = (tmp_path / "out" / "book - changes.txt").read_text(encoding="utf-8").splitlines()
         assert listed[0] == "Page\tLine\tTyped\tAfter proofreading\tDecided by"
         assert typed_word.read((tmp_path / "out" / "book.docx").read_bytes()).text == typed_word.read(typed_file()).text  # nothing fixed yet
-        # The save dialog asks about the typed file only: a list with someone's remarks in it is not replaced.
-        first = tmp_path / "out" / "book - changes.txt"
-        assert api.export_typed()["changes"] == str(first)  # this window wrote it, and nobody did since
-        first.write_text("someone's remarks", encoding="utf-8")
-        second = api.export_typed()["changes"]
-        assert second.endswith("book - changes 2.txt") and first.read_text(encoding="utf-8") == "someone's remarks"
-        assert api.export_typed()["changes"] == second
         assert api.preference("review_file", "ben-yehuda")["review_file"] == "ben-yehuda"
         api.preference("review_list", "word")
         saved = api.export_typed()

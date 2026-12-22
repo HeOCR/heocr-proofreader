@@ -290,7 +290,7 @@ class Session:
             return known[3]
         if not count:
             return {"strong": 0, "soft": 0, "reader_family_count": 0, "counted": False}
-        text = self.store.text(page)
+        text = self._whole_text(page)
         if text is None:
             return {"strong": 0, "soft": 0, "reader_family_count": 0}
         keys = frozenset() if done else frozenset(filter(None, (editing.repeat_key(t) for t in text.tokens() if t.mark and t.by != "user")))
@@ -324,7 +324,7 @@ class Session:
         """One page: its text with all choices and marks, and how each reader did."""
         with self._lock:
             record = self.store.page(page)
-            text = self._review_text(self.store.text(page), record)
+            text = self._review_text(self._whole_text(page), record)
             return self._page_view(record, text, compact)
 
     def _page_view(self, record: Page, text: PageText | None, compact: bool, *, patch: dict | None = None) -> dict:
@@ -529,7 +529,7 @@ class Session:
                     raise PartError("stale_page", page)
                 self._read_page(page, text or PageText(page), change)
                 return self.page_view(page)
-            text = self.store.text(page) or PageText(page) if action in ("insert_line", "undo", "redo") else self._text(page)
+            text = self._whole_text(page) or PageText(page) if action in ("insert_line", "undo", "redo") else self._text(page)
             finish = None
             if self.store.changed_elsewhere(page) and (page in self._undo_revision or page in self._redo_revision):
                 self._clear_undo(page)  # the steps belong to this computer's text, and would take the other one's words out
@@ -1139,15 +1139,23 @@ class Session:
 
     def _reviewed(self, page: str, choices: dict[str, dict[str, str]] | None = None) -> PageText | None:
         with self._lock:
-            text = self.store.text(page)
+            text = self._whole_text(page)
             if text and self.store.page(page).state != "done":
                 editing.apply_repeats(text, self._repeat_answers(page, choices))
             return text
 
     def _text(self, page: str) -> PageText:
-        text = self.store.text(page)
+        with self._lock:
+            text = self._whole_text(page)
         if text is None:
             raise PartError("not_read_yet", page)
+        return text
+
+    def _whole_text(self, page: str) -> PageText | None:
+        """The page's text. When its file was damaged and there is no finished text to go back to, it is drafted again."""
+        text = self.store.text(page)
+        if text is None and self.store.text_lost(page) and self._good(page) and self._draft(page):
+            text = self.store.text(page)
         return text
 
     def _print(self, page: str) -> str:

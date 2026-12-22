@@ -58,7 +58,8 @@ def test_a_book_read_before_the_app_was_closed_is_laid_over_when_it_opens_again(
     store.start_review(text="פרק ראשון: הספינה\n\nבבוקר יום החמישי נכנסה אל הנמל ספינח קטנה, ודגל")
     again = Session(store, Settings(), parts=parts(services=False))
     try:
-        assert again.review_view()["state"] == "laid" and store.has_transcription() and not store.has_typed_file()
+        wait_for(lambda: again.review_view()["state"] == "laid")  # behind the window's back
+        assert store.has_transcription() and not store.has_typed_file()
         marked = [t.text for t in store.text(store.book().pages[0]).tokens() if t.mark == "strong"]
         assert "ספינח" in marked
     finally:

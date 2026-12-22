@@ -15,7 +15,7 @@ const state = {
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
-  "bad_change", "bad_key", "bug", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "file_missing", "file_open", "no_pages", "no_such_place",
+  "bad_change", "bad_key", "bug", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "file_missing", "file_open", "no_pages", "no_such_place",
   "not_read_yet", "not_supported", "page_open", "read_first", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
@@ -675,6 +675,7 @@ async function openBook(book, fresh = false) {
   preparedPage = null;
   state.book = book;
   state.savedPage = state.savedMoment = null;
+  state.laying = null;
   state.overCap.clear();
   state.dirtyCards = new Set(book.pages.filter(page => page.counted === false).map(page => page.id));  // poll() asks for the ones in view
   state.stripIndex = 0;
@@ -698,7 +699,13 @@ async function openBook(book, fresh = false) {
 function drawReviewBanner() {
   const review = state.book?.review;
   const banner = $("review-banner");
-  banner.hidden = !review;
+  $("transcription-file").disabled = Boolean(state.laying);
+  banner.hidden = !review && !state.laying;
+  if (state.laying) {
+    for (const place of [banner, $("transcription-progress")])
+      showMessage(place, state.laying.pages ? "typedLaying" : "typedMatching", state.laying);
+    return;
+  }
   if (!review) return;
   const key = {reading: "reviewReading", laid: "reviewLaid", failed: "reviewFailed"}[review.state] ?? "reviewLaid";
   showMessage(banner, key, {read: review.read, pages: review.pages, error: review.error ? t(review.error) : ""},
@@ -2786,10 +2793,28 @@ $("menu-transcription").onclick = () => {
   $("transcription-dialog").showModal();
 };
 $("close-transcription").onclick = () => $("transcription-dialog").close();
-$("transcription-file").onclick = () => act(async () => {
-  const report = await request("import_transcription", $("transcription-integrity").checked);
-  if (!report) return;
-  state.book = await call("book_view");
+$("transcription-file").onclick = async () => {
+  if (state.busy || state.laying) return;
+  // Not in act(): over a long book this takes a while. The person may close the dialog and go on; the banner says how far it is.
+  const id = state.book.id, choose = $("transcription-file");
+  choose.disabled = true;
+  showMessage($("transcription-progress"));
+  let report;
+  try {
+    report = await request("import_transcription", $("transcription-integrity").checked);
+  } catch (error) {
+    if (state.book?.id === id) status(error.message);
+  }
+  choose.disabled = false;
+  if (report) showMessage($("transcription-progress"));
+  if (report && state.book?.id === id) await laidOver(report).catch(error => status(error.message));
+};
+async function laidOver(report) {
+  const book = state.book.id;
+  const view = await call("book_view");
+  if (state.book?.id !== book) return;
+  state.book = view;
+  drawReviewBanner();
   const box = $("transcription-report");
   pasteReport(report, box);
   const line = el("p");
@@ -2800,8 +2825,9 @@ $("transcription-file").onclick = () => act(async () => {
     more.append(icon("info"), document.createTextNode(t("referenceUnread", {count: report.unread.length})));
     box.append(more);
   }
-  drawPage(await call("page_view", state.page, true));
-});
+  if (!$("transcription-dialog").open) status("transcriptionSuspects", {count: report.suspects});
+  state.refresh = true;  // poll() draws the page again
+}
 $("close-reference").onclick = () => $("reference-dialog").close();
 $("reference-letters").onchange = () => act(drawReferenceDiff);
 $("reference-file").onclick = () => act(async () => {
@@ -3150,6 +3176,10 @@ async function poll() {
           if (event.name === "page") {
             state.dirtyCards.add(event.page);
             if (preparedPage?.view.page.id === event.page) preparedPage = null;
+          }
+          if (event.name === "laying") {
+            state.laying = event.read < event.pages || !event.pages ? event : null;
+            drawReviewBanner();
           }
           if (event.name === "review") {
             state.book.review = event;

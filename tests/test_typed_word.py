@@ -114,9 +114,9 @@ def test_the_window_imports_a_word_file_and_saves_it_corrected_with_the_list_in_
         before = strong()
         assert api.preference("review_small", "loud") == {"error": "bad_change"}
         assert api.preference("review_small", "show")["review_small"] == "show"
-        assert strong() > before  # the pointed poem's small differences join the strong ones at once
+        wait_for(lambda: strong() > before)  # the pointed poem's small differences join the strong ones
         api.preference("review_small", "after")
-        assert strong() == before
+        wait_for(lambda: strong() == before and not session._to_lay)
         api.preference("language", "en")
         assert api.preference("review_list", "pdf") == {"error": "bad_change"}
         assert api.preference("review_list", "text")["review_list"] == "text"

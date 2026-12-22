@@ -12,6 +12,7 @@ import re
 import threading
 import time
 import traceback
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -113,6 +114,9 @@ class Session:
         self._lock = threading.RLock()
         self._wake = threading.Condition(self._lock)
         self._closing = threading.Event()
+        self._laying = threading.Lock()  # one typed file, or one way of marking it, is laid over the book at a time
+        self._remarks = 0
+        self._to_lay: dict[str, bool] = dict.fromkeys(*store.laying())  # pages waiting for the typed text; True: imported now, False: marked anew
         self._local: list[Reader] = list(self.parts.reading.local_readers())
         self._services: list[Reader] = list(self.parts.services.service_readers())
         self._started = now()  # this working session, for the history of finished pages
@@ -151,7 +155,9 @@ class Session:
         self._threads.append(threading.Thread(target=self._count_pages, daemon=True))
         if self._review_read is not None and len(self._review_read) >= len(store.book().pages):
             self._review_read = None  # read before the app was closed: lay it over now
-            self._lay_review()
+            self._threads.append(threading.Thread(target=self._lay_waiting, daemon=True))
+        elif self._review_read is None and self._to_lay:
+            self._threads.append(threading.Thread(target=self._lay_rest, daemon=True))
         for thread in self._threads:
             thread.start()
 
@@ -162,6 +168,8 @@ class Session:
         until = time.monotonic() + wait
         for thread in self._threads:
             thread.join(max(0.0, until - time.monotonic()))
+        if self._laying.acquire(timeout=max(0.0, until - time.monotonic())):  # a page being laid is finished; the rest waits on disk
+            self._laying.release()
 
     # -- what the window shows ---------------------------------------------------------------------
 
@@ -390,6 +398,7 @@ class Session:
         """The proofreader looks at this page: it and the next ones are read first."""
         with self._wake:
             self._current = self.store.book().pages.index(page)
+            self._lay_now(page)
             if page != self._visible:
                 self._wake.wait_for(lambda: self._voting != page)
                 self._visible_weights = self.store.weights().for_vote()
@@ -419,6 +428,7 @@ class Session:
     def edit(self, page: str, change: dict, compact: bool = False) -> dict:
         """One change to the text, {"do": "read_page"}, {"do": "undo"} or {"do": "redo"}."""
         with self._lock:
+            self._lay_now(page)
             action = change.get("do")
             if action == "read_page" and change.get("blank") is True:
                 text = self.store.text(page)
@@ -551,6 +561,10 @@ class Session:
             pages = self.store.book().pages
             if page is not None and page not in pages:
                 raise PartError("no_such_place")
+            if page is None:
+                self._laid()
+            else:
+                self._lay_now(page)
             for at in [page] if page is not None else pages:
                 text = self._reviewed(at)
                 matches = sum(1 for line in text.lines for _ in editing.line_matches(
@@ -643,12 +657,25 @@ class Session:
 
         With ``typed`` (a Word file read by ``typed_word``, and ``typed_file`` its bytes) the text is the file's body, each page
         keeps where its words are in the file so the file can be given back corrected, and each footnote goes after the part
-        of the page that refers to it, where the print has it."""
-        with self._lock:
+        of the page that refers to it, where the print has it.
+
+        The window goes on working meanwhile: the lock is held for a page at a time, and "laying" tells how far it is."""
+        with self._laying_over():
+            found, left, unsure, anchored, read, order = self._keep_transcription(text, anchors, integrity, typed, typed_file)
+            self._redraw([p for p in order if p in read], imported_now=True)
+            suspects = sum(1 for p in order if (t := self.store.text(p)) is not None
+                           for tok in t.tokens() if tok.mark == "strong" and tok.why.startswith("transcription"))
+        return {"pages": list(found), "left": left, "unsure": unsure, "suspects": suspects,
+                "unread": [p for p in order if p not in read], "anchored": anchored}
+
+    def _keep_transcription(self, text, anchors, integrity, typed, typed_file):
+        """Cut the typed text to the pages and keep it. Nothing is laid over a page yet."""
+        while True:
             book = self.store.book()
             pages = [(p, r) for p in book.pages for r in self._heocr(p)]
             if not pages:
                 raise PartError("read_first")
+            self._notify("laying", {"read": 0, "pages": 0})
             if typed is not None:
                 text = typed.text
             text, kept = imported.clean_kept(text)
@@ -665,28 +692,96 @@ class Session:
             places = None
             if typed is not None and typed_file is not None:
                 found, places = _typed_places(text, kept, found, typed)
-            self.store.save_transcription(text, found, integrity, places=places,
-                                          typed=typed_file if typed is not None else None)
-            read = {p for p, _ in pages}
-            changed = [p for p in book.pages if p in read and self._draft(p, imported_now=True)]
-            suspects = sum(1 for p in book.pages if (t := self.store.text(p)) is not None
-                           for tok in t.tokens() if tok.mark == "strong" and tok.why.startswith("transcription"))
-        for page in changed:
+            with self._lock:
+                if self._closing.is_set():
+                    raise PartError("bad_change")
+                if self.store.book().pages != book.pages:
+                    continue  # a spread was cut meanwhile: the pages are others now
+                self.store.save_transcription(text, found, integrity, places=places,
+                                              typed=typed_file if typed is not None else None)
+                self._leave_to_lay([p for p, _ in pages], True)
+                return found, left, unsure, cut is not None, {p for p, _ in pages}, book.pages
+
+    def _redraw(self, pages: list[str], *, imported_now: bool = False) -> list[str]:
+        """Make the drafts of these pages again with the typed text over them, from the page on the screen on. Each page is one
+        step under the lock. The pages still left are on disk (``Store.keep_laying``)."""
+        wanted, here = set(pages), self.store.book().pages[self._current:]
+        order = [p for p in here if p in wanted]
+        order += [p for p in pages if p not in set(order)]
+        changed = []
+        with self._lock:
+            self._leave_to_lay(order, imported_now)
+        for n, page in enumerate(order, 1):
+            with self._lock:
+                if self._closing.is_set():
+                    return changed
+                drawn = self._lay_now(page)
+            if drawn:
+                changed.append(page)
+            self._notify("laying", {"read": n, "pages": len(order)})
+            self._closing.wait(.002)  # whoever waits for the book goes first
+        return changed
+
+    @contextmanager
+    def _laying_over(self):
+        with self._laying:
+            try:
+                yield
+            finally:
+                self._notify("laying", {"read": 1, "pages": 1})
+
+    def _leave_to_lay(self, pages: list[str], imported_now: bool) -> None:
+        self._to_lay = dict.fromkeys(pages, imported_now)
+        self.store.keep_laying(pages, imported_now)
+
+    def _lay_now(self, page: str) -> bool:
+        """This page's turn, also when the person comes to it before the others are done: they never work on a page without
+        the typed text it is about to get."""
+        if page not in self._to_lay:
+            return False
+        drawn = page in self.store.book().pages and self._draft(page, imported_now=self._to_lay[page])
+        del self._to_lay[page]
+        self.store.keep_laying(list(self._to_lay), any(self._to_lay.values()))
+        if drawn:
             self._notify("page", {"page": page})
-        return {"pages": list(found), "left": left, "unsure": unsure, "suspects": suspects,
-                "unread": [p for p in book.pages if p not in read], "anchored": cut is not None}
+        return drawn
+
+    def _laid(self) -> None:
+        """What is about the whole book waits until the typed text lies over all of it."""
+        if self._to_lay:
+            raise PartError("laying")
+
+    def _lay_rest(self) -> None:
+        """The book was closed while a typed file was laid over it: go on with the pages left."""
+        try:
+            with self._laying_over():
+                self._redraw(list(self._to_lay), imported_now=any(self._to_lay.values()))
+        except (OSError, ValueError):
+            traceback.print_exc()  # what is left stays on disk for the next time
 
     def remark_transcription(self) -> list[str]:
         """Make again the drafts of the pages a transcription lies over, after the person changed how small differences are
         marked. The proofreader's words stay, as in every draft; a finished page is left as it is. Returns the pages redrawn."""
-        with self._lock:
+        with self._laying_over():
             if not self.store.has_transcription():
                 return []
-            changed = [page for page in self.store.book().pages
-                       if self.store.transcription(page) is not None and self._draft(page)]
-        for page in changed:
-            self._notify("page", {"page": page})
-        return changed
+            return self._redraw([page for page in self.store.book().pages if self.store.transcription(page) is not None])
+
+    def remark_soon(self) -> None:
+        """``remark_transcription`` behind the window's back. Of several changes in a row only the last is laid."""
+        self._remarks += 1
+        mine = self._remarks
+
+        def remark() -> None:
+            try:
+                if mine == self._remarks:
+                    self.remark_transcription()
+            except (OSError, ValueError):
+                traceback.print_exc()
+
+        thread = threading.Thread(target=remark, daemon=True)
+        self._threads.append(thread)
+        thread.start()
 
     def review_changes(self) -> dict:
         """Where the proofread text differs from the typed transcription laid over it, word by word, page by page:
@@ -695,6 +790,7 @@ class Session:
         with self._lock:
             if not self.store.has_transcription():
                 raise PartError("no_transcription")
+            self._laid()
             book = self.store.book()
             word_file = self.store.typed_file() is not None
             rows: list[dict] = []
@@ -774,6 +870,7 @@ class Session:
     def done(self, page: str) -> str | None:
         """"Page done". Returns the next page, or None after the last."""
         with self._lock:
+            self._lay_now(page)
             before = self.store.page(page).state
             text = self._reviewed(page) or self._text(page)
             if before != "done" and any(token.review_source for token in text.tokens()):
@@ -878,6 +975,7 @@ class Session:
     def export(self, target: str | Path, *, preserve_lines: bool = False, preset: str = 'layout',
                pages: tuple[int, int] | None = None) -> dict:
         with self._lock:
+            self._laid()
             source = _ReviewExport(self, self._range(pages))
             if preset != 'layout':
                 return self.parts.export.export_docx(source, Path(target), preset=preset)
@@ -888,6 +986,7 @@ class Session:
     def export_text(self, target: str | Path, *, keep_marks: bool = True, preset: str = 'layout',
                     pages: tuple[int, int] | None = None) -> dict:
         with self._lock:
+            self._laid()
             return self.parts.export.export_text(_ReviewExport(self, self._range(pages)), Path(target), keep_marks=keep_marks, preset=preset)
 
     def _range(self, pages: tuple[int, int] | None) -> tuple[int, int] | None:
@@ -1247,7 +1346,7 @@ class Session:
         if review.get("error"):
             return {"state": "failed", "read": 0, "pages": pages, "error": review["error"]}
         read = self._review_read
-        return {"state": "reading", "read": len(read) if read is not None else 0, "pages": pages, "error": ""}
+        return {"state": "reading", "read": len(read) if read is not None else pages, "pages": pages, "error": ""}
 
     def _review_step(self, page: str) -> None:
         """A local reader answered for ``page``: once every page has an answer, lay the typed file over the book."""
@@ -1260,6 +1359,10 @@ class Session:
                 self._review_read = None
         if ready:
             self._lay_review()
+        self._notify("review", self.review_view() or {})
+
+    def _lay_waiting(self) -> None:
+        self._lay_review()
         self._notify("review", self.review_view() or {})
 
     def _lay_review(self) -> None:
@@ -1275,12 +1378,14 @@ class Session:
             else:
                 self.import_transcription(text or "", [])
         except PartError as error:
-            self.store.finish_review(error.code)
+            if not self._closing.is_set():
+                self.store.finish_review(error.code)
             return
         except (OSError, ValueError):
             self.store.finish_review("unreadable")
             return
-        self.store.finish_review()
+        if not self._closing.is_set():  # closed on the way: the file waits, and is laid when the book opens again
+            self.store.finish_review()
 
     def send_now(self) -> None:
         """Wake the sender: pages were just queued outside ``done``."""

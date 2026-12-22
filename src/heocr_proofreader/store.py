@@ -13,6 +13,7 @@
         pasted/                         pasted text as it came
         transcription/                  a typed transcription laid over the pages: book.txt, pages/<page id>.txt;
                                         for a Word file, typed.docx as it came and pages/<page id>.places.json
+                                        review.json, and pending.docx or pending.txt until it is laid over
 
 A file is written beside its place and then moved over it, so a crash leaves the old file or the new one, never half of one. The
 last text of a page before each "page done" is kept as ``text.done.json``.
@@ -464,6 +465,47 @@ class Store:
             return (self.folder / "transcription" / "typed.docx").read_bytes()
         except FileNotFoundError:
             return None
+
+    # -- review: a typed file opened with its scan, laid over the pages once they are read ------------------
+
+    def start_review(self, *, data: bytes | None = None, text: str | None = None, anchors: list[str] | None = None) -> None:
+        """Keep the typed file (a Word file's bytes or a text) until the pages are read and it can be laid over them."""
+        with self._lock:
+            folder = self.folder / "transcription"
+            folder.mkdir(parents=True, exist_ok=True)
+            if data is not None:
+                self._write_bytes(folder / "pending.docx", data)
+            else:
+                self._write_bytes(folder / "pending.txt", (text or "").encode("utf-8"))
+            self._write(folder / "review.json", {"anchors": list(anchors or []), "laid": False, "error": ""})
+
+    def review(self) -> dict | None:
+        """{"anchors", "laid", "error"} for a book opened for review; None for any other."""
+        path = self.folder / "transcription" / "review.json"
+        found = self._recover(path) if path.is_file() else None
+        return found if isinstance(found, dict) else None
+
+    def review_file(self) -> tuple[bytes | None, str | None] | None:
+        """The typed file waiting to be laid over: (Word bytes, None) or (None, text); None when nothing waits."""
+        folder = self.folder / "transcription"
+        try:
+            return (folder / "pending.docx").read_bytes(), None
+        except FileNotFoundError:
+            pass
+        try:
+            return None, (folder / "pending.txt").read_text("utf-8")
+        except FileNotFoundError:
+            return None
+
+    def finish_review(self, error: str = "") -> None:
+        """The typed file was laid over (``error`` "") or could not be: the waiting copy goes once it is laid."""
+        with self._lock:
+            folder = self.folder / "transcription"
+            found = self.review() or {}
+            self._write(folder / "review.json", {**found, "laid": not error, "error": error})
+            if not error:
+                for name in ("pending.docx", "pending.txt"):
+                    (folder / name).unlink(missing_ok=True)
 
     def has_typed_file(self) -> bool:
         return (self.folder / "transcription" / "typed.docx").is_file()

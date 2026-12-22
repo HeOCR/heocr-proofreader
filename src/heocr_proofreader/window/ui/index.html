@@ -96,7 +96,9 @@ INLINE_ICONS
       <div id="open-actions">
         <button id="welcome-open" class="primary" aria-describedby="book-file-types"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="open"></span></button>
         <button id="open-folder"><svg class="ico" aria-hidden="true"><use href="#icon-image-file"/></svg><span data-t="openFolder"></span></button>
+        <button id="open-review" aria-describedby="review-hint"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="reviewTyped"></span></button>
       </div>
+      <p id="review-hint" class="quiet" data-t="reviewTypedHint"></p>
       <p id="book-file-types" class="quiet" data-t="bookFileTypes"></p>
       <p class="quiet" data-t="dropFiles"></p>
       <p id="import-problem" class="problem" role="alert" hidden></p>
@@ -105,6 +107,7 @@ INLINE_ICONS
 </main>
 <main id="book" hidden>
   <div id="book-progress" class="bookline" aria-hidden="true"><span></span><i></i></div>
+  <p id="review-banner" class="review-banner" role="status" hidden></p>
   <div id="stats-bar" class="stats-bar">
     <span id="page-stats"></span>
     <button id="show-history" type="button" class="quiet-button" aria-haspopup="dialog" data-t="history"></button>

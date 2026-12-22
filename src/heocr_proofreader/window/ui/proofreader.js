@@ -680,6 +680,7 @@ async function openBook(book, fresh = false) {
   state.stripIndex = 0;
   state.refresh = state.bookRefresh = false;
   showBookTitle(book.title);
+  drawReviewBanner();
   $("welcome").hidden = true;
   $("book").hidden = false;
   $("book-start").hidden = $("book-places").hidden = $("book-actions").hidden = false;
@@ -693,6 +694,17 @@ async function openBook(book, fresh = false) {
   if (fresh) showBookDetails(true);
 }
 
+// A book opened for review says what the typed file is doing: waiting for the pages to be read, laid over, or not laid.
+function drawReviewBanner() {
+  const review = state.book?.review;
+  const banner = $("review-banner");
+  banner.hidden = !review;
+  if (!review) return;
+  const key = {reading: "reviewReading", laid: "reviewLaid", failed: "reviewFailed"}[review.state] ?? "reviewLaid";
+  showMessage(banner, key, {read: review.read, pages: review.pages, error: review.error ? t(review.error) : ""},
+              review.state === "failed" ? "warning" : "info");
+}
+
 function chooseFile(source = "files", fresh = true) {
   libraryOpening++;
   return act(async () => {
@@ -700,9 +712,9 @@ function chooseFile(source = "files", fresh = true) {
     $("import-problem").hidden = true;
     const progress = $("opening-book");
     $("library-opening").hidden = false;
-    progress.textContent = t("openingBook");
+    progress.textContent = t(source === "review" ? "reviewChooseBoth" : "openingBook");
     try {
-      const book = await request("new_book", source);
+      const book = source === "review" ? await request("new_review") : await request("new_book", source);
       if (book) await openBook(book, fresh);
     } catch (error) {
       showMessage($("import-problem"), error.message, {}, "warning");
@@ -2649,6 +2661,7 @@ document.addEventListener("click", event => {
 $("library-retry").onclick = () => loadLibrary();
 $("welcome-open").onclick = () => chooseFile();
 $("open-folder").onclick = () => chooseFile("folder");
+$("open-review").onclick = () => chooseFile("review");
 $("library").onclick = () => act(showLibrary);
 $("book-details").onclick = () => showBookDetails();
 $("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
@@ -3107,6 +3120,10 @@ async function poll() {
           if (event.name === "page") {
             state.dirtyCards.add(event.page);
             if (preparedPage?.view.page.id === event.page) preparedPage = null;
+          }
+          if (event.name === "review") {
+            state.book.review = event;
+            drawReviewBanner();
           }
           if (event.name === "over_cap") {
             if (!state.overCap.has(event.page)) state.overCap.set(event.page, new Set());

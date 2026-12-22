@@ -680,8 +680,8 @@ class Session:
             export.take(page)
 
     def _save_with_undo_revision(self, text: PageText, change: dict | None = None) -> None:
-        previous = text.revision
         self._about_to_change(text.page)
+        previous = text.revision
         self.store.save_text(text, change, check_revision=True)
         if self._undo_revision.get(text.page) == previous:
             self._undo_revision[text.page] = text.revision

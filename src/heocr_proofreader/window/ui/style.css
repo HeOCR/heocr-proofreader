@@ -408,3 +408,7 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 
 /* A library book whose files are still coming from iCloud: its button says so, and the rest of the row stays as it is. */
 .library-book.downloading button[aria-busy="true"] { cursor: progress; opacity: .75; }
+
+.review-banner { margin: 0; padding: 4px 14px; font-size: 12.5px; background: var(--accent-soft); color: var(--text);
+  display: flex; align-items: center; gap: 6px; }
+.review-banner.problem { background: var(--bad-soft); }

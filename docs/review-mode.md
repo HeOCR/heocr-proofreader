@@ -1,6 +1,6 @@
 # Reviewing another proofreader's work
 
-Status: being built, on the defaults below until the editors who asked for it answer. Requested by volunteer editors at Project Ben-Yehuda.
+Status: built (library → "Review a typed file"), on the defaults below until the editors who asked for it answer. Requested by volunteer editors at Project Ben-Yehuda.
 
 ## What people want
 
@@ -53,7 +53,12 @@ Each is a choice the reviewer can change without a new version.
 | The corrected file | the typed file itself, its styles kept; only changed letters are written | Settings → Reviewing a typed file |
 | The list of changes | Word table | Settings → Reviewing a typed file (Word, CSV, text) |
 
-## Work
+## How it is built
 
-About three tasks: the combined open dialog and `review` flag, the typed/print choice wording in the editor,
-and the change-list export. Each is small because the engine is in place.
+1. Library → "Review a typed file": the scan, then the typed file (.docx or .txt). The typed file is read at once, so one
+   that can't be laid over is told before a book is made. It waits in the book (`transcription/pending.*`,
+   `transcription/review.json`); the book is read whole, and once every page has a reading the typed file is laid over it
+   (also when the book is opened again after the app was closed). A banner says which of the three it is: reading, laid
+   over, or could not be laid over (then the menu's import still works).
+2. The word editor calls the two sides "typed" and "print"; small differences follow the setting above.
+3. Export → "The typed file, corrected", and the list of changes beside it (`docs/export.md`).

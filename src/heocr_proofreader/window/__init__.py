@@ -462,6 +462,42 @@ class Api:
                     return {"error": "unreadable"}
         return None
 
+    def new_review(self) -> dict | None:
+        """Open a book for review: its scan, then the typed file made from it (.docx or .txt). The book is read whole and the
+        typed file is laid over it as soon as every page has a reading; then only where the typing and the print differ is marked."""
+        import webview
+
+        chosen = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True)
+        if not chosen:
+            return None
+        chosen = (chosen,) if isinstance(chosen, str) else chosen
+        path = self._pick_reference()
+        if path is None:
+            return None
+        try:
+            if path.suffix.lower() == ".docx":
+                data = path.read_bytes()
+                typed = typed_word.read(data)  # read now, so a file that can't be laid over is told before the book is made
+                if not typed.text.strip() or len(typed.text.encode("utf-8")) > REFERENCE_MAX_BYTES:
+                    raise ValueError("reference text too large or empty")
+                pending = {"data": data, "anchors": read_word_anchors(path)}
+            else:
+                pending = {"text": read_reference(path)}
+        except (OSError, ValueError):
+            return {"error": "unreadable"}
+        with self._lock:
+            if self._closing.is_set():
+                return None
+            try:
+                store = intake.create_book([Path(p) for p in chosen], self._settings.library_folder,
+                                           on_pages=self._import_progress)
+                store.start_review(**pending)
+                return self._open(store)
+            except PartError as error:
+                return {"error": error.code}
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
+
     def _set_book(self, changes: dict) -> dict:
         if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS:
             return {"error": "bad_change"}

@@ -599,7 +599,13 @@
     "reviewSmallHide": "בלי סימון",
     "typedChoice": "המוקלד",
     "printChoice": "הדפוס (HeOCR)",
-    "transcription_small": "התעתיק שונה ממה שנקרא מהסריקה רק בניקוד, בפיסוק או בכתיב (ו/י)."
+    "transcription_small": "התעתיק שונה ממה שנקרא מהסריקה רק בניקוד, בפיסוק או בכתיב (ו/י).",
+    "reviewTyped": "בדיקת קובץ מוקלד",
+    "reviewTypedHint": "בוחרים את הסריקה, ואחריה את קובץ ה־Word (או הטקסט) שהוקלד ממנה.",
+    "reviewChooseBoth": "בוחרים את הסריקה, ואחריה את הקובץ המוקלד…",
+    "reviewReading": "בדיקת קובץ מוקלד: קוראים את העמודים ({read} מתוך {pages}). אחר כך הטקסט המוקלד יונח עליהם, ויסומנו רק המקומות שבהם הוא שונה מהדפוס.",
+    "reviewLaid": "בדיקת קובץ מוקלד: הטקסט המוקלד הוא הטיוטה. מסומנים רק המקומות שבהם הוא שונה מהדפוס.",
+    "reviewFailed": "לא הצלחנו להניח את הקובץ המוקלד על העמודים: {error} אפשר לייבא אותו מהתפריט."
   },
   "en": {
     "relatedWord": "Try earlier correction",
@@ -1201,6 +1207,12 @@
     "reviewSmallHide": "Not marked",
     "typedChoice": "Typed",
     "printChoice": "Print (HeOCR)",
-    "transcription_small": "The transcription differs from what was read from the scan only in niqqud, punctuation or spelling (ו/י)."
+    "transcription_small": "The transcription differs from what was read from the scan only in niqqud, punctuation or spelling (ו/י).",
+    "reviewTyped": "Review a typed file",
+    "reviewTypedHint": "Choose the scan, then the Word (or text) file typed from it.",
+    "reviewChooseBoth": "Choose the scan, then the typed file…",
+    "reviewReading": "Reviewing a typed file: reading the pages ({read} of {pages}). Then the typed text is laid over them, and only the places where it differs from the print are marked.",
+    "reviewLaid": "Reviewing a typed file: the typed text is the draft. Only the places where it differs from the print are marked.",
+    "reviewFailed": "The typed file could not be laid over the pages: {error} You can import it from the menu."
   }
 }

@@ -122,6 +122,11 @@ class Session:
         self._voting: str | None = None
         self._revotes = dict.fromkeys(store.book().pages) if (store.folder / 'weights.json').is_file() else {}
         self._all = False  # "read the whole book"
+        self._review_read: set[str] | None = None  # pages a local reader has answered, while a typed file waits to be laid
+        if (review := store.review()) is not None and not review.get("laid") and store.review_file() is not None:
+            self._all = True  # a book opened for review is read whole, so the typed file can be laid over it
+            self._review_read = {page for page in store.book().pages
+                                 if any(r.family == "heocr" for r in store.readings(page).values())}
         self._busy: set[tuple[str, str]] = set()  # (page, reader) being read now
         self._held = 0.0  # dollars of the paid readings being made now
         self._tried: set[tuple[str, str]] = set()  # failed in this session: asked again only by read_again
@@ -141,6 +146,9 @@ class Session:
         self._threads.append(threading.Thread(target=self._refresh_votes, daemon=True))
         self._threads.append(threading.Thread(target=self._prepare_next_scan, daemon=True))
         self._threads.append(threading.Thread(target=self._donate, daemon=True))
+        if self._review_read is not None and len(self._review_read) >= len(store.book().pages):
+            self._review_read = None  # read before the app was closed: lay it over now
+            self._lay_review()
         for thread in self._threads:
             thread.start()
 
@@ -166,7 +174,7 @@ class Session:
         # Reuse the authoritative states we just read. Listing a library never migrates a book.
         self.store.sync_progress()
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
-                "typed_file": self.store.has_typed_file(),
+                "typed_file": self.store.has_typed_file(), "review": self.review_view(),
                 "reference": self.store.has_reference(),
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
 
@@ -1174,6 +1182,54 @@ class Session:
                         changed.append(pages[i])
         for updated in changed:
             self._notify("page", {"page": updated})
+        if local and self._review_read is not None:
+            self._review_step(page)
+
+    def review_view(self) -> dict | None:
+        """{"state": "reading" | "laid" | "failed", "read", "pages", "error"} for a book opened for review, else None."""
+        review = self.store.review()
+        if review is None:
+            return None
+        pages = len(self.store.book().pages)
+        if review.get("laid"):
+            return {"state": "laid", "read": pages, "pages": pages, "error": ""}
+        if review.get("error"):
+            return {"state": "failed", "read": 0, "pages": pages, "error": review["error"]}
+        read = self._review_read
+        return {"state": "reading", "read": len(read) if read is not None else 0, "pages": pages, "error": ""}
+
+    def _review_step(self, page: str) -> None:
+        """A local reader answered for ``page``: once every page has an answer, lay the typed file over the book."""
+        with self._lock:
+            if self._review_read is None:
+                return
+            self._review_read.add(page)
+            ready = len(self._review_read) >= len(self.store.book().pages)
+            if ready:
+                self._review_read = None
+        if ready:
+            self._lay_review()
+        self._notify("review", self.review_view() or {})
+
+    def _lay_review(self) -> None:
+        found = self.store.review_file()
+        review = self.store.review() or {}
+        if found is None:
+            return
+        data, text = found
+        try:
+            if data is not None:
+                typed = typed_word.read(data)
+                self.import_transcription(typed.text, review.get("anchors") or [], typed=typed, typed_file=data)
+            else:
+                self.import_transcription(text or "", [])
+        except PartError as error:
+            self.store.finish_review(error.code)
+            return
+        except (OSError, ValueError):
+            self.store.finish_review("unreadable")
+            return
+        self.store.finish_review()
 
     def send_now(self) -> None:
         """Wake the sender: pages were just queued outside ``done``."""

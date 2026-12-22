@@ -16,9 +16,11 @@ on:
 permissions:
   contents: read
 
+# A new commit cancels the older run of the same pull request only. Runs on main are not cancelled (a push right
+# after another used to cancel the first main run, which kept the release build from getting a finished CI).
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:

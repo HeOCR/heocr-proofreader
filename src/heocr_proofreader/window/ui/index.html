@@ -666,6 +666,10 @@ INLINE_ICONS
   </div>
   <p id="export-ready" class="result-line" hidden></p>
   <p id="export-result" class="result-line" aria-live="polite"></p>
+  <div id="export-running" class="export-running" hidden>
+    <progress id="export-progress" max="100" value="0" data-label="exportSavingLabel"></progress>
+    <button id="cancel-export" type="button" data-t="exportCancel"></button>
+  </div>
   <p id="export-path" dir="auto" hidden></p>
   <ul id="export-counts" class="figures"></ul>
   <div id="export-unread" class="problem" role="status" hidden>

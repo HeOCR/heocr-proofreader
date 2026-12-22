@@ -357,6 +357,8 @@ def pages_of(store) -> tuple[list[list[Blk]], list[str], int, list[str]]:
             blocks = _place(blocks, figures)
         if blocks:
             pages.append(blocks)
+    if complete := getattr(store, 'complete', None):  # a book that can change while the pictures are looked for
+        complete()
     return pages, undone, strong, notes
 
 

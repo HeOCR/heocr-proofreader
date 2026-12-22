@@ -26,6 +26,7 @@ from heocr_proofreader.settings import CONSENT_VERSION, Settings
 from heocr_proofreader.store import StaleText, Store, now
 
 AHEAD = 4  # pages read before the proofreader gets there
+RETRY = 5  # seconds before a reader looks again after a file could not be read or written
 PAID_AT_ONCE = 3
 UNDO = 100
 PASTED = "gemini-pasted"
@@ -1029,7 +1030,12 @@ class Session:
     def _work(self, readers: list[Reader]) -> None:
         while not self._closing.is_set():
             with self._wake:
-                job = self._next_job(readers)
+                try:
+                    job = self._next_job(readers)
+                except Exception:  # noqa: BLE001 - a file that cannot be read now (in iCloud, held by another program): look again soon
+                    traceback.print_exc()
+                    self._wake.wait(RETRY)
+                    continue
                 if job is None:
                     self._wake.wait(30)
                     continue
@@ -1039,7 +1045,12 @@ class Session:
                 self._read(*job, cut)
             except Exception:  # noqa: BLE001 - a reader's bug must not stop the others
                 traceback.print_exc()
-                self._save(job[0], cut=cut, reading=Reading(reader=job[1].id, family=job[1].family, status="failed", reason="bug", created=now()))
+                try:
+                    self._save(job[0], cut=cut, reading=Reading(reader=job[1].id, family=job[1].family, status="failed", reason="bug", created=now()))
+                except Exception:  # noqa: BLE001 - nothing could be written (a full disk): this reader waits, and is not lost
+                    traceback.print_exc()
+                    with self._wake:
+                        self._wake.wait(RETRY)
             finally:
                 with self._wake:
                     self._busy.discard((job[0], job[1].id))

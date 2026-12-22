@@ -19,6 +19,8 @@ def test_the_letter_holds_the_questions_the_version_and_the_system(language, ask
     lines = fields["body"][0].split("\r\n")
     assert ask in lines and lines[-2:] == [f"HeOCR Proofreader {__version__}", report.system()]
     assert sum(line.endswith("?") for line in lines) == 3
+    # The privacy page says what is filled in: the version, the system and the processor type. Another line here needs a change there.
+    assert len([line for line in lines if line]) == 3 + 1 + 2
     assert "+" not in url and len(url) < 2000  # mail programs show a plus as it is; Windows cuts a long address
 
 

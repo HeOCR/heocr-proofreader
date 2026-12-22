@@ -874,7 +874,7 @@ class Api:
             setattr(self._settings, name, value)
             if name == "review_small" and self._session is not None:
                 self._session.settings.review_small = value
-                self._session.remark_transcription()
+                self._session.remark_soon()
             return self.preferences()
 
     def library_folder(self, action: str = "show") -> dict | None:
@@ -976,12 +976,13 @@ class Api:
         with self._lock:
             if self._session is not session or self._closing.is_set():
                 return {"error": "bad_change"}
-            try:
-                return session.import_transcription(text, anchors, bool(integrity), typed=typed, typed_file=data)
-            except PartError as error:
-                return {"error": error.code}
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+        try:  # not under the lock: over a long book this takes a while, and the window goes on meanwhile
+            report = session.import_transcription(text, anchors, bool(integrity), typed=typed, typed_file=data)
+        except PartError as error:
+            return {"error": error.code} if self._session is session else None
+        except (OSError, ValueError):
+            return {"error": "unreadable"} if self._session is session else None
+        return report if self._session is session else None  # else the person left the book; what is left is laid when it opens again
 
     def paste_word(self, page: str | None = None) -> dict | None:
         """Open a native picker and give the selected document's text to Session."""

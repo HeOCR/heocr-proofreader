@@ -497,6 +497,21 @@ class Store:
         except FileNotFoundError:
             return None
 
+    def keep_laying(self, pages: list[str], imported_now: bool = False) -> None:
+        """The pages a typed file is still to be laid over (``laying.json``), so a book closed on the way goes on when it opens."""
+        path = self.folder / "laying.json"
+        if pages:
+            self._write(path, {"pages": list(pages), "imported_now": imported_now}, indent=None)
+        else:
+            path.unlink(missing_ok=True)
+
+    def laying(self) -> tuple[list[str], bool]:
+        path = self.folder / "laying.json"
+        found = self._recover(path) if path.is_file() else None
+        if not isinstance(found, dict) or not isinstance(found.get("pages"), list):
+            return [], False
+        return [page for page in found["pages"] if isinstance(page, str)], bool(found.get("imported_now"))
+
     def finish_review(self, error: str = "") -> None:
         """The typed file was laid over (``error`` "") or could not be: the waiting copy goes once it is laid."""
         with self._lock:

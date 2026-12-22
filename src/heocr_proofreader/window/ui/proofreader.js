@@ -3271,10 +3271,10 @@ async function poll() {
       const bookId = state.book?.id;
       const page = state.page;
       const events = await request("updates");
-      const progress = events.find(event => event.name === "import_progress");
-      if (state.importing && progress) $("opening-book").textContent = t("openingFile", {pages: progress.count});
       const written = events.find(event => event.name === "export_progress");
       if (written) $("export-progress").value = written.percent;
+      const progress = events.find(event => event.name === "import_progress");
+      if (state.importing && progress) $("opening-book").textContent = t("openingFile", {pages: progress.count});
       state.dropped ||= events.some(event => event.name === "drop");
       if (state.dropped && state.epoch === epoch) {
         state.dropped = false;

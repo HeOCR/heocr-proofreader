@@ -139,6 +139,7 @@ class Api:
         self._exporting = Lock()  # one file is written at a time, and nothing else waits for it
         self._export_cancelled = Event()
         self._closing = Event()
+        self._unsaved = self._close_refused = False  # typed text in the editor; closing was refused once because of it
         self._library_lock = Lock()
         self._library_done = Event()
         self._lists_written: dict[Path, bytes] = {}  # the lists of changes this window saved, as their sha256
@@ -308,10 +309,21 @@ class Api:
         if not self._drop_setup.acquire(blocking=False):
             return False
         try:
+            if self._unsaved and not self._close_refused:
+                self._close_refused = True  # told of once: the next request closes, so the window can always be closed
+                with self._event_lock:
+                    self._pending["close_refused", None, None] = {"name": "close_refused"}
+                return False
             self._closing.set()
             return True
         finally:
             self._drop_setup.release()
+
+    def unsaved(self, on: bool) -> None:
+        """The page tells when the editor has text that is not saved: a close request can't wait for an answer from the page."""
+        self._unsaved = on is True
+        if not self._unsaved:
+            self._close_refused = False
 
     def _receive_drop(self, event: dict) -> None:
         files = event.get("dataTransfer", {}).get("files", [])

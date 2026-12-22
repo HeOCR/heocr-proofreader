@@ -48,7 +48,7 @@ Open **Keyboard shortcuts** in the book menu for the shortcuts and the number as
 A long book takes a while to save. The file has each page as it was when the saving began. Meanwhile every button works, and the
 export dialog can be closed; a line at the bottom then says where the file was saved. One file is saved at a time. The dialog
 shows how far it is, also when it is opened again, and **Cancel saving** stops it: nothing is written, and an older file with that
-name stays as it was.
+name stays as it was. The same happens when the book is removed, or a scan is cut again, before the file has all its pages.
 
 ## Editing lines
 

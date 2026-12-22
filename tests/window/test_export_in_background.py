@@ -2,10 +2,13 @@
 
 import json
 import random
+import re
 import shutil
 import subprocess
 import sys
+import zipfile
 from collections import deque
+from copy import deepcopy
 from threading import Event, Thread
 from types import SimpleNamespace
 
@@ -101,13 +104,58 @@ def test_the_window_is_told_how_far_the_file_is_and_a_cancelled_one_is_not_writt
         api._stop()
 
 
-def test_a_book_removed_while_it_is_saved_is_not_reported_as_saved(tmp_path):
-    api = Api(Settings(library=str(tmp_path)), position_file=tmp_path / "positions.json")
-    folder = tmp_path / "book"
-    folder.mkdir()
-    api._session = session = SimpleNamespace(store=SimpleNamespace(folder=folder))
-    assert api._write_export(session, tmp_path / "a.docx", "", lambda: folder.rmdir() or {}) == {"error": "unreadable"}
-    assert api._last_export is None
+def during(api, monkeypatch, at, act, **how):
+    """Do something once the export has gone ``at`` of its way."""
+    real, once = api._export_progress, []
+
+    def step(done):
+        if done >= at and not once:
+            once.append(1)
+            act()
+        real(done)
+    monkeypatch.setattr(api, "_export_progress", step)
+    return api.export_word(**how)
+
+
+@pytest.mark.parametrize("at", [.1, .4, .7, 1])
+@pytest.mark.parametrize("what", ["removed", "cut"])
+def test_an_older_file_stays_when_the_book_is_removed_or_cut_meanwhile(tmp_path, monkeypatch, at, what):
+    api, session = opened(tmp_path, monkeypatch, target := tmp_path / "book.docx")
+    target.write_bytes(b"older")
+    page = session.store.page("p0002")
+    try:
+        saved = during(api, monkeypatch, at, lambda: api.delete_books([session.store.folder.name]) if what == "removed"
+                       else session.set_split(page.source_index, .5), ben_yehuda=True)
+        assert saved == {"error": "unreadable" if what == "removed" else "bad_change"}
+        assert target.read_bytes() == b"older" and api._last_export is None
+    finally:
+        api._stop()
+
+
+def test_a_choice_made_meanwhile_is_on_no_page_of_the_file(tmp_path, monkeypatch):
+    api, session = opened(tmp_path, monkeypatch, target := tmp_path / "book.docx")
+    try:
+        first = next(t for t in session.store.text("p0001r").tokens() if t.text and t.mark and len(t.choices) > 1 and t.by != "user")
+        text = session.store.text("p0002")
+        again = next(t for line in text.lines if line.kind in ("text", "verse") for t in line.tokens if t.text and not t.mark)
+        again.text, again.choices, again.mark, again.why = first.text, deepcopy(first.choices), first.mark, first.why
+        other = next(t for line in text.lines if line.kind in ("text", "verse") for t in line.tokens if t.text and t.id != again.id)
+        session.store.save_text(text)
+
+        def edits():
+            session.edit("p0001r", {"do": "choose", "token": first.id, "choice": 1})
+            session.edit("p0002", {"do": "type", "token": other.id, "text": "אחרכך"})  # a page that was not taken yet
+        assert "error" not in during(api, monkeypatch, .2, edits)
+        with zipfile.ZipFile(target) as archive:
+            written = re.sub("<[^>]+>", "", archive.read("word/document.xml").decode("utf-8"))
+        assert first.text in written and first.choices[1].text not in written and "אחרכך" not in written
+        assert not session._exports
+        assert "error" not in api.export_word()
+        with zipfile.ZipFile(target) as archive:
+            written = re.sub("<[^>]+>", "", archive.read("word/document.xml").decode("utf-8"))
+        assert first.choices[1].text in written and "אחרכך" in written
+    finally:
+        api._stop()
 
 
 def one_by_one(marked):

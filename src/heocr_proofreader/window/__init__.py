@@ -1093,8 +1093,6 @@ class Api:
                     return {"error": "bad_change"}
             try:
                 result = write()
-                if not session.store.folder.is_dir():
-                    return {"error": "unreadable"}  # the book was removed meanwhile: its pictures may be missing from the file
             except PartError as error:
                 return {"error": error.code}
             except OSError:

@@ -16,7 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock, Thread
 
-from heocr_proofreader import __version__, intake, services, updates
+from heocr_proofreader import __version__, intake, services, typed_word, updates
 from heocr_proofreader.parts import Notify, PartError
 from heocr_proofreader.settings import CONSENT_VERSION, Settings, app_folder
 from heocr_proofreader.store import Store, now
@@ -744,6 +744,8 @@ class Api:
             "scan_share": self._settings.scan_share,
             "text_face": self._settings.text_face,
             "updates": self._settings.updates,
+            "review_file": self._settings.review_file,
+            "review_list": self._settings.review_list,
         }
 
     def preference(self, name: str, value: str | int) -> dict:
@@ -754,6 +756,8 @@ class Api:
             or name == "text_face" and value in ("frank", "noto")
             or name == "scan_share" and type(value) is int and 25 <= value <= 75
             or name == "updates" and value in ("yes", "no")
+            or name == "review_file" and value in ("typed", "ben-yehuda")
+            or name == "review_list" and value in ("word", "csv", "text")
         )
         if not allowed:
             return {"error": "bad_change"}
@@ -854,16 +858,24 @@ class Api:
         path = self._pick_reference()
         if path is None:
             return None
+        typed = data = None
         try:
-            text = read_reference(path)
-            anchors = read_word_anchors(path) if path.suffix.lower() == ".docx" else []
+            if path.suffix.lower() == ".docx":
+                # Read as it came, with the place of every letter, so the file can be given back corrected.
+                data = path.read_bytes()
+                typed = typed_word.read(data)
+                if len(typed.text.encode("utf-8")) > REFERENCE_MAX_BYTES or not typed.text.strip():
+                    raise ValueError("reference text too large or empty")
+                text, anchors = typed.text, read_word_anchors(path)
+            else:
+                text, anchors = read_reference(path), []
         except (OSError, ValueError):
             return {"error": "unreadable"}
         with self._lock:
             if self._session is not session or self._closing.is_set():
                 return {"error": "bad_change"}
             try:
-                return session.import_transcription(text, anchors, bool(integrity))
+                return session.import_transcription(text, anchors, bool(integrity), typed=typed, typed_file=data)
             except PartError as error:
                 return {"error": error.code}
             except (OSError, ValueError):
@@ -936,6 +948,52 @@ class Api:
             except Exception as error:  # anything else: say so, with a code and details to send, not a bare "something went wrong"
                 return describe(error, what="export to Word (Ben-Yehuda)" if ben_yehuda else "export to Word", library=self._settings.library)
 
+
+    def export_typed(self) -> dict | None:
+        """Save the typed Word file the book was reviewed against with the corrections in it (or, with the setting, a new
+        Ben-Yehuda file), and beside it the list of changes in the format chosen in Settings."""
+        import webview
+
+        with self._lock:
+            session = self._session
+            if session is None:
+                return {"error": "bad_change"}
+            try:
+                title = session.book_view()["title"]
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
+        strings = _strings()
+        labels = strings.get(self._settings.language, strings["he"])
+        stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title).strip(" .")[:80] or labels["untitled"]
+        chosen = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename=f"{stem} - {labels['correctedSuffix']}.docx",
+                                                 file_types=(f"{labels['wordFile']} (*.docx)",))
+        if not chosen:
+            return None
+        target = Path(chosen if isinstance(chosen, str) else chosen[0])
+        if target.suffix.lower() != ".docx":
+            return {"error": "docx_extension"}
+        kind = self._settings.review_list
+        changes = target.with_name(f"{target.stem} - {labels['changesSuffix']}.{ {'word': 'docx', 'csv': 'csv', 'text': 'txt'}[kind] }")
+        names = {"page": "changesPage", "line": "changesLine", "typed": "changesTyped", "text": "changesText", "by": "changesBy",
+                 "proofreader": "changesByProofreader", "heocr": "changesByHeocr"}
+        headers = {key: labels[name] for key, name in names.items()}
+        with self._lock:
+            if self._session is not session or self._closing.is_set():
+                return {"error": "bad_change"}
+            try:
+                if self._settings.review_file == "ben-yehuda":
+                    session.export(target, preset="ben-yehuda")
+                    result = session.export_typed(None, changes, kind, headers)
+                else:
+                    result = session.export_typed(target, changes, kind, headers)
+                self._last_export = target
+                return {**result, "path": str(target), "changes": str(changes)}
+            except PartError as error:
+                return {"error": error.code}
+            except OSError:
+                return {"error": "unreadable"}
+            except Exception as error:
+                return describe(error, what="save the corrected typed file", library=self._settings.library)
 
     def export_text(self, keep_marks: bool = True, layout: bool = False, first: int | None = None, last: int | None = None,
                     ben_yehuda: bool = False) -> dict | None:

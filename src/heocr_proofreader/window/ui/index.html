@@ -512,6 +512,24 @@ INLINE_ICONS
     </fieldset>
   </section>
   <section class="settings-section">
+    <h3 data-t="settingsReview"></h3>
+    <fieldset>
+      <legend data-t="reviewFile"></legend>
+      <div class="segmented" id="settings-review-file">
+        <label><input type="radio" name="settingsReviewFile" value="typed"><span data-t="reviewFileTyped"></span></label>
+        <label><input type="radio" name="settingsReviewFile" value="ben-yehuda"><span data-t="reviewFileRebuilt"></span></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend data-t="reviewList"></legend>
+      <div class="segmented" id="settings-review-list">
+        <label><input type="radio" name="settingsReviewList" value="word"><span data-t="reviewListWord"></span></label>
+        <label><input type="radio" name="settingsReviewList" value="csv"><span data-t="reviewListCsv"></span></label>
+        <label><input type="radio" name="settingsReviewList" value="text"><span data-t="reviewListText"></span></label>
+      </div>
+    </fieldset>
+  </section>
+  <section class="settings-section">
     <h3 data-t="libraryFolder"></h3>
     <p id="library-path" dir="auto" class="library-path"></p>
     <div class="consent-actions">
@@ -636,6 +654,7 @@ INLINE_ICONS
         <option value="by" data-t="exportKindBy"></option>
         <option value="text" data-t="exportKindText"></option>
         <option value="textby" data-t="exportKindTextBy"></option>
+        <option value="typed" id="export-kind-typed" hidden></option>
       </select></label>
     <label id="layout-option" class="inline-check"><input id="export-layout" type="checkbox"><span data-t="exportLayout"></span></label>
     <label id="marks-option" class="inline-check" hidden><input id="text-marks" type="checkbox" checked><span data-t="textKeepMarks"></span></label>

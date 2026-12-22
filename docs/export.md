@@ -40,6 +40,19 @@ the first words of each page and cut the book exactly when their count fits the 
 `[a title added by the typist]` are editing marks and are dropped. The optional integrity check marks quotation marks and
 brackets that were opened and not closed (soft). Code: `imported.py`.
 
+### The typed Word file, corrected
+
+A Word file laid over the book is kept in the book (`transcription/typed.docx`) with, for each page, where each of its words is
+in the file. Its footnotes are read too, and each goes after the part of the page that refers to it, where the print has it.
+The export dialog then offers "The typed file, corrected": the same file with the proofreader's decisions in it, and beside it
+a list of the changes (page, line, typed, after proofreading, decided by).
+
+- Nothing but the changed letters is written. The XML is changed as text, not rebuilt, so styles, tables, right-to-left and
+  bidi runs, footnotes, comments and namespaces stay byte for byte; a new letter goes into the run of the letter it replaces
+  or follows. Code: `typed_word.py`, `export/_changes.py`.
+- Settings → "Reviewing a typed file": the corrected file is the typed file itself (default) or a new Ben-Yehuda file; the
+  list of changes is Word (default), CSV (UTF-8 with a byte-order mark, for Excel) or text.
+
 ## Export to Word in Ben-Yehuda format
 
 The export dialog (and the book menu) has a button "Export to Word in Ben-Yehuda format" (ייצוא לוורד בפורמט פב"י). It writes a Word file that

@@ -11,6 +11,8 @@
         weights.json                    model.Weights
         costs.jsonl                     one line a paid call
         pasted/                         pasted text as it came
+        transcription/                  a typed transcription laid over the pages: book.txt, pages/<page id>.txt;
+                                        for a Word file, typed.docx as it came and pages/<page id>.places.json
 
 A file is written beside its place and then moved over it, so a crash leaves the old file or the new one, never half of one. The
 last text of a page before each "page done" is kept as ``text.done.json``.
@@ -152,6 +154,16 @@ class Store:
             new = path.with_name(path.name + ".new")
             with open(new, "w", encoding="utf-8") as f:
                 f.write(json.dumps(dump(value), ensure_ascii=False, indent=indent))
+                f.flush()
+                os.fsync(f.fileno())
+            replace_file(new, path)
+
+    def _write_bytes(self, path: Path, data: bytes) -> None:
+        with self._lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            new = path.with_name(path.name + ".new")
+            with open(new, "wb") as f:
+                f.write(data)
                 f.flush()
                 os.fsync(f.fileno())
             replace_file(new, path)
@@ -390,17 +402,24 @@ class Store:
 
     # -- an existing transcription, laid over the draft of each page -----------------------------------
 
-    def save_transcription(self, text: str, pages: dict[str, str], integrity: bool = False) -> None:
-        """Keep the transcription as it came, its part for each page, and the option; a new one replaces the old."""
+    def save_transcription(self, text: str, pages: dict[str, str], integrity: bool = False, *,
+                           places: dict[str, list] | None = None, typed: bytes | None = None) -> None:
+        """Keep the transcription as it came, its part for each page, and the option; a new one replaces the old. For a typed
+        Word file, also the file itself and, for each page, where each word of its part is in the file (``typed_word``)."""
         with self._lock:
             folder = self.folder / "transcription"
             parts = folder / "pages"
             parts.mkdir(parents=True, exist_ok=True)
-            for old in parts.glob("*.txt"):
-                old.unlink()
+            for old in [*parts.glob("*.txt"), *parts.glob("*.places.json"), folder / "typed.docx"]:
+                old.unlink(missing_ok=True)
             for page, part in pages.items():
                 self.page_folder(page)  # checks the id
                 (parts / f"{page}.txt").write_text(part, "utf-8")
+            for page, words in (places or {}).items():
+                self.page_folder(page)
+                self._write(parts / f"{page}.places.json", words, indent=None)
+            if typed is not None:
+                self._write_bytes(folder / "typed.docx", typed)
             (folder / "book.txt").write_text(text, "utf-8")
             self._write(folder / "options.json", {"integrity": bool(integrity)})
 
@@ -414,6 +433,22 @@ class Store:
             return None
         options = self._read(folder / "options.json") if (folder / "options.json").is_file() else {}
         return part, bool((options or {}).get("integrity"))
+
+    def transcription_places(self, page: str) -> list | None:
+        """Where each word of this page's part is in the typed Word file; None when there is no such file or map."""
+        self.page_folder(page)
+        path = self.folder / "transcription" / "pages" / f"{page}.places.json"
+        return self._recover(path) if path.is_file() else None
+
+    def typed_file(self) -> bytes | None:
+        """The typed Word file laid over the pages, as it came; None when the transcription was not a Word file."""
+        try:
+            return (self.folder / "transcription" / "typed.docx").read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def has_typed_file(self) -> bool:
+        return (self.folder / "transcription" / "typed.docx").is_file()
 
     def has_transcription(self) -> bool:
         return (self.folder / "transcription" / "book.txt").is_file()

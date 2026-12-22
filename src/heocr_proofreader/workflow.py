@@ -7,6 +7,8 @@ is made again with what the proofreader already decided left alone. Every change
 
 from __future__ import annotations
 
+import difflib
+import re
 import threading
 import time
 import traceback
@@ -14,7 +16,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from heocr_proofreader import editing, imported
+from heocr_proofreader import editing, imported, typed_word
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
@@ -164,6 +166,7 @@ class Session:
         # Reuse the authoritative states we just read. Listing a library never migrates a book.
         self.store.sync_progress()
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
+                "typed_file": self.store.has_typed_file(),
                 "reference": self.store.has_reference(),
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
 
@@ -585,15 +588,22 @@ class Session:
             return {"pages": list(cut.pages), "left": cut.left, "unsure": cut.unsure,
                     "unread": [p for p in book.pages if p not in read]}
 
-    def import_transcription(self, text: str, anchors: list[str] | None = None, integrity: bool = False) -> dict:
+    def import_transcription(self, text: str, anchors: list[str] | None = None, integrity: bool = False, *,
+                             typed: typed_word.Typed | None = None, typed_file: bytes | None = None) -> dict:
         """An existing transcription of the whole book, laid over the pages heocr has read: the transcription's words are
-        the draft, and only where it differs from the OCR is a place marked. {"pages", "left", "unsure", "unread", "suspects"}."""
+        the draft, and only where it differs from the OCR is a place marked. {"pages", "left", "unsure", "unread", "suspects"}.
+
+        With ``typed`` (a Word file read by ``typed_word``, and ``typed_file`` its bytes) the text is the file's body, each page
+        keeps where its words are in the file so the file can be given back corrected, and each footnote goes after the part
+        of the page that refers to it, where the print has it."""
         with self._lock:
             book = self.store.book()
             pages = [(p, r) for p in book.pages for r in self._heocr(p)]
             if not pages:
                 raise PartError("read_first")
-            text = imported.clean(text)
+            if typed is not None:
+                text = typed.text
+            text, kept = imported.clean_kept(text)
             cut = imported.split(text, anchors or [], len(book.pages)) if anchors and len(pages) == len(book.pages) else None
             if cut is not None:
                 found = {book.pages[k]: part for k, part in cut.items()}
@@ -604,7 +614,11 @@ class Session:
             else:
                 matched = self.parts.deciding.split_pasted(text, pages)
                 found, left, unsure = matched.pages, matched.left, matched.unsure
-            self.store.save_transcription(text, found, integrity)
+            places = None
+            if typed is not None and typed_file is not None:
+                found, places = _typed_places(text, kept, found, typed)
+            self.store.save_transcription(text, found, integrity, places=places,
+                                          typed=typed_file if typed is not None else None)
             read = {p for p, _ in pages}
             changed = [p for p in book.pages if p in read and self._draft(p)]
             suspects = sum(1 for p in book.pages if (t := self.store.text(p)) is not None
@@ -613,6 +627,70 @@ class Session:
             self._notify("page", {"page": page})
         return {"pages": list(found), "left": left, "unsure": unsure, "suspects": suspects,
                 "unread": [p for p in book.pages if p not in read], "anchored": cut is not None}
+
+    def review_changes(self) -> dict:
+        """Where the proofread text differs from the typed transcription laid over it, word by word, page by page:
+        {"rows": [{"page", "line", "typed", "text", "by"}], "edits": what makes the typed Word file say the same (None
+        when the transcription was not a Word file), "pages": pages compared, "undone": of them not yet done}."""
+        with self._lock:
+            if not self.store.has_transcription():
+                raise PartError("no_transcription")
+            book = self.store.book()
+            word_file = self.store.typed_file() is not None
+            rows: list[dict] = []
+            edits: list | None = [] if word_file else None
+            compared = undone = 0
+            for number, page in enumerate(book.pages, 1):
+                part = self.store.transcription(page)
+                text = self.store.text(page)
+                if part is None or text is None:
+                    continue
+                compared += 1
+                undone += self.store.page(page).state != "done"
+                typed_words = part[0].split()
+                final = [(word, row, token.by == "user") for row, line in
+                         enumerate((line for line in text.lines if line.kind not in imported.SKIP_KINDS), 1)
+                         for token in line.tokens for word in token.text.split()]
+                packed = self.store.transcription_places(page) if word_file else None
+                where = ([typed_word.unpack(w[0]) for w in packed] if isinstance(packed, list) and len(packed) == len(typed_words)
+                         else None)
+                spaces = [typed_word.unpack([w[1]])[0] if w[1] else None for w in packed] if where is not None else None
+                ops = difflib.SequenceMatcher(None, typed_words, [w for w, _, _ in final], autojunk=False).get_opcodes()
+                for tag, i1, i2, j1, j2 in ops:
+                    if tag == "equal":
+                        continue
+                    near = final[j1] if j1 < len(final) else final[j1 - 1] if final else ("", 0, False)
+                    rows.append({"page": number, "line": near[1], "typed": " ".join(typed_words[i1:i2]),
+                                 "text": " ".join(w for w, _, _ in final[j1:j2]),
+                                 "by": "proofreader" if any(by for _, _, by in final[j1:j2]) or j1 == j2 else "heocr"})
+                    if where is None or edits is None:
+                        continue
+                    paired = min(i2 - i1, j2 - j1)
+                    for k in range(paired):
+                        edits += typed_word.word_edits(where[i1 + k], typed_words[i1 + k], final[j1 + k][0])
+                    for i in range(i1 + paired, i2):
+                        edits += typed_word.delete_word(where[i], spaces[i])
+                    if j1 + paired < j2:
+                        last = i1 + paired - 1
+                        edits += typed_word.insert_words(where[last] if last >= 0 else None,
+                                                         where[i2] if i2 < len(where) else None,
+                                                         [w for w, _, _ in final[j1 + paired:j2]])
+            return {"rows": rows, "edits": edits, "pages": compared, "undone": undone}
+
+    def export_typed(self, target: str | Path | None, changes: str | Path | None, list_format: str = "word",
+                     labels: dict | None = None) -> dict:
+        """The typed Word file with the proofreader's corrections in it (every other byte kept), and/or the list of changes
+        as Word, CSV or text. {"rows", "pages", "undone"}."""
+        found = self.review_changes()
+        if target is not None:
+            data = self.store.typed_file()
+            if data is None or found["edits"] is None:
+                raise PartError("no_typed_file")
+            self.parts.export.write_file(Path(target), typed_word.patched(data, found["edits"]))
+        if changes is not None:
+            self.parts.export.export_changes(found["rows"], Path(changes), list_format, title=self.store.book().title,
+                                             labels=labels)
+        return {"rows": len(found["rows"]), "pages": found["pages"], "undone": found["undone"]}
 
     def _ocr_words(self, pages: list[str]) -> list[list[str]]:
         """Each page's words as heocr read them, running heads and page numbers left out; [] for a page not read."""
@@ -1097,3 +1175,46 @@ class Session:
                 traceback.print_exc()
             with self._wake:
                 self._wake.wait(60)
+
+
+def _typed_places(text: str, kept: list[int], found: dict[str, str], typed: typed_word.Typed) -> tuple[dict[str, str], dict[str, list]]:
+    """Each page's part with its footnotes after it, and where each of its words is in the typed Word file: for each word,
+    its letters' places (``typed_word.pack``) and the place of the space before it, or None."""
+    from bisect import bisect_left
+
+    places = [typed.places[k] for k in kept]
+    notes = [(bisect_left(kept, note.at), note) for note in typed.notes]
+    used: set[int] = set()
+    parts: dict[str, str] = {}
+    maps: dict[str, list] = {}
+    cursor = 0
+    for page, part in found.items():
+        start = text.find(part, cursor)
+        if start < 0:
+            start = text.find(part)
+        if start < 0:
+            parts[page] = part
+            continue
+        end = start + len(part)
+        cursor = end
+        words = []
+        for m in re.finditer(r"\S+", part):
+            a, b = start + m.start(), start + m.end()
+            space = places[a - 1] if a and text[a - 1].isspace() else None
+            words.append([typed_word.pack(places[a:b]), typed_word.pack([space])[0] if space else None])
+        for k, (at, note) in enumerate(notes):
+            if k in used or not start <= at <= end:
+                continue
+            used.add(k)
+            note_text, note_kept = imported.clean_kept(note.text)
+            note_places = [note.places[i] for i in note_kept]
+            if not note_text.strip():
+                continue
+            part += "\n\n" + note_text
+            for m in re.finditer(r"\S+", note_text):
+                a, b = m.start(), m.end()
+                space = note_places[a - 1] if a and note_text[a - 1].isspace() else None
+                words.append([typed_word.pack(note_places[a:b]), typed_word.pack([space])[0] if space else None])
+        parts[page] = part
+        maps[page] = words
+    return parts, maps

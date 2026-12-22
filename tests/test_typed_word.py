@@ -152,6 +152,17 @@ def small(body: str) -> bytes:
     return out.getvalue()
 
 
+def test_a_list_that_cannot_be_read_is_not_replaced(tmp_path, monkeypatch):
+    """Someone's list, without the right to read it: this window did not write it, whatever is in it."""
+    api = Api(Settings(library=str(tmp_path / "books")), position_file=tmp_path / "positions.json")
+    theirs = tmp_path / "list.docx"
+    theirs.write_bytes(b"remarks")
+    monkeypatch.setattr("heocr_proofreader.window._digest", lambda path: None)
+    assert api._list_path(theirs) == tmp_path / "list 2.docx"
+    api._lists_written[theirs] = None  # nor one this window wrote and could not read back
+    assert api._list_path(theirs) == tmp_path / "list 2.docx"
+
+
 def test_escaped_letters_a_fallback_copy_and_spaces_at_the_edge():
     data = small('<w:p><w:r><w:t>א &amp; ב</w:t></w:r><mc:AlternateContent><mc:Choice><w:r><w:t>ג</w:t></w:r></mc:Choice>'
                  '<mc:Fallback><w:r><w:t>ג</w:t></w:r></mc:Fallback></mc:AlternateContent><w:r><w:t>ד</w:t></w:r></w:p>')

@@ -1095,7 +1095,7 @@ class Api:
         """The save dialog asks only about the typed file. A list beside it that this window did not write, or that someone
         wrote in since, is not replaced: the new one is saved under the next free number."""
         found, n = path, 1
-        while found.exists() and self._lists_written.get(found) != _digest(found):
+        while found.exists() and (self._lists_written.get(found) is None or self._lists_written[found] != _digest(found)):
             n += 1
             found = path.with_name(f"{path.stem} {n}{path.suffix}")
         return found

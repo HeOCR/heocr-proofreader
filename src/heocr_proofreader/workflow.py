@@ -40,10 +40,15 @@ class _FinishUndo:
 class _ReviewExport:
     """Read the same book text as the proofreader, including repeat choices."""
 
-    def __init__(self, session):
-        self.book = session.store.book
+    def __init__(self, session, pages: tuple[int, int] | None = None):
         self.page = session.store.page
         self.text = session._reviewed
+        self.scan = session.store.scan  # the Ben-Yehuda export cuts pictures from the scans
+        if pages is None:
+            self.book = session.store.book
+        else:  # only pages first to last (1 = the first page of the book): the book as the export sees it
+            first, last = pages
+            self.book = lambda: replace(session.store.book(), pages=session.store.book().pages[first - 1:last])
 
 
 def set_consent(settings: Settings, consent: str, parts: Parts | None = None) -> None:
@@ -694,17 +699,33 @@ class Session:
             self._wake.notify_all()
             return pages
 
-    def export(self, target: str | Path, *, preserve_lines: bool = False, preset: str = 'layout') -> dict:
+    def export(self, target: str | Path, *, preserve_lines: bool = False, preset: str = 'layout',
+               pages: tuple[int, int] | None = None) -> dict:
         with self._lock:
+            source = _ReviewExport(self, self._range(pages))
             if preset != 'layout':
-                return self.parts.export.export_docx(_ReviewExport(self), Path(target), preset=preset)
+                return self.parts.export.export_docx(source, Path(target), preset=preset)
             if preserve_lines:
-                return self.parts.export.export_docx(_ReviewExport(self), Path(target), preserve_lines=True)
-            return self.parts.export.export_docx(_ReviewExport(self), Path(target))
+                return self.parts.export.export_docx(source, Path(target), preserve_lines=True)
+            return self.parts.export.export_docx(source, Path(target))
 
-    def export_text(self, target: str | Path, *, keep_marks: bool = True, preset: str = 'layout') -> dict:
+    def export_text(self, target: str | Path, *, keep_marks: bool = True, preset: str = 'layout',
+                    pages: tuple[int, int] | None = None) -> dict:
         with self._lock:
-            return self.parts.export.export_text(_ReviewExport(self), Path(target), keep_marks=keep_marks, preset=preset)
+            return self.parts.export.export_text(_ReviewExport(self, self._range(pages)), Path(target), keep_marks=keep_marks, preset=preset)
+
+    def _range(self, pages: tuple[int, int] | None) -> tuple[int, int] | None:
+        """Pages first to last as numbers from 1, kept inside the book; None for the whole book."""
+        if pages is None:
+            return None
+        count = len(self.store.book().pages)
+        first, last = pages
+        if not (isinstance(first, int) and isinstance(last, int)) or isinstance(first, bool) or isinstance(last, bool):
+            raise PartError('bad_change')
+        first, last = max(1, first), min(count, last)
+        if first > last:
+            raise PartError('bad_change')
+        return (first, last) if (first, last) != (1, count) else None
 
     # -- helpers -----------------------------------------------------------------------------------
 

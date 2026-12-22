@@ -107,6 +107,30 @@ function status(key, values) {
   showMessage(target, key, values);
 }
 
+// An unexpected failure: its code, and the details (version, system, where it failed; nothing of the book) to copy and send.
+function showFailure(error) {
+  const target = document.querySelector("dialog[open] .dialog-status") ?? $("status");
+  showMessage(target, "exportFailed", {code: error.code}, "warning");
+  const box = el("textarea", error.details);
+  box.readOnly = true;
+  box.rows = 6;
+  box.className = "failure-details";
+  box.dir = "ltr";
+  const copy = button(t("copyDetails"), async () => {
+    box.select();
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(error.details);
+      copied = true;
+    } catch {
+      copied = document.execCommand?.("copy") === true;
+    }
+    if (copied) copy.textContent = t("detailsCopied");
+  });
+  copy.className = "failure-copy";
+  target.append(copy, box);
+}
+
 function showMessage(target, key, values, sign = problems.has(key) ? "warning" : null) {
   const text = key ? t(key, values) : "";
   const warning = sign === "warning";
@@ -119,7 +143,7 @@ function showMessage(target, key, values, sign = problems.has(key) ? "warning" :
 
 async function request(name, ...args) {
   const result = await api()[name](...args);
-  if (result?.error) throw Object.assign(new Error(result.error), {reason: result.reason});
+  if (result?.error) throw Object.assign(new Error(result.error), {reason: result.reason, code: result.code, details: result.details});
   return result;
 }
 
@@ -133,7 +157,8 @@ async function act(work) {
   try {
     await work();
   } catch (error) {
-    status(error.message);
+    if (error.details) showFailure(error);
+    else status(error.message);
   } finally {
     state.busy = false;
   }
@@ -688,7 +713,31 @@ function chooseFile(source = "files", fresh = true) {
   });
 }
 
+// The book the library was opened from, so that the person can go back to it.
+function paintLibraryBack() {
+  const back = state.cameFrom && state.libraryBooks.find(book => book.id === state.cameFrom.id);
+  $("library-back").hidden = !back;
+  if (back) $("library-back-label").textContent = t("backToBook", {title: `\u2068${back.title}\u2069`});
+}
+
+function askRemove(books) {
+  $("remove-text").textContent = books.length === 1
+    ? t("removeOneText", {title: `\u2068${books[0].title}\u2069`}) : t("removeAllText", {count: books.length});
+  $("remove-dialog").querySelector(".dialog-status").textContent = "";
+  $("remove-confirm").onclick = () => act(async () => {
+    await request("delete_books", books.map(book => book.id));
+    $("remove-dialog").close();
+    if (books.some(book => book.id === state.cameFrom?.id)) state.cameFrom = null;
+    await loadLibrary();
+  });
+  $("remove-dialog").showModal();
+}
+$("remove-cancel").onclick = () => $("remove-dialog").close();
+$("remove-all-books").onclick = () => askRemove(state.libraryBooks);
+$("library-back").onclick = () => act(async () => openBook(await request("open_book", state.cameFrom.id)));
+
 async function showLibrary() {
+  if (state.book?.folder) state.cameFrom = {id: state.book.folder};
   preparedPage = null;
   await saveVisits(takeVisits());
   closeEditor(false);
@@ -756,6 +805,8 @@ function drawLibrary(books, focus = true) {
   $("welcome").classList.toggle("empty-library", empty);
   $("no-books").hidden = !empty;
   $("welcome-open").classList.toggle("primary", empty);
+  $("remove-all-books").hidden = books.length < 2;
+  paintLibraryBack();
   const continueBook = books.find(book => book.started && book.done !== null && book.done < book.total);
   const date = new Intl.DateTimeFormat(state.language === "he" ? "he-IL" : "en", {dateStyle: "medium"});
   $("books").replaceChildren(...books.map(book => {
@@ -784,7 +835,8 @@ function drawLibrary(books, focus = true) {
     progress.hidden = book.done === null;
     progress.setAttribute("aria-hidden", "true");
     progress.append(bar);
-    row.append(group, action, progress);
+    const remove = button(t("removeBook"), () => askRemove([book]), "quiet-button remove-book");
+    row.append(group, action, remove, progress);
     return row;
   }));
   if (focus) ($("books").querySelector(".primary") ?? $("books").querySelector(".library-title") ?? $("welcome-open")).focus();
@@ -1421,7 +1473,11 @@ async function showExport() {
   $("close-export").classList.remove("primary");
   $("export-path").hidden = $("reveal-export").hidden = true;
   $("export-dialog").querySelector(".dialog-status").textContent = "";
-  $("save-export").hidden = $("save-export-by").hidden = false;
+  $("export-kind").value = "ready";
+  showExportKind();
+  $("export-first").max = $("export-last").max = pages.length;
+  $("export-first").value = 1;
+  $("export-last").value = pages.length;
   $("export-dialog").showModal();
 }
 
@@ -2515,9 +2571,33 @@ $("finished-word").onclick = () => {
 $("reveal-export").onclick = () => act(() => request("reveal_export"));
 $("export").onclick = () => act(showExport);
 $("close-export").onclick = $("dismiss-export").onclick = () => $("export-dialog").close();
-const saveExport = benYehuda => act(async () => {
-  const result = await request("export_word", $("export-layout").checked, benYehuda);
-  if (result) {
+// The pages to export: null for all, else [first, last]; a range that is not a range is told to the person.
+function exportRange() {
+  const count = state.book.pages.length;
+  const first = $("export-first").valueAsNumber, last = $("export-last").valueAsNumber;
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > count || first > last) throw new Error("exportRangeBad");
+  return first === 1 && last === count ? [null, null] : [first, last];
+}
+
+function showExportKind() {
+  const kind = $("export-kind").value;
+  $("layout-option").hidden = kind === "by";
+  $("marks-option").hidden = kind !== "text";
+}
+$("export-kind").onchange = showExportKind;
+
+const saveExport = () => act(async () => {
+  const [first, last] = exportRange();
+  const kind = $("export-kind").value;
+  const result = kind === "text"
+    ? await request("export_text", $("text-marks").checked, $("export-layout").checked, first, last)
+    : await request("export_word", $("export-layout").checked, kind === "by", first, last);
+  if (!result) return;
+  if (kind === "text") {
+    showMessage($("export-result"), "textSaved", {}, "check");
+    $("export-path").textContent = result.path ?? "";
+    $("export-path").hidden = $("reveal-export").hidden = !result.path;
+  } else {
     exportCounts(result.undone.length, result.strong);
     $("export-counts").hidden = $("export-ready").hidden = true;
     $("close-export").classList.add("primary");
@@ -2525,23 +2605,9 @@ const saveExport = benYehuda => act(async () => {
     $("export-path").textContent = result.path ?? "";
     $("export-path").hidden = $("reveal-export").hidden = !result.path;
     $("close-export").focus();
-    $("save-export").hidden = $("save-export-by").hidden = true;
   }
 });
-$("save-export").onclick = () => saveExport(false);
-$("save-export-by").onclick = () => saveExport(true);
-$("menu-export-by").onclick = () => {
-  $("book-menu").open = false;
-  act(showExport);
-};
-$("save-text").onclick = () => act(async () => {
-  const result = await request("export_text", $("text-marks").checked, $("export-layout").checked);
-  if (result) {
-    showMessage($("export-result"), "textSaved", {}, "check");
-    $("export-path").textContent = result.path ?? "";
-    $("export-path").hidden = $("reveal-export").hidden = !result.path;
-  }
-});
+$("save-export").onclick = saveExport;
 $("close-readers").onclick = $("close-reader-footer").onclick = () => $("readers-dialog").close();
 $("readers-dialog").onclose = () => $("key-forms").replaceChildren();
 $("key-panel").ontoggle = () => {

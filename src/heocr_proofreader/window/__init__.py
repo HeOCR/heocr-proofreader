@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import webbrowser
@@ -22,6 +23,7 @@ from heocr_proofreader.store import Store, now
 from heocr_proofreader.workflow import UNDO, Session, set_consent
 
 from .credits import catalog
+from .failure import describe
 from .search import BookSearch
 from .word import read_word, read_word_anchors
 
@@ -153,6 +155,7 @@ class Api:
         generation = self._generation
         self._session = self._make_session(store, lambda name, data: self._event(generation, name, data))
         book = self._session.book_view()
+        book["folder"] = getattr(getattr(store, "folder", None), "name", "")  # the library's name for this book: to open it again from the library
         self._set_window_title(book.get("title"))
         self._book_id = book["id"]
         self._opened_at = now()
@@ -344,6 +347,40 @@ class Api:
                 return {"error": "unreadable"}
             except (OSError, ValueError):
                 return {"error": "unreadable"}
+
+    def delete_books(self, names: list[str]) -> dict:
+        """Remove books from the library: their scans, readings and edits. Files the person exported are not touched.
+
+        Only books the library lists, by their folder names. If one of them is the open book, it is closed first."""
+        if not isinstance(names, list) or not names or not all(isinstance(name, str) for name in names):
+            return {"error": "bad_change"}
+        with self._lock:
+            try:
+                found = [path for path in Store.books(self._settings.library_folder) if path.name in names]
+            except OSError:
+                return {"error": "unreadable"}
+            if len(found) != len(set(names)):
+                return {"error": "unreadable"}
+            self._stop()
+            removed = 0
+            for path in found:
+                try:
+                    ident = Store(path).book().id
+                except (OSError, ValueError):
+                    ident = path.name
+                try:
+                    shutil.rmtree(path)
+                except OSError:
+                    break
+                self._positions.pop(ident, None)
+                self._positions.pop(path.name, None)
+                removed += 1
+            with self._library_lock:
+                self._library_stale = True
+            if removed != len(found):
+                return {"error": "unreadable", "removed": removed}
+            self._set_window_title()
+            return {"removed": removed}
 
     def new_book(self, source: str = "files") -> dict | None:
         import webview
@@ -799,13 +836,16 @@ class Api:
             except (OSError, ValueError):
                 return {"error": "unreadable"}
 
-    def export_word(self, layout: bool = False, ben_yehuda: bool = False) -> dict | None:
+    def export_word(self, layout: bool = False, ben_yehuda: bool = False, first: int | None = None, last: int | None = None) -> dict | None:
         """Save the book as Word: the proofreading-ready text (default), with ``layout`` the printed lines and layout, or with
         ``ben_yehuda`` a file that follows the Project Ben-Yehuda digitisation rules."""
         import webview
 
         if not isinstance(layout, bool) or not isinstance(ben_yehuda, bool):
             return {"error": "bad_change"}
+        if (first is None) != (last is None):
+            return {"error": "bad_change"}
+        pages = None if first is None else (first, last)
         with self._lock:
             session = self._session
             if session is None:
@@ -828,23 +868,26 @@ class Api:
             if self._session is not session or self._closing.is_set():
                 return {"error": "bad_change"}
             try:
-                result = (session.export(target, preset="ben-yehuda") if ben_yehuda
-                          else session.export(target, preserve_lines=True) if layout
-                          else session.export(target, preset="proofreading-ready"))
+                result = (session.export(target, preset="ben-yehuda", pages=pages) if ben_yehuda
+                          else session.export(target, preserve_lines=True, pages=pages) if layout
+                          else session.export(target, preset="proofreading-ready", pages=pages))
                 self._last_export = target
                 return {**result, "path": str(target)}
             except PartError as error:
                 return {"error": error.code}
             except OSError:
                 return {"error": "unreadable"}
+            except Exception as error:  # anything else: say so, with a code and details to send, not a bare "something went wrong"
+                return describe(error, what="export to Word (Ben-Yehuda)" if ben_yehuda else "export to Word", library=self._settings.library)
 
 
-    def export_text(self, keep_marks: bool = True, layout: bool = False) -> dict | None:
+    def export_text(self, keep_marks: bool = True, layout: bool = False, first: int | None = None, last: int | None = None) -> dict | None:
         """Save the book as a plain .txt, the typed marks (bold, superscript, footnotes) kept or stripped."""
         import webview
 
-        if not isinstance(keep_marks, bool) or not isinstance(layout, bool):
+        if not isinstance(keep_marks, bool) or not isinstance(layout, bool) or (first is None) != (last is None):
             return {"error": "bad_change"}
+        pages = None if first is None else (first, last)
         with self._lock:
             session = self._session
             if session is None:
@@ -868,13 +911,15 @@ class Api:
                 return {"error": "bad_change"}
             try:
                 result = session.export_text(target, keep_marks=keep_marks,
-                                             preset="layout" if layout else "proofreading-ready")
+                                             preset="layout" if layout else "proofreading-ready", pages=pages)
                 self._last_export = target
                 return {**result, "path": str(target)}
             except PartError as error:
                 return {"error": error.code}
             except OSError:
                 return {"error": "unreadable"}
+            except Exception as error:
+                return describe(error, what="save as text", library=self._settings.library)
 
     def credits(self) -> dict:
         with self._lock:

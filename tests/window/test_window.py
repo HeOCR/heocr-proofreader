@@ -14,7 +14,7 @@ from heocr_proofreader.window import UI, Api, page_html
 
 def test_only_expected_bridge_methods_are_public():
     assert {name for name, _ in inspect.getmembers(Api) if not name.startswith("_")} == {
-        "library", "open_book", "new_book", "call", "scan", "updates", "key", "preferences", "preference",
+        "library", "open_book", "new_book", "delete_books", "call", "scan", "updates", "key", "preferences", "preference",
         "donation_status", "send_finished", "retry_donation", "donation_pages", "consent_seen", "import_reference", "import_transcription",
         "export_word", "export_text", "reveal_export", "credits", "open_credit_link", "paste_word", "remember", "page_summaries", "search",
         "new_version", "open_updates",
@@ -69,6 +69,34 @@ def test_open_scan_edit_and_close_without_calling_js(tmp_path, monkeypatch):
         with zipfile.ZipFile(target) as saved:
             assert "word/document.xml" in saved.namelist()
         target.unlink()
+        by = api.export_word(False, True)  # the Ben-Yehuda export through the window, with the book's scans (it once had no way to reach them)
+        assert by["path"] == str(target) and by["pages"] == 3
+        with zipfile.ZipFile(target) as saved:
+            assert "word/document.xml" in saved.namelist()
+        target.unlink()
+        # only some pages: from the second to the third, in the Ben-Yehuda file, the layout file and the text
+        assert api.export_word(False, True, 2, 3)["pages"] == 2
+        assert api.export_word(True, False, 3, 3)["pages"] == 1
+        word_dialog = api._window
+        api._window = SimpleNamespace(create_file_dialog=lambda mode, **_kwargs: str(tmp_path / "fixture.txt"))
+        assert api.export_text(True, False, 1, 2)["pages"] == 2
+        api._window = word_dialog
+        assert api.export_word(False, True, 0, 99)["pages"] == 3  # the range is kept inside the book
+        assert api.export_word(False, True, 3, 2) == {"error": "bad_change"}
+        assert api.export_word(False, True, 2) == {"error": "bad_change"}
+        # an unexpected failure is named, with a code and details to copy, and the details hold no folder names
+        def broken(*_args, **_kwargs):
+            raise KeyError(str(tmp_path / "private-book" / "p1"))
+        real_export = api._session.export
+        monkeypatch.setattr(api._session, "export", broken)
+        failed = api.export_word(False, True)
+        assert failed["error"] == "failed" and re.fullmatch(r"E-[0-9a-f]{6}", failed["code"])
+        assert failed["code"] in failed["details"] and "export to Word (Ben-Yehuda)" in failed["details"]
+        assert str(tmp_path) not in failed["details"] and "private-book" in failed["details"]
+        assert failed == api.export_word(False, True)  # the same failure, the same code
+        monkeypatch.setattr(api._session, "export", real_export)
+        api._last_export = target
+        target.unlink(missing_ok=True)
         assert api.reveal_export() == {"error": "file_missing"}
         api._event(api._generation, "page", {"page": page})
         api._event(api._generation, "page", {"page": page})
@@ -143,3 +171,23 @@ def test_strings_cover_ui_and_architecture_codes_in_both_languages():
     script = (UI / "proofreader.js").read_text(encoding="utf-8")
     assert set(re.findall(r'data-(?:t|title|label|alt)="(\w+)"', template)) <= he.keys()
     assert set(re.findall(r'\b(?:t|status)\("(\w+)"', script)) <= he.keys()
+
+
+def test_delete_books_removes_only_the_books_asked_for(tmp_path):
+    api = Api(Settings(library=str(tmp_path)))
+    try:
+        for name in ("a", "b", "c"):
+            folder = tmp_path / f"{name}.heocrbook"
+            (folder / "pages").mkdir(parents=True)
+            (folder / "book.json").write_text(json.dumps({"id": name, "title": name, "pages": []}), "utf-8")
+        outside = tmp_path / "keep"
+        outside.mkdir()
+        (tmp_path / "export.docx").write_bytes(b"x")
+        assert api.delete_books([]) == {"error": "bad_change"}
+        assert api.delete_books("a.heocrbook") == {"error": "bad_change"}
+        assert api.delete_books(["../keep"]) == {"error": "unreadable"}
+        assert api.delete_books(["keep"]) == {"error": "unreadable"}
+        assert api.delete_books(["a.heocrbook", "b.heocrbook"]) == {"removed": 2}
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["c.heocrbook", "export.docx", "keep"]
+    finally:
+        api._stop()

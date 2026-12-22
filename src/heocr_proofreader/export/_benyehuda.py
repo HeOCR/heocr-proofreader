@@ -311,7 +311,7 @@ def _page_figures(scan, lines) -> list[Blk]:
             data, size = _figures.crop(scan, box)
             blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size))
         return blocks
-    except (OSError, ValueError):
+    except Exception:  # the pictures are a bonus: whatever goes wrong with one scan, the text is still exported
         return []
 
 

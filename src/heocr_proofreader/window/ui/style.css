@@ -382,3 +382,23 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 #sign-hint { margin: .2rem 0; font: 500 13px/1.5 var(--mono), var(--ui); color: var(--text) }
 #find-coverage:empty { display: none }
 .word sup { font-size: .7em; line-height: 0 }
+
+/* the export dialog: which pages, which kind of file; and the details of a failure to copy */
+.export-range { border: 1px solid var(--line, #c9c9c9); border-radius: 8px; padding: .5rem .75rem; margin: .5rem 0 }
+.export-range legend { padding: 0 .4rem }
+.export-range input { width: 5.5em }
+.export-range label { margin-inline-end: 1rem }
+.export-kind { display: flex; align-items: center; gap: .5rem; flex-basis: 100% }
+.failure-details { display: block; width: 100%; box-sizing: border-box; margin-top: .5rem; font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace }
+.failure-copy { margin-top: .5rem }
+.dialog-status.problem { flex-wrap: wrap }
+.dialog-status .failure-details { flex-basis: 100% }
+
+/* The word editor sits in the list of lines. It stays inside the pane, whatever the window or the text size, and above the lines
+   that follow it (their words are positioned too, and would otherwise be painted over its buttons). */
+#text { overflow-x: auto }
+.editor { z-index: 2; box-sizing: border-box; max-inline-size: calc(100% + 2 * var(--text-inset)); min-width: 0; overflow-wrap: anywhere }
+.editor-content, #editor-content, #editor-form, .editor-footer, .editor-actions { min-width: 0; max-inline-size: 100% }
+#spread, .pane { min-width: 0 }
+.library-book .remove-book { color: var(--muted) }
+#library-back { margin-block: .25rem }

@@ -52,8 +52,7 @@ INLINE_ICONS
         <button id="menu-paste"><svg class="ico" aria-hidden="true"><use href="#icon-paste"/></svg><span data-t="pasteTitle"></span></button>
         <button id="menu-transcription"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="transcriptionTitle"></span></button>
         <button id="menu-reference"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="referenceTitle"></span></button>
-        <button id="export"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportWord"></span></button>
-        <button id="menu-export-by"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportBenYehuda"></span></button>
+        <button id="export"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportDocument"></span></button>
         <button id="key-help"><svg class="ico" aria-hidden="true"><use href="#icon-keyboard"/></svg><span data-t="keyHelp"></span></button>
         <button id="book-settings"><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settings"></span></button>
         <button id="book-language"><svg class="ico" aria-hidden="true"><use href="#icon-language"/></svg><span data-t="otherLanguage"></span></button>
@@ -74,6 +73,7 @@ INLINE_ICONS
 <main id="welcome" class="welcome" data-label="library">
   <div class="library-inner">
     <h1 data-t="welcome"></h1>
+    <button id="library-back" type="button" class="quiet-button" hidden><svg class="ico flip" aria-hidden="true"><use href="#icon-back"/></svg><span id="library-back-label"></span></button>
     <p class="quiet autosave-note" data-t="autosaveNote"></p>
     <div id="updates-ask" class="updates-ask" hidden>
       <p data-t="updatesAsk"></p>
@@ -87,6 +87,7 @@ INLINE_ICONS
     <p id="library-status" class="quiet" role="status" hidden></p>
     <button id="library-retry" type="button" class="quiet-button" data-t="libraryRetry" hidden></button>
     <ul id="books" data-label="books"></ul>
+    <button id="remove-all-books" type="button" class="quiet-button" hidden data-t="removeAllBooks"></button>
     <section id="open-panel" data-label="open">
       <h2 id="no-books" data-t="noBooks" hidden></h2>
       <div id="open-actions">
@@ -111,7 +112,7 @@ INLINE_ICONS
   <div id="page-saved" class="quiet" hidden>
     <span id="page-saved-text" role="status"></span>
     <button id="back-to-saved" type="button" class="quiet-button" data-t="backToSaved"></button>
-    <button id="export-finished" type="button" class="primary" data-t="exportWord" hidden></button>
+    <button id="export-finished" type="button" class="primary" data-t="exportDocument" hidden></button>
   </div>
   <div id="spread">
     <section id="scan-pane" class="pane" data-label="scan">
@@ -584,26 +585,47 @@ INLINE_ICONS
   <ul id="complete-counts" class="figures"></ul>
   <div class="dialog-actions">
     <button id="finished-library" data-t="backLibrary"></button>
-    <button id="finished-word" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportWord"></span><kbd aria-hidden="true">↵</kbd></button>
+    <button id="finished-word" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportDocument"></span><kbd aria-hidden="true">↵</kbd></button>
+  </div>
+</dialog>
+<dialog id="remove-dialog" aria-labelledby="remove-title">
+  <div class="dialog-heading">
+    <h2 id="remove-title" data-t="removeTitle"></h2>
+  </div>
+  <p id="remove-text"></p>
+  <p class="dialog-status quiet" role="status"></p>
+  <div class="dialog-actions">
+    <button id="remove-cancel" type="button" data-t="close"></button>
+    <button id="remove-confirm" type="button" class="primary" data-t="removeConfirm"></button>
   </div>
 </dialog>
 <dialog id="export-dialog" aria-labelledby="export-title">
   <div class="dialog-heading">
-    <h2 id="export-title" data-t="exportWord"></h2>
+    <h2 id="export-title" data-t="exportDocument"></h2>
     <button id="dismiss-export" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
   </div>
   <p id="export-ready" class="result-line" hidden></p>
   <p id="export-result" class="result-line" aria-live="polite"></p>
   <p id="export-path" dir="auto" hidden></p>
   <ul id="export-counts" class="figures"></ul>
+  <fieldset id="export-range" class="export-range">
+    <legend data-t="exportPages"></legend>
+    <label><span data-t="exportFrom"></span> <input id="export-first" type="number" min="1" step="1" inputmode="numeric"></label>
+    <label><span data-t="exportTo"></span> <input id="export-last" type="number" min="1" step="1" inputmode="numeric"></label>
+    <p class="quiet" data-t="exportRangeHint"></p>
+  </fieldset>
   <p class="dialog-status quiet" role="status"></p>
   <div class="dialog-actions">
     <button id="close-export" data-t="close"></button>
     <button id="reveal-export" data-t="revealExport" hidden></button>
-    <label class="inline-check"><input id="export-layout" type="checkbox"><span data-t="exportLayout"></span></label>
-    <label class="inline-check"><input id="text-marks" type="checkbox" checked><span data-t="textKeepMarks"></span></label>
-    <button id="save-text"><span data-t="saveText"></span></button>
-    <button id="save-export-by"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportBenYehuda"></span></button>
+    <label class="export-kind"><span data-t="exportKind"></span>
+      <select id="export-kind">
+        <option value="ready" data-t="exportKindReady"></option>
+        <option value="by" data-t="exportKindBy"></option>
+        <option value="text" data-t="exportKindText"></option>
+      </select></label>
+    <label id="layout-option" class="inline-check"><input id="export-layout" type="checkbox"><span data-t="exportLayout"></span></label>
+    <label id="marks-option" class="inline-check" hidden><input id="text-marks" type="checkbox" checked><span data-t="textKeepMarks"></span></label>
     <button id="save-export" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="chooseWordFile"></span></button>
   </div>
 </dialog>

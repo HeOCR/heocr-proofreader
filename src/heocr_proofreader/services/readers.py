@@ -34,6 +34,8 @@ PROMPT = ("דיגיטציה מלאה של העמוד. אל תשנה דבר בט�
           "תעתק כל שורה מודפסת בשורה נפרדת. בשירה השאר שורה ריקה בין בתים.")
 FRAGMENT_PROMPT = "\nהתמונה מכילה רק חלק מן העמוד. תעתק רק את מה שנראה בה."
 TIMEOUT = 240
+# A key check holds the window's other actions until it answers: it gets far less than a page reading.
+KEY_CHECK_TIMEOUT = 20
 ANSWER_TIMEOUT = 900
 """A page that was sent may take long (the longest answer seen took 411 seconds). But a connection can die without a word, when
 a laptop sleeps or the network changes, and then the reader must be free again."""
@@ -438,7 +440,8 @@ def check_service_key(service, store, endpoint=None):
         else:
             host, path = "api.anthropic.com", "/v1/models"
             headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
-        response = request(host, path, "GET", headers, None, threading.Event(), endpoint)
+        response = request(host, path, "GET", headers, None, threading.Event(), endpoint,
+                           deadline=time.monotonic() + KEY_CHECK_TIMEOUT)
         if isinstance(response, str):
             return "no_network"
         status, data = response

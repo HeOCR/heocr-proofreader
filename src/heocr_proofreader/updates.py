@@ -1,6 +1,7 @@
 """Is there a newer Proofreader? Only when the person said yes (``Settings.updates``): one question to GitHub's list of
 this app's releases, at most once a day. Nothing about the person or their books is sent; the answer is the release's
-version and its page. The app never downloads or installs anything by itself: the person opens the release page."""
+version. The app never downloads or installs anything by itself: the person opens the download page on our site, never
+GitHub's page, which is made for programmers."""
 
 from __future__ import annotations
 
@@ -18,7 +19,8 @@ from heocr_proofreader import __version__, net
 
 HOST = "api.github.com"
 PATH = "/repos/HeOCR/heocr-proofreader/releases?per_page=20"
-RELEASES = "https://github.com/HeOCR/heocr-proofreader/releases"
+DOWNLOAD_PAGE = "https://heocr.org/proofreader.html"
+GUIDE = "https://heocr.org/proofreader-guide.html"  # in Hebrew, with pictures
 EMAIL_SIGNUP = ""  # the mailing list's sign-up page, once there is one; until then the window says it is coming
 DAY = 24 * 60 * 60
 _STAGES = {"alpha": 0, "beta": 1, "rc": 2}
@@ -44,7 +46,7 @@ def newest(releases: object, current: str = __version__) -> dict | None:
         if key is None or mine is None or key <= mine or best and key <= best[0]:
             continue
         tag = release["tag_name"]
-        best = key, {"version": tag.removeprefix("v"), "url": f"{RELEASES}/tag/{tag}"}
+        best = key, {"version": tag.removeprefix("v"), "url": DOWNLOAD_PAGE}
     return best[1] if best else None
 
 
@@ -77,7 +79,8 @@ def check(state_file: Path, current: str = __version__, now: Callable[[], float]
     checked = state.get("checked")
     if type(checked) in (int, float) and 0 <= now() - checked < DAY:
         found = state.get("found")
-        return found if isinstance(found, dict) and newest([{"draft": False, "tag_name": "v" + str(found.get("version"))}], current) else None
+        # Made again from the version alone: an answer an older app kept has GitHub's address in it.
+        return newest([{"draft": False, "tag_name": "v" + str(found.get("version"))}], current) if isinstance(found, dict) else None
     releases = get()
     if releases is None:
         return None

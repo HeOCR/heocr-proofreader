@@ -7,7 +7,7 @@ The app skips lines without text. Since consent version 3 (beta.11) a page carri
 - the corrected text, including line kinds, paragraph numbers, footnote marks and print type;
 - the title you entered in the book's details (blank if you left it blank);
 - the OCR draft: each machine reading of the page that succeeded, as reader name, family, model version and its lines (text and kind), never the service's raw answer;
-- the page's full action log: every change you made, in order (each fix, typing, deletion, confirmation and undo), with its UTC time and source as the app records them in `log.jsonl`. Consent version 4 distinguishes human edits, Gemini choices and choices from other readers. Older entries without a source are marked unknown;
+- the page's full action log: every change you made, in order (each fix, typing, deletion, confirmation and undo), with its UTC time and source as the app records them in `log.jsonl`. Consent version 4 distinguishes human edits, Gemini choices and choices from other readers. Older entries without a source are marked unknown. When the text has raised (superscript) letters, one more row, `superscripts`, gives their places: the line and the character ranges in it. That row has no time;
 - a random book key, so the pages of one book stay together;
 - a random contributor code, made once per installation and kept in the app folder;
 - the app version, the consent text version and a random page ID. The app keeps the ID locally so a later correction replaces the earlier copy.

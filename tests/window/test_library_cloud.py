@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event
 from types import SimpleNamespace
 
 import pytest
@@ -32,7 +32,7 @@ def evicted_library(tmp_path, monkeypatch, fail=False):
 
     def download(path, *args, **kwargs):
         if Path(path).is_relative_to(far.folder) and (args[:1] or [kwargs.get("mode", "r")])[0] == "rb":  # a download
-            reading.append(Path(path).name)
+            reading.append(Path(path))
             assert release.wait(5)
             if fail:
                 raise OSError(60, "Operation timed out")
@@ -40,6 +40,7 @@ def evicted_library(tmp_path, monkeypatch, fail=False):
 
     monkeypatch.setattr(store_module, "_dataless", lambda path: path.is_relative_to(far.folder) and path.name != "book.json")
     monkeypatch.setattr(store_module, "open", download, raising=False)
+    monkeypatch.setattr(store_module, "DOWNLOAD_WAITS", (0, 0))
     monkeypatch.setattr(Settings, "save", lambda self: None)
     monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN=1, FOLDER=2)))
     monkeypatch.setattr("heocr_proofreader.window.Session",
@@ -63,7 +64,7 @@ def test_a_book_in_icloud_is_downloaded_off_the_bridge_and_everything_else_keeps
         assert waiting["loading"] and waiting["cloud"] and reading  # it began the download, and did not wait for it
         files = sum(1 for path in far.folder.rglob("*") if path.is_file() and path.name != "book.json")
         assert quick(lambda: api.book_download(far.folder.name))["total"] == files
-        assert len(reading) == 1  # one download for the book, however often the window asks
+        assert len(reading) == len(set(reading))  # one download for the book, however often the window asks
         assert quick(lambda: api.preference("updates", "no"))["updates"] == "no"
         assert quick(lambda: api.new_book("files")) is None
         assert quick(lambda: api.library())  # the library can be read again
@@ -79,13 +80,15 @@ def test_a_book_in_icloud_is_downloaded_off_the_bridge_and_everything_else_keeps
 
 
 def test_a_download_that_fails_says_so_and_can_be_tried_again(tmp_path, monkeypatch):
-    api, _near, far, release, _reading = evicted_library(tmp_path, monkeypatch, fail=True)
+    api, _near, far, release, reading = evicted_library(tmp_path, monkeypatch, fail=True)
     release.set()
     for _ in range(50):
         found = api.book_download(far.folder.name)
         if not found.get("loading"):
             break
-    assert found == {"error": "cloud_unavailable"}
+    assert found["error"] == "cloud_unavailable"
+    assert (far.folder / found["file"]).is_file()  # the file that did not come is named
+    assert reading.count(far.folder / found["file"]) == 3  # after it was asked for three times
     assert api.open_book(far.folder.name)["error"] == "cloud_unavailable"
     monkeypatch.setattr(store_module, "_dataless", lambda path: False)  # back on the disk now
     assert api.open_book(far.folder.name)["title"] == "רחוק"
@@ -134,8 +137,82 @@ def test_download_reads_only_the_files_that_are_in_icloud(tmp_path, monkeypatch)
     assert read == []
 
 
+def test_a_book_s_files_are_asked_of_icloud_several_at_a_time(tmp_path, monkeypatch):
+    store = create_book(SCANS, tmp_path, "רחוק")
+    evicted = [path for path in store.folder.rglob("*") if path.is_file()]
+    monkeypatch.setattr(store_module, "_dataless", lambda path: True)
+    monkeypatch.setattr(store_module, "DOWNLOADS", 3)
+    together, real, read = Barrier(3), open, []
+
+    def download(path, *args, **kwargs):
+        read.append(Path(path))
+        if len(read) <= 3:
+            together.wait(5)  # goes on only when three files are being read at once
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(store_module, "open", download, raising=False)
+    progress = []
+    store.download(lambda left, total: progress.append(left))
+    assert sorted(read) == sorted(evicted) and progress == list(range(len(evicted), -1, -1))
+
+
+def test_a_file_that_comes_the_second_time_is_no_failure(tmp_path, monkeypatch):
+    store = create_book(SCANS, tmp_path, "רחוק")
+    shaky, tries, real = store.folder / "book.json", [], open
+
+    def download(path, *args, **kwargs):
+        if Path(path) == shaky:
+            tries.append(1)
+            if len(tries) == 1:
+                raise OSError(60, "Operation timed out")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(store_module, "_dataless", lambda path: True)
+    monkeypatch.setattr(store_module, "DOWNLOAD_WAITS", (0, 0))
+    monkeypatch.setattr(store_module, "open", download, raising=False)
+    progress = []
+    store.download(lambda left, total: progress.append(left))
+    assert len(tries) == 2 and progress[-1] == 0
+
+
+def test_an_icloud_that_never_answers_is_told_and_not_waited_for(tmp_path, monkeypatch):
+    store = create_book(SCANS, tmp_path, "רחוק")
+    release, real = Event(), open
+    monkeypatch.setattr(store_module, "_dataless", lambda path: True)
+    monkeypatch.setattr(store_module, "DOWNLOAD_STALLED", 0.2)
+    monkeypatch.setattr(store_module, "open", lambda path, *a, **k: (release.wait(5), real(path, *a, **k))[1], raising=False)
+    try:
+        with pytest.raises(OSError) as stalled:
+            quick(store.download)
+        assert Path(stalled.value.filename).is_file()
+    finally:
+        release.set()
+
+
+def test_a_file_icloud_refuses_ends_the_download_at_once(tmp_path, monkeypatch):
+    """The other files may still be waiting for iCloud then: they are not waited for."""
+    store = create_book(SCANS, tmp_path, "רחוק")
+    release, refused, real = Event(), store.folder / "book.json", open
+
+    def download(path, *args, **kwargs):
+        if Path(path) == refused:
+            raise OSError(60, "Operation timed out")
+        release.wait(5)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(store_module, "_dataless", lambda path: True)
+    monkeypatch.setattr(store_module, "DOWNLOAD_WAITS", (0, 0))
+    monkeypatch.setattr(store_module, "open", download, raising=False)
+    try:
+        with pytest.raises(OSError, match="timed out") as refusal:
+            quick(store.download)
+        assert Path(refusal.value.filename) == refused
+    finally:
+        release.set()
+
+
 @pytest.mark.skipif(not shutil.which("node"), reason="Node runs the window's script")
-def test_every_library_button_works_while_the_library_and_a_book_are_still_downloading():
+def test_every_library_button_works_while_the_library_and_a_book_are_still_downloading(capsys):
     """The window's own script, on a stand-in page: the library is in iCloud and still loading, a book is opened and its
     download never ends. Every button on the library screen must still do its work, and none may find the actions held."""
     ids = []
@@ -150,7 +227,8 @@ def test_every_library_button_works_while_the_library_and_a_book_are_still_downl
     harness = HARNESS.replace("IDS", json.dumps(ids)).replace("STRINGS_JSON", strings).replace("SCRIPT", json.dumps(script))
     result = subprocess.run([shutil.which("node"), "-"], input=harness, text=True, encoding="utf-8",
                             capture_output=True, timeout=30)
-    print(result.stdout.strip())  # the first response after Open, in ms
+    with capsys.disabled():  # in the CI log also when it passes: how long each button took to answer
+        print("\n" + result.stdout.strip())
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -266,11 +344,14 @@ run(document, window, navigator, localStorage, location, ResizeObserver, Interse
     if (["welcome-open", "open-folder", "updates-yes", "updates-no", "library-retry", "settings", "update-open"].includes(id)) {
       while (calls.length === before && performance.now() - start < LIMIT_MS) await tick(5);
       assert.ok(calls.length > before, `${id} did nothing within ${LIMIT_MS} ms`);
+      console.log(`${id} answered in ${Math.round(performance.now() - start)} ms`);
     }
-    while (state.busy && performance.now() - start < LIMIT_MS) await tick(5);  // its own short action ends
-    assert.equal(state.busy, false, `${id} left the actions held`);
+    // Its own short action ends. While a file is being chosen, a click on another "open" button is rightly ignored.
+    while ((state.busy || state.importing) && performance.now() - start < LIMIT_MS) await tick(5);
+    assert.ok(!state.busy && !state.importing, `${id} left the actions held`);
   }
-  assert.ok(calls.includes("new_book") && calls.filter(name => name === "preference").length >= 2);
+  assert.equal(calls.filter(name => name === "new_book").length, 2);  // "open file" and "open folder", each by its own click
+  assert.ok(calls.filter(name => name === "preference").length >= 2);
   // And a remove, with its confirmation.
   element("#remove-all-books").onclick();
   element("#remove-confirm").onclick();
@@ -284,8 +365,11 @@ run(document, window, navigator, localStorage, location, ResizeObserver, Interse
   await tick(50);
   assert.equal(state.busy, false);
   assert.ok(downloading(), "the book's row says it is downloading");
+  state.busy = true;  // another button is at work in the moment the download ends: the open waits for it, and is not dropped
   downloaded = true;
   await tick(600);
+  assert.ok(!calls.includes("open_book"));
+  state.busy = false;
   await again;
   assert.ok(calls.includes("open_book"));
   assert.ok(!downloading(), "the row's wait ends with it");

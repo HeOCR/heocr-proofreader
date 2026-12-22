@@ -43,7 +43,7 @@ Save as Word shows the number of unfinished pages and remaining strong marks bef
 
 From the transcription, press **Ctrl/Cmd+Enter** to mark the page as read. Save an open correction first.
 
-Open **Keyboard shortcuts** in the book menu for the shortcuts and the number associated with each line kind. When all pages are done, the book completion dialog shows the completed pages and the donations recorded on this computer. After saving a Word document, **Show in folder** reveals the file.
+Open **Keyboard shortcuts** in the book menu for the shortcuts and the number associated with each line kind. In the Hebrew interface it is called **עזרה וקיצורי מקשים**, and starts with a button that opens the guide with pictures on heocr.org in the browser. When all pages are done, the book completion dialog shows the completed pages and the donations recorded on this computer. After saving a Word document, **Show in folder** reveals the file.
 
 ## Editing lines
 

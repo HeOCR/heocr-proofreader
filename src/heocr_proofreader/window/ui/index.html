@@ -110,6 +110,7 @@ INLINE_ICONS
   <p id="review-banner" class="review-banner" role="status" hidden></p>
   <div id="stats-bar" class="stats-bar">
     <span id="page-stats"></span>
+    <button id="book-rights" type="button" class="quiet-button" aria-haspopup="dialog" data-title="bookDetails"></button>
     <button id="show-history" type="button" class="quiet-button" aria-haspopup="dialog" data-t="history"></button>
     <span class="spacer"></span>
     <button id="book-contribute" type="button" class="quiet-button" aria-haspopup="dialog" data-title="contributeHelp"><svg class="ico" aria-hidden="true"><use href="#icon-donate"/></svg><span data-t="contribute"></span></button>
@@ -279,6 +280,14 @@ INLINE_ICONS
     <button value="cancel" class="primary" autofocus data-t="backToPage"></button>
     <button value="soft" id="finish-soft" data-t="acceptSoft"></button>
     <button value="finish" data-t="finishAnyway"></button>
+  </form>
+</dialog>
+<dialog id="rights-dialog" role="alertdialog" aria-labelledby="rights-title">
+  <h2 id="rights-title"></h2>
+  <p id="rights-question"></p>
+  <form method="dialog" class="dialog-actions">
+    <button value="cancel" class="primary" autofocus data-t="rightsDontSend"></button>
+    <button value="send" data-t="rightsSend"></button>
   </form>
 </dialog>
 <p id="live" class="visually-hidden" role="status"></p>

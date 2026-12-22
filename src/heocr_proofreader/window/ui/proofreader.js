@@ -958,6 +958,7 @@ function showBookDetails(first = false) {
   $("scan-from").value = book.scan_from;
   form.elements.print.value = book.print;
   $("instructions").value = book.instructions;
+  $("instructions-field").hidden = !book.instructions && !book.families.some(family => family !== "heocr");  // only the services read them
   $("save-book").textContent = t(first ? "continueToPage" : "save");
   $("book-dialog").showModal();
 }
@@ -1587,6 +1588,15 @@ function showKeyboardHelp() {
   $("close-key-help").focus();
 }
 
+function drawUnread() {
+  const typed = $("export-kind").value === "typed";
+  const unread = typed ? "" : unreadPages(state.book.pages, $("export-first").valueAsNumber || 1,
+                                          $("export-last").valueAsNumber || state.book.pages.length);
+  $("export-unread").hidden = !unread;
+  $("export-unread-pages").textContent = t(state.book.reading_all ? "exportUnreadRunning" : "exportUnread", {pages: `\u2068${unread}\u2069`});
+  $("export-read-all").hidden = state.book.reading_all;
+}
+
 async function showExport() {
   closeEditor(false);
   state.book = await call("book_view");
@@ -1608,6 +1618,7 @@ async function showExport() {
   $("export-first").max = $("export-last").max = pages.length;
   $("export-first").value = 1;
   $("export-last").value = pages.length;
+  drawUnread();
   $("export-dialog").showModal();
 }
 
@@ -2780,8 +2791,18 @@ function showExportKind() {
   $("layout-option").hidden = kind === "by" || kind === "textby" || kind === "typed";
   $("marks-option").hidden = !["text", "textby"].includes(kind);
   $("export-range").hidden = kind === "typed";  // the typed file is given back whole
+  const hint = {ready: "exportHintReady", by: "exportHintBy", text: "exportHintText", textby: "exportHintText"}[kind];
+  $("export-kind-hint").textContent = hint ? t(hint) : "";
+  drawUnread();
 }
 $("export-kind").onchange = showExportKind;
+$("export-first").oninput = $("export-last").oninput = drawUnread;
+$("export-read-all").onclick = () => act(async () => {
+  await call("read_all", true);
+  state.book = await call("book_view");
+  $("export-dialog").close();
+  status("readAllOn");
+});
 
 const saveExport = () => act(async () => {
   const kind = $("export-kind").value;

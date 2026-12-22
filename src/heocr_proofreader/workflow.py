@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Callable
 
 from heocr_proofreader import editing, imported, typed_word
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
@@ -43,19 +44,29 @@ class _FinishUndo:
 
 class _ReviewExport:
     """The book as the proofreader sees it now, repeat choices included, for an export to write from. Each page is taken as it is
-    at one moment, and the book is let go between pages, so the person can work on while the file is made."""
+    at one moment, and the book is let go between pages, so the person can work on while the file is made.
 
-    def __init__(self, session, pages: tuple[int, int] | None = None):
-        self._session = session
+    ``progress`` is called with the part done, 0 to 1, page by page. What it raises ends the export before a file is written."""
+
+    def __init__(self, session, pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None,
+                 pictures: bool = False):
+        self._session, self._progress = session, progress
         self._book = session.store.book()
         if pages is not None:  # only pages first to last (1 = the first page of the book): the book as the export sees it
             first, last = pages
             self._book = replace(self._book, pages=self._book.pages[first - 1:last])
         self._pages: dict[str, tuple[Page, PageText | None]] = {}
+        self._steps, self._step = max(1, len(self._book.pages) * (2 if pictures else 1)), 0
         for page in self._book.pages:
             with session._lock:
                 self._pages[page] = session.store.page(page), _for_export(session._reviewed(page))
+            self._went_on()
             session._closing.wait(.002)  # whoever waits for the book goes first
+
+    def _went_on(self) -> None:
+        self._step += 1
+        if self._progress is not None:
+            self._progress(min(1.0, self._step / self._steps))
 
     def book(self) -> Book:
         return self._book
@@ -66,7 +77,8 @@ class _ReviewExport:
     def text(self, page: str) -> PageText | None:
         return self._pages[page][1]
 
-    def scan(self, page: str) -> Path:  # the Ben-Yehuda export cuts pictures from the scans
+    def scan(self, page: str) -> Path:  # the Ben-Yehuda export cuts pictures from the scans, page after page
+        self._went_on()
         return self._session.store.scan(page)
 
 
@@ -1022,8 +1034,8 @@ class Session:
             return pages
 
     def export(self, target: str | Path, *, preserve_lines: bool = False, preset: str = 'layout',
-               pages: tuple[int, int] | None = None) -> dict:
-        source = self._export_source(pages)
+               pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None) -> dict:
+        source = self._export_source(pages, progress, preset)
         if preset != 'layout':
             return self.parts.export.export_docx(source, Path(target), preset=preset)
         if preserve_lines:
@@ -1031,14 +1043,14 @@ class Session:
         return self.parts.export.export_docx(source, Path(target))
 
     def export_text(self, target: str | Path, *, keep_marks: bool = True, preset: str = 'layout',
-                    pages: tuple[int, int] | None = None) -> dict:
-        return self.parts.export.export_text(self._export_source(pages), Path(target), keep_marks=keep_marks, preset=preset)
+                    pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None) -> dict:
+        return self.parts.export.export_text(self._export_source(pages, progress, preset), Path(target), keep_marks=keep_marks, preset=preset)
 
-    def _export_source(self, pages: tuple[int, int] | None) -> _ReviewExport:
+    def _export_source(self, pages: tuple[int, int] | None, progress: Callable[[float], None] | None, preset: str) -> _ReviewExport:
         with self._lock:
             self._laid()
             chosen = self._range(pages)
-        return _ReviewExport(self, chosen)
+        return _ReviewExport(self, chosen, progress, pictures=preset == 'ben-yehuda')
 
     def _range(self, pages: tuple[int, int] | None) -> tuple[int, int] | None:
         """Pages first to last as numbers from 1, kept inside the book; None for the whole book."""

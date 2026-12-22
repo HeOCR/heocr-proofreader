@@ -19,18 +19,22 @@ from support import SCANS, all_read, parts, wait_for
 from window.test_library_cloud import HARNESS, UI
 
 
-@pytest.mark.parametrize("how", ["ben-yehuda", "ready", "layout", "text"])
-def test_the_book_can_be_corrected_while_it_is_saved(tmp_path, monkeypatch, how):
+def opened(tmp_path, monkeypatch, target):
     monkeypatch.setitem(sys.modules, "webview", SimpleNamespace(FileDialog=SimpleNamespace(OPEN=10, FOLDER=20, SAVE=30)))
-    target = tmp_path / ("book.txt" if how == "text" else "book.docx")
-    api = Api(Settings(library=str(tmp_path / "books")), position_file=tmp_path / "positions.json")
     monkeypatch.setattr("heocr_proofreader.window.Session",
                         lambda store, settings, notify: Session(store, settings, notify, parts(services=False)))
+    api = Api(Settings(library=str(tmp_path / "books")), position_file=tmp_path / "positions.json")
     api._window = SimpleNamespace(create_file_dialog=lambda mode, **_kwargs: str(target) if mode == 30 else tuple(map(str, SCANS)))
     api.new_book()
     session = api._session
     session.read_all()
     wait_for(lambda: all_read(session, 2) and not session._busy)
+    return api, session
+
+
+@pytest.mark.parametrize("how", ["ben-yehuda", "ready", "layout", "text"])
+def test_the_book_can_be_corrected_while_it_is_saved(tmp_path, monkeypatch, how):
+    api, session = opened(tmp_path, monkeypatch, target := tmp_path / ("book.txt" if how == "text" else "book.docx"))
     page = session.store.book().pages[0]
     api.call("show", page)
     writing, go_on = Event(), Event()
@@ -66,6 +70,35 @@ def test_the_book_can_be_corrected_while_it_is_saved(tmp_path, monkeypatch, how)
     if how == "text":  # the file has the book as it was when the export began
         written = target.read_text("utf-8")
         assert before in written and "אחרי" not in written
+
+
+def test_the_window_is_told_how_far_the_file_is_and_a_cancelled_one_is_not_written(tmp_path, monkeypatch):
+    api, session = opened(tmp_path, monkeypatch, target := tmp_path / "book.docx")
+    told = []
+    progress = api._export_progress
+
+    def watched(done, cancel_at=None):
+        if cancel_at is not None and done >= cancel_at:
+            api.cancel_export()
+        progress(done)
+        told.extend(event["percent"] for event in api.updates() if event["name"] == "export_progress")
+    try:
+        monkeypatch.setattr(api, "_export_progress", watched)
+        assert "error" not in api.export_word(ben_yehuda=True)
+        assert told == sorted(told) and len(set(told)) == 2 * len(session.store.book().pages) and told[-1] == 100
+        whole = target.read_bytes()
+        for cancel_at in (0, .6):  # while the texts are taken, and while the pictures are looked for
+            monkeypatch.setattr(api, "_export_progress", lambda done, at=cancel_at: watched(done, at))
+            assert api.export_word(ben_yehuda=True) == {"error": "export_cancelled"}
+        assert target.read_bytes() == whole  # the older file is as it was
+        target.unlink()
+        for save in (api.export_word, lambda: api.export_word(layout=True), api.export_text):
+            assert save() in ({"error": "export_cancelled"}, {"error": "txt_extension"})
+        assert [path.name for path in tmp_path.iterdir() if "book.docx" in path.name] == []  # not even a temporary one
+        monkeypatch.setattr(api, "_export_progress", progress)
+        assert "error" not in api.export_word()  # the next one is not cancelled
+    finally:
+        api._stop()
 
 
 def test_a_book_removed_while_it_is_saved_is_not_reported_as_saved(tmp_path):
@@ -123,7 +156,7 @@ def test_the_ink_grows_as_with_the_filter_it_replaced():
 
 
 TEST = r"""
-    async ({state}) => {
+    async ({state, poll}) => {
   await tick(50);
   state.book = {id: "b1", pages: [{}, {}], reading_all: true};
   element("#export-kind").value = "by";
@@ -139,10 +172,18 @@ TEST = r"""
   const asked = calls.filter(name => name === "export_word").length;
   element("#save-export").onclick(); await tick(5);
   assert.equal(calls.filter(name => name === "export_word").length, asked, "one file at a time");
+  assert.equal(element("#export-running").hidden, false);
+  answers.updates = () => [{name: "export_progress", percent: 43}];
+  await poll(); await tick(5);
+  assert.equal(element("#export-progress").value, 43);
+  element("#cancel-export").onclick(); await tick(5);
+  assert.ok(calls.includes("cancel_export"));
+  assert.equal(element("#cancel-export").disabled, true);
   element("#export-dialog").open = false;  // closed meanwhile
   finish({undone: [], strong: 0, path: "/x/book.docx"}); await tick(5);
   assert.ok(said("#status").includes("/x/book.docx"));
   assert.equal(element("#save-export").disabled, false);
+  assert.equal(element("#export-running").hidden, true);
   // No place chosen: nothing is said to be saved.
   element("#export-dialog").open = true;
   element("#save-export").onclick(); await tick(5);
@@ -157,6 +198,8 @@ TEST = r"""
 def test_the_page_goes_on_working_while_a_file_is_saved():
     script = "\n".join((UI / name).read_text(encoding="utf-8") for name in ("reader-notice.js", "band.js", "proofreader.js", "credits.js"))
     page = HARNESS[:HARNESS.index("    async ({state}) => {")]
+    assert page.count("test({state})") == 1
+    page = page.replace("test({state})", "test({state, poll})")
     harness = (page + TEST).replace("STRINGS_JSON", (UI / "strings.json").read_text(encoding="utf-8")).replace("SCRIPT", json.dumps(script))
     result = subprocess.run([shutil.which("node"), "-"], input=harness, text=True, encoding="utf-8", capture_output=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr

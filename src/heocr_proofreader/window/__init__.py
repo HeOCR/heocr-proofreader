@@ -130,6 +130,7 @@ class Api:
         self._drop_setup = Lock()
         self._adding = Lock()  # one new book is made at a time
         self._exporting = Lock()  # one file is written at a time, and nothing else waits for it
+        self._export_cancelled = Event()
         self._closing = Event()
         self._library_lock = Lock()
         self._library_done = Event()
@@ -1069,13 +1070,24 @@ class Api:
         if target.suffix.lower() != ".docx":
             return {"error": "docx_extension"}
         return self._write_export(session, target, "export to Word (Ben-Yehuda)" if ben_yehuda else "export to Word", lambda: (
-            session.export(target, preset="ben-yehuda", pages=pages) if ben_yehuda
-            else session.export(target, preserve_lines=True, pages=pages) if layout
-            else session.export(target, preset="proofreading-ready", pages=pages)))
+            session.export(target, preset="ben-yehuda", pages=pages, progress=self._export_progress) if ben_yehuda
+            else session.export(target, preserve_lines=True, pages=pages, progress=self._export_progress) if layout
+            else session.export(target, preset="proofreading-ready", pages=pages, progress=self._export_progress)))
+
+    def cancel_export(self) -> None:
+        """Stop making the file. Nothing is written, and a file that was there stays as it was."""
+        self._export_cancelled.set()
+
+    def _export_progress(self, done: float) -> None:
+        if self._export_cancelled.is_set():
+            raise PartError("export_cancelled")
+        with self._event_lock:
+            self._pending["export_progress", None, None] = {"name": "export_progress", "percent": int(100 * done)}
 
     def _write_export(self, session: Session, target: Path, what: str, write: Callable[[], dict]) -> dict:
         """Make the file without holding the window: a long book takes a while, and the person works on meanwhile."""
         with self._exporting:
+            self._export_cancelled.clear()
             with self._lock:
                 if self._session is not session or self._closing.is_set():
                     return {"error": "bad_change"}
@@ -1167,7 +1179,7 @@ class Api:
         if target.suffix.lower() != ".txt":
             return {"error": "txt_extension"}
         return self._write_export(session, target, "save as text", lambda: session.export_text(
-            target, keep_marks=keep_marks, pages=pages,
+            target, keep_marks=keep_marks, pages=pages, progress=self._export_progress,
             preset="ben-yehuda" if ben_yehuda else "layout" if layout else "proofreading-ready"))
 
     def credits(self) -> dict:

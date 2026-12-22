@@ -1603,7 +1603,7 @@ async function showExport() {
   const pages = state.book.pages;
   exportCounts(pages.filter(page => page.state !== "done").length,
                pages.reduce((sum, page) => sum + page.strong, 0));
-  $("export-result").textContent = "";
+  showMessage($("export-result"), state.exporting ? "exportSaving" : null);
   $("export-counts").hidden = false;
   $("export-ready").hidden = pages.some(page => page.state !== "done");
   showMessage($("export-ready"), "saveWordReady", {}, "check");
@@ -2810,6 +2810,9 @@ async function saveExport() {
   state.exporting = $("save-export").disabled = true;
   status();
   showMessage($("export-result"), "exportSaving");
+  $("export-progress").value = 0;
+  $("cancel-export").disabled = false;
+  $("export-running").hidden = $("export-kind").value === "typed";  // the typed file is given back in one step
   let saved = null;
   try {
     saved = await writeExport();
@@ -2820,6 +2823,7 @@ async function saveExport() {
     else status(error.message);
   } finally {
     state.exporting = $("save-export").disabled = false;
+    $("export-running").hidden = true;
   }
   if (saved && !$("export-dialog").open) status("exportSavedAt", {path: `\u2068${saved.path}\u2069`});
 }
@@ -2858,6 +2862,10 @@ async function writeExport() {
   return result;
 }
 $("save-export").onclick = saveExport;
+$("cancel-export").onclick = () => {
+  $("cancel-export").disabled = true;
+  request("cancel_export").catch(error => status(error.message));
+};
 $("close-readers").onclick = $("close-reader-footer").onclick = () => $("readers-dialog").close();
 $("readers-dialog").onclose = () => $("key-forms").replaceChildren();
 $("key-panel").ontoggle = () => {
@@ -3265,6 +3273,8 @@ async function poll() {
       const events = await request("updates");
       const progress = events.find(event => event.name === "import_progress");
       if (state.importing && progress) $("opening-book").textContent = t("openingFile", {pages: progress.count});
+      const written = events.find(event => event.name === "export_progress");
+      if (written) $("export-progress").value = written.percent;
       state.dropped ||= events.some(event => event.name === "drop");
       if (state.dropped && state.epoch === epoch) {
         state.dropped = false;

@@ -1,6 +1,7 @@
 """A book in iCloud that was edited on two computers: the sync client keeps the second text of a page beside the first."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -34,11 +35,13 @@ def corrected_elsewhere(session, name="text 2.json", word="תיקון"):
 def test_a_second_copy_of_a_reading_is_not_another_reader(session):
     folder = session.store.page_folder(PAGE) / "readings"
     (folder / "heocr 2.json").write_bytes((folder / "heocr.json").read_bytes())
+    (folder / "heocr-macbook.json").write_bytes((folder / "heocr.json").read_bytes())
     assert sorted(session.store.readings(PAGE)) == ["heocr", "heocr-n2"]
     assert len(session.page_view(PAGE)["readings"]) == 2
 
 
-@pytest.mark.parametrize("name", ["text 2.json", "text (1).json", "text(1).json", "text (conflicted copy 2026-12-22).json"])
+@pytest.mark.parametrize("name", ["text 2.json", "text (1).json", "text(1).json", "text (conflicted copy 2026-12-22).json",
+                                  "text-MacBook.json", "text.sync-conflict-20261222-101500-ABCDEFG.json"])
 def test_the_other_text_is_told_of_shown_and_undone(session, name):
     corrected_elsewhere(session, name)
     mine = words(session)
@@ -68,3 +71,53 @@ def test_a_copy_with_the_same_words_and_a_damaged_one_are_not_told_of(session):
     (folder / "text 3.json").write_text('{"page": "p00', "utf-8")
     assert not session.page_view(PAGE)["other_text"]
     assert (folder / "text 3.json").is_file()
+
+
+@pytest.mark.parametrize("change", [
+    lambda value: value["notes"].append({"id": "n9", "text": "לבדוק מול הסריקה", "token": None, "created": ""}),
+    lambda value: value["lines"][1].update(kind="heading", by="user"),
+    lambda value: value["lines"][1].update(starts=True),
+], ids=["a note", "a line's kind", "a paragraph"])
+def test_a_second_text_with_the_same_words_and_other_work_in_it_is_told_of(session, change):
+    folder = session.store.page_folder(PAGE)
+    value = json.loads((folder / "text.json").read_text("utf-8"))
+    change(value)
+    (folder / "text 2.json").write_text(json.dumps(value, ensure_ascii=False), "utf-8")
+    assert session.page_view(PAGE)["other_text"]
+    session.edit(PAGE, {"do": "other_text"})
+    assert len(session.store.text(PAGE).notes) == len(value["notes"])
+    assert not session.keep_text(PAGE)["other_text"]
+
+
+def test_the_page_as_it_was_when_done_is_not_another_computers_text(session):
+    session.store.keep_done(PAGE)
+    assert session.store.pages_with_other_text() == []
+
+
+def test_a_text_that_arrives_while_a_draft_is_made_is_not_written_over(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        session.read_all()
+        wait_for(lambda: all_read(session, 2) and not session._busy)
+        page = "p0002"
+        path = session.store.page_folder(page) / "text.json"
+        value = json.loads(path.read_text("utf-8"))
+        value["readings"] = ["heocr"]  # so that there is a new draft to save
+        path.write_text(json.dumps(value, ensure_ascii=False), "utf-8")
+        deciding = session.parts.deciding
+
+        def decide(*args, **kwargs):
+            draft = deciding.decide(*args, **kwargs)
+            next(t for line in value["lines"] for t in line["tokens"] if t["text"]).update(text="שמשם", by="user", mark="")
+            path.write_text(json.dumps(value, ensure_ascii=False), "utf-8")  # with the same revision
+            return draft
+        object.__setattr__(session.parts, "deciding", SimpleNamespace(**{**vars(deciding), "decide": decide}))
+        with session._lock:
+            assert not session._draft(page)
+        assert "שמשם" in [t.text for t in session.store.text(page).tokens()]
+        object.__setattr__(session.parts, "deciding", deciding)
+        with session._lock:
+            session._draft(page)  # and the next draft keeps it
+        assert "שמשם" in [t.text for t in session.store.text(page).tokens()]
+    finally:
+        session.close()

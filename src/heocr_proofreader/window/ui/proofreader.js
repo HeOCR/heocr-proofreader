@@ -1603,7 +1603,7 @@ async function showExport() {
   const pages = state.book.pages;
   exportCounts(pages.filter(page => page.state !== "done").length,
                pages.reduce((sum, page) => sum + page.strong, 0));
-  $("export-result").textContent = "";
+  showMessage($("export-result"), state.exporting ? "exportSaving" : null);
   $("export-counts").hidden = false;
   $("export-ready").hidden = pages.some(page => page.state !== "done");
   showMessage($("export-ready"), "saveWordReady", {}, "check");
@@ -2053,6 +2053,7 @@ function closeEditor(focus = true) {
   const anchor = editorAnchor();
   if (state.editor.mode === "word") restoreWord(state.editor.id);
   state.editor = null;
+  tellUnsaved();
   $("editor").hidden = true;
   drawScanBand();
   paintSelection();
@@ -2064,6 +2065,16 @@ function closeEditor(focus = true) {
 // the editor stays open until the person saves it (Enter) or cancels it (Escape, or the close button).
 function unsavedEdit() {
   return Boolean(state.editor) && $("editor-input").value !== state.editor.text;
+}
+
+// The app has to know before the window is closed: it can't ask the page then.
+let unsavedTold = false;
+let unsavedSent = Promise.resolve();
+function tellUnsaved() {
+  const now = unsavedEdit();
+  if (now === unsavedTold) return;
+  unsavedTold = now;
+  unsavedSent = unsavedSent.then(() => request("unsaved", now)).catch(() => {});  // in order
 }
 
 function keepUnsavedEdit() {
@@ -2099,6 +2110,7 @@ function updateEditorInput() {
   const editor = state.editor;
   $("editor-input").dir = textDir($("editor-input").value);
   if (!editor) return;
+  tellUnsaved();
   const typed = $("editor-input").value;
   const hint = signHint(typed);
   $("sign-hint").textContent = hint;
@@ -2813,24 +2825,48 @@ $("export-read-all").onclick = () => act(async () => {
   status("readAllOn");
 });
 
-const saveExport = () => act(async () => {
+// A long book takes a while to save. The window is not held meanwhile: this one can be closed, and the work goes on.
+async function saveExport() {
+  if (state.busy || state.exporting) return;
+  state.exporting = $("save-export").disabled = true;
+  status();
+  showMessage($("export-result"), "exportSaving");
+  $("export-progress").value = 0;
+  $("cancel-export").disabled = false;
+  $("export-running").hidden = $("export-kind").value === "typed";  // the typed file is given back in one step
+  let saved = null;
+  try {
+    saved = await writeExport();
+    if (!saved) $("export-result").textContent = "";  // no place was chosen
+  } catch (error) {
+    $("export-result").textContent = "";
+    if (error.details) showFailure(error);
+    else status(error.message);
+  } finally {
+    state.exporting = $("save-export").disabled = false;
+    $("export-running").hidden = true;
+  }
+  if (saved && !$("export-dialog").open) status("exportSavedAt", {path: `\u2068${saved.path}\u2069`});
+}
+
+async function writeExport() {
   const kind = $("export-kind").value;
   if (kind === "typed") {
     const result = await request("export_typed");
-    if (!result) return;
+    if (!result) return null;
     $("export-counts").hidden = $("export-ready").hidden = true;
     $("close-export").classList.add("primary");
     showMessage($("export-result"), "typedSaved", {rows: result.rows}, "check");
     $("export-path").textContent = [result.path, result.changes].filter(Boolean).join("\n");
     $("export-path").hidden = $("reveal-export").hidden = !result.path;
     $("close-export").focus();
-    return;
+    return result;
   }
   const [first, last] = exportRange();
   const result = kind === "text" || kind === "textby"
     ? await request("export_text", $("text-marks").checked, $("export-layout").checked, first, last, kind === "textby")
     : await request("export_word", $("export-layout").checked, kind === "by", first, last);
-  if (!result) return;
+  if (!result) return null;
   if (kind === "text") {
     showMessage($("export-result"), "textSaved", {}, "check");
     $("export-path").textContent = result.path ?? "";
@@ -2844,8 +2880,13 @@ const saveExport = () => act(async () => {
     $("export-path").hidden = $("reveal-export").hidden = !result.path;
     $("close-export").focus();
   }
-});
+  return result;
+}
 $("save-export").onclick = saveExport;
+$("cancel-export").onclick = () => {
+  $("cancel-export").disabled = true;
+  request("cancel_export").catch(error => status(error.message));
+};
 $("close-readers").onclick = $("close-reader-footer").onclick = () => $("readers-dialog").close();
 $("readers-dialog").onclose = () => $("key-forms").replaceChildren();
 $("key-panel").ontoggle = () => {
@@ -3270,13 +3311,20 @@ frame.onpointercancel = () => {
 
 async function poll() {
   try {
+    tellUnsaved();
     if (!state.busy) {
       const epoch = state.epoch;
       const bookId = state.book?.id;
       const page = state.page;
       const events = await request("updates");
+      const written = events.find(event => event.name === "export_progress");
+      if (written) $("export-progress").value = written.percent;
       const progress = events.find(event => event.name === "import_progress");
       if (state.importing && progress) $("opening-book").textContent = t("openingFile", {pages: progress.count});
+      if (events.some(event => event.name === "close_refused")) {
+        status(unsavedEdit() ? "closeUnsaved" : "closeNow");  // closeNow: it was being saved when the window was closed
+        if (unsavedEdit()) $("editor-input").focus({preventScroll: true});
+      }
       state.dropped ||= events.some(event => event.name === "drop");
       if (state.dropped && state.epoch === epoch) {
         state.dropped = false;

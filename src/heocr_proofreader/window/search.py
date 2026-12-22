@@ -19,6 +19,14 @@ class BookSearch:
     def invalidate(self, page: str) -> None:
         self._pages.pop(page, None)
 
+    def missing(self, pages: tuple[str, ...]) -> list[str]:
+        """The pages a search still has to read."""
+        return [page for page in pages if page not in self._pages]
+
+    def add(self, page: str, page_view: Callable[[str], dict]) -> None:
+        if page not in self._pages:
+            self._pages[page] = self._index(page_view(page))
+
     def _index(self, view: dict) -> list[tuple[str, list[str], list[int], list[str]]]:
         lines = []
         for line in (view["text"] or {}).get("lines", []):
@@ -42,8 +50,7 @@ class BookSearch:
         matches, total, available = [], 0, 0
         if term:
             for page in pages:
-                if page not in self._pages:
-                    self._pages[page] = self._index(page_view(page))
+                self.add(page, page_view)
                 available += bool(self._pages[page])
                 for folded, originals, starts, ids in self._pages[page]:
                     text = " ".join(originals)

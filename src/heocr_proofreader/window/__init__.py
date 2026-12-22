@@ -16,6 +16,7 @@ import webbrowser
 from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock, Thread
+from typing import Callable
 
 from heocr_proofreader import __version__, intake, services, typed_word, updates
 from heocr_proofreader.parts import Notify, PartError
@@ -119,6 +120,13 @@ class _Download:
             self.done.set()
 
 
+def _digest(path: Path) -> bytes | None:
+    try:
+        return hashlib.sha256(path.read_bytes()).digest()
+    except OSError:
+        return None
+
+
 class Api:
     """Only public methods are callable from the page."""
 
@@ -128,9 +136,13 @@ class Api:
         self._event_lock = Lock()
         self._drop_setup = Lock()
         self._adding = Lock()  # one new book is made at a time
+        self._exporting = Lock()  # one file is written at a time, and nothing else waits for it
+        self._export_cancelled = Event()
         self._closing = Event()
+        self._unsaved = self._close_refused = False  # typed text in the editor; closing was refused once because of it
         self._library_lock = Lock()
         self._library_done = Event()
+        self._lists_written: dict[Path, bytes] = {}  # the lists of changes this window saved, as their sha256
         self._downloads: dict[str, _Download] = {}  # books being brought back from iCloud before they open
         self._download_lock = Lock()
         self._ready: dict[str, float] = {}  # books book_download just found ready: when, so open_book need not list them again
@@ -268,13 +280,12 @@ class Api:
     def search(self, query: str, page: str | None = None, whole_words: bool = False, offset: int = 0) -> dict:
         if not isinstance(query, str) or not isinstance(whole_words, bool) or type(offset) is not int or offset < 0:
             return {"error": "bad_change"}
+        if page is None:
+            self._read_for_search()
         with self._lock:
             if self._session is None:
                 return {"error": "bad_change"}
-            with self._event_lock:
-                dirty, self._changed_transcripts = self._changed_transcripts, set()
-            for changed_page in dirty:
-                self._search.invalidate(changed_page)
+            self._forget_changed_pages()
             try:
                 if page is not None and page not in self._page_ids:
                     return {"error": "no_such_place"}
@@ -282,6 +293,27 @@ class Api:
                                          self._session.page_view, whole_words=whole_words, offset=offset)
             except (OSError, ValueError):
                 return {"error": "unreadable"}
+
+    def _forget_changed_pages(self) -> None:
+        with self._event_lock:
+            dirty, self._changed_transcripts = self._changed_transcripts, set()
+        for page in dirty:
+            self._search.invalidate(page)
+
+    def _read_for_search(self) -> None:
+        """The first search in a long book reads every page. The window is let go between them, so other buttons don't wait."""
+        with self._lock:
+            self._forget_changed_pages()
+            session, pages = self._session, self._search.missing(self._page_ids)
+        for page in pages:
+            with self._lock:
+                if self._session is not session or session is None or self._closing.is_set() or page not in self._page_ids:
+                    return  # what is left, the search itself reads
+                try:
+                    self._search.add(page, session.page_view)
+                except (OSError, ValueError):
+                    return  # the search says so
+            self._closing.wait(.001)  # whoever waits for the window goes first
 
     def _register_drop(self) -> None:
         from webview.dom import DOMEventHandler
@@ -297,10 +329,21 @@ class Api:
         if not self._drop_setup.acquire(blocking=False):
             return False
         try:
+            if self._unsaved and not self._close_refused:
+                self._close_refused = True  # told of once: the next request closes, so the window can always be closed
+                with self._event_lock:
+                    self._pending["close_refused", None, None] = {"name": "close_refused"}
+                return False
             self._closing.set()
             return True
         finally:
             self._drop_setup.release()
+
+    def unsaved(self, on: bool) -> None:
+        """The page tells when the editor has text that is not saved: a close request can't wait for an answer from the page."""
+        self._unsaved = on is True
+        if not self._unsaved:
+            self._close_refused = False
 
     def _receive_drop(self, event: dict) -> None:
         files = event.get("dataTransfer", {}).get("files", [])
@@ -1098,22 +1141,48 @@ class Api:
         target = Path(chosen if isinstance(chosen, str) else chosen[0])
         if target.suffix.lower() != ".docx":
             return {"error": "docx_extension"}
-        with self._lock:
-            if self._session is not session or self._closing.is_set():
-                return {"error": "bad_change"}
+        return self._write_export(session, target, "export to Word (Ben-Yehuda)" if ben_yehuda else "export to Word", lambda: (
+            session.export(target, preset="ben-yehuda", pages=pages, progress=self._export_progress) if ben_yehuda
+            else session.export(target, preserve_lines=True, pages=pages, progress=self._export_progress) if layout
+            else session.export(target, preset="proofreading-ready", pages=pages, progress=self._export_progress)))
+
+    def cancel_export(self) -> None:
+        """Stop making the file. Nothing is written, and a file that was there stays as it was."""
+        self._export_cancelled.set()
+
+    def _export_progress(self, done: float) -> None:
+        if self._export_cancelled.is_set():
+            raise PartError("export_cancelled")
+        with self._event_lock:
+            self._pending["export_progress", None, None] = {"name": "export_progress", "percent": int(100 * done)}
+
+    def _write_export(self, session: Session, target: Path, what: str, write: Callable[[], dict]) -> dict:
+        """Make the file without holding the window: a long book takes a while, and the person works on meanwhile."""
+        with self._exporting:
+            self._export_cancelled.clear()
+            with self._lock:
+                if self._session is not session or self._closing.is_set():
+                    return {"error": "bad_change"}
             try:
-                result = (session.export(target, preset="ben-yehuda", pages=pages) if ben_yehuda
-                          else session.export(target, preserve_lines=True, pages=pages) if layout
-                          else session.export(target, preset="proofreading-ready", pages=pages))
-                self._last_export = target
-                return {**result, "path": str(target)}
+                result = write()
             except PartError as error:
                 return {"error": error.code}
             except OSError:
                 return {"error": "unreadable"}
             except Exception as error:  # anything else: say so, with a code and details to send, not a bare "something went wrong"
-                return describe(error, what="export to Word (Ben-Yehuda)" if ben_yehuda else "export to Word", library=self._settings.library)
+                return describe(error, what=what, library=self._settings.library)
+            with self._lock:
+                self._last_export = target
+            return {**result, "path": str(target)}
 
+    def _list_path(self, path: Path) -> Path:
+        """The save dialog asks only about the typed file. A list beside it that this window did not write, or that someone
+        wrote in since, is not replaced: the new one is saved under the next free number."""
+        found, n = path, 1
+        while found.exists() and (self._lists_written.get(found) is None or self._lists_written[found] != _digest(found)):
+            n += 1
+            found = path.with_name(f"{path.stem} {n}{path.suffix}")
+        return found
 
     def export_typed(self) -> dict | None:
         """Save the typed Word file the book was reviewed against with the corrections in it (or, with the setting, a new
@@ -1139,7 +1208,8 @@ class Api:
         if target.suffix.lower() != ".docx":
             return {"error": "docx_extension"}
         kind = self._settings.review_list
-        changes = target.with_name(f"{target.stem} - {labels['changesSuffix']}.{ {'word': 'docx', 'csv': 'csv', 'text': 'txt'}[kind] }")
+        changes = self._list_path(target.with_name(
+            f"{target.stem} - {labels['changesSuffix']}.{ {'word': 'docx', 'csv': 'csv', 'text': 'txt'}[kind] }"))
         names = {"page": "changesPage", "line": "changesLine", "typed": "changesTyped", "text": "changesText", "by": "changesBy",
                  "proofreader": "changesByProofreader", "heocr": "changesByHeocr"}
         headers = {key: labels[name] for key, name in names.items()}
@@ -1153,6 +1223,7 @@ class Api:
                 else:
                     result = session.export_typed(target, changes, kind, headers)
                 self._last_export = target
+                self._lists_written[changes] = _digest(changes)
                 return {**result, "path": str(target), "changes": str(changes)}
             except PartError as error:
                 return {"error": error.code}
@@ -1188,20 +1259,9 @@ class Api:
         target = Path(chosen if isinstance(chosen, str) else chosen[0])
         if target.suffix.lower() != ".txt":
             return {"error": "txt_extension"}
-        with self._lock:
-            if self._session is not session or self._closing.is_set():
-                return {"error": "bad_change"}
-            try:
-                result = session.export_text(target, keep_marks=keep_marks,
-                                             preset="ben-yehuda" if ben_yehuda else "layout" if layout else "proofreading-ready", pages=pages)
-                self._last_export = target
-                return {**result, "path": str(target)}
-            except PartError as error:
-                return {"error": error.code}
-            except OSError:
-                return {"error": "unreadable"}
-            except Exception as error:
-                return describe(error, what="save as text", library=self._settings.library)
+        return self._write_export(session, target, "save as text", lambda: session.export_text(
+            target, keep_marks=keep_marks, pages=pages, progress=self._export_progress,
+            preset="ben-yehuda" if ben_yehuda else "layout" if layout else "proofreading-ready"))
 
     def credits(self) -> dict:
         with self._lock:

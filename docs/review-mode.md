@@ -61,4 +61,8 @@ Each is a choice the reviewer can change without a new version.
    (also when the book is opened again after the app was closed). A banner says which of the three it is: reading, laid
    over, or could not be laid over (then the menu's import still works).
 2. The word editor calls the two sides "typed" and "print"; small differences follow the setting above.
-3. Export → "The typed file, corrected", and the list of changes beside it (`docs/export.md`).
+   A change of that setting changes marks only, and undo still works after it.
+3. When another reading of a page comes in after the typed file was laid over it, the page keeps its words, their order and its
+   lines: they are typed, or the reviewer's. The new reading only changes the other choice and the marks, and a word that
+   nobody had read before is a suspect. The typed file is matched to a page only once.
+4. Export → "The typed file, corrected", and the list of changes beside it (`docs/export.md`).

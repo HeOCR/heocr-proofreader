@@ -118,3 +118,33 @@ def test_a_two_line_foot_becomes_running_heads():
     out = imported.apply(draft, "היא הלכה אל הים")
     assert [l.kind for l in out.lines] == ["text", "running_head", "running_head"]
     assert not [t for t in out.tokens() if t.mark]
+
+
+def marked(text):
+    return {t.text: (t.mark, t.why) for t in text.tokens() if t.why}
+
+
+def test_a_small_difference_is_marked_by_the_setting_and_the_mark_follows_a_change_of_it():
+    draft = page('בוקר טוב, חבר שלי')
+    after = imported.apply(draft, 'בֹּקֶר טוב חבר. שלי', small='after')
+    assert marked(after) == {'בֹּקֶר': ('soft', 'transcription_small'), 'טוב': ('soft', 'transcription_small'),
+                             'חבר.': ('soft', 'transcription_small')}  # niqqud, a comma less, a full stop more
+    assert suspects(after) == []  # not in the strong flow: looked at after the others
+    shown = imported.apply(after, 'בֹּקֶר טוב חבר. שלי', small='show')  # the setting changed: the same words, marked again
+    assert {mark for mark, _ in marked(shown).values()} == {'strong'}
+    hidden = imported.apply(shown, 'בֹּקֶר טוב חבר. שלי', small='hide')
+    assert marked(hidden) == {w: ('', 'transcription_small') for w in ('בֹּקֶר', 'טוב', 'חבר.')}  # kept, so it can be shown again
+    assert imported.apply(hidden, 'בֹּקֶר טוב חבר. שלי', small='after') == after
+    assert [c.text for c in after.lines[0].tokens[0].choices] == ['בֹּקֶר', 'בוקר']  # the print's word is the other choice
+
+
+def test_small_marks_leave_a_settled_word_and_an_unclosed_bracket_alone():
+    draft = page('(בוקר טוב חבר')
+    draft.lines[0].tokens[1].by, draft.lines[0].tokens[1].text = 'user', 'טוב'
+    out = imported.apply(draft, '(בֹּקֶר טוֹב חבר', integrity=True, small='show')
+    assert marked(out)['(בֹּקֶר'][1] == 'transcription_small'
+    settled = out.lines[0].tokens[1]
+    assert (settled.text, settled.mark, settled.why, settled.choices) == ('טוב', 'soft', 'letters', [])  # untouched
+    again = imported.apply(out, '(בֹּקֶר טוֹב חבר', integrity=True, small='hide')
+    assert marked(again)['(בֹּקֶר'] == ('soft', 'unclosed')  # unmarked as small, so the integrity check may mark it
+    assert marked(imported.apply(again, '(בֹּקֶר טוֹב חבר', integrity=True, small='show'))['(בֹּקֶר'] == ('soft', 'unclosed')

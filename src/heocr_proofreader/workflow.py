@@ -628,6 +628,18 @@ class Session:
         return {"pages": list(found), "left": left, "unsure": unsure, "suspects": suspects,
                 "unread": [p for p in book.pages if p not in read], "anchored": cut is not None}
 
+    def remark_transcription(self) -> list[str]:
+        """Make again the drafts of the pages a transcription lies over, after the person changed how small differences are
+        marked. The proofreader's words stay, as in every draft; a finished page is left as it is. Returns the pages redrawn."""
+        with self._lock:
+            if not self.store.has_transcription():
+                return []
+            changed = [page for page in self.store.book().pages
+                       if self.store.transcription(page) is not None and self._draft(page)]
+        for page in changed:
+            self._notify("page", {"page": page})
+        return changed
+
     def review_changes(self) -> dict:
         """Where the proofread text differs from the typed transcription laid over it, word by word, page by page:
         {"rows": [{"page", "line", "typed", "text", "by"}], "edits": what makes the typed Word file say the same (None
@@ -1124,7 +1136,8 @@ class Session:
         draft.readings = sorted(good)
         transcription = self.store.transcription(page)
         if transcription is not None:
-            draft = imported.apply(draft, transcription[0], integrity=transcription[1])
+            draft = imported.apply(draft, transcription[0], integrity=transcription[1],
+                                   small=getattr(self.settings, "review_small", "hide"))
         if page != self._visible:
             self._revotes.pop(page, None)
         if current and replace(draft, revision=current.revision) == current:

@@ -47,6 +47,9 @@ class Settings:
     review_file: Literal["typed", "ben-yehuda"] = "typed"
     """Reviewing a typed Word file, the corrected file is that file with the corrections in it, or a new Ben-Yehuda file."""
     review_list: Literal["word", "csv", "text"] = "word"  # the list of changes beside it
+    review_small: Literal["after", "show", "hide"] = "after"
+    """A typed word that differs from the print only in niqqud, punctuation or ו/י: marked softly, to look at after the
+    others; marked like any difference; or not marked."""
 
     @property
     def library_folder(self) -> Path:

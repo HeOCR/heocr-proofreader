@@ -32,8 +32,10 @@ The Word and text exports of the app default to the **proofreading-ready** prese
 Menu → "Import an existing transcription" lays a typed version of the book (.docx or .txt) over the pages heocr has read.
 The transcription is the default for every word. Only where its letters differ from the OCR is a place marked ("strong"),
 with the transcription's word first and the OCR's second; the word's crop from the scan is shown as for any marked word,
-and Next steps through the suspects only. Differences in niqqud, punctuation and full or defective spelling are not
-suspects. Words the proofreader already settled are never touched. The export is the proofreading-ready export.
+and Next steps through the suspects only; the editor calls the two sides "typed" and "print". A difference only in niqqud,
+punctuation or full or defective spelling is not a suspect: by Settings → "Reviewing a typed file" it gets a soft mark, to look
+at after the others (default), a strong mark like any difference, or none. A change of that setting marks the open book again.
+Words the proofreader already settled are never touched. The export is the proofreading-ready export.
 
 The file is cut into pages by the words that match each page's OCR; in a Word file, words highlighted light blue are read as
 the first words of each page and cut the book exactly when their count fits the pages. `&&&` (start of a work) and

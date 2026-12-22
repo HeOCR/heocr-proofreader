@@ -49,6 +49,7 @@ Each is a choice the reviewer can change without a new version.
 
 | Question | Default | Where to change it |
 |---|---|---|
+| A difference only in niqqud, punctuation or ו/י | a soft mark, looked at after the others | Settings → Reviewing a typed file (soft, strong, none) |
 | The corrected file | the typed file itself, its styles kept; only changed letters are written | Settings → Reviewing a typed file |
 | The list of changes | Word table | Settings → Reviewing a typed file (Word, CSV, text) |
 

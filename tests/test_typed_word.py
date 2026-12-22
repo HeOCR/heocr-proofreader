@@ -110,6 +110,13 @@ def test_the_window_imports_a_word_file_and_saves_it_corrected_with_the_list_in_
         answers[10] = str(source)
         report = api.import_transcription()
         assert report["suspects"] >= 4 and api.call("book_view")["typed_file"] is True
+        strong = lambda: sum(page["strong"] for page in api.call("book_view")["pages"])
+        before = strong()
+        assert api.preference("review_small", "loud") == {"error": "bad_change"}
+        assert api.preference("review_small", "show")["review_small"] == "show"
+        assert strong() > before  # the pointed poem's small differences join the strong ones at once
+        api.preference("review_small", "after")
+        assert strong() == before
         api.preference("language", "en")
         assert api.preference("review_list", "pdf") == {"error": "bad_change"}
         assert api.preference("review_list", "text")["review_list"] == "text"
@@ -169,3 +176,27 @@ def test_the_list_of_changes_as_a_word_table(tmp_path):
     xml = parts_of((tmp_path / "list.docx").read_bytes())["word/document.xml"].decode("utf-8")
     assert "<w:bidiVisual/>" in xml and "<w:tblHeader/>" in xml and "a&lt;b" in xml
     assert xml.count("<w:tr>") == 3 and "המגיה" in xml  # a header row and two rows
+
+
+def test_changing_how_small_differences_are_marked_redraws_the_pages_and_keeps_the_proofreaders_words(tmp_path):
+    from heocr_proofreader.settings import Settings
+
+    data = typed_file()
+    session = open_madeup(tmp_path, Settings(review_small="hide"), services=False)
+    try:
+        review(session, data)  # the reviewer's five fixes are their own words now
+        poem = session.store.book().pages[-1]
+        small = lambda mark: [t.text for p in session.store.book().pages for t in session.store.text(p).tokens()
+                              if t.why == "transcription_small" and t.mark == mark]
+        assert small("soft") == small("strong") == []
+        session.settings.review_small = "after"
+        assert poem in session.remark_transcription()
+        softly = small("soft")
+        assert softly and small("strong") == []
+        session.settings.review_small = "show"
+        session.remark_transcription()
+        assert small("strong") == softly
+        fixed = {t.text for p in session.store.book().pages for t in session.store.text(p).tokens() if t.by == "user"}
+        assert {"ספינה", "הישנות", "מַנְעוּל"} <= fixed
+    finally:
+        session.close()

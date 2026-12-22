@@ -547,8 +547,10 @@ class Api:
         return self._add_book([Path(p) for p in chosen], pending)
 
     def _set_book(self, changes: dict) -> dict:
-        if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS:
+        if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS | {"rights_ok"}:
             return {"error": "bad_change"}
+        changes = dict(changes)
+        rights_ok = changes.pop("rights_ok", False) is True
         if "title" in changes and (not isinstance(changes["title"], str) or not changes["title"].strip()):
             return {"error": "bad_change"}
         if any(not isinstance(changes.get(field, ""), str) for field in ("scan_from", "instructions")):
@@ -567,10 +569,22 @@ class Api:
             if not isinstance(families, list) or not set(families) <= {"heocr"} | PAID:
                 return {"error": "bad_change"}
             changes = {**changes, "families": ["heocr", *(service for service in sorted(PAID) if service in families)]}
+        if not rights_ok and self._rights_question(changes):
+            return {"error": "rights_question"}
         book = self._session.set_book(**changes)
         if "title" in changes:
             self._set_window_title(book.get("title"))
         return book
+
+    def _rights_question(self, changes: dict) -> bool:
+        """Would this begin to send a book that is not known to be in the public domain to an outside service? The person is
+        asked when a service is switched on for such a book, and when the answer changes while one is on."""
+        if not changes.keys() & {"public_domain", "families"}:
+            return False
+        book = self._session.store.book()
+        domain = changes.get("public_domain", book.public_domain)
+        services = PAID & set(changes.get("families", book.families))
+        return domain != "yes" and bool(services) and (domain != book.public_domain or bool(services - set(book.families)))
 
     def _page_with_undo(self, page: str, view: dict) -> dict:
         if view.get("redo") is False:

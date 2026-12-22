@@ -16,7 +16,7 @@ const state = {
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
   "bad_change", "bad_key", "bug", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "file_missing", "file_open", "no_pages", "no_such_place",
-  "not_read_yet", "not_supported", "page_open", "read_first", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
+  "not_read_yet", "not_supported", "page_open", "read_first", "rights_question", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
 const pageStateMark = {new: "○", reading: "…", ready: "●", open: "◐", done: "✓"};
@@ -958,6 +958,7 @@ function showBookDetails(first = false) {
   $("scan-from").value = book.scan_from;
   form.elements.print.value = book.print;
   $("instructions").value = book.instructions;
+  $("instructions-field").hidden = !book.instructions && !book.families.some(family => family !== "heocr");  // only the services read them
   $("save-book").textContent = t(first ? "continueToPage" : "save");
   $("book-dialog").showModal();
 }
@@ -968,6 +969,7 @@ function pageStatus(page) {
 
 function drawStrip() {
   if (!state.book) return;
+  drawRights();
   const pages = state.book.pages;
   const active = pages.findIndex(page => page.id === state.page);
   if (active >= 0) $("image").alt = t("scanOfPage", {number: active + 1});
@@ -1228,7 +1230,12 @@ function drawReaders() {
         const turnedOff = !input.checked && families.has(reader.family);
         if (input.checked) families.add(reader.family);
         else families.delete(reader.family);
-        await setReaderBook({families: Array.from(families)});
+        const changes = {families: Array.from(families)};
+        if (input.checked && state.book.public_domain !== "yes") {
+          if (!await askRights(state.book.public_domain, [reader.family])) return drawReaders();
+          changes.rights_ok = true;
+        }
+        await setReaderBook(changes);
         if (turnedOff && $("readers-dialog").open) status("noticeOff", {reader: title});
       });
       const rail = el("span", "", "switch-rail");
@@ -1273,6 +1280,24 @@ function drawReaders() {
   if (current) {
     ($("reader-results").querySelector(`[data-reader-control="${current}"]:not(:disabled)`) ?? $("read-all")).focus({preventScroll: true});
   }
+}
+
+// Pages of a book not known to be in the public domain go to an outside service only after this question.
+function askRights(domain, services) {
+  const dialog = $("rights-dialog"), names = {services: services.map(id => t(id)).join(t("listAnd"))};
+  $("rights-title").textContent = t("rightsTitle", names);
+  $("rights-question").textContent = t(domain === "no" ? "rightsQuestionNo" : "rightsQuestionUnknown", names);
+  dialog.returnValue = "cancel";
+  return new Promise(resolve => {
+    dialog.onclose = () => resolve(dialog.returnValue === "send");
+    dialog.showModal();
+  });
+}
+
+function drawRights() {
+  const domain = state.book.public_domain;
+  $("book-rights").replaceChildren(icon(domain === "yes" ? "check" : "info"),
+    el("span", t({yes: "rightsYes", no: "rightsNo"}[domain] ?? "rightsUnknown")));
 }
 
 async function setReaderBook(changes) {
@@ -1563,6 +1588,15 @@ function showKeyboardHelp() {
   $("close-key-help").focus();
 }
 
+function drawUnread() {
+  const typed = $("export-kind").value === "typed";
+  const unread = typed ? "" : unreadPages(state.book.pages, $("export-first").valueAsNumber || 1,
+                                          $("export-last").valueAsNumber || state.book.pages.length);
+  $("export-unread").hidden = !unread;
+  $("export-unread-pages").textContent = t(state.book.reading_all ? "exportUnreadRunning" : "exportUnread", {pages: `\u2068${unread}\u2069`});
+  $("export-read-all").hidden = state.book.reading_all;
+}
+
 async function showExport() {
   closeEditor(false);
   state.book = await call("book_view");
@@ -1584,6 +1618,7 @@ async function showExport() {
   $("export-first").max = $("export-last").max = pages.length;
   $("export-first").value = 1;
   $("export-last").value = pages.length;
+  drawUnread();
   $("export-dialog").showModal();
 }
 
@@ -2767,8 +2802,18 @@ function showExportKind() {
   $("layout-option").hidden = kind === "by" || kind === "textby" || kind === "typed";
   $("marks-option").hidden = !["text", "textby"].includes(kind);
   $("export-range").hidden = kind === "typed";  // the typed file is given back whole
+  const hint = {ready: "exportHintReady", by: "exportHintBy", text: "exportHintText", textby: "exportHintText"}[kind];
+  $("export-kind-hint").textContent = hint ? t(hint) : "";
+  drawUnread();
 }
 $("export-kind").onchange = showExportKind;
+$("export-first").oninput = $("export-last").oninput = drawUnread;
+$("export-read-all").onclick = () => act(async () => {
+  await call("read_all", true);
+  state.book = await call("book_view");
+  $("export-dialog").close();
+  status("readAllOn");
+});
 
 const saveExport = () => act(async () => {
   const kind = $("export-kind").value;
@@ -2901,12 +2946,18 @@ $("book-form").onsubmit = event => {
     };
     const title = $("book-title-input").value.trim();
     if (title && title !== state.book.donation_title) changes.title = title;
+    const services = state.book.families.filter(family => family !== "heocr");
+    if (services.length && changes.public_domain !== "yes" && changes.public_domain !== state.book.public_domain) {
+      if (await askRights(changes.public_domain, services)) changes.rights_ok = true;
+      else changes.families = ["heocr"];
+    }
     state.book = await call("set_book", changes);
     showBookTitle(state.book.title);
     $("book-dialog").close();
     drawStrip();
   });
 };
+$("book-rights").onclick = () => showBookDetails();
 $("previous-page").onclick = () => nearbyPage(-1);
 $("next-page").onclick = () => nearbyPage(1);
 $('page-print').onchange = () => act(async () => {

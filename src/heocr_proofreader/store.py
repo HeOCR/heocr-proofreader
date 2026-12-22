@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import secrets
 import shutil
@@ -47,6 +48,9 @@ _PAGE = re.compile(r"p(\d{4,})([rl]?)")  # a page's id: its place in the source,
 
 def now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+DOWNLOADS = 8  # files of a book asked of iCloud at a time
 
 
 def folder_name(title: str) -> str:
@@ -250,16 +254,37 @@ class Store:
     def download(self, progress: Callable[[int, int], None] = lambda left, total: None) -> None:
         """Bring back the book's files that iCloud keeps only in the cloud (macOS evicts them when the disk is short), by
         reading each one. Each read can wait for its download as long as iCloud takes, so this is called off the bridge.
-        ``progress(left, total)`` is told before each file."""
+        Most of that wait is for iCloud to answer, so ``DOWNLOADS`` files are asked for at a time. ``progress(left, total)``
+        is told at the start and after each file. The first file that can't be had ends it with its error."""
         evicted = []
         for root, folders, files in os.walk(self.folder):  # listing an evicted folder downloads its listing
             evicted += [Path(root, name) for name in files if _dataless(Path(root, name))]
-        for left, path in zip(range(len(evicted), 0, -1), evicted):
+        progress(len(evicted), len(evicted))
+        waiting, ended, failed = iter(evicted), queue.SimpleQueue(), threading.Event()
+        take = threading.Lock()
+
+        def fetch() -> None:
+            while not failed.is_set():
+                with take:
+                    path = next(waiting, None)
+                if path is None:
+                    return
+                try:
+                    with open(path, "rb") as f:
+                        while f.read(1 << 20):
+                            pass
+                except BaseException as error:  # noqa: BLE001 - raised below, in the caller's thread
+                    ended.put(error)
+                    return
+                ended.put(None)
+
+        for _ in range(min(DOWNLOADS, len(evicted))):  # daemons: closing the app doesn't wait for iCloud, as a pool would
+            threading.Thread(target=fetch, daemon=True).start()
+        for left in range(len(evicted) - 1, -1, -1):
+            if error := ended.get():
+                failed.set()
+                raise error
             progress(left, len(evicted))
-            with open(path, "rb") as f:
-                while f.read(1 << 20):
-                    pass
-        progress(0, len(evicted))
 
     def book(self) -> Book:
         """A damaged book.json (cut short by a crash, a full disk or a sync client) must not keep the person from their pages:

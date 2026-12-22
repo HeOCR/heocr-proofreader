@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from threading import Event
+from threading import Barrier, Event
 from types import SimpleNamespace
 
 import pytest
@@ -32,7 +32,7 @@ def evicted_library(tmp_path, monkeypatch, fail=False):
 
     def download(path, *args, **kwargs):
         if Path(path).is_relative_to(far.folder) and (args[:1] or [kwargs.get("mode", "r")])[0] == "rb":  # a download
-            reading.append(Path(path).name)
+            reading.append(Path(path))
             assert release.wait(5)
             if fail:
                 raise OSError(60, "Operation timed out")
@@ -63,7 +63,7 @@ def test_a_book_in_icloud_is_downloaded_off_the_bridge_and_everything_else_keeps
         assert waiting["loading"] and waiting["cloud"] and reading  # it began the download, and did not wait for it
         files = sum(1 for path in far.folder.rglob("*") if path.is_file() and path.name != "book.json")
         assert quick(lambda: api.book_download(far.folder.name))["total"] == files
-        assert len(reading) == 1  # one download for the book, however often the window asks
+        assert len(reading) == len(set(reading))  # one download for the book, however often the window asks
         assert quick(lambda: api.preference("updates", "no"))["updates"] == "no"
         assert quick(lambda: api.new_book("files")) is None
         assert quick(lambda: api.library())  # the library can be read again
@@ -132,6 +132,45 @@ def test_download_reads_only_the_files_that_are_in_icloud(tmp_path, monkeypatch)
     read.clear()
     store.download()
     assert read == []
+
+
+def test_a_book_s_files_are_asked_of_icloud_several_at_a_time(tmp_path, monkeypatch):
+    store = create_book(SCANS, tmp_path, "רחוק")
+    evicted = [path for path in store.folder.rglob("*") if path.is_file()]
+    monkeypatch.setattr(store_module, "_dataless", lambda path: True)
+    monkeypatch.setattr(store_module, "DOWNLOADS", 3)
+    together, real, read = Barrier(3), open, []
+
+    def download(path, *args, **kwargs):
+        read.append(Path(path))
+        if len(read) <= 3:
+            together.wait(5)  # goes on only when three files are being read at once
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(store_module, "open", download, raising=False)
+    progress = []
+    store.download(lambda left, total: progress.append(left))
+    assert sorted(read) == sorted(evicted) and progress == list(range(len(evicted), -1, -1))
+
+
+def test_a_file_icloud_refuses_ends_the_download_at_once(tmp_path, monkeypatch):
+    """The other files may still be waiting for iCloud then: they are not waited for."""
+    store = create_book(SCANS, tmp_path, "רחוק")
+    release, refused, real = Event(), store.folder / "book.json", open
+
+    def download(path, *args, **kwargs):
+        if Path(path) == refused:
+            raise OSError(60, "Operation timed out")
+        release.wait(5)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(store_module, "_dataless", lambda path: True)
+    monkeypatch.setattr(store_module, "open", download, raising=False)
+    try:
+        with pytest.raises(OSError, match="timed out"):
+            quick(store.download)
+    finally:
+        release.set()
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node runs the window's script")

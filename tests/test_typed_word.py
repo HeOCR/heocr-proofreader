@@ -154,6 +154,9 @@ def small(body: str) -> bytes:
 
 def test_a_list_that_cannot_be_read_is_not_replaced(tmp_path, monkeypatch):
     """Someone's list, without the right to read it: this window did not write it, whatever is in it."""
+    from heocr_proofreader.settings import Settings
+    from heocr_proofreader.window import Api
+
     api = Api(Settings(library=str(tmp_path / "books")), position_file=tmp_path / "positions.json")
     theirs = tmp_path / "list.docx"
     theirs.write_bytes(b"remarks")

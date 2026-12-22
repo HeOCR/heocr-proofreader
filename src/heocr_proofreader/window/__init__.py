@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import webbrowser
 from dataclasses import replace
 from pathlib import Path
@@ -90,6 +91,10 @@ def page_html(bridge: str = "") -> str:
             .replace("INLINE_SCRIPT", script))
 
 
+# How long a book that book_download found ready opens without being listed again: the window opens it right after.
+READY_FOR = 10
+
+
 class _Download:
     """A book's files brought back from iCloud in a daemon thread: one per book, however often the window asks."""
 
@@ -124,6 +129,7 @@ class Api:
         self._library_done = Event()
         self._downloads: dict[str, _Download] = {}  # books being brought back from iCloud before they open
         self._download_lock = Lock()
+        self._ready: dict[str, float] = {}  # books book_download just found ready: when, so open_book need not list them again
         self._library_done.set()
         self._library_stale = False
         self._library_result: list[dict] | dict = []
@@ -384,13 +390,18 @@ class Api:
         with self._download_lock:
             if self._downloads.get(name) is download:
                 del self._downloads[name]
+            if not download.failed:
+                self._ready[name] = time.monotonic()
         return {"error": "cloud_unavailable"} if download.failed else {"loading": False}
 
     def open_book(self, name: str) -> dict:
         """Open a book from the library; a book still in iCloud answers as ``book_download`` does, and is not waited for."""
-        ready = self.book_download(name)
-        if ready.get("loading") or "error" in ready:
-            return ready
+        with self._download_lock:
+            checked = time.monotonic() - self._ready.pop(name, -math.inf) < READY_FOR
+        if not checked:  # listing the book again can take longer than one wait of book_download: not right after it said ready
+            ready = self.book_download(name)
+            if ready.get("loading") or "error" in ready:
+                return ready
         with self._lock:
             try:
                 for path in Store.books(self._settings.library_folder):

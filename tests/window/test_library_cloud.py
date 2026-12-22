@@ -92,6 +92,21 @@ def test_a_download_that_fails_says_so_and_can_be_tried_again(tmp_path, monkeypa
     api._stop()
 
 
+def test_a_book_that_is_slow_to_list_opens_once_its_download_check_is_done(tmp_path, monkeypatch):
+    """A large book on a slow disk takes longer than a poll to list, though none of its files is in iCloud. Once the
+    window has been told that the book is ready, opening it must not list it again and give up after a poll."""
+    api, near, _far, release, _reading = evicted_library(tmp_path, monkeypatch)
+    release.set()
+    real = Store.download
+    monkeypatch.setattr(Store, "download", lambda store, progress=lambda left, total: None: (time.sleep(0.5), real(store, progress))[1])
+    for _ in range(50):
+        if not api.book_download(near.folder.name).get("loading"):
+            break
+    opened = api.open_book(near.folder.name)
+    assert opened.get("title") == "קרוב", opened
+    api._stop()
+
+
 def test_a_book_still_in_icloud_is_removed_without_downloading_it(tmp_path, monkeypatch):
     api, near, far, _release, _reading = evicted_library(tmp_path, monkeypatch)
     monkeypatch.setattr(store_module, "_dataless", lambda path: path.is_relative_to(far.folder))

@@ -2,7 +2,7 @@
 
 from heocr_proofreader.model import PageText, TextLine, Token
 from heocr_proofreader.store import Store
-from support import PAGES, canned, open_madeup, wait_for
+from support import PAGES, all_read, canned, open_madeup, wait_for
 
 
 def _text(word: str) -> PageText:
@@ -149,12 +149,11 @@ def test_a_damaged_page_file_costs_neither_the_book_nor_the_pages_text(tmp_path)
     store = session.store
     try:
         session.read_all()
-        wait_for(lambda: all(store.text(p) is not None for p in PAGES))
-        pages = {p: store.page(p) for p in PAGES}
+        wait_for(lambda: all_read(session, 2))
         session.done(PAGES[1])
-        texts = {p: store.text(p) for p in PAGES}
     finally:
         session.close()
+    pages, texts = {p: store.page(p) for p in PAGES}, {p: store.text(p) for p in PAGES}  # once no reader writes any more
     for page in (PAGES[1], PAGES[2]):
         _cut(store.page_folder(page) / "page.json")
     again = Store(store.folder)

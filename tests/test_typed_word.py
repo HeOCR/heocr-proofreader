@@ -2,8 +2,10 @@
 
 import csv
 import io
+import random
 
 from heocr_proofreader import typed_word
+from heocr_proofreader.imported import SKIP_KINDS
 from support import all_read, open_madeup, wait_for
 from typed_fixture import parts_of, typed_file
 
@@ -127,6 +129,13 @@ def test_the_window_imports_a_word_file_and_saves_it_corrected_with_the_list_in_
         listed = (tmp_path / "out" / "book - changes.txt").read_text(encoding="utf-8").splitlines()
         assert listed[0] == "Page\tLine\tTyped\tAfter proofreading\tDecided by"
         assert typed_word.read((tmp_path / "out" / "book.docx").read_bytes()).text == typed_word.read(typed_file()).text  # nothing fixed yet
+        # The save dialog asks about the typed file only: a list with someone's remarks in it is not replaced.
+        first = tmp_path / "out" / "book - changes.txt"
+        assert api.export_typed()["changes"] == str(first)  # this window wrote it, and nobody did since
+        first.write_text("someone's remarks", encoding="utf-8")
+        second = api.export_typed()["changes"]
+        assert second.endswith("book - changes 2.txt") and first.read_text(encoding="utf-8") == "someone's remarks"
+        assert api.export_typed()["changes"] == second
         assert api.preference("review_file", "ben-yehuda")["review_file"] == "ben-yehuda"
         api.preference("review_list", "word")
         saved = api.export_typed()
@@ -143,6 +152,20 @@ def small(body: str) -> bytes:
         archive.writestr("word/document.xml", '<?xml version="1.0"?><w:document xmlns:w="w" xmlns:mc="mc"><w:body>'
                          f'{body}</w:body></w:document>')
     return out.getvalue()
+
+
+def test_a_list_that_cannot_be_read_is_not_replaced(tmp_path, monkeypatch):
+    """Someone's list, without the right to read it: this window did not write it, whatever is in it."""
+    from heocr_proofreader.settings import Settings
+    from heocr_proofreader.window import Api
+
+    api = Api(Settings(library=str(tmp_path / "books")), position_file=tmp_path / "positions.json")
+    theirs = tmp_path / "list.docx"
+    theirs.write_bytes(b"remarks")
+    monkeypatch.setattr("heocr_proofreader.window._digest", lambda path: None)
+    assert api._list_path(theirs) == tmp_path / "list 2.docx"
+    api._lists_written[theirs] = None  # nor one this window wrote and could not read back
+    assert api._list_path(theirs) == tmp_path / "list 2.docx"
 
 
 def test_escaped_letters_a_fallback_copy_and_spaces_at_the_edge():
@@ -231,5 +254,36 @@ def test_a_head_line_the_proofreader_called_text_stays_text_when_the_page_is_dra
         session.remark_transcription()
         again = next(line for line in session.store.text(page).lines if line.id == head.id)
         assert (again.kind, again.by, again.text) == ("text", "user", head.text)
+    finally:
+        session.close()
+
+
+def test_a_letter_added_to_a_word_stays_in_it_when_a_word_is_added_after_it(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        review(session, typed_file())
+        token = next(t for t in session.store.text("p0001r").tokens() if t.text == "ירוק")
+        session.edit("p0001r", {"do": "type", "token": token.id, "text": "ירוקה חדשה"})
+        session.export_typed(tmp_path / "מתוקן.docx", None)
+    finally:
+        session.close()
+    assert "ודגל ירוקה חדשה בראש" in typed_word.read((tmp_path / "מתוקן.docx").read_bytes()).text
+
+
+def test_whatever_is_typed_the_file_given_back_has_the_same_words(tmp_path):
+    """Letters and words added, taken out and changed, one on top of the other: after each, the typed file has the page's words."""
+    chance, session = random.Random(7), open_madeup(tmp_path, services=False)
+    page, target = "p0001r", tmp_path / "מתוקן.docx"
+    try:
+        review(session, typed_file())
+        for _ in range(25):
+            token = chance.choice([t for t in session.store.text(page).tokens() if len(t.text) > 2 and " " not in t.text])
+            word = token.text
+            session.edit(page, {"do": "type", "token": token.id, "text": chance.choice(
+                [word + "ה", "ו" + word, word + "ה חדשה", "כל " + word, "כל " + word + "ם", word[1:], word[:-1] + " עוד", "אחר"])})
+            shown = [w for line in session.store.text(page).lines if line.kind not in SKIP_KINDS for t in line.tokens for w in t.text.split()]
+            session.export_typed(target, None)
+            given = typed_word.read(target.read_bytes()).text.split()
+            assert any(given[at:at + len(shown)] == shown for at in range(len(given))), word
     finally:
         session.close()

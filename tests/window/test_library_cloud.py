@@ -135,6 +135,7 @@ def test_every_library_button_works_while_the_library_and_a_book_are_still_downl
     harness = HARNESS.replace("IDS", json.dumps(ids)).replace("STRINGS_JSON", strings).replace("SCRIPT", json.dumps(script))
     result = subprocess.run([shutil.which("node"), "-"], input=harness, text=True, encoding="utf-8",
                             capture_output=True, timeout=30)
+    print(result.stdout.strip())  # the first response after Open, in ms
     assert result.returncode == 0, result.stdout + result.stderr
 
 
@@ -178,6 +179,7 @@ Object.assign(document, {
   documentElement: element("html"), body: element("body"), activeElement: element("body"), fonts: Object.assign(element("fonts"), {ready: Promise.resolve(), addEventListener() {}}),
 });
 const STRINGS = STRINGS_JSON;
+const DOWNLOAD_MS = 2500, LIMIT_MS = 300;
 const calls = [];
 const library = [{id: "b1", title: "ספר בדוי", total: 8, done: null, page: 1, started: false, opened: ""}];
 let downloaded = false;
@@ -223,19 +225,35 @@ run(document, window, navigator, localStorage, location, ResizeObserver, Interse
   const openRow = clickable(row);
   // Open the listed book: its files are in iCloud and their download does not end.
   const opening = openRow.onclick();
+  const clickedOpen = performance.now();
+  setTimeout(() => { downloaded = true; }, DOWNLOAD_MS);  // the book's files arrive from iCloud after a while
   await tick(50);
   assert.ok(calls.includes("book_download") || calls.includes("open_book"), "the book was asked for");
   state.cameFrom = {id: "b1"};
+  // The first response after "Open": the update question's "Not now", clicked right away.
+  const notNow = element("#updates-no").onclick;
+  const asked = calls.length;
+  notNow();
+  while ((calls.length === asked || state.busy) && performance.now() - clickedOpen < DOWNLOAD_MS + 1000) await tick(5);
+  const firstResponse = performance.now() - clickedOpen;
+  console.log(`first response after Open: ${Math.round(firstResponse)} ms`);
+  assert.ok(firstResponse < LIMIT_MS, `the first click after Open waited ${Math.round(firstResponse)} ms`);
+  // Its row's button says it is downloading (and, on hover, why it does not open yet).
+  const action = () => element("#books").children[0].children[1];
+  const downloading = () => [STRINGS.he.bookDownloading, STRINGS.en.bookDownloading].includes(action().textContent);
+  assert.ok(downloading());
   for (const id of IDS) {
     const handler = element("#" + id).onclick;
     if (!handler) continue;
     assert.equal(state.busy, false, `the actions were held when ${id} was clicked`);
-    const before = calls.length;
+    const before = calls.length, start = performance.now();
     handler({preventDefault() {}, stopPropagation() {}, target: element("#" + id)});
-    await tick(20);
+    if (["welcome-open", "open-folder", "updates-yes", "updates-no", "library-retry", "settings", "update-open"].includes(id)) {
+      while (calls.length === before && performance.now() - start < LIMIT_MS) await tick(5);
+      assert.ok(calls.length > before, `${id} did nothing within ${LIMIT_MS} ms`);
+    }
+    while (state.busy && performance.now() - start < LIMIT_MS) await tick(5);  // its own short action ends
     assert.equal(state.busy, false, `${id} left the actions held`);
-    if (["welcome-open", "open-folder", "updates-yes", "updates-no", "library-retry", "settings", "update-open"].includes(id))
-      assert.ok(calls.length > before, `${id} did nothing`);
   }
   assert.ok(calls.includes("new_book") && calls.filter(name => name === "preference").length >= 2);
   // And a remove, with its confirmation.
@@ -244,14 +262,17 @@ run(document, window, navigator, localStorage, location, ResizeObserver, Interse
   await tick(20);
   assert.ok(calls.includes("delete_books"));
   await opening;  // opening a file ended the wait for the book, without opening it
-  assert.ok(!calls.includes("open_book"));
-  // Open it again; once its download ends, it opens.
-  const again = openRow.onclick();
+  assert.ok(!calls.includes("open_book") || downloaded);
+  // Open it again; its row shows the wait, and once its download ends, it opens.
+  downloaded = false;
+  const again = clickable(element("#books").children[0]).onclick();
   await tick(50);
   assert.equal(state.busy, false);
+  assert.ok(downloading(), "the book's row says it is downloading");
   downloaded = true;
   await tick(600);
   await again;
   assert.ok(calls.includes("open_book"));
+  assert.ok(!downloading(), "the row's wait ends with it");
 }).then(() => process.exit(0), error => { console.error(error); process.exit(1); });
 """

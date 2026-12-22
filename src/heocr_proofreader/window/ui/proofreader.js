@@ -758,11 +758,38 @@ async function showLibrary() {
 // action guard, so every other button keeps working; another open, or opening a file, ends the wait. Only the open itself,
 // with every file here, is an action.
 let libraryOpening = 0;
+let downloadingBook = null;  // {id, ticket, left, total}: the book whose files are coming from iCloud, shown on its row
+const libraryRows = new Map();
+
+// The row of the book being downloaded says so, and why it does not open yet; the rest of the screen works as always.
+function markDownloading() {
+  for (const [id, {row, action, label}] of libraryRows) {
+    const waiting = downloadingBook?.id === id;
+    row.classList.toggle("downloading", waiting);
+    action.setAttribute("aria-busy", String(waiting));
+    action.textContent = waiting ? t("bookDownloading") : label;
+    action.title = waiting ? t(downloadingBook.total ? "bookCloudFiles" : "bookCloud", downloadingBook) : "";
+  }
+}
+
 async function openFromLibrary(id) {
   const ticket = ++libraryOpening;
   try {
+    return await downloadThenOpen(id, ticket);
+  } finally {
+    if (downloadingBook?.ticket === ticket) {  // only the request that marked the row clears it
+      downloadingBook = null;
+      markDownloading();
+    }
+  }
+}
+
+async function downloadThenOpen(id, ticket) {
+  try {
     for (let download = await request("book_download", id); download.loading; download = await request("book_download", id)) {
       if (ticket !== libraryOpening || state.book) return;
+      downloadingBook = {id, ticket, left: download.left, total: download.total};
+      markDownloading();
       status(download.total ? "bookCloudFiles" : "bookCloud", {left: download.left, total: download.total});
       await new Promise(resolve => setTimeout(resolve, 500));
     }
@@ -827,6 +854,7 @@ async function loadLibrary(preview = false) {
 
 function drawLibrary(books, focus = true) {
   state.libraryBooks = books;
+  libraryRows.clear();
   const empty = !libraryMessage && !books.length;
   $("welcome").classList.toggle("empty-library", empty);
   $("no-books").hidden = !empty;
@@ -835,7 +863,7 @@ function drawLibrary(books, focus = true) {
   paintLibraryBack();
   const continueBook = books.find(book => book.started && book.done !== null && book.done < book.total);
   const date = new Intl.DateTimeFormat(state.language === "he" ? "he-IL" : "en", {dateStyle: "medium"});
-  $("books").replaceChildren(...books.map(book => {
+  const rows = books.map(book => {
     const row = el("li", "", "library-book");
     const group = el("div");
     const completed = book.total > 0 && book.done === book.total;
@@ -862,9 +890,13 @@ function drawLibrary(books, focus = true) {
     progress.setAttribute("aria-hidden", "true");
     progress.append(bar);
     const remove = button(t("removeBook"), () => askRemove([book]), "quiet-button remove-book");
+    row.dataset.book = book.id;
     row.append(group, action, remove, progress);
+    libraryRows.set(book.id, {row, action, label: action.textContent});
     return row;
-  }));
+  });
+  $("books").replaceChildren(...rows);
+  markDownloading();
   if (focus) ($("books").querySelector(".primary") ?? $("books").querySelector(".library-title") ?? $("welcome-open")).focus();
 }
 

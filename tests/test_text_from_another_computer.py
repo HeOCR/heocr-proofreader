@@ -1,6 +1,7 @@
 """A book in iCloud that was edited on two computers: the sync client keeps the second text of a page beside the first."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -68,3 +69,32 @@ def test_a_copy_with_the_same_words_and_a_damaged_one_are_not_told_of(session):
     (folder / "text 3.json").write_text('{"page": "p00', "utf-8")
     assert not session.page_view(PAGE)["other_text"]
     assert (folder / "text 3.json").is_file()
+
+
+def test_a_text_that_arrives_while_a_draft_is_made_is_not_written_over(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        session.read_all()
+        wait_for(lambda: all_read(session, 2) and not session._busy)
+        page = "p0002"
+        path = session.store.page_folder(page) / "text.json"
+        value = json.loads(path.read_text("utf-8"))
+        value["readings"] = ["heocr"]  # so that there is a new draft to save
+        path.write_text(json.dumps(value, ensure_ascii=False), "utf-8")
+        deciding = session.parts.deciding
+
+        def decide(*args, **kwargs):
+            draft = deciding.decide(*args, **kwargs)
+            next(t for line in value["lines"] for t in line["tokens"] if t["text"]).update(text="שמשם", by="user", mark="")
+            path.write_text(json.dumps(value, ensure_ascii=False), "utf-8")  # with the same revision
+            return draft
+        object.__setattr__(session.parts, "deciding", SimpleNamespace(**{**vars(deciding), "decide": decide}))
+        with session._lock:
+            assert not session._draft(page)
+        assert "שמשם" in [t.text for t in session.store.text(page).tokens()]
+        object.__setattr__(session.parts, "deciding", deciding)
+        with session._lock:
+            session._draft(page)  # and the next draft keeps it
+        assert "שמשם" in [t.text for t in session.store.text(page).tokens()]
+    finally:
+        session.close()

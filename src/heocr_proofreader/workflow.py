@@ -1314,6 +1314,7 @@ class Session:
         state = self.store.page(page).state
         if not good or state == "done":
             return False
+        stamp = self.store.text_stamp(page)
         current = self.store.text(page)
         weights = self._visible_weights if page == self._visible else self.store.weights().for_vote()
         draft = self.parts.deciding.decide(page, good, self._print(page), weights, current, **self._folio_hint(page))
@@ -1325,6 +1326,8 @@ class Session:
                                    before=None if imported_now else current)
         if page != self._visible:
             self._revotes.pop(page, None)
+        if self.store.text_stamp(page) != stamp:
+            return False  # another computer's text came while this draft was made; its revision may well be the same
         if current and replace(draft, revision=current.revision) == current:
             return False
         try:

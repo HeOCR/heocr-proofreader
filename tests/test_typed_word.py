@@ -214,3 +214,22 @@ def test_changing_how_small_differences_are_marked_leaves_the_removed_words_and_
         assert [[t.text for t in session.store.text(p).tokens() if t.text] for p in session.store.book().pages] == texts
     finally:
         session.close()
+
+
+def test_a_head_line_the_proofreader_called_text_stays_text_when_the_page_is_drawn_again(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        session.read_all()
+        wait_for(lambda: all_read(session, 2))
+        page = session.store.book().pages[0]
+        body = [line for line in session.store.text(page).lines if line.kind == "text" and line.text]
+        session.import_transcription("\n".join(line.text for line in body[1:]))  # the typed file leaves the first line out
+        head = next(line for line in session.store.text(page).lines if line.id == body[0].id)
+        assert head.kind == "running_head"
+        session.edit(page, {"do": "kind", "line": head.id, "kind": "text"})
+        session.settings.review_small = "after" if session.settings.review_small == "hide" else "hide"
+        session.remark_transcription()
+        again = next(line for line in session.store.text(page).lines if line.id == head.id)
+        assert (again.kind, again.by, again.text) == ("text", "user", head.text)
+    finally:
+        session.close()

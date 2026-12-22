@@ -405,3 +405,6 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 #library-back { margin-block: .25rem }
 
 #export-path { white-space: pre-line; }  /* the corrected file and its list of changes, one a line */
+
+/* A library book whose files are still coming from iCloud: its button says so, and the rest of the row stays as it is. */
+.library-book.downloading button[aria-busy="true"] { cursor: progress; opacity: .75; }

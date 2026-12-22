@@ -143,7 +143,7 @@ function showMessage(target, key, values, sign = problems.has(key) ? "warning" :
 
 async function request(name, ...args) {
   const result = await api()[name](...args);
-  if (result?.error) throw Object.assign(new Error(result.error), {reason: result.reason, code: result.code, details: result.details});
+  if (result?.error) throw Object.assign(new Error(result.error), {reason: result.reason, code: result.code, details: result.details, file: result.file});
   return result;
 }
 
@@ -726,26 +726,35 @@ function drawReviewBanner() {
               review.state === "failed" ? "warning" : "info");
 }
 
-function chooseFile(source = "files", fresh = true) {
+// Not in act(): a long PDF takes a while, and the library and its books work meanwhile. Whoever opened another book by then
+// stays in it, and is told that the new one is in the library.
+async function chooseFile(source = "files", fresh = true) {
+  if (state.busy || state.importing) return;
   libraryOpening++;
-  return act(async () => {
-    state.importing = true;
-    $("import-problem").hidden = true;
-    const progress = $("opening-book");
-    $("library-opening").hidden = false;
-    progress.textContent = t(source === "review" ? "reviewChooseBoth" : "openingBook");
-    try {
-      const book = source === "review" ? await request("new_review") : await request("new_book", source);
-      if (book) await openBook(book, fresh);
-    } catch (error) {
-      showMessage($("import-problem"), error.message, {}, "warning");
-      $("import-problem").hidden = false;
-    } finally {
-      state.importing = false;
-      $("library-opening").hidden = true;
-      progress.textContent = "";
-    }
-  });
+  state.importing = true;
+  status();
+  $("import-problem").hidden = true;
+  const progress = $("opening-book"), adding = ["welcome-open", "open-folder", "open-review"];
+  $("library-opening").hidden = false;
+  for (const id of adding) $(id).disabled = true;
+  progress.textContent = t(source === "review" ? "reviewChooseBoth" : "openingBook");
+  try {
+    const book = source === "review" ? await request("new_review") : await request("new_book", source);
+    while (state.busy) await new Promise(resolve => setTimeout(resolve, 50));
+    if (book?.added) {
+      status("bookAdded", {title: book.added});
+      if (!state.book) loadLibrary();
+    } else if (book && !state.book) await act(() => openBook(book, fresh));
+  } catch (error) {
+    showMessage($("import-problem"), error.message, {}, "warning");
+    $("import-problem").hidden = false;
+    if (state.book) status(error.message);
+  } finally {
+    state.importing = false;
+    $("library-opening").hidden = true;
+    for (const id of adding) $(id).disabled = false;
+    progress.textContent = "";
+  }
 }
 
 // The book the library was opened from, so that the person can go back to it.
@@ -791,7 +800,7 @@ async function showLibrary() {
 // action guard, so every other button keeps working; another open, or opening a file, ends the wait. Only the open itself,
 // with every file here, is an action.
 let libraryOpening = 0;
-let downloadingBook = null;  // {id, ticket, left, total}: the book whose files are coming from iCloud, shown on its row
+let downloadingBook = null;  // {id, ticket, done, total}: the book whose files are coming from iCloud, shown on its row
 const libraryRows = new Map();
 
 // The row of the book being downloaded says so, and why it does not open yet; the rest of the screen works as always.
@@ -821,15 +830,17 @@ async function downloadThenOpen(id, ticket) {
   try {
     for (let download = await request("book_download", id); download.loading; download = await request("book_download", id)) {
       if (ticket !== libraryOpening || state.book) return;
-      downloadingBook = {id, ticket, left: download.left, total: download.total};
+      downloadingBook = {id, ticket, done: download.total - download.left, total: download.total};
       markDownloading();
-      status(download.total ? "bookCloudFiles" : "bookCloud", {left: download.left, total: download.total});
+      status(download.total ? "bookCloudFiles" : "bookCloud", downloadingBook);
       await new Promise(resolve => setTimeout(resolve, 500));
     }
   } catch (error) {
-    if (ticket === libraryOpening && !state.book) status(error.message);
+    if (ticket === libraryOpening && !state.book)
+      status(error.file ? "cloudFileFailed" : error.message, {file: `\u2068${error.file}\u2069`});
     return;
   }
+  while (state.busy) await new Promise(resolve => setTimeout(resolve, 50));  // act() would drop the open without a word
   if (ticket !== libraryOpening || state.book) return;
   await act(async () => {
     const book = await request("open_book", id);
@@ -1547,6 +1558,7 @@ function showKeyboardHelp() {
     item.append(el("kbd", `Alt+${index + 1}`), el("span", t(kind)));
     return item;
   }));
+  $("guide").hidden = state.language !== "he";  // the guide is in Hebrew only
   $("keyboard-dialog").showModal();
   $("close-key-help").focus();
 }
@@ -2717,6 +2729,7 @@ $("library").onclick = () => act(showLibrary);
 $("book-details").onclick = () => showBookDetails();
 $("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
 $("key-help").onclick = showKeyboardHelp;
+$("guide-open").onclick = () => act(() => request("open_updates", "guide"));
 $("close-key-help").onclick = $("close-key-help-footer").onclick = () => $("keyboard-dialog").close();
 $("close-book-complete").onclick = () => $("book-complete-dialog").close();
 $("finished-library").onclick = () => {
@@ -3173,19 +3186,17 @@ frame.onpointercancel = () => {
 
 async function poll() {
   try {
-    if (state.importing) {
-      const updates = await request("updates");
-      const progress = updates.find(event => event.name === "import_progress");
-      if (state.importing && progress) $("opening-book").textContent = t("openingFile", {pages: progress.count});
-    } else if (!state.busy) {
+    if (!state.busy) {
       const epoch = state.epoch;
       const bookId = state.book?.id;
       const page = state.page;
       const events = await request("updates");
+      const progress = events.find(event => event.name === "import_progress");
+      if (state.importing && progress) $("opening-book").textContent = t("openingFile", {pages: progress.count});
       state.dropped ||= events.some(event => event.name === "drop");
       if (state.dropped && state.epoch === epoch) {
         state.dropped = false;
-        if (!$("welcome").hidden) await chooseFile("drop");
+        if (!$("welcome").hidden) chooseFile("drop");
       }
       if (bookId && state.book?.id === bookId) {
         for (const event of events) {

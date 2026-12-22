@@ -143,7 +143,7 @@ function showMessage(target, key, values, sign = problems.has(key) ? "warning" :
 
 async function request(name, ...args) {
   const result = await api()[name](...args);
-  if (result?.error) throw Object.assign(new Error(result.error), {reason: result.reason, code: result.code, details: result.details});
+  if (result?.error) throw Object.assign(new Error(result.error), {reason: result.reason, code: result.code, details: result.details, file: result.file});
   return result;
 }
 
@@ -786,7 +786,7 @@ async function showLibrary() {
 // action guard, so every other button keeps working; another open, or opening a file, ends the wait. Only the open itself,
 // with every file here, is an action.
 let libraryOpening = 0;
-let downloadingBook = null;  // {id, ticket, left, total}: the book whose files are coming from iCloud, shown on its row
+let downloadingBook = null;  // {id, ticket, done, total}: the book whose files are coming from iCloud, shown on its row
 const libraryRows = new Map();
 
 // The row of the book being downloaded says so, and why it does not open yet; the rest of the screen works as always.
@@ -816,13 +816,14 @@ async function downloadThenOpen(id, ticket) {
   try {
     for (let download = await request("book_download", id); download.loading; download = await request("book_download", id)) {
       if (ticket !== libraryOpening || state.book) return;
-      downloadingBook = {id, ticket, left: download.left, total: download.total};
+      downloadingBook = {id, ticket, done: download.total - download.left, total: download.total};
       markDownloading();
-      status(download.total ? "bookCloudFiles" : "bookCloud", {left: download.left, total: download.total});
+      status(download.total ? "bookCloudFiles" : "bookCloud", downloadingBook);
       await new Promise(resolve => setTimeout(resolve, 500));
     }
   } catch (error) {
-    if (ticket === libraryOpening && !state.book) status(error.message);
+    if (ticket === libraryOpening && !state.book)
+      status(error.file ? "cloudFileFailed" : error.message, {file: `\u2068${error.file}\u2069`});
     return;
   }
   while (state.busy) await new Promise(resolve => setTimeout(resolve, 50));  // act() would drop the open without a word

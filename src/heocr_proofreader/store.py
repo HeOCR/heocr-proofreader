@@ -26,6 +26,7 @@ read again. A damaged ``book.json`` or ``page.json`` is put together from the bo
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import queue
@@ -51,6 +52,8 @@ def now() -> str:
 
 
 DOWNLOADS = 24  # files of a book asked of iCloud at a time: they are small, and nearly all of the time is waiting for its answer
+DOWNLOAD_WAITS = (1, 4)  # seconds before a file iCloud did not give is asked for again
+DOWNLOAD_STALLED = 600  # seconds without one more file: then the person is told, and is not left waiting
 
 
 def folder_name(title: str) -> str:
@@ -255,36 +258,53 @@ class Store:
         """Bring back the book's files that iCloud keeps only in the cloud (macOS evicts them when the disk is short), by
         reading each one. Each read can wait for its download as long as iCloud takes, so this is called off the bridge.
         Most of that wait is for iCloud to answer, so ``DOWNLOADS`` files are asked for at a time. ``progress(left, total)``
-        is told at the start and after each file. The first file that can't be had ends it with its error."""
+        is told at the start and after each file. A file that can't be had is asked for again (``DOWNLOAD_WAITS``); if it still
+        doesn't come, that ends the download with an OSError whose ``filename`` is that file. What has come stays."""
         evicted = []
         for root, folders, files in os.walk(self.folder):  # listing an evicted folder downloads its listing
             evicted += [Path(root, name) for name in files if _dataless(Path(root, name))]
         progress(len(evicted), len(evicted))
-        waiting, ended, failed = iter(evicted), queue.SimpleQueue(), threading.Event()
-        take = threading.Lock()
+        waiting, ended, over = iter(evicted), queue.SimpleQueue(), threading.Event()
+        take, reading = threading.Lock(), {}
 
-        def fetch() -> None:
-            while not failed.is_set():
-                with take:
-                    path = next(waiting, None)
-                if path is None:
-                    return
+        def read(path: Path) -> OSError | None:
+            for wait in (*DOWNLOAD_WAITS, None):
                 try:
                     with open(path, "rb") as f:
                         while f.read(1 << 20):
                             pass
-                except BaseException as error:  # noqa: BLE001 - raised below, in the caller's thread
-                    ended.put(error)
-                    return
-                ended.put(None)
+                    return None
+                except OSError as error:
+                    if wait is None or over.wait(wait):
+                        error.filename = str(path)  # an error while reading, unlike one while opening, doesn't say
+                        return error
+
+        def fetch() -> None:
+            while not over.is_set():
+                with take:
+                    path = next(waiting, None)
+                    if path is None:
+                        return
+                    reading[path] = True
+                error = read(path)
+                with take:
+                    del reading[path]
+                ended.put(error)
 
         for _ in range(min(DOWNLOADS, len(evicted))):  # daemons: closing the app doesn't wait for iCloud, as a pool would
             threading.Thread(target=fetch, daemon=True).start()
-        for left in range(len(evicted) - 1, -1, -1):
-            if error := ended.get():
-                failed.set()
-                raise error
-            progress(left, len(evicted))
+        try:
+            for left in range(len(evicted) - 1, -1, -1):
+                try:
+                    error = ended.get(timeout=DOWNLOAD_STALLED)
+                except queue.Empty:
+                    with take:
+                        error = OSError(errno.ETIMEDOUT, "iCloud does not answer", str(next(iter(reading), self.folder)))
+                if error:
+                    raise error
+                progress(left, len(evicted))
+        finally:
+            over.set()
 
     def book(self) -> Book:
         """A damaged book.json (cut short by a crash, a full disk or a sync client) must not keep the person from their pages:

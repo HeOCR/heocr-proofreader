@@ -150,9 +150,14 @@ Parts never write sentences for the person. They give codes, and the window has 
 | Code | Where | Meaning |
 |---|---|---|
 | `not_supported`, `no_pages`, `unreadable`, `encrypted` | `create_book` | the file can't be opened as a book |
+| `line_changed` | `Session.edit`, a line sent with `was`, its text when the editor opened | the line is another one now; nothing was saved |
 | `page_open` | `set_split` | a page was already worked on |
 | `file_open` | `export_docx` | the Word file can't be replaced: it's open somewhere |
+<<<<<<< HEAD
 | `export_cancelled` | the window's exports | the person cancelled; no file was written |
+=======
+| `line_changed` | `Session.edit`, a line sent with `was`, its text when the editor opened | the line is another one now; nothing was saved |
+>>>>>>> origin/fix/no-long-waits
 | `not_read_yet`, `read_first`, `no_such_place`, `bad_change` | `Session` | too early, or the place is gone |
 | `no_key`, `no_model`, `no_tesseract` | `Reader.ready` | the reader can't be used now |
 | `model_fallback` | an `ok` local Reading | the requested model was unavailable and a different model read the page |

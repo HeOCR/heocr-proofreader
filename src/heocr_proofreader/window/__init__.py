@@ -139,6 +139,7 @@ class Api:
         self._exporting = Lock()  # one file is written at a time, and nothing else waits for it
         self._export_cancelled = Event()
         self._closing = Event()
+        self._unsaved = self._close_refused = False  # typed text in the editor; closing was refused once because of it
         self._library_lock = Lock()
         self._library_done = Event()
         self._lists_written: dict[Path, bytes] = {}  # the lists of changes this window saved, as their sha256
@@ -279,13 +280,12 @@ class Api:
     def search(self, query: str, page: str | None = None, whole_words: bool = False, offset: int = 0) -> dict:
         if not isinstance(query, str) or not isinstance(whole_words, bool) or type(offset) is not int or offset < 0:
             return {"error": "bad_change"}
+        if page is None:
+            self._read_for_search()
         with self._lock:
             if self._session is None:
                 return {"error": "bad_change"}
-            with self._event_lock:
-                dirty, self._changed_transcripts = self._changed_transcripts, set()
-            for changed_page in dirty:
-                self._search.invalidate(changed_page)
+            self._forget_changed_pages()
             try:
                 if page is not None and page not in self._page_ids:
                     return {"error": "no_such_place"}
@@ -293,6 +293,27 @@ class Api:
                                          self._session.page_view, whole_words=whole_words, offset=offset)
             except (OSError, ValueError):
                 return {"error": "unreadable"}
+
+    def _forget_changed_pages(self) -> None:
+        with self._event_lock:
+            dirty, self._changed_transcripts = self._changed_transcripts, set()
+        for page in dirty:
+            self._search.invalidate(page)
+
+    def _read_for_search(self) -> None:
+        """The first search in a long book reads every page. The window is let go between them, so other buttons don't wait."""
+        with self._lock:
+            self._forget_changed_pages()
+            session, pages = self._session, self._search.missing(self._page_ids)
+        for page in pages:
+            with self._lock:
+                if self._session is not session or session is None or self._closing.is_set() or page not in self._page_ids:
+                    return  # what is left, the search itself reads
+                try:
+                    self._search.add(page, session.page_view)
+                except (OSError, ValueError):
+                    return  # the search says so
+            self._closing.wait(.001)  # whoever waits for the window goes first
 
     def _register_drop(self) -> None:
         from webview.dom import DOMEventHandler
@@ -308,10 +329,21 @@ class Api:
         if not self._drop_setup.acquire(blocking=False):
             return False
         try:
+            if self._unsaved and not self._close_refused:
+                self._close_refused = True  # told of once: the next request closes, so the window can always be closed
+                with self._event_lock:
+                    self._pending["close_refused", None, None] = {"name": "close_refused"}
+                return False
             self._closing.set()
             return True
         finally:
             self._drop_setup.release()
+
+    def unsaved(self, on: bool) -> None:
+        """The page tells when the editor has text that is not saved: a close request can't wait for an answer from the page."""
+        self._unsaved = on is True
+        if not self._unsaved:
+            self._close_refused = False
 
     def _receive_drop(self, event: dict) -> None:
         files = event.get("dataTransfer", {}).get("files", [])
@@ -687,6 +719,8 @@ class Api:
 
     def call(self, name: str, *args) -> object:
         """The page-facing subset of Session's commands."""
+        if name == "replace_words" and len(args) == 3 and args[2] is None:
+            return self._replace_in_book(*args[:2])
         with self._lock:
             if self._session is None or not isinstance(name, str) or name not in SESSION_CALLS:
                 return {"error": "bad_change"}
@@ -741,6 +775,38 @@ class Api:
                 return {"error": "bad_change"}
             except OSError:
                 return {"error": "unreadable"}
+
+    def _replace_in_book(self, query: str, replacement: str) -> dict:
+        """Replace on every page, one page at a time: over a long book this takes seconds, and another button is not to wait."""
+        with self._lock:
+            session = self._session
+        changed, count = [], 0
+        try:
+            if session is None:
+                raise PartError("bad_change")
+            with self._lock:
+                session.whole_book()
+                pages = session.store.book().pages
+            for page in pages:
+                with self._lock:
+                    if self._session is not session or self._closing.is_set():
+                        raise PartError("bad_change")
+                    if page not in session.store.book().pages:
+                        continue  # the scan was cut elsewhere meanwhile
+                    found = session.replace_words(query, replacement, page)
+                    if found["count"]:
+                        self._record_undo(page, 1)
+                        self._search.invalidate(page)
+                        changed.append(page)
+                        count += found["count"]
+                self._closing.wait(.001)  # whoever waits for the book goes first
+        except PartError as error:
+            return {"error": error.code}
+        except (KeyError, IndexError, TypeError, ValueError):
+            return {"error": "bad_change"}
+        except OSError:
+            return {"error": "unreadable"}
+        return {"pages": changed, "count": count}
 
     def scan(self, page: str) -> str | dict:
         with self._lock:
@@ -983,15 +1049,13 @@ class Api:
             text = read_reference(path)
         except (OSError, ValueError):
             return {"error": "unreadable"}
-        with self._lock:
-            if self._session is not session or self._closing.is_set():
-                return {"error": "bad_change"}
-            try:
-                return session.import_reference(text)
-            except PartError as error:
-                return {"error": error.code}
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+        try:  # not under the lock: over a long book this takes seconds
+            report = session.import_reference(text)
+        except PartError as error:
+            return {"error": error.code}
+        except (OSError, ValueError):
+            return {"error": "unreadable"}
+        return report if self._session is session else None
 
     def import_transcription(self, integrity: bool = False) -> dict | None:
         """Open a native picker for an existing transcription (.docx or .txt) and lay it over the pages heocr has read."""
@@ -1144,29 +1208,19 @@ class Api:
         if target.suffix.lower() != ".docx":
             return {"error": "docx_extension"}
         kind = self._settings.review_list
-        changes = self._list_path(target.with_name(
-            f"{target.stem} - {labels['changesSuffix']}.{ {'word': 'docx', 'csv': 'csv', 'text': 'txt'}[kind] }"))
         names = {"page": "changesPage", "line": "changesLine", "typed": "changesTyped", "text": "changesText", "by": "changesBy",
                  "proofreader": "changesByProofreader", "heocr": "changesByHeocr"}
         headers = {key: labels[name] for key, name in names.items()}
-        with self._lock:
-            if self._session is not session or self._closing.is_set():
-                return {"error": "bad_change"}
-            try:
-                if self._settings.review_file == "ben-yehuda":
-                    session.export(target, preset="ben-yehuda")
-                    result = session.export_typed(None, changes, kind, headers)
-                else:
-                    result = session.export_typed(target, changes, kind, headers)
-                self._last_export = target
-                self._lists_written[changes] = _digest(changes)
-                return {**result, "path": str(target), "changes": str(changes)}
-            except PartError as error:
-                return {"error": error.code}
-            except OSError:
-                return {"error": "unreadable"}
-            except Exception as error:
-                return describe(error, what="save the corrected typed file", library=self._settings.library)
+        rebuilt = self._settings.review_file == "ben-yehuda"
+
+        def write() -> dict:
+            changes = self._list_path(target.with_name(
+                f"{target.stem} - {labels['changesSuffix']}.{ {'word': 'docx', 'csv': 'csv', 'text': 'txt'}[kind] }"))
+            result = session.export_typed(target, changes, kind, headers, rebuilt=rebuilt, progress=self._export_progress)
+            self._lists_written[changes] = _digest(changes)
+            return {**result, "changes": str(changes)}
+
+        return self._write_export(session, target, "save the corrected typed file", write)
 
     def export_text(self, keep_marks: bool = True, layout: bool = False, first: int | None = None, last: int | None = None,
                     ben_yehuda: bool = False) -> dict | None:

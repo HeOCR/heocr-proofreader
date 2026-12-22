@@ -45,6 +45,7 @@ def refresh_weights(draft: PageText, current: PageText) -> PageText:
     for token, fresh in matched_slots(text, draft):
         if token.by == 'user' or token.looked or token.id in noted:
             continue
+        token.sup = _raised(token, fresh)
         token.text, token.choices = fresh.text, deepcopy(fresh.choices)
         token.mark, token.why, token.review_cause = fresh.mark, fresh.why, fresh.review_cause
         token.review_source = fresh.review_source
@@ -83,6 +84,7 @@ def merge_current(draft: PageText, current: PageText) -> PageText:
                 new_tokens[j] = deepcopy(prior)
             else:
                 new_tokens[j].id = prior.id
+                new_tokens[j].sup = _raised(prior, new_tokens[j])
                 new_tokens[j].looked = prior.looked and (prior.text, prior.why) == (new_tokens[j].text, new_tokens[j].why)
             additions[j].extend(pending)
             pending = []
@@ -126,6 +128,11 @@ def merge_current(draft: PageText, current: PageText) -> PageText:
     draft.revision = current.revision
     draft.repeat_answers = current.repeat_answers.copy()
     return draft
+
+
+def _raised(prior, fresh) -> list[list[int]]:
+    """The letters the proofreader raised, when the word is still the same; other letters have other places."""
+    return deepcopy(prior.sup if prior.text == fresh.text else fresh.sup)
 
 
 def _keep_line(line, prior):
@@ -176,7 +183,7 @@ def _merge_shaped(draft: PageText, current: PageText) -> PageText:
             else:
                 at = next(n for n, t in enumerate(line.tokens) if t is token)
                 looked = token.looked and (token.text, token.why) == (fresh.text, fresh.why)
-                fresh = line.tokens[at] = replace(deepcopy(fresh), id=token.id, looked=looked)
+                fresh = line.tokens[at] = replace(deepcopy(fresh), id=token.id, looked=looked, sup=_raised(token, fresh))
                 old[i] = line, fresh
         elif token.by != 'user':
             if token.id in noted:

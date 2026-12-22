@@ -850,7 +850,8 @@ class Session:
         the typed text it is about to get."""
         if page not in self._to_lay:
             return False
-        drawn = page in self.store.book().pages and self._draft(page, imported_now=self._to_lay[page])
+        drawn = page in self.store.book().pages and (
+            self._draft(page, imported_now=True) if self._to_lay[page] else self._remark(page))
         del self._to_lay[page]
         self.store.keep_laying(list(self._to_lay), any(self._to_lay.values()))
         if drawn:
@@ -870,9 +871,29 @@ class Session:
         except (OSError, ValueError):
             traceback.print_exc()  # what is left stays on disk for the next time
 
+    def _remark(self, page: str) -> bool:
+        """Mark the page's small differences by the setting. No word changes, and undo and redo stay, with the same marks."""
+        part, text = self.store.transcription(page), self.store.text(page)
+        if part is None or text is None or self.store.page(page).state == "done":
+            return False
+        def marked(one: PageText) -> PageText:
+            return imported.remark(one, getattr(self.settings, "review_small", "hide"), integrity=part[1])
+        new = marked(text)
+        if new == text:
+            return False
+        try:
+            self._save_with_undo_revision(new)
+        except StaleText:
+            return False
+        if page in self._undo:
+            self._undo[page] = [(marked(one), finish) for one, finish in self._undo[page]]
+        if page in self._redo:
+            self._redo[page] = [marked(one) for one in self._redo[page]]
+        return True
+
     def remark_transcription(self) -> list[str]:
-        """Make again the drafts of the pages a transcription lies over, after the person changed how small differences are
-        marked. The proofreader's words stay, as in every draft; a finished page is left as it is. Returns the pages redrawn."""
+        """Mark the small differences again on the pages a transcription lies over, after the person changed how they are marked.
+        The words, and undo, stay as they are; a finished page is left alone. Returns the pages that changed."""
         with self._laying_over():
             if not self.store.has_transcription():
                 return []
@@ -1412,9 +1433,10 @@ class Session:
             return False
         current = self.store.text(page)
         weights = self._visible_weights if page == self._visible else self.store.weights().for_vote()
-        draft = self.parts.deciding.decide(page, good, self._print(page), weights, current, **self._folio_hint(page))
-        draft.readings = sorted(good)
         transcription = self.store.transcription(page)
+        known = imported.held(current) if current and transcription is not None and not imported_now else current
+        draft = self.parts.deciding.decide(page, good, self._print(page), weights, known, **self._folio_hint(page))
+        draft.readings = sorted(good)
         if transcription is not None:
             draft = imported.apply(draft, transcription[0], integrity=transcription[1],
                                    small=getattr(self.settings, "review_small", "hide"),

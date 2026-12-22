@@ -291,13 +291,21 @@ def set_split(store: Store, source_index: int, at: float | None, rotation: int |
     turn = rotation if rotation is not None else pages[0].rotation if pages else 0
     if turn not in (0, 90, 180, 270) or (at is not None and not 0 < at < 1):
         raise ValueError('invalid split or rotation')
-    for p in old:
-        shutil.rmtree(store.page_folder(p))
     new = ([Page(number, source_index, rotation=turn)] if at is None else
            [Page(number + 'r', source_index, 'right', (at, 0.0, 1.0, 1.0), turn), Page(number + 'l', source_index, 'left', (0.0, 0.0, at, 1.0), turn)])
+    # At every step the book lists only pages that are there: a full disk or a crash in the middle leaves a book that opens.
     for p in new:
+        folder = store.page_folder(p.id)
+        for made in folder.iterdir() if folder.is_dir() else ():  # what was made from the old cut; page.json is written over
+            if made.is_dir():
+                shutil.rmtree(made)
+            elif made.name != 'page.json':
+                made.unlink()
         store.save_page(p)
     where = book.pages.index(old[0]) if old else len(book.pages)
     rest = [p for p in book.pages if p not in old]
     store.change_book(pages=rest[:where] + [p.id for p in new] + rest[where:])
+    for p in old:
+        if p not in {page.id for page in new}:
+            shutil.rmtree(store.page_folder(p), ignore_errors=True)  # no longer in the book: what stays does no harm
     return [p.id for p in new]

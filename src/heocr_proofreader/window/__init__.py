@@ -136,9 +136,9 @@ class Api:
         self._drop_setup = Lock()
         self._adding = Lock()  # one new book is made at a time
         self._closing = Event()
-        self._lists_written: dict[Path, bytes] = {}  # the lists of changes this window saved, as their sha256
         self._library_lock = Lock()
         self._library_done = Event()
+        self._lists_written: dict[Path, bytes] = {}  # the lists of changes this window saved, as their sha256
         self._downloads: dict[str, _Download] = {}  # books being brought back from iCloud before they open
         self._download_lock = Lock()
         self._ready: dict[str, float] = {}  # books book_download just found ready: when, so open_book need not list them again

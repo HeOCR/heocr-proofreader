@@ -831,7 +831,7 @@ class Session:
             compared = undone = 0
             for number, page in enumerate(book.pages, 1):
                 part = self.store.transcription(page)
-                text = self.store.text(page)
+                text = self._reviewed(page)  # as the window shows it, with the choices repeated from other pages
                 if part is None or text is None:
                     continue
                 compared += 1

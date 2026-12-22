@@ -314,7 +314,8 @@ def _apply(xml: str, part: int, edits: list[Edit]) -> str:
             raise ValueError("the typed file changed since it was read")
         node = nodes[index]
         text = node.text
-        for _, _, start, end, new in sorted(by_node[index], key=lambda e: (e[2], e[3]), reverse=True):
+        # From the end back, and of several at one place the later first: a letter added to a word stays before the word added after it.
+        for _, _, start, end, new in sorted(reversed(by_node[index]), key=lambda e: (e[2], e[3]), reverse=True):
             if not 0 <= start <= end <= len(text):
                 raise ValueError("the typed file changed since it was read")
             text = text[:start] + new + text[end:]

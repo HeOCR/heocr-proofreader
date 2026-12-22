@@ -1014,7 +1014,6 @@ def replace_line(text: PageText, line: str, new: str) -> PageText:
     text = copy.deepcopy(text)
     here = next(x for x in text.lines if x.id == line)
     old, words = [t for t in here.tokens if t.text or t.by != 'user'], clean(new).split()
-    gone = [t for t in here.tokens if not t.text and t.by == 'user']
     tokens = []
     for op, a, b, c, d in difflib.SequenceMatcher(None, [t.text for t in old], words, autojunk=False).get_opcodes():
         if op == 'equal':
@@ -1042,7 +1041,12 @@ def replace_line(text: PageText, line: str, new: str) -> PageText:
         token.by, token.mark = 'user', ''
         if token.text:
             token.why = ''
-    here.tokens = tokens + gone
+    # A word removed before stays where it was: at the end of the line a later reading would not find it, and would bring it back.
+    for n, token in enumerate(here.tokens):
+        if not token.text and not any(token is kept for kept in tokens):
+            at = next((k for k, kept in enumerate(tokens) if n and kept is here.tokens[n-1]), -1)
+            tokens.insert(at + 1, token)
+    here.tokens = tokens
     return text
 
 

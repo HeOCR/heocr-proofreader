@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from heocr_proofreader.model import dump, load
+from heocr_proofreader.store import replace_file
 
 CONSENT_VERSION = 4
 """Of the words on the consent screen (window/ui/strings.json). One up whenever they, or what is sent, change: everyone is asked again."""
@@ -63,4 +64,4 @@ class Settings:
         folder.mkdir(parents=True, exist_ok=True)
         new = folder / "settings.json.new"
         new.write_text(json.dumps(dump(self), ensure_ascii=False, indent=1), "utf-8")
-        os.replace(new, folder / "settings.json")
+        replace_file(new, folder / "settings.json")

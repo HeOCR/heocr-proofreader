@@ -24,6 +24,7 @@ import re
 import secrets
 import stat
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,6 +42,24 @@ def now() -> str:
 def folder_name(title: str) -> str:
     """A title as a folder's name, on every system."""
     return (re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title).strip(" .")[:80] or "book") + SUFFIX
+
+
+# Windows refuses to replace a file another program has open for a moment: a sync client (OneDrive, Dropbox) or an antivirus
+# reading the file just written. Its errors: 5 access denied, 32 in use by another process, 33 part of it locked.
+_IN_USE = (5, 32, 33)
+_WAITS = (0.05, 0.1, 0.2, 0.4, 0.8, 0.8, 0.8)  # about 3 seconds in all, then the error stands
+
+
+def replace_file(new: Path, path: Path) -> None:
+    """``os.replace``, tried again for a few seconds while Windows says another program has the file open."""
+    for wait in (*_WAITS, None):
+        try:
+            os.replace(new, path)
+            return
+        except PermissionError as error:
+            if wait is None or getattr(error, "winerror", None) not in _IN_USE:
+                raise
+            time.sleep(wait)
 
 
 class StaleText(Exception):
@@ -109,7 +128,7 @@ class Store:
                 f.write(json.dumps(dump(value), ensure_ascii=False, indent=indent))
                 f.flush()
                 os.fsync(f.fileno())
-            os.replace(new, path)
+            replace_file(new, path)
 
     def _append(self, path: Path, value: dict) -> None:
         with self._lock:

@@ -14,6 +14,10 @@
 
 A file is written beside its place and then moved over it, so a crash leaves the old file or the new one, never half of one. The
 last text of a page before each "page done" is kept as ``text.done.json``.
+
+A page file that is damaged all the same (a power cut on a drive that reorders writes, a sync client's half copy) costs that
+page at most: a whole ``.new`` copy takes its place, a text goes back to ``text.done.json`` or is drafted again, a reading is
+read again. The damaged file is kept beside it as ``<name>.damaged``.
 """
 
 from __future__ import annotations
@@ -120,6 +124,28 @@ class Store:
         with self._lock:
             return json.loads(path.read_text("utf-8"))
 
+    def _recover(self, path: Path) -> Any | None:
+        """A page's JSON file, or None when it is damaged (cut short by a crash, a full disk or a sync client) and the copy
+        that was being written then (``<name>.new``) is not whole either. A whole ``.new`` takes its place. The damaged file
+        is never deleted: it is kept beside as ``<name>.damaged``, so the page opens again and nothing is lost."""
+        with self._lock:
+            try:
+                return self._read(path)
+            except ValueError:  # bad JSON or bad UTF-8
+                pass
+            aside, n = path.with_name(path.name + ".damaged"), 1
+            while aside.exists():
+                n += 1
+                aside = path.with_name(f"{path.name}.damaged{n}")
+            os.replace(path, aside)
+            new = path.with_name(path.name + ".new")
+            try:
+                value = json.loads(new.read_text("utf-8"))
+            except (OSError, ValueError):
+                return None
+            os.replace(new, path)
+            return value
+
     def _write(self, path: Path, value: Any, *, indent: int | None = 1) -> None:
         with self._lock:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -221,7 +247,11 @@ class Store:
 
     def readings(self, page: str) -> dict[str, Reading]:
         folder = self.page_folder(page) / "readings"
-        return {p.stem: load(Reading, self._read(p)) for p in sorted(folder.glob("*.json"))} if folder.is_dir() else {}
+        if not folder.is_dir():
+            return {}
+        # A damaged reading is put aside, so the reader reads the page again.
+        found = {p.stem: self._recover(p) for p in sorted(folder.glob("*.json"))}
+        return {reader: load(Reading, value) for reader, value in found.items() if value is not None}
 
     def save_reading(self, page: str, reading: Reading) -> None:
         if not re.fullmatch(r"[a-z0-9-]+", reading.reader):
@@ -232,12 +262,23 @@ class Store:
 
     def text(self, page: str) -> PageText | None:
         path = self.page_folder(page) / "text.json"
-        return load(PageText, self._read(path)) if path.is_file() else None
+        if not path.is_file():
+            return None
+        value = self._recover(path)
+        if value is not None:
+            return load(PageText, value)
+        # Damaged: the text as it was at the last "page done", if there is one; otherwise the draft is made again from the
+        # readings. The damaged file stays beside it (text.json.damaged).
+        done = self.done_text(page)
+        if done is not None:
+            self._write(path, done, indent=None)
+        return done
 
     def repeat_answers(self, page: str) -> dict[str, str]:
         """Read the draft's repeat decisions without loading its lines and choices."""
         path = self.page_folder(page) / "text.json"
-        return self._read(path).get("repeat_answers", {}) if path.is_file() else {}
+        value = self._recover(path) if path.is_file() else None
+        return value.get("repeat_answers", {}) if isinstance(value, dict) else {}
 
     @contextmanager
     def _text_writer(self):
@@ -259,7 +300,8 @@ class Store:
         with self._lock, self._text_writer():
             path = self.page_folder(text.page) / "text.json"
             if check_revision:
-                revision = self._read(path).get("revision", 0) if path.is_file() else 0
+                value = self._recover(path) if path.is_file() else None
+                revision = value.get("revision", 0) if isinstance(value, dict) else 0
                 if text.revision != revision:
                     raise StaleText
             text.revision += 1
@@ -276,7 +318,8 @@ class Store:
 
     def done_text(self, page: str) -> PageText | None:
         path = self.page_folder(page) / "text.done.json"
-        return load(PageText, self._read(path)) if path.is_file() else None
+        value = self._recover(path) if path.is_file() else None
+        return load(PageText, value) if value is not None else None
 
     def restore_done(self, page: str, text: PageText | None) -> None:
         path = self.page_folder(page) / "text.done.json"

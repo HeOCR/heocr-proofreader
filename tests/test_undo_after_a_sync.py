@@ -73,3 +73,26 @@ def test_undo_still_works_on_this_computers_own_text(session):
     assert words(session) == before
     session.edit(PAGE, {"do": "redo"})
     assert words(session)[0] == "כאן"
+
+
+def test_after_a_conflict_both_corrections_can_still_be_reached(session):
+    """What iCloud does: one computer's text becomes text.json and the other's is put beside it. Undo never drops either."""
+    folder = session.store.page_folder(PAGE)
+    arrives = another_computers_text(session, 3, "שם", 1)
+    typed(session, 0, "כאן")
+    (folder / "text 2.json").write_bytes((folder / "text.json").read_bytes())  # this computer's text
+    arrives()  # with the same revision
+    view = session.page_view(PAGE)
+    assert view["other_text"] and "שם" in words(session) and "כאן" not in words(session)
+    with pytest.raises(PartError):
+        session.edit(PAGE, {"do": "undo"})
+    assert "שם" in words(session)
+    session.edit(PAGE, {"do": "other_text"})  # "Show the other text": ours is back
+    assert "כאן" in words(session)
+    session.edit(PAGE, {"do": "undo"})  # and undo goes back to the other computer's
+    assert "שם" in words(session) and "כאן" not in words(session)
+    session.edit(PAGE, {"do": "redo"})
+    assert "כאן" in words(session)
+    session.keep_text(PAGE)
+    kept = " ".join(path.read_text("utf-8") for path in folder.glob("text*"))
+    assert "שם" in kept and "כאן" in kept  # both are still in the book's folder

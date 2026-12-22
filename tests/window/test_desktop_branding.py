@@ -24,7 +24,7 @@ def test_installer_assets_and_mac_display_name():
 
 def test_native_title_follows_open_rename_and_library(tmp_path, monkeypatch):
     monkeypatch.setattr(Api, "_make_session", lambda *_: SimpleNamespace(
-        book_view=lambda: {"id": "invented", "title": "ספר ניסוי", "pages": []},
+        book_view=lambda count=True: {"id": "invented", "title": "ספר ניסוי", "pages": []},
         set_book=lambda **changes: changes,
     ))
     titles = []

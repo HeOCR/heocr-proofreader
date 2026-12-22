@@ -84,6 +84,7 @@ class Store:
     def __init__(self, folder: str | os.PathLike[str]) -> None:
         self.folder = Path(folder)
         self._lock = threading.RLock()
+        self._text_saves: dict[str, int] = {}
         self._seen: dict[str, str] = {}
 
     # -- making and finding books ------------------------------------------------------------------
@@ -305,6 +306,14 @@ class Store:
             self._write(path, done, indent=None)
         return done
 
+    def text_stamp(self, page: str) -> tuple | None:
+        """Changes with every save of the page's text, also one by another window or a sync client. Cheap: the file is not read."""
+        try:
+            found = (self.page_folder(page) / "text.json").stat()
+        except OSError:
+            return None
+        return self._text_saves.get(page, 0), found.st_mtime_ns, found.st_size
+
     def repeat_answers(self, page: str) -> dict[str, str]:
         """Read the draft's repeat decisions without loading its lines and choices."""
         path = self.page_folder(page) / "text.json"
@@ -337,6 +346,7 @@ class Store:
                     raise StaleText
             text.revision += 1
             self._write(path, text, indent=None)
+            self._text_saves[text.page] = self._text_saves.get(text.page, 0) + 1
             if change is not None:
                 # Each change keeps the moment it was made (UTC, to the second).
                 self._append(self.page_folder(text.page) / "log.jsonl", {**change, "at": change.get("at") or now()})

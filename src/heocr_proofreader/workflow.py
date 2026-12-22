@@ -138,6 +138,7 @@ class Session:
         self._redo_revision: dict[str, int] = {}
         self._repeat_sources: dict[str, dict[str, str]] | None = None
         self._related_sources: dict[str, dict[str, set[tuple[str, str]]]] = {}
+        self._counts: dict[str, tuple] = {}  # what each page has to check, and what that was counted from
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
         self._scans = threading.RLock()  # scans are made, and pages cut, one at a time
         self._ready: dict[str, tuple[float, str]] = {}
@@ -146,6 +147,7 @@ class Session:
         self._threads.append(threading.Thread(target=self._refresh_votes, daemon=True))
         self._threads.append(threading.Thread(target=self._prepare_next_scan, daemon=True))
         self._threads.append(threading.Thread(target=self._donate, daemon=True))
+        self._threads.append(threading.Thread(target=self._count_pages, daemon=True))
         if self._review_read is not None and len(self._review_read) >= len(store.book().pages):
             self._review_read = None  # read before the app was closed: lay it over now
             self._lay_review()
@@ -162,21 +164,58 @@ class Session:
 
     # -- what the window shows ---------------------------------------------------------------------
 
-    def book_view(self) -> dict:
-        """The book, every page's state and how many places it still has to check, and what the services cost."""
+    def book_view(self, count: bool = True) -> dict:
+        """The book, every page's state and how many places it still has to check, and what the services cost.
+
+        Without ``count`` no page's text is read: a page not counted yet has "counted": False and zeros."""
         book = self.store.book()
         pages = []
         for page in book.pages:
-            text = self._reviewed(page)
-            counts = editing.review_counts(text) if text else {"strong": 0, "soft": 0}
-            pages.append({**dump(self.store.page(page)), **counts,
-                          "reader_family_count": text.reader_family_count if text else 0})
+            with self._lock:
+                record = self.store.page(page)
+                pages.append({**dump(record), **self._page_counts(record, count)})
         # Reuse the authoritative states we just read. Listing a library never migrates a book.
         self.store.sync_progress()
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
                 "typed_file": self.store.has_typed_file(), "review": self.review_view(),
                 "reference": self.store.has_reference(),
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
+
+    def _page_counts(self, record: Page, count: bool = True) -> dict:
+        """A page's places to check. Its text is read again only after it, or a repeated answer that settles a place in it, changed."""
+        page, done = record.id, record.state == "done"
+        stamp = self.store.text_stamp(page)
+        if stamp is None:
+            return {"strong": 0, "soft": 0, "reader_family_count": 0}
+        known = self._counts.get(page)
+        if known and known[0] == (stamp, done) and (not known[1] or known[2] == self._answers_for(page, known[1])):
+            return known[3]
+        if not count:
+            return {"strong": 0, "soft": 0, "reader_family_count": 0, "counted": False}
+        text = self.store.text(page)
+        if text is None:
+            return {"strong": 0, "soft": 0, "reader_family_count": 0}
+        keys = frozenset() if done else frozenset(filter(None, (editing.repeat_key(t) for t in text.tokens() if t.mark and t.by != "user")))
+        answers = self._answers_for(page, keys)
+        editing.apply_repeats(text, answers)
+        counts = {**editing.review_counts(text), "reader_family_count": text.reader_family_count}
+        self._counts[page] = (stamp, done), keys, answers, counts
+        return counts
+
+    def _answers_for(self, page: str, keys: frozenset) -> dict[str, tuple[str, str]]:
+        return {key: value for key, value in self._repeat_answers(page).items() if key in keys} if keys else {}
+
+    def _count_pages(self) -> None:
+        """Count a long book's pages behind the window's back, a page at a time, so no action has to wait for all of them."""
+        try:
+            for page in self.store.book().pages:
+                with self._lock:
+                    if self._closing.is_set():
+                        return
+                    self._page_counts(self.store.page(page))
+                self._closing.wait(.002)  # whoever waits for the book goes first
+        except (OSError, ValueError):
+            traceback.print_exc()  # the page is counted, or told of, when it is asked for
 
     def completion(self) -> dict:
         """Completion figures for the open book."""

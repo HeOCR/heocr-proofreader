@@ -12,7 +12,7 @@ def test_each_book_resumes_its_saved_page_and_word(tmp_path, monkeypatch):
     def new_api():
         api = Api(Settings(), position_file=position_file)
         monkeypatch.setattr(api, "_make_session", lambda book, notify: SimpleNamespace(
-            book_view=lambda: {"id": book, "pages": pages},
+            book_view=lambda count=True: {"id": book, "pages": pages},
             show=lambda page: {"page": page},
             close=lambda: None,
         ))
@@ -38,7 +38,7 @@ def test_a_book_says_when_it_picks_up_where_it_was_left(tmp_path, monkeypatch):
     pages = [{"id": "p0001", "state": "open"}, {"id": "p0002", "state": "open"}]
     api = Api(Settings(), position_file=tmp_path / "where.json")
     monkeypatch.setattr(api, "_make_session", lambda book, notify: SimpleNamespace(
-        book_view=lambda: {"id": book, "pages": pages}, show=lambda page: {"page": page}, close=lambda: None))
+        book_view=lambda count=True: {"id": book, "pages": pages}, show=lambda page: {"page": page}, close=lambda: None))
     assert "resumed" not in api._open("b")
     api.call("show", "p0002")
     api.remember("b", "p0002", "t4")

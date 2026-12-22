@@ -584,6 +584,11 @@ class Session:
                 working = replace(text, lines=rows, repeat_answers=text.repeat_answers.copy())
                 new = editing.apply(working, change, before, copy_page=False)
             else:
+                if action == "line" and "was" in change:
+                    line = next((line for line in self._reviewed(page).lines if line.id == change["line"]), None)
+                    if line is None or line.text != change["was"]:
+                        raise PartError("line_changed")  # while it was open: saving it would put the old words back
+                    change = {key: value for key, value in change.items() if key != "was"}
                 read = any(line.id == change.get("line") and line.text for line in text.lines)
                 new = (self.parts.deciding.replace_line(text, change["line"], change["text"]) if action == "line" and read
                        else editing.apply(text, change, self._repeat_answers(page)
@@ -653,6 +658,11 @@ class Session:
         source = "human" if chosen is None else "gemini" if chosen.readers and all(
             reader in ("gemini", PASTED) for reader in chosen.readers) else "reader"
         return {**change, "source": source}
+
+    def whole_book(self) -> None:
+        """Raises "laying" while a typed text is still being laid over the book: what is about all of it waits for that."""
+        with self._lock:
+            self._laid()
 
     def replace_words(self, query: str, replacement: str, page: str | None) -> dict:
         """Replace matching words on the requested page or on every already-read page."""
@@ -749,14 +759,19 @@ class Session:
 
     def import_reference(self, text: str) -> dict:
         """A reference text for the whole book (e.g. from Project Ben-Yehuda), matched to the pages heocr has read, like a
-        whole-book paste. Only compared, never a reading: {"pages", "left", "unsure", "unread"}."""
-        with self._lock:
+        whole-book paste. Only compared, never a reading: {"pages", "left", "unsure", "unread"}. The book is free meanwhile."""
+        while True:
             book = self.store.book()
             pages = [(p, r) for p in book.pages for r in self._heocr(p)]
             if not pages:
                 raise PartError("read_first")
             cut = self.parts.deciding.split_pasted(text, pages)
-            self.store.save_reference(text, cut.pages)
+            with self._lock:
+                if self._closing.is_set():
+                    raise PartError("bad_change")
+                if self.store.book().pages != book.pages:
+                    continue  # a spread was cut meanwhile: the pages are others now
+                self.store.save_reference(text, cut.pages)
             read = {p for p, _ in pages}
             return {"pages": list(cut.pages), "left": cut.left, "unsure": cut.unsure,
                     "unread": [p for p in book.pages if p not in read]}

@@ -311,7 +311,7 @@ def _page_figures(scan, lines) -> list[Blk]:
             data, size = _figures.crop(scan, box)
             blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size))
         return blocks
-    except (OSError, ValueError):
+    except Exception:  # the pictures are a bonus: whatever goes wrong with one scan, the text is still exported
         return []
 
 
@@ -585,3 +585,62 @@ def export(store, target: Path) -> dict:
         if os.path.exists(temp):
             os.unlink(temp)
     return {'pages': len(store.book().pages), 'undone': undone, 'strong': strong, 'odd': ODD[0]}
+
+
+def text_of(blocks: list[Blk], notes: list[str]) -> str:
+    """The same paragraphs, joins and tidying as the Word file, as plain text: a blank line between paragraphs, a heading
+    and a caption on lines of their own, verse a line each with a blank line between stanzas, a footnote reference as ``[n]``
+    and the notes listed after the text, numbered in the order of their references. Pictures are left out."""
+    body, used = [], []
+
+    def refs(text: str) -> str:
+        def number(match):
+            n = int(match.group(1))
+            if n not in used:
+                used.append(n)
+            return f'[{used.index(n) + 1}]'
+        return _REF.sub(number, text)
+
+    verse = []
+    for block in blocks:
+        if block.kind == 'figure':
+            continue
+        if block.kind == 'verse':
+            match = _NUMBER.match(block.text)
+            line = refs(tidy(_NUMBER.sub('', block.text)))
+            verse.append(f'{{{match.group(1)}}} {line}' if match else line)
+            if block.last:
+                body.append('\n'.join(verse))
+                verse = []
+            continue
+        if verse:
+            body.append('\n'.join(verse))
+            verse = []
+        body.append(refs(block.text))
+    if verse:
+        body.append('\n'.join(verse))
+    for index, number in enumerate(used, 1):
+        body.append(f'[{index}] ' + re.sub(f'{REF_OPEN}\\d+{REF_CLOSE}', '', tidy(notes[number - 1])))
+    return '\n\n'.join(part for part in body if part.strip()) + '\n'
+
+
+def export_text(store, target: Path, *, keep_marks: bool = True) -> dict:
+    """Write the book as a Ben-Yehuda text file: what the Word file holds, in plain text (see ``text_of``)."""
+    target = Path(target)
+    ODD[0] = 0
+    pages, undone, strong, notes = pages_of(store)
+    body = text_of(paragraphs(pages), notes)
+    if not keep_marks:
+        body = typed.strip_marks(body)
+    fd, temp = tempfile.mkstemp(prefix='.' + target.name + '.', suffix='.tmp', dir=target.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as handle:
+            handle.write(body)
+        try:
+            os.replace(temp, target)
+        except PermissionError as error:
+            raise PartError('file_open') from error
+    finally:
+        if os.path.exists(temp):
+            os.unlink(temp)
+    return {'pages': len(store.book().pages), 'undone': undone, 'marks': keep_marks, 'strong': strong}

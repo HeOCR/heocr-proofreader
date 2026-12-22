@@ -1,0 +1,49 @@
+# Reviewing another proofreader's work
+
+Status: design, for discussion. Requested by Ehud Sutskover and Yossi Levanon (Project Ben-Yehuda).
+
+## What people want
+
+A volunteer receives a scan (a PDF or pictures) and a finished typed version (a Word file) made by someone
+else. They want to check the typing against the scan without retyping: see each place where the typed text
+and the print differ, decide who is right, and save a corrected Word file, plus a list of what they changed.
+
+## What exists
+
+- `import_transcription` (beta.23) lays a whole-book transcription over the pages HeOCR has read. The typed
+  words become the draft, and only where they differ from the reading is a place marked.
+- `import_reference` compares a whole-book reference text with the reading without changing it.
+- Word files are read by `window/word.py`; the proofreader's own edits are never overwritten (`by="user"`).
+
+So the engine already does the hard part. What is missing is a mode that starts from the pair, not from the scan.
+
+## Proposed flow
+
+1. **Open for review** (library, next to "Open a book"): choose the scan (PDF or pictures) and the typed Word
+   file in one dialog. The book is created from the scan; the typed file is imported at once with
+   `import_transcription`.
+2. The book is marked `review` in `book.json`; the reviewer sees a banner "Reviewing: the typed text is the
+   draft". Differences are the only strong marks; agreed words stay quiet, so a page with no differences is
+   one click.
+3. Each difference shows two choices, **typed** and **print**, as the word editor already does with two readers.
+   The reviewer's choice is kept as `by="user"`.
+4. Export: the usual Word / Ben-Yehuda export of the corrected text, and a **change list** (page, line,
+   typed → print, who decided) as a second file, so the original typist can see what was changed.
+5. Footnotes, bold and superscript in the typed file are kept as marks, so the export does not lose them.
+
+## Faithfulness
+
+Nothing corrects the typed text on its own. The tool only points at places where the scan and the typing
+differ; spelling, punctuation and niqqud follow the print or the reviewer's choice.
+
+## Open questions for Ehud and Yossi
+
+- Should a difference only in punctuation or niqqud be shown, hidden, or shown after the others?
+- Is the change list wanted as Word, CSV, or text?
+- Should the typed Word file's own styles (headings, paragraphs) be kept as they are, or rebuilt by the Ben-Yehuda export?
+- Scans larger than the typed file (a title page, blank leaves): skip by page range (this release has it for export).
+
+## Work
+
+About three tasks: the combined open dialog and `review` flag, the typed/print choice wording in the editor,
+and the change-list export. Each is small because the engine is in place.

@@ -136,6 +136,20 @@ def watch(window, target: Path, folder: Path) -> None:
             wait("!$('export-path').hidden && $('export-path').textContent.endsWith('.docx')")
             with zipfile.ZipFile(exported) as book:
                 assert text in book.read("word/document.xml").decode("utf-8"), "missing edited word"
+            step = "saving Word in the Ben-Yehuda format"
+            exported.unlink()
+            js("$('export-kind').value = 'by'; $('export-kind').dispatchEvent(new Event('change'));")
+            click("#save-export")
+            until = time.monotonic() + 60
+            while not exported.exists() and time.monotonic() < until:
+                time.sleep(.2)
+            if not exported.exists():
+                shown = js("$('export-result').textContent + ' ' + $('export-dialog').querySelector('.dialog-status').textContent")
+                raise AssertionError(f"no Ben-Yehuda file: {shown}")
+            wait("!state.busy && !$('export-result').classList.contains('problem')")
+            with zipfile.ZipFile(exported) as book:
+                assert text in book.read("word/document.xml").decode("utf-8"), "missing edited word (Ben-Yehuda)"
+                assert "Narkisim" in book.read("word/styles.xml").decode("utf-8"), "not the Ben-Yehuda file"
             result = {"ok": True, "pages": pages, "appMemoryLimitBytes": memory_limit}
         except Exception:
             result = {"ok": False, "step": step, "pages": pages, "problem": traceback.format_exc()}

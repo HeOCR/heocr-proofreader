@@ -14,8 +14,8 @@ def shown(text):
     return [token.text for token in text.tokens() if token.text]
 
 
-def change(text, **what):
-    text = editing.apply(text, what)
+def change(page, **what):
+    text = editing.apply(page, what)
     text.shaped = True  # as workflow.edit marks a change of the words
     return text
 

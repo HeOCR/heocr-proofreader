@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import difflib
 import re
+from bisect import bisect_left
 from copy import deepcopy
 from dataclasses import replace
 from typing import Callable
@@ -116,6 +117,49 @@ def split(text: str, anchors: list[str], pages: int) -> dict[int, str] | None:
     return {k: text[words[a].start():words[b - 1].end()] for k, (a, b) in enumerate(zip(starts, ends)) if b > a}
 
 
+RUN = 3  # words in a row that, found once in each text, tie the two together
+
+
+def _aligned(mine: list[str], theirs: list[str]) -> dict[int, int]:
+    """Which word of ``theirs`` each word of ``mine`` is. Comparing two whole books word by word takes minutes, so they are first
+    tied where the same run of words occurs once in each, and only what lies between two ties is compared."""
+    def once(words: list[str]) -> dict[tuple, int]:
+        seen: dict[tuple, int] = {}
+        for i in range(len(words) - RUN + 1):
+            run = tuple(words[i:i + RUN])
+            seen[run] = -1 if run in seen else i
+        return {run: i for run, i in seen.items() if i >= 0}
+
+    other = once(theirs)
+    ties = [(i, other[run]) for run, i in once(mine).items() if run in other]  # in the order of ``mine``
+    # The longest chain of ties that goes forward in both texts: a run that came to stand elsewhere is no tie.
+    tails: list[int] = []
+    ends: list[int] = []
+    back = [-1] * len(ties)
+    for n, (_, j) in enumerate(ties):
+        at = bisect_left(tails, j)
+        back[n] = ends[at - 1] if at else -1
+        tails[at:at + 1], ends[at:at + 1] = [j], [n]
+    chain = []
+    n = ends[-1] if ends else -1
+    while n >= 0:
+        chain.append(ties[n])
+        n = back[n]
+    where: dict[int, int] = {}
+    a = b = 0
+    for i, j in [*reversed(chain), (len(mine), len(theirs))]:
+        if i > a and j > b:
+            for x, y, size in difflib.SequenceMatcher(None, mine[a:i], theirs[b:j], autojunk=False).get_matching_blocks():
+                where.update((a + x + k, b + y + k) for k in range(size))
+        if i < len(mine) and i >= a and j >= b:
+            where.update((i + k, j + k) for k in range(RUN))
+            a, b = i + RUN, j + RUN
+        elif i < len(mine) and i + RUN > a and i - a == j - b:  # ties that overlap go on together
+            where.update((i + k, j + k) for k in range(RUN))
+            a, b = i + RUN, j + RUN
+    return where
+
+
 def split_global(text: str, pages: list[list[str]]) -> dict[int, str] | None:
     """The transcription cut at the page boundaries of one alignment of the whole book's OCR words (``pages``: each page's words in
     order, running heads left out) against the whole text. Where the page-by-page word matching drifts, this keeps the boundaries
@@ -129,11 +173,7 @@ def split_global(text: str, pages: list[list[str]]) -> dict[int, str] | None:
             owner.append(index)
     if not mine or not theirs:
         return None
-    blocks = difflib.SequenceMatcher(None, mine, theirs, autojunk=False).get_matching_blocks()
-    where: dict[int, int] = {}  # OCR word -> transcription word
-    for i, j, n in blocks:
-        for k in range(n):
-            where[i + k] = j + k
+    where = _aligned(mine, theirs)  # OCR word -> transcription word
     if len(where) < 0.5 * min(len(mine), len(theirs)):
         return None
     first: dict[int, int] = {}

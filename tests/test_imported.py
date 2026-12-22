@@ -101,6 +101,33 @@ def test_split_global_keeps_boundaries_in_step():
     assert cut == {0: "אחד שניים שלושה ארבעה", 1: "חמישה ששה נוסף שבעה שמונה", 2: "תשעה עשרה אחת שתים"}
 
 
+def test_a_long_book_is_split_without_comparing_all_of_it_with_all_of_the_file(monkeypatch):
+    import difflib
+    import random
+
+    rng = random.Random(5)
+    vocabulary = ["".join(rng.choice("אבגדהוזחטיכלמנסעפצקרשת") for _ in range(rng.randint(2, 6))) for _ in range(2000)]
+    typed = [rng.choices(vocabulary, [1 / (n + 3) for n in range(2000)], k=60) for _ in range(60)]
+    read = [[word if rng.random() > .05 else word[:-1] + "ץ" for word in page] for page in typed]
+    whole, compared = difflib.SequenceMatcher, []
+
+    def spy(junk, a, b, autojunk=True):
+        compared.append(len(a) * len(b))
+        return whole(junk, a, b, autojunk)
+
+    monkeypatch.setattr(imported.difflib, "SequenceMatcher", spy)
+    cut = imported.split_global("\n".join(" ".join(page) for page in typed), read)
+    assert [cut[n].split() for n in range(60)] == typed
+    assert sum(compared) < 60 * 60 * 60  # no more than each page with itself, where the whole book is 3,600 times one page
+
+
+def test_a_passage_typed_in_another_place_does_not_pull_the_pages_apart():
+    pages = [f"דף{n} מילה{n} שורה{n} סוף{n} עוד{n}".split() for n in range(6)]
+    moved = pages[4] + pages[0] + pages[1] + pages[2] + pages[3] + pages[5]
+    cut = imported.split_global(" ".join(moved), pages)
+    assert {n: cut[n].split() for n in (1, 2, 3)} == {n: pages[n] for n in (1, 2, 3)}
+
+
 def test_split_global_none_when_nothing_matches():
     assert imported.split_global("אלף בית גימל דלת", [["זזזז", "חחחח"], ["טטטט", "יייי"]]) is None
 

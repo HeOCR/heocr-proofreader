@@ -251,7 +251,9 @@ def prepare_scan(store: Store, page: str) -> Path:
 def _corrected(store: Store, page: str) -> bool:
     """The page's text has a person's work in it, also when the disk was too full to save the page's state after it."""
     text = store.text(page)
-    return text is not None and (text.shaped or any(token.by == 'user' for token in text.tokens()))
+    return store.changed(page) or text is not None and bool(
+        text.shaped or text.notes or any(line.by == 'user' or line.starts is not None for line in text.lines)
+        or any(token.by == 'user' for token in text.tokens()))
 
 
 def set_split(store: Store, source_index: int, at: float | None, rotation: int | None = None) -> list[str]:

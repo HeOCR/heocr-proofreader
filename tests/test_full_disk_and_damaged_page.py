@@ -65,3 +65,55 @@ def test_a_damaged_page_that_was_never_finished_is_drafted_again(session, closed
 def test_an_export_has_a_damaged_page_that_was_not_opened(session):
     (session.store.page_folder(PAGE) / "text.json").write_bytes(b"")
     assert session._reviewed(PAGE).lines
+
+
+@pytest.mark.parametrize("what", ["note", "kind", "paragraph", "superscript"])
+@pytest.mark.parametrize("log", [True, False])
+def test_other_work_saved_on_a_full_disk_is_not_thrown_away_either(session, monkeypatch, what, log):
+    text = session.store.text(PAGE)
+    token, line = next(t for t in text.tokens() if len(t.text) > 2), text.lines[1]
+    change = {"note": {"do": "note", "token": token.id, "text": "לבדוק"}, "kind": {"do": "kind", "line": line.id, "kind": "heading"},
+              "paragraph": {"do": "paragraph", "line": line.id, "start": True},
+              "superscript": {"do": "superscript", "token": token.id, "start": 0, "end": 1}}[what]
+    with monkeypatch.context() as full:
+        full.setattr(session.store, "change_page", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+        with pytest.raises(OSError):
+            session.edit(PAGE, change)
+    saved = session.store.text(PAGE)
+    assert saved.revision > text.revision
+    if not log and what != "superscript":  # the disk was too full for the log too; raised letters come from a typed file as well
+        (session.store.page_folder(PAGE) / "log.jsonl").unlink()
+    with pytest.raises(PartError, match="page_open"):
+        session.set_split(session.store.page(PAGE).source_index, 0.5)
+    assert session.store.text(PAGE) == saved
+
+
+def test_a_page_nobody_changed_can_be_cut(session):
+    assert len(session.set_split(session.store.page(PAGE).source_index, 0.5)) == 2
+
+
+def test_no_draft_is_written_for_a_text_that_has_not_arrived_from_another_computer_yet(session):
+    typed(session, 0, "מתוקן")
+    session.close()
+    path = session.store.page_folder(PAGE) / "text.json"
+    corrected = path.read_bytes()
+    path.unlink()
+    again = Session(Store(session.store.folder), Settings(), parts=support.parts(False))
+    try:
+        again.page_view(PAGE)
+        again._reviewed(PAGE)
+        assert not path.exists()
+        path.write_bytes(corrected)  # it arrives
+        assert "מתוקן" in words(again)
+    finally:
+        again.close()
+
+
+def test_a_finished_page_comes_back_whoever_finds_its_damaged_file_first(session):
+    typed(session, 0, "מתוקן")
+    session.edit(PAGE, {"do": "confirm_rest"})
+    session.store.keep_done(PAGE)
+    session.store.change_page(PAGE, state="done")
+    (session.store.page_folder(PAGE) / "text.json").write_bytes(b"{")
+    assert not session.store.repeat_answers(PAGE)  # asked about every page when a book opens
+    assert "מתוקן" in words(session)

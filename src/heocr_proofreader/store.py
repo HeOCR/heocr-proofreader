@@ -101,6 +101,7 @@ class Store:
         self.folder = Path(folder)
         self._lock = threading.RLock()
         self._text_saves: dict[str, int] = {}
+        self._lost_texts: set[str] = set()  # pages whose damaged text was put aside, and that have no text yet
         self._seen: dict[str, str] = {}
 
     # -- making and finding books ------------------------------------------------------------------
@@ -163,6 +164,8 @@ class Store:
             try:
                 value = json.loads(new.read_text("utf-8"))
             except (OSError, ValueError):
+                if path.name == "text.json":
+                    self._lost_texts.add(path.parent.name)
                 return None
             replace_file(new, path)
             return value
@@ -461,17 +464,31 @@ class Store:
 
     def text(self, page: str) -> PageText | None:
         path = self.page_folder(page) / "text.json"
-        if not path.is_file():
+        if path.is_file():
+            value = self._recover(path)
+            if value is not None:
+                return load(PageText, value)
+        elif not self.text_lost(page):
             return None
-        value = self._recover(path)
-        if value is not None:
-            return load(PageText, value)
         # Damaged: the text as it was at the last "page done", if there is one; otherwise the draft is made again from the
         # readings. The damaged file stays beside it (text.json.damaged).
         done = self.done_text(page)
         if done is not None:
             self._write(path, done, indent=None)
+            self._lost_texts.discard(page)
         return done
+
+    def text_lost(self, page: str) -> bool:
+        """This window put the page's damaged text aside, and nothing took its place yet. A text that is only not there may
+        still be on its way from another computer: a new draft must not take its name."""
+        return page in self._lost_texts
+
+    def changed(self, page: str) -> bool:
+        """The proofreader changed something on the page: each change is in its log."""
+        try:
+            return (self.page_folder(page) / "log.jsonl").stat().st_size > 0
+        except OSError:
+            return False
 
     # When a book in iCloud (or another synced folder) was edited on two computers, the sync client keeps one text.json and puts
     # the other beside it as "text 2.json" or "text (1).json". Its corrections are someone's work: the window tells of it.
@@ -564,6 +581,7 @@ class Store:
             text.revision += 1
             self._write(path, text, indent=None)
             self._text_saves[text.page] = self._text_saves.get(text.page, 0) + 1
+            self._lost_texts.discard(text.page)
             if change is not None:
                 # Each change keeps the moment it was made (UTC, to the second).
                 self._append(self.page_folder(text.page) / "log.jsonl", {**change, "at": change.get("at") or now()})

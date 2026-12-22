@@ -1052,7 +1052,7 @@ class Session:
     def _whole_text(self, page: str) -> PageText | None:
         """The page's text. When its file was damaged and there is no finished text to go back to, it is drafted again."""
         text = self.store.text(page)
-        if text is None and self._good(page) and self._draft(page):
+        if text is None and self.store.text_lost(page) and self._good(page) and self._draft(page):
             text = self.store.text(page)
         return text
 

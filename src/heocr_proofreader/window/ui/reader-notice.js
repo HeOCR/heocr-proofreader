@@ -24,7 +24,8 @@ function unreadPages(pages, first, last) {
   const runs = [];
   pages.forEach((page, index) => {
     const number = index + 1;
-    if (number < first || number > last || !["new", "reading"].includes(page.state) || page.reader_family_count) return;
+    if (number < first || number > last || !["new", "reading"].includes(page.state)
+        || page.reader_family_count || page.empty) return;
     if (runs.length && runs.at(-1)[1] === number - 1) runs.at(-1)[1] = number;
     else runs.push([number, number]);
   });

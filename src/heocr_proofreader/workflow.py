@@ -691,7 +691,10 @@ class Session:
     def _about_to_change(self, page: str) -> None:
         """A file being made has each page as it was when the saving began."""
         for export in self._exports:
-            export.take(page)
+            try:
+                export.take(page)
+            except (PartError, OSError, ValueError):
+                pass  # its scan was cut again, or it can't be read: the export finds that itself, and this change goes on
 
     def _save_with_undo_revision(self, text: PageText, change: dict | None = None) -> None:
         self._about_to_change(text.page)
@@ -930,63 +933,77 @@ class Session:
         self._threads.append(thread)
         thread.start()
 
-    def review_changes(self) -> dict:
+    def review_changes(self, source: _ReviewExport | None = None) -> dict:
         """Where the proofread text differs from the typed transcription laid over it, word by word, page by page:
         {"rows": [{"page", "line", "typed", "text", "by"}], "edits": what makes the typed Word file say the same (None
-        when the transcription was not a Word file), "pages": pages compared, "undone": of them not yet done}."""
+        when the transcription was not a Word file), "pages": pages compared, "undone": of them not yet done}.
+
+        ``source``: the pages as an export took them, so that its file and this list say the same."""
         with self._lock:
             if not self.store.has_transcription():
                 raise PartError("no_transcription")
-            self._laid()
-            book = self.store.book()
             word_file = self.store.typed_file() is not None
-            rows: list[dict] = []
-            edits: list | None = [] if word_file else None
-            compared = undone = 0
-            for number, page in enumerate(book.pages, 1):
+        if source is None:
+            source = self._export_source(None, None, "layout")
+        rows: list[dict] = []
+        edits: list | None = [] if word_file else None
+        compared = undone = 0
+        for number, page in enumerate(source.book().pages, 1):
+            text = source.text(page)  # as the window shows it, with the choices repeated from other pages
+            with self._lock:
                 part = self.store.transcription(page)
-                text = self._reviewed(page)  # as the window shows it, with the choices repeated from other pages
-                if part is None or text is None:
-                    continue
-                compared += 1
-                undone += self.store.page(page).state != "done"
-                typed_words = part[0].split()
-                final = [(word, row, token.by == "user") for row, line in
-                         enumerate((line for line in text.lines if line.kind not in imported.SKIP_KINDS), 1)
-                         for token in line.tokens for word in token.text.split()]
                 packed = self.store.transcription_places(page) if word_file else None
-                where = ([typed_word.unpack(w[0]) for w in packed] if isinstance(packed, list) and len(packed) == len(typed_words)
-                         else None)
-                spaces = [typed_word.unpack([w[1]])[0] if w[1] else None for w in packed] if where is not None else None
-                ops = difflib.SequenceMatcher(None, typed_words, [w for w, _, _ in final], autojunk=False).get_opcodes()
-                for tag, i1, i2, j1, j2 in ops:
-                    if tag == "equal":
-                        continue
-                    near = final[j1] if j1 < len(final) else final[j1 - 1] if final else ("", 0, False)
-                    rows.append({"page": number, "line": near[1], "typed": " ".join(typed_words[i1:i2]),
-                                 "text": " ".join(w for w, _, _ in final[j1:j2]),
-                                 "by": "proofreader" if any(by for _, _, by in final[j1:j2]) or j1 == j2 else "heocr"})
-                    if where is None or edits is None:
-                        continue
-                    paired = min(i2 - i1, j2 - j1)
-                    for k in range(paired):
-                        edits += typed_word.word_edits(where[i1 + k], typed_words[i1 + k], final[j1 + k][0])
-                    for i in range(i1 + paired, i2):
-                        edits += typed_word.delete_word(where[i], spaces[i])
-                    if j1 + paired < j2:
-                        last = i1 + paired - 1
-                        edits += typed_word.insert_words(where[last] if last >= 0 else None,
-                                                         where[i2] if i2 < len(where) else None,
-                                                         [w for w, _, _ in final[j1 + paired:j2]])
-            return {"rows": rows, "edits": edits, "pages": compared, "undone": undone}
+            if part is None or text is None:
+                continue
+            compared += 1
+            undone += source.page(page).state != "done"
+            typed_words = part[0].split()
+            final = [(word, row, token.by == "user") for row, line in
+                     enumerate((line for line in text.lines if line.kind not in imported.SKIP_KINDS), 1)
+                     for token in line.tokens for word in token.text.split()]
+            where = ([typed_word.unpack(w[0]) for w in packed] if isinstance(packed, list) and len(packed) == len(typed_words)
+                     else None)
+            spaces = [typed_word.unpack([w[1]])[0] if w[1] else None for w in packed] if where is not None else None
+            ops = difflib.SequenceMatcher(None, typed_words, [w for w, _, _ in final], autojunk=False).get_opcodes()
+            for tag, i1, i2, j1, j2 in ops:
+                if tag == "equal":
+                    continue
+                near = final[j1] if j1 < len(final) else final[j1 - 1] if final else ("", 0, False)
+                rows.append({"page": number, "line": near[1], "typed": " ".join(typed_words[i1:i2]),
+                             "text": " ".join(w for w, _, _ in final[j1:j2]),
+                             "by": "proofreader" if any(by for _, _, by in final[j1:j2]) or j1 == j2 else "heocr"})
+                if where is None or edits is None:
+                    continue
+                paired = min(i2 - i1, j2 - j1)
+                for k in range(paired):
+                    edits += typed_word.word_edits(where[i1 + k], typed_words[i1 + k], final[j1 + k][0])
+                for i in range(i1 + paired, i2):
+                    edits += typed_word.delete_word(where[i], spaces[i])
+                if j1 + paired < j2:
+                    last = i1 + paired - 1
+                    edits += typed_word.insert_words(where[last] if last >= 0 else None,
+                                                     where[i2] if i2 < len(where) else None,
+                                                     [w for w, _, _ in final[j1 + paired:j2]])
+        source.complete()
+        return {"rows": rows, "edits": edits, "pages": compared, "undone": undone}
 
     def export_typed(self, target: str | Path | None, changes: str | Path | None, list_format: str = "word",
-                     labels: dict | None = None) -> dict:
-        """The typed Word file with the proofreader's corrections in it (every other byte kept), and/or the list of changes
-        as Word, CSV or text. {"rows", "pages", "undone"}."""
-        found = self.review_changes()
-        if target is not None:
-            data = self.store.typed_file()
+                     labels: dict | None = None, *, rebuilt: bool = False, progress: Callable[[float], None] | None = None) -> dict:
+        """The typed Word file with the proofreader's corrections in it (every other byte kept; ``rebuilt``: a new Ben-Yehuda file
+        instead), and/or the list of changes as Word, CSV or text. {"rows", "pages", "undone"}. ``progress`` as in ``export``."""
+        rebuilt = rebuilt and target is not None
+        with self._lock:
+            if not self.store.has_transcription():
+                raise PartError("no_transcription")
+            laid = self.store.transcription_stamp()
+            data = self.store.typed_file() if target is not None and not rebuilt else None
+        source = self._export_source(None, progress, "ben-yehuda" if rebuilt else "layout")
+        found = self.review_changes(source)
+        if self.store.transcription_stamp() != laid:
+            raise PartError("bad_change")  # another typed text came meanwhile: the list and the places are not this one's
+        if rebuilt:
+            self.parts.export.export_docx(source, Path(target), preset="ben-yehuda")
+        elif target is not None:
             if data is None or found["edits"] is None:
                 raise PartError("no_typed_file")
             self.parts.export.write_file(Path(target), typed_word.patched(data, found["edits"]))

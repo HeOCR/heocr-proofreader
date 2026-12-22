@@ -9,6 +9,8 @@ import sys
 import zipfile
 from collections import deque
 from copy import deepcopy
+from dataclasses import replace
+from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
 
@@ -154,6 +156,129 @@ def test_a_choice_made_meanwhile_is_on_no_page_of_the_file(tmp_path, monkeypatch
         with zipfile.ZipFile(target) as archive:
             written = re.sub("<[^>]+>", "", archive.read("word/document.xml").decode("utf-8"))
         assert first.choices[1].text in written and "אחרכך" in written
+    finally:
+        api._stop()
+
+
+def test_a_page_cut_while_a_file_takes_its_pages_can_still_be_read_and_changed(tmp_path, monkeypatch):
+    api, session = opened(tmp_path, monkeypatch, tmp_path / "book.docx")
+    try:
+        text, page = session.store.text("p0002"), session.store.page("p0002")
+
+        def turned():
+            assert session.set_split(page.source_index, None, 90) == ["p0002"]
+            session._save_with_undo_revision(replace(text, revision=0))  # what comes for the page after it was turned
+        assert during(api, monkeypatch, .3, turned) == {"error": "bad_change"}
+        assert session.store.text("p0002").lines
+    finally:
+        api._stop()
+
+
+@pytest.mark.parametrize("setting", ["typed", "ben-yehuda"])
+def test_the_corrected_typed_file_is_saved_while_other_buttons_work_and_can_be_cancelled(tmp_path, monkeypatch, setting):
+    from heocr_proofreader import typed_word
+    from typed_fixture import typed_file
+
+    api, session = opened(tmp_path, monkeypatch, target := tmp_path / "book.docx")
+    typed = typed_word.read(typed_file())
+    api._settings.review_file = setting
+    progress, told = api._export_progress, []
+    try:
+        session.import_transcription(typed.text, typed=typed, typed_file=typed_file())
+        page = session.store.book().pages[1]
+
+        def watched(done):
+            told.append(done)
+            answer = []
+            button = Thread(target=lambda: answer.append(api.call("page_view", page)))
+            button.start()
+            button.join(10)
+            assert answer, "a button waited for the file"
+            progress(done)
+        monkeypatch.setattr(api, "_export_progress", watched)
+        saved = api.export_typed()
+        assert "error" not in saved, saved
+        assert told == sorted(told) and len(told) >= len(session.store.book().pages) and told[-1] == 1
+        files = {path: path.read_bytes() for path in (target, Path(saved["changes"]))}
+        monkeypatch.setattr(api, "_export_progress", lambda done: (done > .6 and api.cancel_export(), progress(done)))
+        assert api.export_typed() == {"error": "export_cancelled"}
+        assert {path: path.read_bytes() for path in files} == files  # both older files are as they were
+        assert len(list(tmp_path.glob("*book*.docx"))) == len(files)
+    finally:
+        api._stop()
+
+
+@pytest.mark.parametrize("rebuilt", [True, False])
+def test_the_new_file_and_its_list_say_the_same_when_a_word_changes_while_they_are_saved(tmp_path, monkeypatch, rebuilt):
+    from heocr_proofreader import typed_word
+    from typed_fixture import typed_file
+
+    api, session = opened(tmp_path, monkeypatch, target := tmp_path / "book.docx")
+    typed = typed_word.read(typed_file())
+    try:
+        session.import_transcription(typed.text, typed=typed, typed_file=typed_file())
+        page = session.store.book().pages[0]
+        session.show(page)
+        token = next(t for t in session.store.text(page).tokens() if t.text == "ירוק")
+        compared = session.review_changes
+
+        def edited_first(*args):
+            session.edit(page, {"do": "type", "token": token.id, "text": "אדום"})
+            return compared(*args)
+        monkeypatch.setattr(session, "review_changes", edited_first)
+        session.export_typed(target, changes := tmp_path / "list.txt", "text", rebuilt=rebuilt)
+        assert "אדום" not in typed_word.read(target.read_bytes()).text and "אדום" not in changes.read_text("utf-8")
+    finally:
+        api._stop()
+
+
+@pytest.mark.parametrize("at", [.3, 1])
+@pytest.mark.parametrize("setting", ["typed", "ben-yehuda"])
+def test_another_typed_text_laid_while_the_file_is_saved_ends_it(tmp_path, monkeypatch, at, setting):
+    from heocr_proofreader import typed_word
+    from typed_fixture import typed_file
+
+    api, session = opened(tmp_path, monkeypatch, target := tmp_path / "book.docx")
+    typed = typed_word.read(typed_file())
+    api._settings.review_file = setting
+    session.import_transcription(typed.text, typed=typed, typed_file=typed_file())
+    monkeypatch.setattr(api, "export_word", api.export_typed)
+    try:
+        saved = during(api, monkeypatch, at, lambda: session.import_transcription(typed.text.replace("ירוק", "אדום")))
+        if setting == "ben-yehuda" and at == 1:  # only the pictures were left: file and list were compared with the first text
+            assert saved["rows"] == 0
+        else:
+            assert saved == {"error": "bad_change"} and not target.exists() and not list(tmp_path.glob("book*.docx"))
+    finally:
+        api._stop()
+
+
+@pytest.mark.parametrize("at", [.3, 1])
+@pytest.mark.parametrize("what", ["removed", "cut"])
+@pytest.mark.parametrize("setting", ["typed", "ben-yehuda"])
+def test_the_older_typed_file_and_list_stay_when_the_book_is_removed_or_cut_meanwhile(tmp_path, monkeypatch, at, what, setting):
+    from heocr_proofreader import typed_word
+    from typed_fixture import typed_file
+
+    api, session = opened(tmp_path, monkeypatch, target := tmp_path / "book.docx")
+    typed = typed_word.read(typed_file())
+    api._settings.review_file = setting
+    session.import_transcription(typed.text, typed=typed, typed_file=typed_file())
+    changes = Path(api.export_typed()["changes"])
+    before = target.read_bytes(), changes.read_bytes()
+    source = session.store.page("p0002").source_index
+    if what == "cut":  # only a page that nobody worked on can be cut
+        text = session.store.text("p0002")
+        for token in text.tokens():
+            token.by = "draft"
+        text.shaped = False
+        session.store.save_text(text)
+    monkeypatch.setattr(api, "export_word", api.export_typed)
+    try:
+        saved = during(api, monkeypatch, at, lambda: api.delete_books([session.store.folder.name]) if what == "removed"
+                       else session.set_split(source, .5))
+        assert "error" in saved, saved
+        assert (target.read_bytes(), changes.read_bytes()) == before
     finally:
         api._stop()
 

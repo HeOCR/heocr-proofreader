@@ -1208,29 +1208,19 @@ class Api:
         if target.suffix.lower() != ".docx":
             return {"error": "docx_extension"}
         kind = self._settings.review_list
-        changes = self._list_path(target.with_name(
-            f"{target.stem} - {labels['changesSuffix']}.{ {'word': 'docx', 'csv': 'csv', 'text': 'txt'}[kind] }"))
         names = {"page": "changesPage", "line": "changesLine", "typed": "changesTyped", "text": "changesText", "by": "changesBy",
                  "proofreader": "changesByProofreader", "heocr": "changesByHeocr"}
         headers = {key: labels[name] for key, name in names.items()}
-        with self._lock:
-            if self._session is not session or self._closing.is_set():
-                return {"error": "bad_change"}
-            try:
-                if self._settings.review_file == "ben-yehuda":
-                    session.export(target, preset="ben-yehuda")
-                    result = session.export_typed(None, changes, kind, headers)
-                else:
-                    result = session.export_typed(target, changes, kind, headers)
-                self._last_export = target
-                self._lists_written[changes] = _digest(changes)
-                return {**result, "path": str(target), "changes": str(changes)}
-            except PartError as error:
-                return {"error": error.code}
-            except OSError:
-                return {"error": "unreadable"}
-            except Exception as error:
-                return describe(error, what="save the corrected typed file", library=self._settings.library)
+        rebuilt = self._settings.review_file == "ben-yehuda"
+
+        def write() -> dict:
+            changes = self._list_path(target.with_name(
+                f"{target.stem} - {labels['changesSuffix']}.{ {'word': 'docx', 'csv': 'csv', 'text': 'txt'}[kind] }"))
+            result = session.export_typed(target, changes, kind, headers, rebuilt=rebuilt, progress=self._export_progress)
+            self._lists_written[changes] = _digest(changes)
+            return {**result, "changes": str(changes)}
+
+        return self._write_export(session, target, "save the corrected typed file", write)
 
     def export_text(self, keep_marks: bool = True, layout: bool = False, first: int | None = None, last: int | None = None,
                     ben_yehuda: bool = False) -> dict | None:

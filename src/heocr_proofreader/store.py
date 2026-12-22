@@ -27,6 +27,7 @@ read again. A damaged ``book.json`` or ``page.json`` is put together from the bo
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import os
 import queue
@@ -45,7 +46,9 @@ from heocr_proofreader.model import Book, LibraryProgress, Page, PageText, Readi
 
 SUFFIX = ".heocrbook"
 _READER = re.compile(r"[a-z0-9-]+")
-_OTHER_TEXT = re.compile(r"text ?(?:\d+|\(.+\))\.json")
+# How sync clients name the second of two texts: "text 2", "text (1)", "text (conflicted copy ...)"; OneDrive "text-<computer>";
+# Syncthing "text.sync-conflict-<when>-<device>".
+_OTHER_TEXT = re.compile(r"text(?: ?(?:\d+|\(.+\))|-.+|\.sync-conflict-.+)\.json")
 _PAGE = re.compile(r"p(\d{4,})([rl]?)")  # a page's id: its place in the source, and which half of a spread
 
 
@@ -90,8 +93,11 @@ def _dataless(path: Path) -> bool:
     return bool(getattr(path.stat(), "st_flags", 0) & getattr(stat, "SF_DATALESS", 0x40000000))
 
 
-def _words(text: PageText) -> list[str]:
-    return [token.text for token in text.tokens() if token.text]
+def _work(text: PageText) -> tuple:
+    """What a person can have changed in a page and would miss: its words line by line, what they said of a line, and the notes."""
+    return ([(line.text, line.kind if line.by == "user" else "", line.starts, [token.sup for token in line.tokens if token.sup])
+             for line in text.lines if line.text],
+            sorted((note.text, note.token or "") for note in text.notes))
 
 
 class Store:
@@ -101,6 +107,7 @@ class Store:
         self.folder = Path(folder)
         self._lock = threading.RLock()
         self._text_saves: dict[str, int] = {}
+        self._text_written: dict[str, str] = {}  # what this app last wrote as each page's text (its sha256)
         self._seen: dict[str, str] = {}
         self._lost_texts: set[str] = set()  # pages whose damaged text was put aside, and that have no text yet
 
@@ -179,15 +186,18 @@ class Store:
             aside = path.with_name(f"{path.name}.damaged{n}")
         return aside
 
-    def _write(self, path: Path, value: Any, *, indent: int | None = 1) -> None:
+    def _write(self, path: Path, value: Any, *, indent: int | None = 1) -> str:
+        """Returns what was written."""
         with self._lock:
             path.parent.mkdir(parents=True, exist_ok=True)
             new = path.with_name(path.name + ".new")
+            written = json.dumps(dump(value), ensure_ascii=False, indent=indent)
             with open(new, "w", encoding="utf-8") as f:
-                f.write(json.dumps(dump(value), ensure_ascii=False, indent=indent))
+                f.write(written)
                 f.flush()
                 os.fsync(f.fileno())
             replace_file(new, path)
+            return written
 
     def _write_bytes(self, path: Path, data: bytes) -> None:
         with self._lock:
@@ -451,9 +461,10 @@ class Store:
         if not folder.is_dir():
             return {}
         # A damaged reading is put aside, so the reader reads the page again.
-        # A sync client's second copy ("heocr 2.json") is not one more reader.
+        # A sync client's second copy ("heocr 2.json", "heocr-macbook.json") is not one more reader: the name in it is the first's.
         found = {p.stem: self._recover(p) for p in sorted(folder.glob("*.json")) if _READER.fullmatch(p.stem)}
-        return {reader: load(Reading, value) for reader, value in found.items() if value is not None}
+        return {reader: load(Reading, value) for reader, value in found.items()
+                if value is not None and value.get("reader", reader) == reader}
 
     def save_reading(self, page: str, reading: Reading) -> None:
         if not _READER.fullmatch(reading.reader):
@@ -504,13 +515,13 @@ class Store:
         return [page for page in self.book().pages if self._other_texts(page)]
 
     def other_text(self, page: str) -> PageText | None:
-        """The page's text from another computer, when its words are not the same as this one's."""
+        """The page's text from another computer, when it is not the same as this one's (``_work``)."""
         others = self._other_texts(page)
         if not others:
             return None
         text = self.text(page)
-        words = _words(text) if text else []
-        return next((other for other in self._loaded(page, others) if _words(other) != words), None)
+        here = _work(text or PageText(page))
+        return next((other for other in self._loaded(page, others) if _work(other) != here), None)
 
     def _loaded(self, page: str, paths: list[Path]) -> Iterator[PageText]:
         for path in paths:
@@ -523,7 +534,7 @@ class Store:
 
     def keep_other_text(self, page: str, text: PageText) -> None:
         """Put the text shown now beside the other one, before the other takes its place."""
-        if any(_words(other) == _words(text) for other in self._loaded(page, self._other_texts(page))):
+        if any(_work(other) == _work(text) for other in self._loaded(page, self._other_texts(page))):
             return
         n = 1
         while (path := self.page_folder(page) / f"text (this computer {n}).json").exists():
@@ -547,6 +558,17 @@ class Store:
         except OSError:
             return None
         return self._text_saves.get(page, 0), found.st_mtime_ns, found.st_size
+
+    def changed_elsewhere(self, page: str) -> bool:
+        """The page's text is not what this app last wrote: a sync client brought another computer's. Its revision may be the
+        same, when both computers changed the page as many times."""
+        known = self._text_written.get(page)
+        if known is None:
+            return False
+        try:
+            return hashlib.sha256((self.page_folder(page) / "text.json").read_bytes()).hexdigest() != known
+        except OSError:
+            return False
 
     def repeat_answers(self, page: str) -> dict[str, str]:
         """Read the draft's repeat decisions without loading its lines and choices."""
@@ -579,7 +601,8 @@ class Store:
                 if text.revision != revision:
                     raise StaleText
             text.revision += 1
-            self._write(path, text, indent=None)
+            written = self._write(path, text, indent=None)
+            self._text_written[text.page] = hashlib.sha256(written.encode("utf-8")).hexdigest()
             self._text_saves[text.page] = self._text_saves.get(text.page, 0) + 1
             self._lost_texts.discard(text.page)
             if change is not None:

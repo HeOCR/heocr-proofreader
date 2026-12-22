@@ -182,6 +182,41 @@ class Store:
                 os.fsync(f.fileno())
             replace_file(new, path)
 
+    # A folder of files that belong together (the typed file, its part for each page and where each word is in it): half of the
+    # old and half of the new would put a correction in the wrong place of the file. So a new set is made beside the old one
+    # (``<name>.new``) and takes its place whole; until then the old one stays as it is.
+
+    @contextmanager
+    def _whole_folder(self, name: str):
+        path = self._whole(name)
+        new, old = path.with_name(name + ".new"), path.with_name(name + ".old")
+        shutil.rmtree(new, ignore_errors=True)
+        try:
+            new.mkdir()
+            yield new
+        except BaseException:
+            shutil.rmtree(new, ignore_errors=True)
+            raise
+        shutil.rmtree(old, ignore_errors=True)
+        if path.is_dir():
+            replace_file(path, old)
+        replace_file(new, path)
+        shutil.rmtree(old, ignore_errors=True)
+
+    def _whole(self, name: str) -> Path:
+        """The folder ``name``. When the app stopped just as a new one was taking its place, the new one, which is whole, does."""
+        path = self.folder / name
+        new, old = path.with_name(name + ".new"), path.with_name(name + ".old")
+        if not path.is_dir() and old.is_dir():
+            with self._lock:
+                if not path.is_dir() and old.is_dir():
+                    replace_file(new if new.is_dir() else old, path)
+        return path
+
+    @property
+    def _laid(self) -> Path:
+        return self._whole("transcription")
+
     def _append(self, path: Path, value: dict) -> None:
         with self._lock:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -468,23 +503,20 @@ class Store:
     def save_reference(self, text: str, pages: dict[str, str]) -> None:
         """Keep the reference file as it came and its part for each page; a new file replaces the old one entirely."""
         with self._lock:
-            folder = self.folder / "reference"
-            parts = folder / "pages"
-            parts.mkdir(parents=True, exist_ok=True)
-            for old in parts.glob("*.txt"):
-                old.unlink()
-            for page, part in pages.items():
+            for page in pages:
                 self.page_folder(page)  # checks the id
-                (parts / f"{page}.txt").write_text(part, "utf-8")
-            (folder / "book.txt").write_text(text, "utf-8")
+            with self._whole_folder("reference") as folder:
+                for page, part in pages.items():
+                    self._write_bytes(folder / "pages" / f"{page}.txt", part.encode("utf-8"))
+                self._write_bytes(folder / "book.txt", text.encode("utf-8"))
 
     def has_reference(self) -> bool:
-        return (self.folder / "reference" / "book.txt").is_file()
+        return (self._whole("reference") / "book.txt").is_file()
 
     def reference(self, page: str) -> str | None:
         self.page_folder(page)
         try:
-            return (self.folder / "reference" / "pages" / f"{page}.txt").read_text("utf-8")
+            return (self._whole("reference") / "pages" / f"{page}.txt").read_text("utf-8")
         except FileNotFoundError:
             return None
 
@@ -495,26 +527,26 @@ class Store:
         """Keep the transcription as it came, its part for each page, and the option; a new one replaces the old. For a typed
         Word file, also the file itself and, for each page, where each word of its part is in the file (``typed_word``)."""
         with self._lock:
-            folder = self.folder / "transcription"
-            parts = folder / "pages"
-            parts.mkdir(parents=True, exist_ok=True)
-            for old in [*parts.glob("*.txt"), *parts.glob("*.places.json"), folder / "typed.docx"]:
-                old.unlink(missing_ok=True)
-            for page, part in pages.items():
+            for page in {*pages, *(places or {})}:
                 self.page_folder(page)  # checks the id
-                (parts / f"{page}.txt").write_text(part, "utf-8")
-            for page, words in (places or {}).items():
-                self.page_folder(page)
-                self._write(parts / f"{page}.places.json", words, indent=None)
-            if typed is not None:
-                self._write_bytes(folder / "typed.docx", typed)
-            (folder / "book.txt").write_text(text, "utf-8")
-            self._write(folder / "options.json", {"integrity": bool(integrity)})
+            old = self._laid
+            with self._whole_folder("transcription") as folder:
+                for page, part in pages.items():
+                    self._write_bytes(folder / "pages" / f"{page}.txt", part.encode("utf-8"))
+                for page, words in (places or {}).items():
+                    self._write(folder / "pages" / f"{page}.places.json", words, indent=None)
+                if typed is not None:
+                    self._write_bytes(folder / "typed.docx", typed)
+                self._write_bytes(folder / "book.txt", text.encode("utf-8"))
+                self._write(folder / "options.json", {"integrity": bool(integrity)})
+                for name in ("review.json", "pending.docx", "pending.txt"):  # the review it came with goes on
+                    if (old / name).is_file():
+                        self._write_bytes(folder / name, (old / name).read_bytes())
 
     def transcription(self, page: str) -> tuple[str, bool] | None:
         """This page's part of the transcription and whether unclosed quotes and brackets are marked."""
         self.page_folder(page)
-        folder = self.folder / "transcription"
+        folder = self._laid
         try:
             part = (folder / "pages" / f"{page}.txt").read_text("utf-8")
         except FileNotFoundError:
@@ -525,13 +557,13 @@ class Store:
     def transcription_places(self, page: str) -> list | None:
         """Where each word of this page's part is in the typed Word file; None when there is no such file or map."""
         self.page_folder(page)
-        path = self.folder / "transcription" / "pages" / f"{page}.places.json"
+        path = self._laid / "pages" / f"{page}.places.json"
         return self._recover(path) if path.is_file() else None
 
     def typed_file(self) -> bytes | None:
         """The typed Word file laid over the pages, as it came; None when the transcription was not a Word file."""
         try:
-            return (self.folder / "transcription" / "typed.docx").read_bytes()
+            return (self._laid / "typed.docx").read_bytes()
         except FileNotFoundError:
             return None
 
@@ -540,7 +572,7 @@ class Store:
     def start_review(self, *, data: bytes | None = None, text: str | None = None, anchors: list[str] | None = None) -> None:
         """Keep the typed file (a Word file's bytes or a text) until the pages are read and it can be laid over them."""
         with self._lock:
-            folder = self.folder / "transcription"
+            folder = self._laid
             folder.mkdir(parents=True, exist_ok=True)
             if data is not None:
                 self._write_bytes(folder / "pending.docx", data)
@@ -550,13 +582,13 @@ class Store:
 
     def review(self) -> dict | None:
         """{"anchors", "laid", "error"} for a book opened for review; None for any other."""
-        path = self.folder / "transcription" / "review.json"
+        path = self._laid / "review.json"
         found = self._recover(path) if path.is_file() else None
         return found if isinstance(found, dict) else None
 
     def review_file(self) -> tuple[bytes | None, str | None] | None:
         """The typed file waiting to be laid over: (Word bytes, None) or (None, text); None when nothing waits."""
-        folder = self.folder / "transcription"
+        folder = self._laid
         try:
             return (folder / "pending.docx").read_bytes(), None
         except FileNotFoundError:
@@ -569,7 +601,7 @@ class Store:
     def finish_review(self, error: str = "") -> None:
         """The typed file was laid over (``error`` "") or could not be: the waiting copy goes once it is laid."""
         with self._lock:
-            folder = self.folder / "transcription"
+            folder = self._laid
             found = self.review() or {}
             self._write(folder / "review.json", {**found, "laid": not error, "error": error})
             if not error:
@@ -577,10 +609,10 @@ class Store:
                     (folder / name).unlink(missing_ok=True)
 
     def has_typed_file(self) -> bool:
-        return (self.folder / "transcription" / "typed.docx").is_file()
+        return (self._laid / "typed.docx").is_file()
 
     def has_transcription(self) -> bool:
-        return (self.folder / "transcription" / "book.txt").is_file()
+        return (self._laid / "book.txt").is_file()
 
     def save_pasted(self, text: str) -> Path:
         """Keep pasted text as it came."""

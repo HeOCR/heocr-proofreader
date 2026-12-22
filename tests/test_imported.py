@@ -148,3 +148,62 @@ def test_small_marks_leave_a_settled_word_and_an_unclosed_bracket_alone():
     again = imported.apply(out, '(בֹּקֶר טוֹב חבר', integrity=True, small='hide')
     assert marked(again)['(בֹּקֶר'] == ('soft', 'unclosed')  # unmarked as small, so the integrity check may mark it
     assert marked(imported.apply(again, '(בֹּקֶר טוֹב חבר', integrity=True, small='show'))['(בֹּקֶר'] == ('soft', 'unclosed')
+
+
+def redrawn(change, draft_rows, transcription, **options):
+    """The page after ``change`` and one more draft: what a late reading or a changed setting does to an open page."""
+    from heocr_proofreader.deciding._refresh import merge_current
+
+    current = imported.apply(page(*draft_rows), transcription, **options)
+    current = change(current)
+    again = imported.apply(merge_current(page(*draft_rows), current), transcription, before=current, **options)
+    return words(current), words(again), again
+
+
+def test_a_word_the_proofreader_took_out_of_the_transcription_stays_out_when_the_page_is_drawn_again():
+    from heocr_proofreader import editing
+
+    rows, typed = ('הילד הלך אל הבית', 'הגדול ברחוב'), 'הילד הלך אל הבית הגדול מאוד ברחוב'
+    for word in ('הלך', 'מאוד'):  # one that the print's reading has too, and one that only the typed file has
+        def delete(text, word=word):
+            return editing.apply(text, {'do': 'delete', 'token': next(t.id for t in text.tokens() if t.text == word)})
+        before, after, _ = redrawn(delete, rows, typed)
+        assert word not in before and after == before
+
+
+def test_a_deleted_line_two_words_made_one_and_a_retyped_line_stay_as_the_proofreader_left_them():
+    from heocr_proofreader import deciding, editing
+
+    rows, typed = ('הילד הלך אל הבית', 'הגדול ברחוב השקט'), 'הילד הלך אל הבית הגדול ברחוב השקט'
+
+    def one_word(text):
+        first, second = text.lines[0].tokens[:2]
+        text = editing.apply(text, {'do': 'type', 'token': first.id, 'text': first.text + second.text})
+        return editing.apply(text, {'do': 'delete', 'token': second.id})
+
+    for change in (lambda text: editing.apply(text, {'do': 'delete_line', 'line': 'l1'}), one_word,
+                   lambda text: deciding.replace_line(text, 'l0', 'הנערה באה')):
+        before, after, _ = redrawn(change, rows, typed)
+        assert after == before
+
+
+def test_a_word_the_proofreader_added_takes_no_other_words_place_and_keeps_its_own():
+    from heocr_proofreader import editing
+
+    def add(after):
+        return lambda text: editing.apply(text, {'do': 'insert', 'text': 'תוספת',
+                                                 'after': next(t.id for t in text.tokens() if t.text == after)})
+    rows = ('הילד הלך אל הביח', 'הגדול ברחוב')
+    before, after, again = redrawn(add('אל'), rows, 'הילד הלך אל הבית הגדול ברחוב')
+    assert before == after == 'הילד הלך אל תוספת הבית הגדול ברחוב'.split()
+    assert suspects(again) == [('הבית', ['הבית', 'הביח'])]
+    before, after, _ = redrawn(add('הלך'), rows, 'הילד הלך מאוד אל הביח הגדול ברחוב')
+    assert before == after == 'הילד הלך תוספת מאוד אל הביח הגדול ברחוב'.split()
+
+
+def test_a_typed_line_made_a_running_head_is_not_put_in_a_second_time():
+    from heocr_proofreader import editing
+
+    before, after, _ = redrawn(lambda text: editing.apply(text, {'do': 'kind', 'line': 'l1', 'kind': 'running_head'}),
+                               ('הילד הלך אל הבית', 'הגדול ברחוב', 'ואמר שלום לכולם'), 'הילד הלך אל הבית הגדול ברחוב ואמר שלום לכולם')
+    assert after == before

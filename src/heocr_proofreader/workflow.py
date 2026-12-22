@@ -628,7 +628,7 @@ class Session:
             self.store.save_transcription(text, found, integrity, places=places,
                                           typed=typed_file if typed is not None else None)
             read = {p for p, _ in pages}
-            changed = [p for p in book.pages if p in read and self._draft(p)]
+            changed = [p for p in book.pages if p in read and self._draft(p, imported_now=True)]
             suspects = sum(1 for p in book.pages if (t := self.store.text(p)) is not None
                            for tok in t.tokens() if tok.mark == "strong" and tok.why.startswith("transcription"))
         for page in changed:
@@ -1133,7 +1133,7 @@ class Session:
                       if value is not None and value > 0}
         return {"expected_folio": neighbours.pop()} if len(neighbours) == 1 else {}
 
-    def _draft(self, page: str) -> bool:
+    def _draft(self, page: str, *, imported_now: bool = False) -> bool:
         good = self._good(page)
         state = self.store.page(page).state
         if not good or state == "done":
@@ -1145,7 +1145,8 @@ class Session:
         transcription = self.store.transcription(page)
         if transcription is not None:
             draft = imported.apply(draft, transcription[0], integrity=transcription[1],
-                                   small=getattr(self.settings, "review_small", "hide"))
+                                   small=getattr(self.settings, "review_small", "hide"),
+                                   before=None if imported_now else current)
         if page != self._visible:
             self._revotes.pop(page, None)
         if current and replace(draft, revision=current.revision) == current:

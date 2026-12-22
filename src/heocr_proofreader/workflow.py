@@ -183,13 +183,18 @@ class Session:
         for page in book.pages:
             with self._lock:
                 record = self.store.page(page)
-                pages.append({**dump(record), **self._page_counts(record, count)})
+                pages.append({**dump(record), **self._page_counts(record, count), "empty": self._read_and_empty(record)})
         # Reuse the authoritative states we just read. Listing a library never migrates a book.
         self.store.sync_progress()
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
                 "typed_file": self.store.has_typed_file(), "review": self.review_view(),
                 "reference": self.store.has_reference(), "other_texts": self._other_texts(),
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
+
+    def _read_and_empty(self, record: Page) -> bool:
+        """A reader read the page and found no text on it: it has no draft, and its state stays "reading"."""
+        return (record.state == "reading" and self.store.text_stamp(record.id) is None
+                and any(reading.status == "empty" for reading in self.store.readings(record.id).values()))
 
     def _other_texts(self) -> list[str]:
         if self._other_pages is None:  # looked for once: a page that is shown looks again for itself
@@ -454,6 +459,10 @@ class Session:
                 return self.page_view(page)
             text = self.store.text(page) or PageText(page) if action in ("insert_line", "undo", "redo") else self._text(page)
             finish = None
+            if self.store.changed_elsewhere(page) and (page in self._undo_revision or page in self._redo_revision):
+                self._clear_undo(page)  # the steps belong to this computer's text, and would take the other one's words out
+                if action in ("undo", "redo"):
+                    raise PartError("undo_changed")
             if page in self._undo_revision and self._undo_revision[page] != text.revision:
                 self._clear_undo(page)
                 if action in ("undo", "redo"):
@@ -599,6 +608,8 @@ class Session:
 
     def _save_with_undo_revision(self, text: PageText, change: dict | None = None) -> None:
         previous = text.revision
+        if self.store.changed_elsewhere(text.page):
+            self._clear_undo(text.page)
         self.store.save_text(text, change, check_revision=True)
         if self._undo_revision.get(text.page) == previous:
             self._undo_revision[text.page] = text.revision
@@ -820,7 +831,7 @@ class Session:
             compared = undone = 0
             for number, page in enumerate(book.pages, 1):
                 part = self.store.transcription(page)
-                text = self.store.text(page)
+                text = self._reviewed(page)  # as the window shows it, with the choices repeated from other pages
                 if part is None or text is None:
                     continue
                 compared += 1

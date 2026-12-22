@@ -2,8 +2,10 @@
 
 import csv
 import io
+import random
 
 from heocr_proofreader import typed_word
+from heocr_proofreader.imported import SKIP_KINDS
 from support import all_read, open_madeup, wait_for
 from typed_fixture import parts_of, typed_file
 
@@ -231,5 +233,36 @@ def test_a_head_line_the_proofreader_called_text_stays_text_when_the_page_is_dra
         session.remark_transcription()
         again = next(line for line in session.store.text(page).lines if line.id == head.id)
         assert (again.kind, again.by, again.text) == ("text", "user", head.text)
+    finally:
+        session.close()
+
+
+def test_a_letter_added_to_a_word_stays_in_it_when_a_word_is_added_after_it(tmp_path):
+    session = open_madeup(tmp_path, services=False)
+    try:
+        review(session, typed_file())
+        token = next(t for t in session.store.text("p0001r").tokens() if t.text == "ירוק")
+        session.edit("p0001r", {"do": "type", "token": token.id, "text": "ירוקה חדשה"})
+        session.export_typed(tmp_path / "מתוקן.docx", None)
+    finally:
+        session.close()
+    assert "ודגל ירוקה חדשה בראש" in typed_word.read((tmp_path / "מתוקן.docx").read_bytes()).text
+
+
+def test_whatever_is_typed_the_file_given_back_has_the_same_words(tmp_path):
+    """Letters and words added, taken out and changed, one on top of the other: after each, the typed file has the page's words."""
+    chance, session = random.Random(7), open_madeup(tmp_path, services=False)
+    page, target = "p0001r", tmp_path / "מתוקן.docx"
+    try:
+        review(session, typed_file())
+        for _ in range(25):
+            token = chance.choice([t for t in session.store.text(page).tokens() if len(t.text) > 2 and " " not in t.text])
+            word = token.text
+            session.edit(page, {"do": "type", "token": token.id, "text": chance.choice(
+                [word + "ה", "ו" + word, word + "ה חדשה", "כל " + word, "כל " + word + "ם", word[1:], word[:-1] + " עוד", "אחר"])})
+            shown = [w for line in session.store.text(page).lines if line.kind not in SKIP_KINDS for t in line.tokens for w in t.text.split()]
+            session.export_typed(target, None)
+            given = typed_word.read(target.read_bytes()).text.split()
+            assert any(given[at:at + len(shown)] == shown for at in range(len(given))), word
     finally:
         session.close()

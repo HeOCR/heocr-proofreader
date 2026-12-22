@@ -143,6 +143,7 @@ class Session:
         self._redo_revision: dict[str, int] = {}
         self._repeat_sources: dict[str, dict[str, str]] | None = None
         self._related_sources: dict[str, dict[str, set[tuple[str, str]]]] = {}
+        self._other_pages: list[str] | None = None  # pages that also have a text from another computer
         self._counts: dict[str, tuple] = {}  # what each page has to check, and what that was counted from
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
         self._scans = threading.RLock()  # scans are made, and pages cut, one at a time
@@ -187,8 +188,19 @@ class Session:
         self.store.sync_progress()
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
                 "typed_file": self.store.has_typed_file(), "review": self.review_view(),
-                "reference": self.store.has_reference(),
+                "reference": self.store.has_reference(), "other_texts": self._other_texts(),
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
+
+    def _other_texts(self) -> list[str]:
+        if self._other_pages is None:  # looked for once: a page that is shown looks again for itself
+            self._other_pages = self.store.pages_with_other_text()
+        return self._other_pages
+
+    def keep_text(self, page: str) -> dict:
+        """The text shown is the right one; the text from another computer is put aside."""
+        with self._lock:
+            self.store.settle_other_texts(page)
+            return self.page_view(page)
 
     def _page_counts(self, record: Page, count: bool = True) -> dict:
         """A page's places to check. Its text is read again only after it, or a repeated answer that settles a place in it, changed."""
@@ -259,7 +271,8 @@ class Session:
                 "continuation": self._continuation(page, text),
                 "repeated_places": editing.repeated_places(text) if text else [],
                 "readings": readings, "busy": busy, "undo": bool(self._undo.get(page)),
-                "redo": bool(self._redo.get(page)), "line_edits": True}
+                "redo": bool(self._redo.get(page)), "line_edits": True,
+                "other_text": self.store.other_text(page) is not None}
 
     def _review_text(self, text: PageText | None, record: Page) -> PageText | None:
         if text and record.state != "done":
@@ -368,6 +381,9 @@ class Session:
         with self._wake:
             before = self.store.book()
             self.store.change_book(**changes)
+            if before.public_domain == "yes" and changes.get("public_domain", "yes") != "yes":
+                for page in before.pages:  # finished pages still waiting to be sent: the "yes" they waited under was taken back
+                    self.parts.donation.page_reopened(self.store, page)
             if changes.get("print", before.print) != before.print:
                 for page in before.pages:
                     record = self.store.page(page)
@@ -473,6 +489,12 @@ class Session:
                 if not redo:
                     return self.page_view(page)
                 new = _keep_looked(text, replace(redo[-1], revision=text.revision))
+            elif action == "other_text":
+                other = self.store.other_text(page)
+                if other is None:
+                    return self.page_view(page)
+                self.store.keep_other_text(page, text)
+                new = replace(other, revision=text.revision)
             elif word_patch:
                 # The saved draft is private to this call. Only marked words and the
                 # selected word can change as the confirmation and its repeats are shown.

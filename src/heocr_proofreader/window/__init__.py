@@ -32,7 +32,7 @@ UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "related_word", "looked",
     "set_book", "set_page_print", "replace_words", "set_split", "read_all", "read_again", "paste", "completion", "history",
-    "reference_diff",
+    "reference_diff", "keep_text",
 }
 REFERENCE_MAX_BYTES = 32 * 1024 * 1024
 
@@ -101,6 +101,7 @@ class _Download:
     def __init__(self, store: Store) -> None:
         self.left = self.total = 0
         self.failed = False
+        self.file = ""  # the one that did not come, within the book's folder
         self.done = Event()
         Thread(target=self._run, args=(store,), daemon=True).start()
 
@@ -110,8 +111,10 @@ class _Download:
     def _run(self, store: Store) -> None:
         try:
             store.download(self._progress)
-        except OSError:
-            self.failed = True  # no network, or iCloud refused: asking again starts a new download
+        except OSError as error:  # no network, or iCloud refused: asking again starts a new download
+            self.failed = True
+            if error.filename and Path(error.filename) != store.folder:
+                self.file = os.path.relpath(error.filename, store.folder).replace(os.sep, "/")
         finally:
             self.done.set()
 
@@ -124,6 +127,7 @@ class Api:
         self._lock = Lock()
         self._event_lock = Lock()
         self._drop_setup = Lock()
+        self._adding = Lock()  # one new book is made at a time
         self._closing = Event()
         self._library_lock = Lock()
         self._library_done = Event()
@@ -355,6 +359,8 @@ class Api:
                                  opened=str(saved.get("opened") or ""))
                 except (OSError, ValueError, TypeError, AttributeError):
                     pass  # keep a damaged book available to report its error on open
+                if entry["total"] == 0 and self._adding.locked():
+                    continue  # the book being made now: listed once its pages are there
                 books.append(entry)
             result = sorted(books, key=lambda book: book["opened"], reverse=True)
         except OSError:
@@ -364,14 +370,47 @@ class Api:
                 self._library_result = result
                 self._library_done.set()
 
+    def _add_book(self, chosen: list[Path], typed: dict | None = None) -> dict | None:
+        """Make a book and open it. A long PDF takes a while, so the bridge lock is not held: the window goes on working. If the
+        person opened another book meanwhile, theirs stays open and the answer is {"added": the new book's title}."""
+        if not self._adding.acquire(blocking=False):
+            return {"error": "bad_change"}
+        try:
+            generation = self._generation
+            try:
+                store = intake.create_book(chosen, self._settings.library_folder, on_pages=self._import_progress)
+            finally:
+                self._adding.release()
+            if typed is not None:
+                try:
+                    store.start_review(**typed)
+                except BaseException:
+                    shutil.rmtree(store.folder, ignore_errors=True)  # without its typed file it is not the book that was asked for
+                    raise
+            with self._lock:
+                if self._closing.is_set():
+                    return None
+                if generation == self._generation:
+                    return self._open(store)
+                with self._library_lock:
+                    self._library_stale = True
+                return {"added": store.book().title}
+        except PartError as error:
+            return None if self._closing.is_set() else {"error": error.code}
+        except (OSError, ValueError):
+            return {"error": "unreadable"}
+
     def _import_progress(self, count: int) -> None:
+        if self._closing.is_set():
+            raise PartError("bad_change")  # the app is closing: the half-made book is removed
         with self._event_lock:
             if not self._closing.is_set():
                 self._pending["import_progress", None, None] = {"name": "import_progress", "count": count}
 
     def book_download(self, name: str) -> dict:
         """Bring back from iCloud a library book's files that are only in the cloud, off the bridge: {"loading": True, "left",
-        "total"} while they come, asked again as often as needed (one download per book), then {"loading": False}. It
+        "total"} while they come, asked again as often as needed (one download per book), then {"loading": False}, or the
+        error with the "file" that did not come. It
         changes nothing in the window, so the window asks it outside its action guard and every button keeps working."""
         if not isinstance(name, str):
             return {"error": "unreadable"}
@@ -392,7 +431,7 @@ class Api:
                 del self._downloads[name]
             if not download.failed:
                 self._ready[name] = time.monotonic()
-        return {"error": "cloud_unavailable"} if download.failed else {"loading": False}
+        return {"error": "cloud_unavailable", "file": download.file} if download.failed else {"loading": False}
 
     def open_book(self, name: str) -> dict:
         """Open a book from the library; a book still in iCloud answers as ``book_download`` does, and is not waited for."""
@@ -459,18 +498,7 @@ class Api:
         else:
             return {"error": "bad_change"}
         if chosen:
-            if isinstance(chosen, str):
-                chosen = (chosen,)
-            with self._lock:
-                if self._closing.is_set():
-                    return None
-                try:
-                    return self._open(intake.create_book([Path(p) for p in chosen], self._settings.library_folder,
-                                                        on_pages=self._import_progress))
-                except PartError as error:
-                    return {"error": error.code}
-                except (OSError, ValueError):
-                    return {"error": "unreadable"}
+            return self._add_book([Path(p) for p in ((chosen,) if isinstance(chosen, str) else chosen)])
         return None
 
     def new_review(self) -> dict | None:
@@ -496,18 +524,7 @@ class Api:
                 pending = {"text": read_reference(path)}
         except (OSError, ValueError):
             return {"error": "unreadable"}
-        with self._lock:
-            if self._closing.is_set():
-                return None
-            try:
-                store = intake.create_book([Path(p) for p in chosen], self._settings.library_folder,
-                                           on_pages=self._import_progress)
-                store.start_review(**pending)
-                return self._open(store)
-            except PartError as error:
-                return {"error": error.code}
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+        return self._add_book([Path(p) for p in chosen], pending)
 
     def _set_book(self, changes: dict) -> dict:
         if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS | {"rights_ok"}:
@@ -1183,10 +1200,10 @@ class Api:
         return found
 
     def open_updates(self, what: str) -> None | dict:
-        """Open a page in the browser: "release" (the newer one found), "releases" or "email" (the sign-up)."""
+        """Open a page in the browser: "release" (the newer one found), "releases", "email" (the sign-up) or "guide"."""
         with self._lock:
-            url = {"release": self._update_url or updates.RELEASES, "releases": updates.RELEASES,
-                   "email": updates.EMAIL_SIGNUP or updates.RELEASES}.get(what) if isinstance(what, str) else None
+            url = {"release": self._update_url or updates.DOWNLOAD_PAGE, "releases": updates.DOWNLOAD_PAGE,
+                   "email": updates.EMAIL_SIGNUP or updates.DOWNLOAD_PAGE, "guide": updates.GUIDE}.get(what) if isinstance(what, str) else None
         if url is None:
             return {"error": "bad_change"}
         try:

@@ -5,7 +5,7 @@ from collections.abc import Callable
 
 import io
 import os
-from contextlib import closing, ExitStack
+from contextlib import closing, ExitStack, nullcontext
 import posixpath
 import re
 import shutil
@@ -18,6 +18,7 @@ from PIL import Image, ImageFilter, ImageOps
 
 from heocr_proofreader.intake._fold import dark_fold
 from heocr_proofreader.intake._leaf import hide_facing_leaf
+from heocr_proofreader.intake._pdf import Pages, page_image
 from heocr_proofreader.model import Page, Source
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import Store
@@ -55,28 +56,7 @@ def _open_source(store: Store, index: int, scale: float = 300 / 72) -> Image.Ima
     source = store.book().source
     path = store.source / source.files[0] if source.kind in ('pdf', 'docx') else None
     if source.kind == 'pdf':
-        import pypdfium2 as pdfium
-        with pdfium.PdfDocument(path) as pdf:
-            with closing(pdf[index]) as page:
-                # Use the source pixels only when the image is the entire page;
-                # additional page objects might otherwise be lost.
-                if scale > 1:
-                    objects = list(page.get_objects(max_depth=1))
-                    if len(objects) == 1 and isinstance(objects[0], pdfium.PdfImage):
-                        x0, y0, x1, y1 = objects[0].get_bounds()
-                        w, h = page.get_width(), page.get_height()
-                        if abs(x0) < .01 * w and abs(y0) < .01 * h and abs(x1 - w) < .01 * w and abs(y1 - h) < .01 * h:
-                            bitmap = objects[0].get_bitmap(render=True)
-                            try:
-                                return bitmap.to_pil().copy()
-                            finally:
-                                bitmap.close()
-                scale = min(scale, 4500 / max(page.get_width(), page.get_height()))
-                bitmap = page.render(scale=scale)
-                try:
-                    return bitmap.to_pil().copy()
-                finally:
-                    bitmap.close()
+        return page_image(path, index, scale)
     if source.kind == 'docx':
         image_source = _image_sources(path)[index]
         with Image.open(image_source) as image:
@@ -169,14 +149,8 @@ def create_book(paths: list[Path], library: Path, title: str | None = None,
     store = None
     try:
         if kind == 'pdf':
-            import pypdfium2 as pdfium
-            try:
-                with pdfium.PdfDocument(files[0]) as pdf:
-                    count = len(pdf)
-            except pdfium.PdfiumError as exc:
-                if 'password' in str(exc).lower():
-                    raise PartError('encrypted') from exc
-                raise
+            with closing(Pages(files[0])) as pdf:
+                count = pdf.count
             names = [files[0].name]
         elif kind == 'docx':
             count = len(_pictures(files[0]))
@@ -195,19 +169,12 @@ def create_book(paths: list[Path], library: Path, title: str | None = None,
             shutil.copy2(file, store.source / file.name)
         pages = []
         with ExitStack() as stack:
-            pdf = stack.enter_context(pdfium.PdfDocument(files[0])) if kind == 'pdf' else None
+            pdf = stack.enter_context(closing(Pages(files[0]))) if kind == 'pdf' else None
             for index in range(count):
                 if pdf is not None:
-                    with closing(pdf[index]) as pdf_page:
-                        if pdf_page.get_width() / pdf_page.get_height() >= 1.18:
-                            bitmap = pdf_page.render(scale=min(.5, 600 / max(pdf_page.get_width(), pdf_page.get_height())))
-                            try:
-                                with bitmap.to_pil().copy() as image:
-                                    split = _gutter(image)
-                            finally:
-                                bitmap.close()
-                        else:
-                            split = None
+                    spread = pdf.spread(index)
+                    with spread or nullcontext():
+                        split = _gutter(spread) if spread is not None else None
                 else:
                     with _open_source(store, index) as image:
                         split = _gutter(image)

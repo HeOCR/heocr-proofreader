@@ -2053,6 +2053,7 @@ function closeEditor(focus = true) {
   const anchor = editorAnchor();
   if (state.editor.mode === "word") restoreWord(state.editor.id);
   state.editor = null;
+  tellUnsaved();
   $("editor").hidden = true;
   drawScanBand();
   paintSelection();
@@ -3256,9 +3257,9 @@ async function poll() {
       const events = await request("updates");
       const progress = events.find(event => event.name === "import_progress");
       if (state.importing && progress) $("opening-book").textContent = t("openingFile", {pages: progress.count});
-      if (events.some(event => event.name === "close_refused") && unsavedEdit()) {
-        status("closeUnsaved");
-        $("editor-input").focus({preventScroll: true});
+      if (events.some(event => event.name === "close_refused")) {
+        status(unsavedEdit() ? "closeUnsaved" : "closeNow");  // closeNow: it was being saved when the window was closed
+        if (unsavedEdit()) $("editor-input").focus({preventScroll: true});
       }
       state.dropped ||= events.some(event => event.name === "drop");
       if (state.dropped && state.epoch === epoch) {

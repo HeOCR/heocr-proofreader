@@ -60,6 +60,8 @@ TEST = r"""
   refused = false;
   start("הים"); await round();
   assert.deepEqual(told, [true, false]);
+  refused = true; await round();  // closed while the text was being saved: the window says it can be closed now
+  assert.equal(said(), STRINGS.he.closeNow);
 }).then(() => process.exit(0), error => { console.error(error); process.exit(1); });
 """
 

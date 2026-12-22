@@ -44,7 +44,7 @@ def test_open_scan_edit_and_close_without_calling_js(tmp_path, monkeypatch):
         assert api.call("set_book", {"instructions": "נוסח לדוגמה", "print": "old"})["print"] == "old"
         assert api.call("set_book", {"pages": []}) == {"error": "bad_change"}
         assert api.call("set_book", {"cap_usd": -1}) == {"error": "bad_change"}
-        assert api.call("set_book", {"families": ["gemini"], "cap_usd": 3})["families"] == ["heocr", "gemini"]
+        assert api.call("set_book", {"families": ["gemini"], "cap_usd": 3, "rights_ok": True})["families"] == ["heocr", "gemini"]
         assert api.call("read_again", page, "../../elsewhere") == {"error": "bad_change"}
         assert api.key("unrecognised", "status") == {"error": "bad_change"}
         assert api.call("show", page)["page"]["id"] == page

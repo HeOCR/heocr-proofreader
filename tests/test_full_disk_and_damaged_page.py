@@ -109,6 +109,51 @@ def test_no_draft_is_written_for_a_text_that_has_not_arrived_from_another_comput
         again.close()
 
 
+@pytest.fixture
+def arriving(session):
+    """A page corrected on another computer: this one still has the older text, and the corrected one is on its way."""
+    path = session.store.page_folder(PAGE) / "text.json"
+    older = path.read_bytes()
+    typed(session, 0, "מתוקן")
+    session.close()
+    corrected = path.read_bytes()
+    path.write_bytes(older)
+    again = Session(Store(session.store.folder), Settings(), parts=support.parts(False))
+    yield again, path, corrected
+    again.close()
+
+
+@pytest.mark.parametrize("cut", [0, 700])
+def test_a_text_that_is_still_being_copied_is_not_damaged(arriving, monkeypatch, cut):
+    session, path, corrected = arriving
+    path.write_bytes(corrected[:cut])
+    monkeypatch.setattr("heocr_proofreader.store.time.sleep", lambda seconds: path.write_bytes(corrected))  # meanwhile
+    assert "מתוקן" in words(session)
+    assert not list(path.parent.glob("*.damaged*"))
+
+
+@pytest.mark.parametrize("cut", [0, 700])
+def test_a_text_put_aside_too_early_is_told_of_once_it_is_whole(arriving, cut):
+    session, path, corrected = arriving
+    with open(path, "wb") as f:  # a slow copy, which goes on in the same file
+        f.write(corrected[:cut])
+        f.flush()
+        aside = path.rename(path.with_name("text.json.damaged-lost"))
+        assert not session.page_view(PAGE)["other_text"] and "מתוקן" not in words(session)  # drafted again
+        assert not aside.exists() and not session.store.has_other_text(PAGE)
+        f.write(corrected[cut:])
+    assert session.page_view(PAGE)["other_text"] and session.store.pages_with_other_text() == [PAGE]
+    session.edit(PAGE, {"do": "other_text"})
+    assert "מתוקן" in words(session)
+
+
+def test_a_text_put_aside_too_early_comes_back_when_nothing_took_its_place(arriving):
+    session, path, corrected = arriving
+    path.unlink()
+    path.with_name("text.json.damaged-lost").write_bytes(corrected)
+    assert "מתוקן" in words(session) and not session.store.text_lost(PAGE)
+
+
 def test_a_finished_page_comes_back_whoever_finds_its_damaged_file_first(session):
     typed(session, 0, "מתוקן")
     session.edit(PAGE, {"do": "confirm_rest"})

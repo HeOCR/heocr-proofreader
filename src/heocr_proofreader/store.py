@@ -21,7 +21,8 @@ last text of a page before each "page done" is kept as ``text.done.json``.
 A page file that is damaged all the same (a power cut on a drive that reorders writes, a sync client's half copy) costs that
 page at most: a whole ``.new`` copy takes its place, a text goes back to ``text.done.json`` or is drafted again, a reading is
 read again. A damaged ``book.json`` or ``page.json`` is put together from the book's folder. The damaged file is kept beside it as
-``<name>.damaged``.
+``<name>.damaged``. A file that is still changing is waited for, and a text that turns out whole after it was put aside is told
+of like another computer's.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ _READER = re.compile(r"[a-z0-9-]+")
 # How sync clients name the second of two texts: "text 2", "text (1)", "text (conflicted copy ...)"; OneDrive "text-<computer>";
 # Syncthing "text.sync-conflict-<when>-<device>".
 _OTHER_TEXT = re.compile(r"text(?: ?(?:\d+|\(.+\))|-.+|\.sync-conflict-.+)\.json")
+_PUT_ASIDE = re.compile(r"text\.json\.damaged\d*")
 _PAGE = re.compile(r"p(\d{4,})([rl]?)")  # a page's id: its place in the source, and which half of a spread
 
 
@@ -160,12 +162,18 @@ class Store:
         """A page's JSON file, or None when it is damaged (cut short by a crash, a full disk or a sync client) and the copy
         that was being written then (``<name>.new``) is not whole either. A whole ``.new`` takes its place. The damaged file
         is never deleted: it is kept beside as ``<name>.damaged``, so the page opens again and nothing is lost. A page's text is
-        kept as ``text.json.damaged-lost`` until another text took its place (``text_lost``)."""
+        kept as ``text.json.damaged-lost`` until another text took its place (``text_lost``). A file that is still changing is
+        not damaged: a program that copies in place is not done with it."""
         with self._lock:
-            try:
-                return self._read(path)
-            except ValueError:  # bad JSON or bad UTF-8
-                pass
+            for _ in range(10):  # about 2 seconds
+                before = path.stat()
+                try:
+                    return self._read(path)
+                except ValueError:  # bad JSON or bad UTF-8
+                    time.sleep(.2)
+                after = path.stat()
+                if (before.st_size, before.st_mtime_ns, before.st_ino) == (after.st_size, after.st_mtime_ns, after.st_ino):
+                    break
             aside = self._aside(path)
             replace_file(path, aside)
             new = path.with_name(path.name + ".new")
@@ -477,19 +485,27 @@ class Store:
 
     def text(self, page: str) -> PageText | None:
         path = self.page_folder(page) / "text.json"
-        if path.is_file():
-            value = self._recover(path)
-            if value is not None:
-                return load(PageText, value)
-        elif not self.text_lost(page):
-            return None
-        # Damaged: the text as it was at the last "page done", if there is one; otherwise the draft is made again from the
-        # readings. The damaged file stays beside it (text.json.damaged).
-        done = self.done_text(page)
-        if done is not None:
-            self._write(path, done, indent=None)
-            self._not_lost(page)
-        return done
+        with self._lock:  # another thread may be putting the file aside
+            if not path.is_file() and self.text_lost(page):
+                lost = path.with_name("text.json.damaged-lost")
+                if self._whole_text_in(lost, page):  # it was still being copied when it was put aside
+                    replace_file(lost, path)
+            if path.is_file():
+                value = self._recover(path)
+                if value is not None:
+                    return load(PageText, value)
+            elif not self.text_lost(page):
+                return None
+            # Damaged: the text as it was at the last "page done", if there is one; otherwise the draft is made again from the
+            # readings. The damaged file stays beside it (text.json.damaged).
+            done = self.done_text(page)
+            if done is not None:
+                self._write(path, done, indent=None)
+                self._not_lost(page)
+            return done
+
+    def _whole_text_in(self, path: Path, page: str) -> bool:
+        return next(self._loaded(page, [path]), None) is not None
 
     def text_lost(self, page: str) -> bool:
         """The page's damaged text was put aside, in this window or an earlier one, and nothing took its place yet. A text that
@@ -512,14 +528,17 @@ class Store:
     # When a book in iCloud (or another synced folder) was edited on two computers, the sync client keeps one text.json and puts
     # the other beside it as "text 2.json" or "text (1).json". Its corrections are someone's work: the window tells of it.
 
+    # So is a text that was put aside as damaged while it was still being copied, and is whole now.
+
     def _other_texts(self, page: str) -> list[Path]:
         try:
-            return sorted(p for p in self.page_folder(page).iterdir() if _OTHER_TEXT.fullmatch(p.name))
+            return sorted(p for p in self.page_folder(page).iterdir() if _OTHER_TEXT.fullmatch(p.name)
+                          or _PUT_ASIDE.fullmatch(p.name) and self._whole_text_in(p, page))
         except OSError:
             return []
 
     def pages_with_other_text(self) -> list[str]:
-        """The pages that may have one, by the names of their files only."""
+        """The pages that may have one. No page's own text is read."""
         return [page for page in self.book().pages if self.has_other_text(page)]
 
     def has_other_text(self, page: str) -> bool:

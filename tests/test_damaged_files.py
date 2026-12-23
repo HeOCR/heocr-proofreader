@@ -91,7 +91,8 @@ def test_moving_a_damaged_file_aside_waits_while_windows_has_it_open(tmp_path, m
     monkeypatch.setattr(store_module.os, "replace", busy_once)
     monkeypatch.setattr(store_module.time, "sleep", waits.append)
     assert store.text("p0001").lines[0].tokens[0].text == "מילה"
-    assert len(waits) == 1 and (store.page_folder("p0001") / "text.json.damaged").read_bytes() == b"{"
+    assert waits == [.2, .05]  # to see that the file is not still being copied, then for Windows
+    assert (store.page_folder("p0001") / "text.json.damaged").read_bytes() == b"{"
 
 
 def _cut(path):

@@ -81,6 +81,78 @@ def test_the_details_of_a_late_book_file_come_back(session, since):
     assert not late.exists() and path.with_name("book.json.kept").read_bytes() == data
 
 
+def no_links(monkeypatch):
+    """Like a USB stick: exFAT has no second names for a file."""
+    def link(*_args, **_kwargs):
+        raise OSError("no links here")
+    monkeypatch.setattr(os, "link", link)
+
+
+def test_a_slow_copy_of_the_book_file_on_a_drive_without_links(session, monkeypatch):
+    no_links(monkeypatch)
+    session.store.change_book(title="שם הספר", public_domain="yes")
+    path = session.store.folder / "book.json"
+    copying = copied(path, path.read_bytes(), pieces=2, gap=.6)
+    assert session.store.book().pages == PAGES
+    copying.join()
+    again = Store(session.store.folder).book()
+    assert (again.title, again.public_domain) == ("שם הספר", "yes")
+    assert json.loads(path.read_text("utf-8"))["title"] == "שם הספר"
+    assert not path.with_name("book.json.ready").exists()
+
+
+def test_a_book_file_that_cannot_be_replaced_stays_in_its_place(session, monkeypatch):
+    """Without book.json the library would not list the book."""
+    no_links(monkeypatch)
+    path = session.store.folder / "book.json"
+    damaged = path.read_bytes()[:80]
+    path.write_bytes(damaged)
+    replace = os.replace
+
+    def refuses(new, target):
+        if str(new).endswith("book.json.ready"):
+            raise OSError("the drive is full")
+        replace(new, target)
+    monkeypatch.setattr(os, "replace", refuses)
+    assert session.store.book().pages == PAGES
+    assert path.read_bytes() == damaged and [p.name for p in path.parent.glob("book.json*")] == ["book.json"]
+    assert Store.books(path.parent.parent) == [path.parent]
+
+
+@pytest.mark.parametrize("before, since", [("ready", "done"), ("done", "ready")], ids=["finished", "opened again"])
+def test_a_late_book_file_does_not_bring_back_older_page_states(session, before, since):
+    """The library shows how much of a book is done from these."""
+    store = session.store
+    store.change_page(PAGE, state=before)
+    store.change_book(title="שם הספר")
+    path = store.folder / "book.json"
+    copying = copied(path, path.read_bytes(), pieces=2, gap=.6)
+    store.book()
+    store.change_page(PAGE, state=since)
+    copying.join()
+    book = store.book()
+    assert book.title == "שם הספר"
+    assert (book.progress.states.get(PAGE) == "done") == (since == "done") and book.progress.done == (since == "done")
+
+
+def test_a_page_finished_on_another_computer_is_finished_here(session):
+    """Its files arrive while this window still remembers the page as it was."""
+    store = session.store
+    page, path = store.page_folder(PAGE) / "page.json", store.folder / "book.json"
+    store.change_page(PAGE, state="ready")
+    before = page.read_bytes(), path.read_bytes()
+    store.change_page(PAGE, state="done")
+    after = page.read_bytes(), path.read_bytes()
+    page.write_bytes(before[0])
+    path.write_bytes(before[1])
+    assert store.page(PAGE).state == "ready"
+    copying = copied(path, after[1], pieces=2, gap=.6)
+    store.book()
+    page.write_bytes(after[0])
+    copying.join()
+    assert store.book().progress.states.get(PAGE) == "done"
+
+
 @pytest.mark.parametrize("name", ["page.json", "text.json"])
 @pytest.mark.parametrize("later", [0, .1])
 def test_two_windows_open_a_damaged_page(session, name, later):

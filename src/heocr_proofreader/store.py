@@ -414,23 +414,32 @@ class Store:
             except (OSError, ValueError):
                 book = self._found_book()
             try:  # book.json itself stays in its place until the new one is whole: without it the library doesn't list the book
-                self._keep_damaged_book(path)
-                self._write(path, book)
+                self._replace_damaged_book(path, book)
             except OSError:
                 pass  # a full disk: the book opens all the same, and is put together again the next time
             return book
 
-    def _keep_damaged_book(self, path: Path) -> None:
-        """A second name for the same file and not a copy of it, where the disk can: a program that is still writing it goes on
-        under that name, and its details are there when it is done (``_with_late_details``)."""
-        for kept in self.folder.glob("book.json.damaged*"):
-            if kept.samefile(path):
+    def _replace_damaged_book(self, path: Path, book: Book) -> None:
+        """The damaged file stays under a second name, and is that same file and not a copy of it: a program that is still
+        writing it goes on under that name, and its details are there when it is done (``_with_late_details``)."""
+        if not any(kept.samefile(path) for kept in self.folder.glob("book.json.damaged*")):
+            aside = self._aside(path)
+            try:
+                os.link(path, aside)
+            except OSError:  # a drive without links, like most USB sticks: the file is moved, once the new one is ready
+                ready = path.with_name("book.json.ready")
+                try:
+                    self._write(ready, book)
+                    os.replace(path, aside)  # Windows refuses while the file is being written: it stays, and is whole later
+                    try:
+                        replace_file(ready, path)
+                    except OSError:
+                        os.replace(aside, path)
+                        raise
+                finally:
+                    ready.unlink(missing_ok=True)
                 return
-        aside = self._aside(path)
-        try:
-            os.link(path, aside)
-        except OSError:  # a drive without links
-            shutil.copyfile(path, aside)
+        self._write(path, book)
 
     def _with_late_details(self, book: Book) -> Book:
         """The book, with its details from a book.json that was put aside while it was still being copied and is whole now. What
@@ -461,6 +470,9 @@ class Store:
                 if book == alone:  # as it was put together: nothing typed since
                     if not set(book.pages) <= set(whole.pages):  # pages were added meanwhile
                         whole = replace(whole, pages=book.pages, source=book.source)
+                    if whole.progress is not None:  # pages were finished, or opened again, meanwhile
+                        states = {**whole.progress.states, **(book.progress.states if book.progress else {})}
+                        whole.progress = LibraryProgress.from_pages(whole.pages, states | self._states_now(states))
                     book = whole
                     self._write(path, book)
                 kept, n = path.with_name("book.json.kept"), 1
@@ -471,6 +483,16 @@ class Store:
             except OSError:
                 pass
         return book
+
+    def _states_now(self, states: dict[str, str]) -> dict[str, str]:
+        """The pages that had another state when this window last saw them, as their own files say it: either can be the newer."""
+        now = {}
+        for page in [p for p, state in self._seen.items() if state != states.get(p) and (state in ("open", "done") or p in states)]:
+            try:
+                now[page] = self._read(self.page_folder(page) / "page.json")["state"]
+            except (OSError, ValueError, TypeError, KeyError):
+                pass
+        return now
 
     def _found_book(self) -> Book:
         """The book as its folder shows it, without book.json."""

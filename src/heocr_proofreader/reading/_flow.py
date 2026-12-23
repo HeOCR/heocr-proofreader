@@ -84,36 +84,62 @@ def split_rows(lines, gray, read):
                         Line([Word(word) for word in words[at:]], box=(x0, y0, start + .002, y1))]
 
 
-def _full_rows(lines):
-    return [line for line in lines if line.kind in ('text', 'verse', 'footnote') and line.box[2] - line.box[0] >= .12 and len(line.words) >= 3]
+def _body(lines):
+    """Rows that can be a column's prose. Shorter ones can be verse in two halves, word lists or notes in the margin."""
+    return [line for line in lines if line.kind in ('text', 'verse', 'footnote') and line.box[2] - line.box[0] >= .12 and len(line.words) >= 4]
+
+
+def _no_room(line, after, edge):
+    """The first word of the next row had no room left in this one: the row is full, as in prose."""
+    word = after.text.split()[0]
+    return line.box[0] - edge < (after.box[2] - after.box[0]) * (len(word) + 1) / len(after.text)
+
+
+def _is_full(lines):
+    """Most rows of the column are full."""
+    rows = sorted(lines, key=lambda line: line.box[1])
+    edge = quantiles((line.box[0] for line in rows), n=10)[0]
+    return sum(_no_room(a, b, edge) for a, b in zip(rows, rows[1:])) >= .7 * (len(rows) - 1)
 
 
 def _column_cut(lines):
     """Where the white strip between two columns of prose runs, or None. With more columns: the strip that the fewest lines cross."""
-    support = _full_rows(lines)
+    support = sorted(_body(lines), key=lambda line: line.box[1])
     if len(support) < 16:
         return None
+    tallest = max(line.box[3] - line.box[1] for line in support)
+    beside = []  # of each row, the ones printed in the same row: looked for once, a newspaper page has hundreds of rows
+    for i, a in enumerate(support):
+        for j in range(i + 1, len(support)):
+            if support[j].box[1] > a.box[3] or support[j].box[1] > a.box[1] + tallest:
+                break
+            if _beside(a, support[j]):
+                beside.append((i, j) if a.box[0] < support[j].box[0] else (j, i))  # the left one first
     best = None
-    for cut in sorted({x for line in support for x in (line.box[0] - .003, line.box[2] + .003)}):
-        sides = {id(line): _side(line, cut) for line in support}
-        left = [line for line in support if sides[id(line)] < 0]
-        right = [line for line in support if sides[id(line)] > 0]
-        if min(len(left), len(right)) < 8:
+    cuts = {round(x / .003): x for line in support for x in (line.box[0] - .003, line.box[2] + .003)}
+    for cut in sorted(cuts.values()):
+        sides = [_side(line, cut) for line in support]
+        if min(sides.count(-1), sides.count(1)) < 8:
             continue
         # Of each side, the lines next to the strip: the side can have more than one column.
-        near_left = [a for a in left if not any(b.box[0] >= a.box[2] and _beside(a, b) for b in left)]
-        near_right = [a for a in right if not any(b.box[2] <= a.box[0] and _beside(a, b) for b in right)]
-        pairs = [(a, b) for a in near_right for b in near_left if _beside(a, b)]
-        if len(pairs) < 6 or min(len(near_left), len(near_right)) < 8 or not (_steady_right(near_left) and _steady_right(near_right)):
+        behind = {i if sides[i] < 0 else j for i, j in beside
+                  if sides[i] == sides[j] != 0 and support[i].box[2] <= support[j].box[0]}
+        near = [i for i, side in enumerate(sides) if side and i not in behind]
+        near_left = [support[i] for i in near if sides[i] < 0]
+        near_right = [support[i] for i in near if sides[i] > 0]
+        if min(len(near_left), len(near_right)) < 8:
+            continue
+        pairs = [(support[j], support[i]) for i, j in beside if sides[i] < 0 < sides[j] and i not in behind and j not in behind]
+        if len(pairs) < 6 or not (_steady_right(near_left) and _steady_right(near_right)):
             continue
         if sum(a.kind == b.kind == 'verse' for a, b in pairs) >= 3:
             continue  # verse in two halves, or two poems beside each other: left as it was read
         top, bottom = min(a.box[1] for a, _ in pairs), max(a.box[3] for a, _ in pairs)
-        across = sum(not sides[id(line)] and top <= line.box[1] <= bottom for line in support)
+        across = sum(not side and top <= line.box[1] <= bottom for side, line in zip(sides, support))
         if across * 3 > len(pairs):
             continue
         rank = across, -len(pairs), abs(cut - .5)
-        if best is None or rank < best[0]:
+        if (best is None or rank < best[0]) and (_is_full(near_left) or _is_full(near_right)):
             best = rank, cut
     return best and best[1]
 
@@ -132,7 +158,7 @@ def _arranged(lines, column, columns):
     cut = _column_cut(lines)
     if cut is None:
         return None
-    body = _full_rows(lines)
+    body = _body(lines)
     height = median(line.box[3] - line.box[1] for line in body)
 
     def inset(line):
@@ -200,9 +226,7 @@ def ragged_prose(lines, columns):
                 continue
             full = 0
             for line, after in zip(group, group[1:]):
-                word = after.text.split()[0]
-                room = (after.box[2] - after.box[0]) * (len(word) + 1) / len(after.text)
-                full += line.box[0] - edge < room
+                full += _no_room(line, after, edge)
             if full >= .9 * (len(group) - 1):
                 for line in group:
                     line.kind = 'text'

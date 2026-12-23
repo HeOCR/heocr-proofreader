@@ -117,3 +117,46 @@ def test_a_picture_does_not_part_a_stanza_and_a_page_of_pictures_does_not_part_a
     pages = [_benyehuda._page([row('a', f'{WORDS} עד', .1, RIGHT)], [], [picture(.3, .6, RIGHT)]), [picture(.1, .9, RIGHT)],
              _benyehuda._page([row('b', 'סוף הדרך .', .5, RIGHT)], [], [picture(.1, .4, RIGHT)])]
     assert shape(_benyehuda.paragraphs(pages)) == [('text', f'{WORDS} עד סוף הדרך.'), ('figure', ''), ('figure', ''), ('figure', '')]
+
+
+@pytest.mark.parametrize('after', ['a new part', 'a heading', 'text'])
+def test_the_end_of_a_sentence_between_a_picture_and_white_is_no_caption(after):
+    """The picture is as wide as its column, and stands in the middle of the sentence."""
+    above = [row(f'a{i}', f'א{i} {WORDS}', y, RIGHT) for i, y in enumerate(steps(.1, 6))]
+    end = [row('b0', f'ב0 {WORDS}', .5, RIGHT), row('b1', 'ונשארה שם עד הבוקר.', .52, RIGHT, x=(.72, .95))]
+    if after == 'text':
+        end = end[1:]
+    heading = [row('h', 'פרק שני', .57, RIGHT, x=(.7, .78), kind='heading', paragraph=2)] if after == 'a heading' else []
+    blocks = _benyehuda._page([*above, *end, *heading, *column('ג', RIGHT, steps(.6, 3), 3)], [], [picture(.23, .49, RIGHT)])
+    assert [block.kind for block in blocks] == ['text', 'figure', *['heading'] * len(heading), 'text']
+    assert blocks[0].text.endswith('עד הבוקר.') and blocks[-1].text.startswith('ג0')
+
+
+@pytest.mark.parametrize('said', [['לא אמר לה דבר.'], ['לא אמר לה דבר.', 'היא הלכה הביתה.']])
+def test_short_talk_under_a_picture_is_no_caption(said):
+    talk = [row(f't{i}', text, .5 + .02 * i, RIGHT, x=(.7, .94), paragraph=2 + i) for i, text in enumerate(said)]
+    blocks = _benyehuda._page([*column('א', RIGHT, steps(.1, 4), 1), *talk, *column('ב', RIGHT, steps(.6, 4), 5)], [],
+                              [picture(.22, .49, RIGHT)])
+    assert [block.text for block in blocks if block.kind == 'text'][1:-1] == said
+    assert not [block for block in blocks if block.kind == 'caption']
+
+
+def test_the_last_words_before_a_picture_are_no_caption():
+    above = [row(f'a{i}', f'א{i} {WORDS}', y, RIGHT) for i, y in enumerate(steps(.1, 4))]
+    end = row('t', 'ולא שבה עוד.', .18, RIGHT, x=(.66, .81))
+    blocks = _benyehuda._page([*above, end, *column('ב', RIGHT, steps(.5, 3), 2)], [], [picture(.21, .48, RIGHT)])
+    assert [block.kind for block in blocks] == ['text', 'figure', 'text'] and blocks[0].text.endswith(end.text)
+
+
+@pytest.mark.parametrize('by', ['draft', 'user'])
+def test_a_short_last_row_beside_a_picture_stays_and_a_label_in_it_does_not(by):
+    """Text runs round a picture. The box of the picture holds the last row too."""
+    wide, half = (.1, .9), (.5, .9)
+    rows = [*[row(f'a{i}', f'א{i} {WORDS}', y, wide) for i, y in enumerate(steps(.1, 4))],
+            *[row(f'w{i}', f'ו{i} {WORDS}', y, half) for i, y in enumerate(steps(.2, 6))],
+            row('end', 'עד הבוקר.', .32, half, x=(.76, .9), by=by), row('label', 'נהר', .39, wide, x=(.3, .36))]
+    blocks = _benyehuda._page([*rows, *column('ת', wide, steps(.5, 3), 2)], [], [picture(.2, .45, (.1, .92))])
+    text = ' '.join(block.text for block in blocks)
+    assert 'עד הבוקר.' in text and 'נהר' not in text
+    typed = row('typed', 'נהר', .39, wide, x=(.3, .36), by='user')
+    assert 'נהר' in ' '.join(b.text for b in _benyehuda._page([*rows[:-1], typed], [], [picture(.2, .45, (.1, .92))]))

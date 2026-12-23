@@ -242,9 +242,7 @@ def _page(lines, notes: list[str], figures=()) -> list[Blk]:
         skip.update(range(place, place + len(group)))
     waiting = []  # the pictures: the row each one goes before, and the rows of its caption
     for figure in figures:
-        # a stray mark or a label the reader found inside the picture belongs to the picture
-        skip.update(row for row, line in enumerate(lines) if line.box and line.kind == 'text' and len(line.text.split()) <= 2
-                    and figure.y <= line.box[1] < figure.end and figure.x[0] <= line.box[0] and line.box[2] <= figure.x[1])
+        skip.update(_labels(lines, figure, skip))
         rows, under = _caption(lines, figure, skip)
         skip.update(rows)
         waiting.append((figure, rows, under))
@@ -310,6 +308,23 @@ def _over(line, figure: Blk) -> bool:
     return min(right, figure.x[1]) - max(left, figure.x[0]) > .5 * min(right - left, figure.x[1] - figure.x[0])
 
 
+def _labels(lines, figure: Blk, skip) -> list[int]:
+    """The rows of one or two words that the reader found inside the picture: a stray mark or a label, which belongs to the picture.
+    Not a word the proofreader typed, and not a short row under a paragraph's rows: the box of a picture with text round it holds both."""
+    found, above = [], None
+    for row, line in enumerate(lines):
+        if row in skip or not line.box or line.kind in _SKIP:
+            continue
+        left, top, right, _ = line.box
+        goes_on = above is not None and 0 < top - above.box[1] < 2.5 * (above.box[3] - above.box[1]) and -.015 < above.box[2] - right < .07
+        if (line.kind == 'text' and line.by != 'user' and len(line.text.split()) <= 2 and not goes_on
+                and figure.y <= top < figure.end and figure.x[0] <= left and right <= figure.x[1]):
+            found.append(row)
+        else:
+            above = line
+    return found
+
+
 def _row_after(lines, figure: Blk, skip) -> int:
     """The first row that is read after the picture: the next one down its own column."""
     middle = (figure.y + figure.end) / 2
@@ -350,6 +365,11 @@ def _caption(lines, figure: Blk, skip) -> tuple[list[int], bool]:
         """Smaller type than the page's. The letters' width tells it best: one low letter makes a row of small type tall."""
         return tall(line) < .75 * height or len(line.text) >= 12 and broad(line) < .82 * letter and tall(line) < 1.1 * height
 
+    def cut_short(row):
+        """The text before the row stops in the middle of a sentence."""
+        before = next((line for index, line in reversed([*enumerate(lines[:row])]) if index not in skip and line.kind not in _SKIP), None)
+        return before is not None and before.kind == 'text' and _open(before.text)
+
     for under in (True, False):
         rows = sorted((row for row in near if (lines[row].box[1] >= figure.end - .01 if under else lines[row].box[3] <= figure.y + .01)),
                       key=lambda row: lines[row].box[1], reverse=not under)
@@ -371,14 +391,14 @@ def _caption(lines, figure: Blk, skip) -> tuple[list[int], bool]:
         if len(group) <= 6 and not wide and sum(small(lines[row]) for row in group) * 2 > len(group):
             return group, under  # smaller type
         nearest = lines[rows[0]]
-        if len(nearest.text.split()) <= 6 and nearest.box[2] - nearest.box[0] <= .6 * width \
+        # A row in the text's own type that has a full stop is the text's, if the sentence before it had none, or if only white marks it.
+        if len(nearest.text.split()) <= 6 and not (cut_short(rows[0]) and not _open(nearest.text)) and nearest.box[2] - nearest.box[0] <= .6 * width \
                 and abs((nearest.box[0] + nearest.box[2]) / 2 - (figure.x[0] + figure.x[1]) / 2) <= min(.1, .15 * width):
             return rows[:1], under  # a short line in the middle
-        if under and after is not None and len(group) <= 3 and not wide and lines[after].box[1] - lines[group[-1]].box[1] > 1.35 * pitch:
+        if under and _open(lines[group[-1]].text) and after is not None and len(group) <= 3 and not wide and lines[after].box[1] - lines[group[-1]].box[1] > 1.35 * pitch:
             return group, under  # white under it
-        if under and len(rows) > 1 and first.box[2] - first.box[0] <= .6 * width:
-            before = next((line for row, line in reversed([*enumerate(lines[:group[0]])]) if row not in skip and line.kind not in _SKIP), None)
-            if lines[rows[1]].paragraph == first.paragraph or not (before and before.kind == 'text' and _open(before.text)):
+        if under and _open(first.text) and len(rows) > 1 and first.box[2] - first.box[0] <= .6 * width:
+            if lines[rows[1]].paragraph == first.paragraph or not cut_short(group[0]):
                 return group[:1], under  # a short line that no paragraph ends with
     return [], True
 

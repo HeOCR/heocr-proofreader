@@ -1,10 +1,12 @@
 """Printed columns on invented pages: the order they are read in, and the paragraphs of each column."""
+import time
+
 import pytest
 from PIL import Image
 
 from heocr_proofreader import reading
 from heocr_proofreader.model import Line, Word
-from heocr_proofreader.reading._flow import ragged_prose
+from heocr_proofreader.reading._flow import order_columns, ragged_prose
 
 TEXT = 'הגשם ירד על הבתים בכפר הקטן'
 
@@ -81,3 +83,35 @@ def test_verse_in_a_column_stays_verse():
         left[i].kind = 'verse'
     ragged_prose([*right, *left], {id(line): (side,) for side, rows in ((1, right), (-1, left)) for line in rows})
     assert [line.kind for line in left[10:16]] == ['verse'] * 6
+
+
+def test_verse_in_two_short_halves_is_read_row_by_row():
+    """Three or four words in each half, with uneven ends. The reader often calls such rows text."""
+    rows = []
+    for i in range(24):
+        for side, right in (('א', .82), ('ב', .47)):
+            words = 3 + (i * 7 + (side == 'ב')) % 3 % 2
+            rows.append(printed(' '.join([f'{side}{i}', *TEXT.split()[:words - 1]]), .1 + .026 * i, right - .055 * words - .01 * (i % 5), right, .014))
+    assert order(laid_out(rows)) == order(rows)
+
+
+def test_a_list_of_terms_is_read_row_by_row():
+    rows = []
+    for i in range(24):
+        rows.append(printed(f'מונח{i} של הים', .08 + i * .03, .77, .90))
+        rows.append(printed(f'פירוש{i} {TEXT}', .08 + i * .03, .12 + .017 * (i * 7 % 11), .70))
+    assert order(laid_out(rows)) == order(rows)
+
+
+def test_a_poem_beside_a_column_of_prose_is_read_by_itself():
+    poem = [printed(f'ש{i} {TEXT}', .1 + .02 * i + .008 * (i // 4), .62 + .02 * (i * 5 % 7), .92) for i in range(24)]
+    prose = column('פ', .08, .48, rows=26)
+    assert order(laid_out(mixed(poem, prose))) == order([*poem, *prose])
+
+
+def test_a_newspaper_page_is_put_in_order_at_once():
+    """Every place for a cut was tried on every pair of rows: 25 seconds for a page of six columns."""
+    page = mixed(*[column(f'ט{n}ו', .06 + .146 * n, .19 + .146 * n, top=.05, rows=120, step=.0075) for n in reversed(range(6))])
+    start = time.process_time()
+    order_columns(page)
+    assert time.process_time() - start < 2

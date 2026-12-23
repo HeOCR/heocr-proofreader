@@ -55,6 +55,16 @@
 #waiting-readers li { display: flex; gap: 7px; align-items: center; min-height: 40px;
   border-block-end: 1px solid var(--line); font-size: 13.5px }
 #waiting-readers .ico { width: 17px; height: 17px; color: var(--muted) }
+#waiting-readers li:has(.reader-progress) { flex-wrap: wrap; padding-block: 9px }
+.reader-progress { flex: 1 0 100%; height: 4px; background: var(--line); position: relative; overflow: hidden }
+.reader-progress i { position: absolute; inset-block: 0; inset-inline-start: 0; background: var(--accent); transition: inline-size .3s linear }
+.reader-progress.uncounted i { inline-size: 25%; opacity: .55; transition: none; animation: reader-stage 1.8s linear infinite }
+@keyframes reader-stage { from { inset-inline-start: -25% } to { inset-inline-start: 100% } }
+.reader-stage { font-variant-numeric: tabular-nums }
+.reader-row .reader-progress { grid-column: 1 / -1 }
+#reader-status { position: relative }
+[dir=rtl] #reader-status { direction: rtl }
+#notice-progress .reader-progress { position: absolute; inset-inline: 0; inset-block-end: 0; height: 3px }
 
 #consent-dialog.first-start { width: min(524px, 100vw - 36px); padding: 28px; border-color: var(--line-strong) }
 #consent-dialog.first-start::backdrop { background: var(--surface) }
@@ -66,4 +76,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .opening-line i { animation: none }
+  .reader-progress i { transition: none }
+  .reader-progress.uncounted i { animation: none; inline-size: 100%; opacity: .25 }
 }

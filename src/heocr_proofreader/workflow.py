@@ -23,7 +23,7 @@ from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
 from heocr_proofreader.model import Book, Page, PageText, Reading, Token, Weights, dump, reading_from_text
-from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Reader
+from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Progress, Reader
 from heocr_proofreader.settings import CONSENT_VERSION, Settings
 from heocr_proofreader.store import StaleText, Store, now
 
@@ -204,6 +204,7 @@ class Session:
             self._review_read = {page for page in store.book().pages
                                  if any(r.family == "heocr" for r in store.readings(page).values())}
         self._busy: set[tuple[str, str]] = set()  # (page, reader) being read now
+        self._progress: dict[tuple[str, str], dict] = {}  # and how far each of them is, once it has said so
         self._held = 0.0  # dollars of the paid readings being made now
         self._tried: set[tuple[str, str]] = set()  # failed in this session: asked again only by read_again
         self._undo: dict[str, list[tuple[PageText, _FinishUndo | None]]] = {}
@@ -365,7 +366,8 @@ class Session:
                 "review": editing.page_review(text), "stats": editing.page_stats(text),
                 "continuation": self._continuation(page, text),
                 "repeated_places": editing.repeated_places(text) if text else [],
-                "readings": readings, "busy": busy, "undo": bool(self._undo.get(page)),
+                "readings": readings, "busy": busy,
+                "progress": {reader: told for reader in busy if (told := self._progress.get((page, reader)))}, "undo": bool(self._undo.get(page)),
                 "redo": bool(self._redo.get(page)), "line_edits": True,
                 "other_text": self.store.other_text(page) is not None}
 
@@ -1386,6 +1388,7 @@ class Session:
             finally:
                 with self._wake:
                     self._busy.discard((job[0], job[1].id))
+                    self._progress.pop((job[0], job[1].id), None)
                     self._wake.notify_all()
                 self._notify("page", {"page": job[0]})
 
@@ -1429,8 +1432,15 @@ class Session:
                 self._wake.notify_all()
                 return reserve(amount)
 
+        def tell(progress: Progress) -> None:
+            # Without the lock: a reader never waits for the window here, nor the window for a reader.
+            if not finished:
+                told = dump(progress)
+                self._progress[page, reader.id] = told
+                self._notify("progress", {"page": page, "reader": reader.id, **told})
+
         job = PageJob(page=page, scan=self.scan(page), print=self._print(page), instructions=book.instructions,
-                      reserve_retry=reserve_retry if reader.paid else None)
+                      reserve_retry=reserve_retry if reader.paid else None, tell=tell)
         most = reader.estimate(job) if reader.paid else 0.0
         if most and not reserve(most):
             if self._closing.is_set():

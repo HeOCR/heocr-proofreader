@@ -140,6 +140,7 @@ reason `unread_places` or `stale_page` for these outcomes.
 
 | Event | Data | When |
 |---|---|---|
+| `progress` | `page`, `reader`, `stage`, `line`, `lines`, `round` | how far a reader is with a page (`parts.Progress`). `lines` is null in a stage without a count. `page_view.progress` has the last one of each busy reader. |
 | `page` | `page` | something about this page changed: a reader started or answered, the draft was made again. Ask for `page_view` again. |
 | `over_cap` | `page`, `reader` | a service was not asked, because the cap would be passed |
 

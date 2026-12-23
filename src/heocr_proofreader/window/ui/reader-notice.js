@@ -31,3 +31,14 @@ function unreadPages(pages, first, last) {
   });
   return runs.map(([from, to]) => from === to ? `${from}` : `${from}–${to}`).join(", ");
 }
+
+// How far a reader is, for its bar: the words to show and how much of the bar is full. Only read lines are counted. In any
+// other stage "full" is null: the bar moves and claims nothing.
+function readerStage(progress) {
+  const {stage, line = 0, lines = null, round = 1} = progress ?? {};
+  if (stage === "lines" && lines) {
+    return {key: round > 1 ? "stageLinesAgain" : "stageLines", values: {line: Math.max(1, line), lines}, full: line / lines};
+  }
+  const key = {open: "stageOpen", layout: "stageLayout", ocr: "stageOcr", tables: "stageTables", order: "stageFinish", finish: "stageFinish"}[stage];
+  return {key: key ?? "readerBusy", values: {}, full: null};
+}

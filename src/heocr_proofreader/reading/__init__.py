@@ -22,7 +22,7 @@ from PIL import Image, ImageOps
 from heocr_proofreader.layout_marks import note_start
 from heocr_proofreader.layout_stanzas import poem_groups
 from heocr_proofreader.model import Box, Line, Reading, Word
-from heocr_proofreader.parts import PageJob, Reader
+from heocr_proofreader.parts import PageJob, Progress, Reader
 from heocr_proofreader.reading._coverage import _components, recover
 from heocr_proofreader.reading._flow import order_columns, ragged_prose, split_rows
 from heocr_proofreader.reading._folio import find_folios
@@ -897,6 +897,35 @@ def _line_reader_options(job) -> dict:
     return {}
 
 
+class _Teller:
+    """Passes on what heocr tells of its work (since heocr#830), and stops heocr when the reading is cancelled.
+
+    heocr can be asked for the same page more than once, and can read the lines of a page twice itself. Each time the count
+    starts again, and ``round`` tells the window so."""
+
+    def __init__(self, job: PageJob, cancel: threading.Event) -> None:
+        self.job, self.cancel, self.rounds = job, cancel, 0
+
+    def options(self) -> dict:
+        import heocr
+        return {'progress': self} if 'progress' in signature(heocr.extract).parameters else {}
+
+    def __call__(self, now) -> bool:
+        if self.cancel.is_set():
+            return False
+        if now.lines and not now.line:
+            self.rounds += 1
+        if self.job.tell:
+            self.job.tell(Progress(now.stage, now.line, now.lines, max(1, self.rounds)))
+        return True
+
+
+def _cancelled() -> tuple:
+    """heocr's sign that it stopped because it was told to. It is not an ``Exception``."""
+    import heocr
+    return (heocr.Cancelled,) if hasattr(heocr, 'Cancelled') else ()
+
+
 PRINT_MODELS = {
     'modern': 'modern-documents',
     'old': 'old-print',
@@ -990,12 +1019,12 @@ class Heocr:
         others = (model for model in PRINT_MODELS.values() if model != preferred)
         return preferred, *others, 'heb'
 
-    def _extract(self, job: PageJob, model: str):
+    def _extract(self, job: PageJob, model: str, tell: dict | None = None):
         import heocr
 
         def read(**more):
             return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
-                                 repairs=False, ocr_model=model, **_line_reader_options(job), **more)
+                                 repairs=False, ocr_model=model, **_line_reader_options(job), **(tell or {}), **more)
 
         doc = read(**({'ocr_photo_pieces': False} if job.print == 'pointed' else {}))
         if job.print != 'pointed' and any('ocr_photo_pieces' in page.flags for page in doc.pages) and (
@@ -1011,10 +1040,11 @@ class Heocr:
     def _read_document(self, job: PageJob, cancel: threading.Event):
         share_calls(_processors)
         models = self._models(job)
+        tell = _Teller(job, cancel).options()
         for model in models:
             if cancel.is_set():
                 return None, model, False
-            doc = self._extract(job, model)
+            doc = self._extract(job, model, tell)
             # A bundled model can already have fallen back to stock inside heocr.
             # Try the other print models first in that case.
             if not _route_unavailable(doc) and 'bundled_model_unavailable' not in doc.flags:
@@ -1028,7 +1058,11 @@ class Heocr:
         def run():
             try:
                 doc, model, fallback = self._read_document(job, cancel)
+                if job.tell:
+                    job.tell(Progress('finish'))  # the rows heocr left out, and the order of them all
                 result.put((self._finish(job, doc, model, fallback, cancel), None))
+            except _cancelled():
+                pass  # nobody waits for the answer
             except Exception as exc:
                 result.put((None, exc))
         threading.Thread(target=run, daemon=True).start()
@@ -1281,7 +1315,7 @@ class HeocrN2(Heocr):
     def _models(self, job: PageJob) -> tuple[str, ...]:
         return (PRINT_MODELS.get(job.print, PRINT_MODELS['unknown']),)
 
-    def _extract(self, job: PageJob, model: str):
+    def _extract(self, job: PageJob, model: str, tell: dict | None = None):
         import heocr
         weights = _n2_model()
         if weights is None or not _n2_runtime_available():
@@ -1292,7 +1326,7 @@ class HeocrN2(Heocr):
             options['crnn_word_confidence'] = True
         if job.print == 'pointed':
             options['ocr_photo_pieces'] = False
-        options.update(_line_reader_options(job))
+        options.update(_line_reader_options(job), **(tell or {}))
         _share_n2_session(digest)
         return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
                              repairs=False, ocr_model=model,

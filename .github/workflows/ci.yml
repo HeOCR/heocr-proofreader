@@ -127,8 +127,7 @@ jobs:
         run: |
           briefcase package windows -a heocr_proofreader --adhoc-sign --no-input
           Get-ChildItem dist\*.msi | Select-Object Name,Length
-      # Code signing slot. SignPath Foundation signs release builds only, after a manual approval
-      # per release; PR builds stay unsigned.
+      # Only release builds are signed (docs/windows-signing.md); PR builds stay unsigned.
       - name: Install the MSI and smoke-test the installed app
         shell: pwsh
         run: |

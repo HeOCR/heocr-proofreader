@@ -1,0 +1,119 @@
+"""Pictures and captions in the Ben-Yehuda export, on invented magazine pages: each picture stands in one printed column."""
+import pytest
+
+from heocr_proofreader.export import _benyehuda
+from heocr_proofreader.model import TextLine, Token
+
+RIGHT, LEFT = (.52, .95), (.05, .48)
+WORDS = 'הרוח נשבה מן הים אל תוך הרחובות הצרים'
+TAIL = 'ולא שבה עוד .'
+
+
+def row(ident, text, y, column, *, paragraph=1, kind='text', tall=.014, x=None, by='draft', starts=None):
+    left, right = x or column
+    return TextLine(ident, [Token(f'{ident}-{i}', word) for i, word in enumerate(text.split())], kind=kind,
+                    box=(left, y, right, y + tall), paragraph=paragraph, by=by, starts=starts)
+
+
+def picture(top, bottom, column):
+    return _benyehuda.Blk('figure', '', y=top, end=bottom, x=column)
+
+
+def shape(blocks):
+    return [(block.kind, block.text) for block in blocks]
+
+
+def column(name, x, ys, paragraph, last=TAIL):
+    """Rows of one paragraph down a column; the last one is short and ends the sentence."""
+    lines = [row(f'{name}{i}', f'{name}{i} {WORDS}', y, x, paragraph=paragraph) for i, y in enumerate(ys)]
+    lines.append(row(f'{name}z', last, ys[-1] + .02, x, paragraph=paragraph, x=(x[1] - .2, x[1])))
+    return lines
+
+
+def steps(start, count):
+    return [round(start + .02 * i, 3) for i in range(count)]
+
+
+def test_a_picture_does_not_break_the_other_column():
+    right = column('ימין', RIGHT, steps(.1, 12), 1)
+    left = [*column('שמאל', LEFT, steps(.1, 4), 2), *column('המשך', LEFT, steps(.6, 4), 3)]
+    blocks = _benyehuda._page([*right, *left], [], [picture(.22, .55, LEFT)])
+    assert [block.kind for block in blocks] == ['text', 'text', 'figure', 'text']
+    assert blocks[0].rows == 13 and blocks[1].rows == 5 and blocks[3].rows == 5
+
+
+def test_narrow_rows_under_a_picture_are_one_paragraph():
+    """Ragged rows of a narrow column were each a paragraph of its own."""
+    narrow = [row(f'n{i}', f'שורה{i} קצרה מאוד כאן', .5 + .02 * i, RIGHT, x=(.95 - width, .95), paragraph=2)
+              for i, width in enumerate((.27, .24, .29, .22, .28, .25))]
+    blocks = _benyehuda._page([*column('א', RIGHT, steps(.1, 4), 1), *narrow], [], [picture(.22, .48, RIGHT)])
+    assert [(block.kind, block.rows) for block in blocks] == [('text', 5), ('figure', 1), ('text', 6)]
+
+
+@pytest.mark.parametrize('sign', ['white', 'small', 'narrow letters', 'middle', 'marked'])
+def test_a_caption_is_taken_out_and_the_sentence_goes_on(sign):
+    above = [row(f'a{i}', f'א{i} {WORDS}', y, RIGHT) for i, y in enumerate(steps(.1, 6))]
+    box = {'white': RIGHT, 'small': RIGHT, 'narrow letters': (.70, .95), 'middle': (.65, .82), 'marked': RIGHT}[sign]
+    text = 'מפת העיר' if sign == 'middle' else 'מפת העיר כפי שנראתה מן הגבעה הגבוהה'
+    caption = row('c', text, .5, RIGHT, x=box, tall=.009 if sign == 'small' else .014, paragraph=2,
+                  kind='caption' if sign == 'marked' else 'text')
+    first = .56 if sign == 'white' else .52
+    below = column('ב', RIGHT, steps(first, 5), 3 if sign == 'white' else 2)
+    blocks = _benyehuda._page([*above, caption, *below], [], [picture(.23, .49, RIGHT)])
+    assert [block.kind for block in blocks] == ['text', 'figure', 'caption']
+    assert blocks[0].rows == 12 and blocks[2].text == text
+    assert f'{WORDS} ב0' in blocks[0].text
+
+
+def test_a_caption_on_two_rows_is_one_caption():
+    above = column('א', RIGHT, steps(.1, 4), 1)
+    caption = [row(f'c{i}', text, .5 + .012 * i, RIGHT, tall=.009, paragraph=2)
+               for i, text in enumerate(('השוק הישן ביום חמישי', 'לפני רדת הגשם'))]
+    blocks = _benyehuda._page([*above, *caption, *column('ב', RIGHT, steps(.54, 4), 2)], [], [picture(.23, .49, RIGHT)])
+    assert [block.kind for block in blocks] == ['text', 'figure', 'caption', 'text']
+    assert blocks[2].text == 'השוק הישן ביום חמישי לפני רדת הגשם'
+
+
+def test_the_paragraph_after_a_picture_stays_one_of_its_own():
+    """The sentence above it has ended, or the row under it is indented."""
+    ended = _benyehuda._page([*column('א', RIGHT, steps(.1, 4), 1), *column('ב', RIGHT, steps(.5, 5), 2)], [], [picture(.23, .48, RIGHT)])
+    assert [block.kind for block in ended] == ['text', 'figure', 'text']
+    above = [row(f'a{i}', f'א{i} {WORDS}', y, RIGHT) for i, y in enumerate(steps(.1, 5))]
+    below = column('ב', RIGHT, steps(.5, 5), 2)
+    below[0].box = (RIGHT[0], .5, RIGHT[1] - .03, .514)
+    indented = _benyehuda._page([*above, *below], [], [picture(.23, .48, RIGHT)])
+    assert [block.kind for block in indented] == ['text', 'figure', 'text']
+
+
+def test_the_end_of_a_paragraph_under_a_picture_is_no_caption():
+    above = [row(f'a{i}', f'א{i} {WORDS}', y, RIGHT) for i, y in enumerate(steps(.1, 5))]
+    tail = row('t', 'ונשארה שם עד הבוקר .', .5, RIGHT, x=(.75, .95), paragraph=2)
+    after = column('ב', RIGHT, steps(.52, 4), 3)
+    after[0].box = (RIGHT[0], .52, RIGHT[1] - .03, .534)
+    blocks = _benyehuda._page([*above, tail, *after], [], [picture(.23, .49, RIGHT)])
+    assert [block.kind for block in blocks] == ['text', 'figure', 'text']
+    assert blocks[0].text.endswith('ונשארה שם עד הבוקר .')
+
+
+def test_what_the_proofreader_calls_text_is_no_caption():
+    line = row('c', 'מפת העיר', .5, RIGHT, x=(.65, .82), paragraph=2, by='user')
+    blocks = _benyehuda._page([*column('א', RIGHT, steps(.1, 4), 1), line, *column('ב', RIGHT, steps(.56, 4), 3)], [],
+                              [picture(.23, .49, RIGHT)])
+    assert 'caption' not in [block.kind for block in blocks]
+
+
+def test_text_beside_a_picture_stays_whole():
+    """Rows go over the page, beside the picture and over the page again."""
+    page, beside = (.05, .95), (.5, .95)
+    lines = [row(f'r{i}', f'ש{i} {WORDS}', y, beside if .2 <= y < .4 else page) for i, y in enumerate(steps(.1, 20))]
+    lines[-1].tokens[-1].text += '.'
+    blocks = _benyehuda._page(lines, [], [picture(.2, .39, (.05, .46))])
+    assert [(block.kind, block.rows) for block in blocks] == [('text', 20), ('figure', 1)]
+
+
+def test_a_picture_does_not_part_a_stanza_and_a_page_of_pictures_does_not_part_a_sentence():
+    verse = [row(f'v{i}', f'שיר{i} קטן', y, RIGHT, kind='verse') for i, y in enumerate((.1, .12, .4, .42))]
+    assert [block.kind for block in _benyehuda._page(verse, [], [picture(.15, .38, RIGHT)])] == ['verse'] * 4 + ['figure']
+    pages = [_benyehuda._page([row('a', f'{WORDS} עד', .1, RIGHT)], [], [picture(.3, .6, RIGHT)]), [picture(.1, .9, RIGHT)],
+             _benyehuda._page([row('b', 'סוף הדרך .', .5, RIGHT)], [], [picture(.1, .4, RIGHT)])]
+    assert shape(_benyehuda.paragraphs(pages)) == [('text', f'{WORDS} עד סוף הדרך.'), ('figure', ''), ('figure', ''), ('figure', '')]

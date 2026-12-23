@@ -38,7 +38,7 @@ class PartError(Exception):
 class Progress:
     """How far a reader is with a page: finished work, never an estimate.
 
-    ``stage`` is one of heocr's ("open", "layout", "ocr", "lines", "tables", "finish"); others can come. ``lines`` is None in a
+    ``stage`` is one of heocr's ("open", "layout", "ocr", "lines", "tables", "order", "finish"); others can come. ``lines`` is None in a
     stage without a count. ``round`` goes up when the page's lines are read once more, and ``line`` then starts again."""
 
     stage: str

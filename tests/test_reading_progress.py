@@ -134,7 +134,7 @@ const assert = require("node:assert/strict");
 assert.deepEqual(readerStage({stage: "lines", line: 12, lines: 40, round: 1}), {key: "stageLines", values: {line: 12, lines: 40}, full: .3});
 assert.deepEqual(readerStage({stage: "lines", line: 0, lines: 40, round: 2}), {key: "stageLinesAgain", values: {line: 1, lines: 40}, full: 0});
 assert.equal(readerStage({stage: "lines", line: 40, lines: 40}).full, 1);
-for (const stage of ["open", "layout", "ocr", "tables", "finish"]) {
+for (const stage of ["open", "layout", "ocr", "tables", "order", "finish"]) {
   assert.equal(readerStage({stage, line: 0, lines: null}).full, null);
   assert.ok(readerStage({stage}).key in words, stage);
 }

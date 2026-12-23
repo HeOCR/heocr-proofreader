@@ -39,6 +39,6 @@ function readerStage(progress) {
   if (stage === "lines" && lines) {
     return {key: round > 1 ? "stageLinesAgain" : "stageLines", values: {line: Math.max(1, line), lines}, full: line / lines};
   }
-  const key = {open: "stageOpen", layout: "stageLayout", ocr: "stageOcr", tables: "stageTables", finish: "stageFinish"}[stage];
+  const key = {open: "stageOpen", layout: "stageLayout", ocr: "stageOcr", tables: "stageTables", order: "stageFinish", finish: "stageFinish"}[stage];
   return {key: key ?? "readerBusy", values: {}, full: null};
 }

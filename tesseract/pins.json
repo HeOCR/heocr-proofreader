@@ -127,7 +127,8 @@
     }
   },
   "heocr_wheel": {
-    "version": "0.4.22+g35cc18c",
-    "commit": "35cc18cb16f1e93c132798733d96c5276ead8dff"
+    "version": "0.4.24",
+    "url": "https://files.pythonhosted.org/packages/8d/c1/44ca8dc754f3939fcc25ce583ddaf97d9b6a36fbcda04400f489c34964e8/heocr-0.4.24-py3-none-any.whl",
+    "sha256": "f7360ace3ffce66d9307e922a74e6d7d020c8080fd37f3bfbe17e73293a5b0a4"
   }
 }

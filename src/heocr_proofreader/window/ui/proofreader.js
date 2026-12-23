@@ -1140,9 +1140,53 @@ function drawWaiting(view) {
     const reading = view.busy.includes(reader.id);
     const mark = result?.status === "ok" ? "check" : reading ? "spinner" : "info";
     const row = el("li");
-    row.append(icon(mark), bidiText(el("bdi"), t(reader.id)), el("span", readerMessage(reader, result, reading), "quiet"));
+    row.append(icon(mark), bidiText(el("bdi"), t(reader.id)),
+      ...(reading ? progressParts(reader.id) : [el("span", readerMessage(reader, result, reading), "quiet")]));
     return row;
   }));
+}
+
+// The words and the bar of a reader at work. New progress changes them in place: nothing is drawn again, and no screen
+// reader hears of every line.
+function progressParts(reader) {
+  const words = el("span", "", "quiet reader-stage");
+  const bar = el("div", "", "reader-progress");
+  bar.append(el("i"));
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-label", t("readerProgress", {reader: t(reader)}));
+  bar.setAttribute("aria-valuemin", "0");
+  for (const part of [words, bar]) {
+    part.dataset.progressOf = reader;
+    showProgress(part, state.view.progress?.[reader]);
+  }
+  return [words, bar];
+}
+
+function showProgress(part, progress) {
+  const {key, values, full} = readerStage(progress);
+  const words = t(key, values);
+  if (!part.classList.contains("reader-progress")) {
+    part.textContent = words;
+    return;
+  }
+  part.classList.toggle("uncounted", full === null);
+  part.firstChild.style.inlineSize = full === null ? "" : `${100 * full}%`;
+  part.setAttribute("aria-valuetext", words);
+  if (full === null) {
+    part.removeAttribute("aria-valuenow");
+    part.removeAttribute("aria-valuemax");
+  } else {
+    part.setAttribute("aria-valuemax", progress.lines);
+    part.setAttribute("aria-valuenow", progress.line);
+  }
+}
+
+function takeProgress(event) {
+  if (event.page !== state.view?.page.id || !state.view.busy.includes(event.reader)) return;
+  (state.view.progress ??= {})[event.reader] = event;
+  for (const part of document.querySelectorAll("[data-progress-of]")) {
+    if (part.dataset.progressOf === event.reader) showProgress(part, event);
+  }
 }
 
 function successfulReadings(view) {
@@ -1166,6 +1210,7 @@ function drawReaderStatus() {
   const problem = result && !busy;
   if (notice.textContent !== text) notice.replaceChildren(icon(busy ? "spinner" : problem ? "warning" : "info"), el("span", text));
   notice.classList.toggle("warning", Boolean(problem));
+  $("notice-progress").replaceChildren(...(busy ? [progressParts(result.reader)[1]] : []));
   line.title = text;
   line.hidden = !text || !view?.text;
   $("review-page").hidden = !single || !problem || !tokens().length;
@@ -1232,8 +1277,9 @@ function drawReaders() {
     const problem = !busy && (reading ? ["failed", "refused"].includes(reading.status) :
       enabled && Boolean(reader.ready || state.overCap.get(state.page)?.has(id)));
     const label = el("p", "", `reader-summary${success ? " success" : problem ? " problem-text" : ""}`);
+    const [stage, bar] = busy ? progressParts(id) : [];
     label.append(icon(busy ? "spinner" : success ? "check" : problem ? "warning" : "info"),
-      el("span", readerMessage(reader, reading, busy)));
+      stage ?? el("span", readerMessage(reader, reading, busy)));
     const controls = el("div", "", "reader-buttons");
     if (id !== "gemini-pasted") {
       const toggle = el("label", "", "reader-toggle");
@@ -1275,7 +1321,7 @@ function drawReaders() {
       retry.dataset.readerControl = `retry-${id}`;
       controls.append(retry);
     }
-    row.append(about, label, controls);
+    row.append(about, label, controls, ...(bar ? [bar] : []));
     return row;
   }));
   $("spent").textContent = t("spent", {cost: costLabel(book.spent_usd)});
@@ -3355,6 +3401,7 @@ async function poll() {
             state.dirtyCards.add(event.page);
             if (preparedPage?.view.page.id === event.page) preparedPage = null;
           }
+          if (event.name === "progress") takeProgress(event);
           if (event.name === "laying") {
             state.laying = event.read < event.pages || !event.pages ? event : null;
             drawReviewBanner();

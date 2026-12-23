@@ -95,6 +95,14 @@ def test_verse_in_two_short_halves_is_read_row_by_row():
     assert order(laid_out(rows)) == order(rows)
 
 
+def test_verse_in_two_wide_halves_that_the_reader_read_row_by_row_stays_so():
+    rows = []
+    for i in range(24):
+        for side, right in (('א', .90), ('ב', .47)):
+            rows.append(printed(f'{side}{i} {TEXT}', .1 + .026 * i, right - .3 - .012 * (i * 5 % 7), right, .014))
+    assert order(laid_out(rows)) == order(rows)
+
+
 def test_a_list_of_terms_is_read_row_by_row():
     rows = []
     for i in range(24):
@@ -107,6 +115,18 @@ def test_a_poem_beside_a_column_of_prose_is_read_by_itself():
     poem = [printed(f'ש{i} {TEXT}', .1 + .02 * i + .008 * (i // 4), .62 + .02 * (i * 5 % 7), .92) for i in range(24)]
     prose = column('פ', .08, .48, rows=26)
     assert order(laid_out(mixed(poem, prose))) == order([*poem, *prose])
+
+
+@pytest.mark.parametrize('edges', [[(.52, .95), (.05, .48)], [(.68, .95), (.365, .635), (.05, .32)]])
+def test_columns_of_short_rows_are_put_in_order(edges):
+    """Dialogue: half the rows end early."""
+    columns = [column(name, *edge, rows=30) for name, edge in zip('אבג', edges)]
+    for shift, rows in enumerate(columns):
+        for i, line in enumerate(rows):
+            if (i * 7 + shift) % 4 < 2:
+                left, top, right, bottom = line.box
+                line.box = (left + (right - left) * (.2 + .06 * (i % 6)), top, right, bottom)
+    assert order(laid_out(mixed(*columns))) == order([line for rows in columns for line in rows])
 
 
 def test_a_newspaper_page_is_put_in_order_at_once():

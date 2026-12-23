@@ -243,7 +243,7 @@ def _page(lines, notes: list[str], figures=()) -> list[Blk]:
     waiting = []  # the pictures: the row each one goes before, and the rows of its caption
     for figure in figures:
         skip.update(_labels(lines, figure, skip))
-        rows, under = _caption(lines, figure, skip)
+        rows, under = _caption(lines, figure, skip, figures)
         skip.update(rows)
         waiting.append((figure, rows, under))
     waiting = sorted(((_row_after(lines, figure, skip), figure, rows, under) for figure, rows, under in waiting), key=lambda item: item[0])
@@ -343,7 +343,7 @@ def _indented(lines, row: int, skip) -> bool:
                 and .012 < after.box[2] - line.box[2] < .1)
 
 
-def _caption(lines, figure: Blk, skip) -> tuple[list[int], bool]:
+def _caption(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool]:
     """The rows of the picture's caption, and whether they stand under it. Without a clear sign that it is one, a line stays text."""
     text = [line for line in lines if line.box and line.kind == 'text' and len(line.text.split()) >= 3]
     height = median(line.box[3] - line.box[1] for line in text) if text else 1.0
@@ -395,8 +395,10 @@ def _caption(lines, figure: Blk, skip) -> tuple[list[int], bool]:
         if len(nearest.text.split()) <= 6 and not (cut_short(rows[0]) and not _open(nearest.text)) and nearest.box[2] - nearest.box[0] <= .6 * width \
                 and abs((nearest.box[0] + nearest.box[2]) / 2 - (figure.x[0] + figure.x[1]) / 2) <= min(.1, .15 * width):
             return rows[:1], under  # a short line in the middle
-        if under and _open(lines[group[-1]].text) and after is not None and len(group) <= 3 and not wide and lines[after].box[1] - lines[group[-1]].box[1] > 1.35 * pitch:
-            return group, under  # white under it
+        last = lines[group[-1]].box[1]
+        parted = after is not None and any(last < other.y < lines[after].box[1] and _over(lines[group[-1]], other) for other in figures)
+        if under and not parted and _open(lines[group[-1]].text) and after is not None and len(group) <= 3 and not wide and lines[after].box[1] - last > 1.35 * pitch:
+            return group, under  # white under it, and not only the next picture
         if under and _open(first.text) and len(rows) > 1 and first.box[2] - first.box[0] <= .6 * width:
             if lines[rows[1]].paragraph == first.paragraph or not cut_short(group[0]):
                 return group[:1], under  # a short line that no paragraph ends with

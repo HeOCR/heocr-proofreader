@@ -160,3 +160,13 @@ def test_a_short_last_row_beside_a_picture_stays_and_a_label_in_it_does_not(by):
     assert 'עד הבוקר.' in text and 'נהר' not in text
     typed = row('typed', 'נהר', .39, wide, x=(.3, .36), by='user')
     assert 'נהר' in ' '.join(b.text for b in _benyehuda._page([*rows[:-1], typed], [], [picture(.2, .45, (.1, .92))]))
+
+
+def test_rows_of_an_open_sentence_between_two_pictures_are_text():
+    above = [row(f'a{i}', f'א{i} {WORDS}', y, RIGHT) for i, y in enumerate(steps(.1, 6))]
+    between = [row(f'b{i}', f'ב{i} {WORDS}', y, RIGHT, paragraph=2) for i, y in enumerate(steps(.47, 2))]
+    blocks = _benyehuda._page([*above, *between, *column('ג', RIGHT, steps(.78, 2), 3)], [],
+                              [picture(.23, .45, RIGHT), picture(.55, .75, RIGHT)])
+    assert [block.kind for block in blocks].count('caption') == 0
+    text = ' '.join(block.text for block in blocks if block.kind == 'text')
+    assert f'א5 {WORDS} ב0 {WORDS} ב1 {WORDS} ג0' in text

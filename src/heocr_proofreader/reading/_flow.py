@@ -102,8 +102,14 @@ def _is_full(lines):
     return sum(_no_room(a, b, edge) for a, b in zip(rows, rows[1:])) >= .7 * (len(rows) - 1)
 
 
+def _by_rows(pairs, place):
+    """The reader went from the right row to the left one beside it, all the way down: so it reads verse in halves and lists."""
+    return sum(place[id(left)] == place[id(right)] + 1 for right, left in pairs) * 2 > len(pairs)
+
+
 def _column_cut(lines):
     """Where the white strip between two columns of prose runs, or None. With more columns: the strip that the fewest lines cross."""
+    place = {id(line): at for at, line in enumerate(lines)}
     support = sorted(_body(lines), key=lambda line: line.box[1])
     if len(support) < 16:
         return None
@@ -129,6 +135,7 @@ def _column_cut(lines):
         near_right = [support[i] for i in near if sides[i] > 0]
         if min(len(near_left), len(near_right)) < 8:
             continue
+        # The right row first, then the left one beside it.
         pairs = [(support[j], support[i]) for i, j in beside if sides[i] < 0 < sides[j] and i not in behind and j not in behind]
         if len(pairs) < 6 or not (_steady_right(near_left) and _steady_right(near_right)):
             continue
@@ -139,9 +146,13 @@ def _column_cut(lines):
         if across * 3 > len(pairs):
             continue
         rank = across, -len(pairs), abs(cut - .5)
-        if (best is None or rank < best[0]) and (_is_full(near_left) or _is_full(near_right)):
-            best = rank, cut
-    return best and best[1]
+        if best is None or rank < best[0]:
+            best = rank, cut, pairs, near_left, near_right
+    if best is None:
+        return None
+    _, cut, pairs, left, right = best
+    # Read by rows, only full rows of prose show that these are columns. A reader that jumped between them saw them itself.
+    return cut if not _by_rows(pairs, place) or _is_full(left) or _is_full(right) else None
 
 
 def _down(lines):

@@ -20,7 +20,8 @@ last text of a page before each "page done" is kept as ``text.done.json``.
 
 A page file that is damaged all the same (a power cut on a drive that reorders writes, a sync client's half copy) costs that
 page at most: a whole ``.new`` copy takes its place, a text goes back to ``text.done.json`` or is drafted again, a reading is
-read again. A damaged ``book.json`` or ``page.json`` is put together from the book's folder. The damaged file is kept beside it as
+read again. A damaged ``book.json`` or ``page.json`` is put together from the book's folder; when the copy of ``book.json`` is whole
+after all, its details come back. The damaged file is kept beside it as
 ``<name>.damaged``. A file that is still changing is waited for, and a text that turns out whole after it was put aside is told
 of like another computer's.
 """
@@ -39,6 +40,7 @@ import stat
 import threading
 import time
 from contextlib import contextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
@@ -50,7 +52,7 @@ _READER = re.compile(r"[a-z0-9-]+")
 # How sync clients name the second of two texts: "text 2", "text (1)", "text (conflicted copy ...)"; OneDrive "text-<computer>";
 # Syncthing "text.sync-conflict-<when>-<device>".
 _OTHER_TEXT = re.compile(r"text(?: ?(?:\d+|\(.+\))|-.+|\.sync-conflict-.+)\.json")
-_PUT_ASIDE = re.compile(r"text\.json\.damaged\d*")
+_PUT_ASIDE = re.compile(r"text\.json\.damaged(?:\d*|-lost)")
 _PAGE = re.compile(r"p(\d{4,})([rl]?)")  # a page's id: its place in the source, and which half of a spread
 
 
@@ -111,6 +113,8 @@ class Store:
         self._text_saves: dict[str, int] = {}
         self._text_written: dict[str, str] = {}  # what this app last wrote as each page's text (its sha256)
         self._seen: dict[str, str] = {}
+        self._waited_in_vain = float("-inf")  # when a damaged file was last waited for and did not change
+        self._book_parts: dict[Path, list] = {}  # damaged copies of book.json that were looked at: their size and time
 
     # -- making and finding books ------------------------------------------------------------------
 
@@ -158,24 +162,60 @@ class Store:
         with self._lock:
             return json.loads(path.read_text("utf-8"))
 
+    def _arrived(self, path: Path) -> Any:
+        """What is in a JSON file. ValueError when it is damaged. A file that is still changing is not: a program that copies in
+        place is not done with it. One that goes away meanwhile was put aside by another window or a sync client, and is waited
+        for a moment: the window that did it writes another."""
+        damaged = False
+        with self._lock:
+            for _ in range(10):  # about 2 seconds
+                try:
+                    before = path.stat()
+                    return self._read(path)
+                except FileNotFoundError:
+                    if not damaged and not path.with_name(path.name + ".damaged").exists():
+                        raise
+                    time.sleep(.1)
+                    continue
+                except ValueError:  # bad JSON or bad UTF-8
+                    damaged = True
+                # Nobody is copying a file that is a few seconds old. After an interrupted copy a book can have hundreds of damaged
+                # files: once one was waited for in vain, only a file that changed this moment is waited for.
+                age = time.time() - before.st_mtime
+                if age > 5 or age > .25 and time.monotonic() - self._waited_in_vain < 30:
+                    break
+                time.sleep(.2)
+                try:
+                    after = path.stat()
+                except FileNotFoundError:
+                    continue
+                if (before.st_size, before.st_mtime_ns, before.st_ino) == (after.st_size, after.st_mtime_ns, after.st_ino):
+                    self._waited_in_vain = time.monotonic()
+                    break
+        raise ValueError(f"damaged: {path.name}")
+
     def _recover(self, path: Path) -> Any | None:
         """A page's JSON file, or None when it is damaged (cut short by a crash, a full disk or a sync client) and the copy
         that was being written then (``<name>.new``) is not whole either. A whole ``.new`` takes its place. The damaged file
         is never deleted: it is kept beside as ``<name>.damaged``, so the page opens again and nothing is lost. A page's text is
-        kept as ``text.json.damaged-lost`` until another text took its place (``text_lost``). A file that is still changing is
-        not damaged: a program that copies in place is not done with it."""
+        kept as ``text.json.damaged-lost`` until another text took its place (``text_lost``)."""
         with self._lock:
-            for _ in range(10):  # about 2 seconds
-                before = path.stat()
-                try:
-                    return self._read(path)
-                except ValueError:  # bad JSON or bad UTF-8
-                    time.sleep(.2)
-                after = path.stat()
-                if (before.st_size, before.st_mtime_ns, before.st_ino) == (after.st_size, after.st_mtime_ns, after.st_ino):
-                    break
+            try:
+                return self._arrived(path)
+            except ValueError:
+                pass
             aside = self._aside(path)
-            replace_file(path, aside)
+            try:
+                replace_file(path, aside)
+            except FileNotFoundError:  # another window was first
+                return None
+            try:
+                value = self._read(aside)
+            except (OSError, ValueError):
+                pass
+            else:  # it became whole in the last moment, or another window had already put a whole one there
+                replace_file(aside, path)
+                return value
             new = path.with_name(path.name + ".new")
             try:
                 value = json.loads(new.read_text("utf-8"))
@@ -186,6 +226,14 @@ class Store:
                 return None
             replace_file(new, path)
             return value
+
+    def _if_there(self, path: Path) -> Any | None:
+        """``_recover``, and None for a file that is not there. Another thread or window may be putting it aside this moment."""
+        with self._lock:
+            try:
+                return self._recover(path) if path.is_file() else None
+            except FileNotFoundError:
+                return None
 
     @staticmethod
     def _aside(path: Path) -> Path:
@@ -202,11 +250,17 @@ class Store:
             path.parent.mkdir(parents=True, exist_ok=True)
             new = path.with_name(path.name + ".new")
             written = json.dumps(dump(value), ensure_ascii=False, indent=indent)
-            with open(new, "w", encoding="utf-8") as f:
-                f.write(written)
-                f.flush()
-                os.fsync(f.fileno())
-            replace_file(new, path)
+            for last in (False, False, True):
+                with open(new, "w", encoding="utf-8") as f:
+                    f.write(written)
+                    f.flush()
+                    os.fsync(f.fileno())
+                try:
+                    replace_file(new, path)
+                    break
+                except FileNotFoundError:  # another window was writing the same file and took ours away with its own
+                    if last:
+                        raise
             return written
 
     def _write_bytes(self, path: Path, data: bytes) -> None:
@@ -342,7 +396,7 @@ class Store:
         path = self.folder / "book.json"
         with self._lock:
             try:
-                return load(Book, self._read(path))
+                return self._with_late_details(load(Book, self._arrived(path)))
             except ValueError:
                 pass
             try:
@@ -350,11 +404,60 @@ class Store:
             except (OSError, ValueError):
                 book = self._found_book()
             try:  # book.json itself stays in its place until the new one is whole: without it the library doesn't list the book
-                shutil.copyfile(path, self._aside(path))
+                self._keep_damaged_book(path)
                 self._write(path, book)
             except OSError:
                 pass  # a full disk: the book opens all the same, and is put together again the next time
             return book
+
+    def _keep_damaged_book(self, path: Path) -> None:
+        """A second name for the same file and not a copy of it, where the disk can: a program that is still writing it goes on
+        under that name, and its details are there when it is done (``_with_late_details``)."""
+        for kept in self.folder.glob("book.json.damaged*"):
+            if kept.samefile(path):
+                return
+        aside = self._aside(path)
+        try:
+            os.link(path, aside)
+        except OSError:  # a drive without links
+            shutil.copyfile(path, aside)
+
+    def _with_late_details(self, book: Book) -> Book:
+        """The book, with its details from a book.json that was put aside while it was still being copied and is whole now. What
+        the person typed since then stands."""
+        path = self.folder / "book.json"
+        if not path.with_name("book.json.damaged").exists():
+            return book
+        found = []
+        for late in self.folder.glob("book.json.damaged*"):
+            try:
+                found.append((late.stat().st_mtime_ns, late.stat().st_size, late))
+            except FileNotFoundError:  # another window has it
+                pass
+        for *state, late in sorted(found, reverse=True):
+            if self._book_parts.get(late) == state:
+                continue
+            self._book_parts[late] = state
+            try:
+                whole = load(Book, self._read(late))
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                continue
+            alone = Book(book.id, self.folder.name.removesuffix(SUFFIX), book.source, book.pages, created=book.created,
+                         progress=book.progress)
+            try:
+                if book == alone:  # as it was put together: nothing typed since
+                    if not set(book.pages) <= set(whole.pages):  # pages were added meanwhile
+                        whole = replace(whole, pages=book.pages, source=book.source)
+                    book = whole
+                    self._write(path, book)
+                kept, n = path.with_name("book.json.kept"), 1
+                while kept.exists():
+                    n += 1
+                    kept = path.with_name(f"book.json.kept{n}")
+                replace_file(late, kept)
+            except OSError:
+                pass
+        return book
 
     def _found_book(self) -> Book:
         """The book as its folder shows it, without book.json."""
@@ -491,7 +594,7 @@ class Store:
                 if self._whole_text_in(lost, page):  # it was still being copied when it was put aside
                     replace_file(lost, path)
             if path.is_file():
-                value = self._recover(path)
+                value = self._if_there(path)
                 if value is not None:
                     return load(PageText, value)
             elif not self.text_lost(page):
@@ -531,32 +634,40 @@ class Store:
     # So is a text that was put aside as damaged while it was still being copied, and is whole now.
 
     def _other_texts(self, page: str) -> list[Path]:
+        """The files of other texts, the last written first."""
+        found = []
         try:
-            return sorted(p for p in self.page_folder(page).iterdir() if _OTHER_TEXT.fullmatch(p.name)
-                          or _PUT_ASIDE.fullmatch(p.name) and self._whole_text_in(p, page))
+            for path in self.page_folder(page).iterdir():
+                if _OTHER_TEXT.fullmatch(path.name) or _PUT_ASIDE.fullmatch(path.name):
+                    found.append((path.stat().st_mtime_ns, path.name, path))
         except OSError:
             return []
+        return [path for *_, path in sorted(found, reverse=True)]
 
     def pages_with_other_text(self) -> list[str]:
-        """The pages that may have one. No page's own text is read."""
+        """The pages that have one."""
         return [page for page in self.book().pages if self.has_other_text(page)]
 
     def has_other_text(self, page: str) -> bool:
-        return bool(self._other_texts(page))
-
-    def other_text(self, page: str) -> PageText | None:
-        """The page's text from another computer, when it is not the same as this one's (``_work``)."""
+        """Only looks: no file is moved, and no page's own text is read where there is no file of another."""
         others = self._other_texts(page)
-        if not others:
-            return None
-        text = self.text(page)
+        own = next(self._loaded(page, [self.page_folder(page) / "text.json"]), None) if others else None
+        return self._other_than(own, page, others) is not None
+
+    def _other_than(self, text: PageText | None, page: str, others: list[Path]) -> PageText | None:
         here = _work(text or PageText(page))
         return next((other for other in self._loaded(page, others) if _work(other) != here), None)
+
+    def other_text(self, page: str) -> PageText | None:
+        """The page's text from another computer, when it is not the same as this one's (``_work``). The last written first."""
+        others = self._other_texts(page)
+        return self._other_than(self.text(page), page, others) if others else None
 
     def _loaded(self, page: str, paths: list[Path]) -> Iterator[PageText]:
         for path in paths:
             try:
-                other = load(PageText, self._read(path))
+                # Without the lock: a file that is only in the cloud is fetched here, and the window must not wait for that.
+                other = load(PageText, json.loads(path.read_text("utf-8")))
                 if other.page == page:
                     yield other
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -572,9 +683,14 @@ class Store:
         self._write(path, text, indent=None)
 
     def settle_other_texts(self, page: str) -> None:
-        """The editor chose. The files are not deleted, only no longer told of."""
+        """The editor chose the text shown over the other one. The files are not deleted, only no longer told of. A third text, which
+        they were not shown yet, is told of next."""
         with self._lock:
+            offered = self.other_text(page)
+            settled = [_work(text) for text in (self.text(page), offered) if text is not None]
             for path in self._other_texts(page):
+                if not any(_work(other) in settled for other in self._loaded(page, [path])):
+                    continue
                 aside, n = path.with_name(path.name + ".kept"), 1
                 while aside.exists():
                     n += 1
@@ -603,7 +719,7 @@ class Store:
     def repeat_answers(self, page: str) -> dict[str, str]:
         """Read the draft's repeat decisions without loading its lines and choices."""
         path = self.page_folder(page) / "text.json"
-        value = self._recover(path) if path.is_file() else None
+        value = self._if_there(path)
         return value.get("repeat_answers", {}) if isinstance(value, dict) else {}
 
     @contextmanager
@@ -626,7 +742,7 @@ class Store:
         with self._lock, self._text_writer():
             path = self.page_folder(text.page) / "text.json"
             if check_revision:
-                value = self._recover(path) if path.is_file() else None
+                value = self._if_there(path)
                 revision = value.get("revision", 0) if isinstance(value, dict) else 0
                 if text.revision != revision:
                     raise StaleText
@@ -647,7 +763,7 @@ class Store:
 
     def done_text(self, page: str) -> PageText | None:
         path = self.page_folder(page) / "text.done.json"
-        value = self._recover(path) if path.is_file() else None
+        value = self._if_there(path)
         return load(PageText, value) if value is not None else None
 
     def restore_done(self, page: str, text: PageText | None) -> None:
@@ -661,7 +777,7 @@ class Store:
 
     def weights(self) -> Weights:
         path = self.folder / "weights.json"
-        value = self._recover(path) if path.is_file() else None
+        value = self._if_there(path)
         return load(Weights, value) if value is not None else Weights()  # damaged: learned again from the next pages
 
     def save_weights(self, weights: Weights) -> None:
@@ -741,7 +857,7 @@ class Store:
         """Where each word of this page's part is in the typed Word file; None when there is no such file or map."""
         self.page_folder(page)
         path = self._laid / "pages" / f"{page}.places.json"
-        return self._recover(path) if path.is_file() else None
+        return self._if_there(path)
 
     def typed_file(self) -> bytes | None:
         """The typed Word file laid over the pages, as it came; None when the transcription was not a Word file."""
@@ -766,7 +882,7 @@ class Store:
     def review(self) -> dict | None:
         """{"anchors", "laid", "error"} for a book opened for review; None for any other."""
         path = self._laid / "review.json"
-        found = self._recover(path) if path.is_file() else None
+        found = self._if_there(path)
         return found if isinstance(found, dict) else None
 
     def review_file(self) -> tuple[bytes | None, str | None] | None:
@@ -791,7 +907,7 @@ class Store:
 
     def laying(self) -> tuple[list[str], bool]:
         path = self.folder / "laying.json"
-        found = self._recover(path) if path.is_file() else None
+        found = self._if_there(path)
         if not isinstance(found, dict) or not isinstance(found.get("pages"), list):
             return [], False
         return [page for page in found["pages"] if isinstance(page, str)], bool(found.get("imported_now"))

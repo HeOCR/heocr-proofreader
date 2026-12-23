@@ -126,8 +126,8 @@ def arriving(session):
 @pytest.mark.parametrize("cut", [0, 700])
 def test_a_text_that_is_still_being_copied_is_not_damaged(arriving, monkeypatch, cut):
     session, path, corrected = arriving
-    path.write_bytes(corrected[:cut])
     monkeypatch.setattr("heocr_proofreader.store.time.sleep", lambda seconds: path.write_bytes(corrected))  # meanwhile
+    path.write_bytes(corrected[:cut])
     assert "מתוקן" in words(session)
     assert not list(path.parent.glob("*.damaged*"))
 

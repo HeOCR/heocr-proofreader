@@ -401,6 +401,68 @@ def _split_folio(line, gray, recognize=None):
     return None
 
 
+_LABEL = re.compile(r"[א-ת]{2,}[׳':.]?")
+_PAGE_LABELS = ('עמוד', "עמ'", 'עמ׳')
+
+
+def _labelled(words) -> bool:
+    """A name and its number: עמוד 6, גליון 11."""
+    return bool(len(words) == 2 and _LABEL.fullmatch(words[0].text) and re.fullmatch(r'[0-9]{1,4}[.,]?', words[1].text))
+
+
+def _head_cells(line, gray):
+    """Cut a periodical's head (עמוד 6, the title, גליון 11) at its wide blanks. The readers join its parts in any way.
+
+    A number stays with the word before it: that word tells the number of the page from the number of the issue."""
+    left, top, right, bottom = line.box
+    words = line.words
+    if (top >= .15 and bottom <= .90) or not 3 <= len(words) <= 9 or not (_labelled(words[:2]) or _labelled(words[-2:])):
+        return None
+    with _ink(gray, line.box) as mask:
+        runs = []
+        for x, ink in enumerate(mask.getprojection()[0]):
+            if not ink:
+                continue
+            if runs and x - runs[-1][1] < .12 * gray.width:
+                runs[-1][1] = x + 1
+            else:
+                runs.append([x, x + 1])
+    height = (bottom - top) * gray.height
+    places = [(left + a / gray.width, top, left + b / gray.width, bottom) for a, b in reversed(runs) if b - a >= .5 * height]
+
+    def outer(box, own):
+        # Digits and room for a word more: the word stands beside them, not across the blank.
+        return (abs((box[0] + box[2]) / 2 - .5) > .24 and box[2] - box[0] < .16
+                and (box[2] - box[0]) * gray.width > .6 * (len(own[1].text) + 1) * height)
+
+    def middle(box):
+        return abs((box[0] + box[2]) / 2 - .5) < .18 and box[2] - box[0] < .43
+
+    if len(places) == 3 and len(words) >= 5 and _labelled(words[:2]) and _labelled(words[-2:]):
+        parts = [words[:2], words[2:-2], words[-2:]]
+    elif len(places) == 2 and _labelled(words[:2]) and middle(places[1]):
+        parts = [words[:2], words[2:]]
+    elif len(places) == 2 and _labelled(words[-2:]) and middle(places[0]):
+        parts = [words[:-2], words[-2:]]
+    else:
+        return None
+    if not all(middle(box) if part is not words[:2] and not _labelled(part) else outer(box, part) for box, part in zip(places, parts)):
+        return None
+    return [Line(part, box=box) for part, box in zip(parts, places)]
+
+
+def _head_row(lines, peers, gray):
+    """The parts of a head, put together in ``lines`` from right to left, or None when no line of the row has such parts."""
+    cells = {id(line): parts for line in peers if (parts := _head_cells(line, gray))}
+    if not cells:
+        return None
+    row = sorted((part for line in peers for part in cells.get(id(line), [line])), key=lambda part: -part.box[2])
+    own = {id(line) for line in peers}
+    at = next(i for i, line in enumerate(lines) if id(line) in own)
+    lines[at:] = [*row, *(line for line in lines[at:] if id(line) not in own)]
+    return row
+
+
 def _without_folio(line, folio, title_read):
     """The words of a running title, without the number or whatever the reader made of it."""
     words = line.text.split()
@@ -735,6 +797,11 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             seen.update(id(line) for line in peers)
             at_boundary = any(line is positioned[0] or line is positioned[-1] for line in peers)
             if not (isolated or at_boundary):
+                continue
+            if row := _head_row(lines, peers, gray):
+                for part in row:
+                    page = _labelled(part.words) and part.words[0].text in _PAGE_LABELS
+                    (folios if page else headers).add(id(part))
                 continue
             for line in peers:
                 if isolated and _framed_folio(line, gray):

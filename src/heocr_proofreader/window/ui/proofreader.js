@@ -851,14 +851,16 @@ async function downloadThenOpen(id, ticket) {
 
 let libraryRequest = 0;
 let libraryMessage = "";
+let libraryMissing = "";  // the folder the person chose for the books, when it is not there
 
 function libraryStatus(key, retry = false) {
   libraryMessage = key;
   const note = $("library-status");
   note.hidden = !key;
-  note.textContent = key ? t(key) : "";
+  note.textContent = key ? t(key, {folder: `\u2068${libraryMissing}\u2069`}) : "";
   $("library-retry").hidden = !retry;
   $("no-books").hidden = !!key || !!state.libraryBooks.length;
+  $("no-books-folder").hidden = $("no-books").hidden;
 }
 
 async function loadLibrary(preview = false) {
@@ -872,6 +874,12 @@ async function loadLibrary(preview = false) {
       const result = await request("library", refresh);
       refresh = false;
       if (id !== libraryRequest || state.book) return;
+      if (result.missing) {
+        libraryMissing = result.missing;
+        libraryStatus("libraryMissing", true);
+        drawLibrary([], false);
+        return;
+      }
       if (!result.loading) {
         libraryStatus("");
         drawLibrary(result, document.activeElement === document.body);
@@ -896,12 +904,23 @@ async function loadLibrary(preview = false) {
   }
 }
 
+// An empty library says which folder it looked in: books kept in another one are not lost.
+async function paintBooksFolder() {
+  try {
+    const folder = await request("library_folder", "show");
+    $("no-books-folder").textContent = t("noBooksFolder", {folder: `\u2068${folder.path}\u2069`});
+  } catch (error) {
+    $("no-books-folder").textContent = "";
+  }
+}
+
 function drawLibrary(books, focus = true) {
   state.libraryBooks = books;
   libraryRows.clear();
   const empty = !libraryMessage && !books.length;
   $("welcome").classList.toggle("empty-library", empty);
-  $("no-books").hidden = !empty;
+  $("no-books").hidden = $("no-books-folder").hidden = !empty;
+  if (empty) paintBooksFolder();
   $("welcome-open").classList.toggle("primary", empty);
   $("remove-all-books").hidden = books.length < 2;
   paintLibraryBack();
@@ -2527,7 +2546,7 @@ function chooseConsent(choice) {
     consentSummary();
     refreshContribute();
     drawSettings();
-    if (first) $("consent-dialog").close();
+    if (first || choice === "no") $("consent-dialog").close();
     else drawContribute();
     // Pages finished before the yes were never queued: offer them once, with one confirmation.
     if (state.consent === "yes") offerFinished(await drawDonation());

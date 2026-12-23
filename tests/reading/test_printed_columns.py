@@ -1,0 +1,137 @@
+"""Printed columns on invented pages: the order they are read in, and the paragraphs of each column."""
+import time
+
+import pytest
+from PIL import Image
+
+from heocr_proofreader import reading
+from heocr_proofreader.model import Line, Word
+from heocr_proofreader.reading._flow import order_columns, ragged_prose
+
+TEXT = 'הגשם ירד על הבתים בכפר הקטן'
+
+
+def printed(text, y, left, right, height=.012):
+    return Line([Word(word) for word in text.split()], box=(left, y, right, y + height))
+
+
+def column(name, left, right, top=.10, rows=20, step=.02, indents=()):
+    return [printed(f'{name}{i} {TEXT}', top + i * step, left, right - (.02 if i in indents else 0)) for i in range(rows)]
+
+
+def laid_out(lines):
+    with Image.new('L', (900, 1200), 'white') as scan:
+        return reading.layout(lines, scan)
+
+
+def mixed(*columns):
+    """The reader's jumps: three rows of one column, then three of the next."""
+    out, longest = [], max(map(len, columns))
+    for start in range(0, longest, 3):
+        for rows in columns:
+            out += rows[start:start + 3]
+    return out
+
+
+def order(lines):
+    return [line.text.split()[0] for line in lines]
+
+
+@pytest.mark.parametrize('edges', [
+    [(.52, .95), (.05, .48)],
+    [(.68, .95), (.365, .635), (.05, .32)],
+    [(.74, .95), (.51, .72), (.28, .49), (.05, .26)],
+    [(.40, .95), (.05, .36)],  # columns of two widths
+])
+def test_each_column_is_read_to_its_end(edges):
+    columns = [column(name, *edge) for name, edge in zip('אבגד', edges)]
+    page = mixed(*columns)
+    assert order(laid_out(page)) == order([line for rows in columns for line in rows])
+
+
+def test_a_title_over_both_columns_parts_the_page():
+    top = [column(name, *edge, rows=12) for name, edge in (('א', (.52, .95)), ('ב', (.05, .48)))]
+    title = printed('הנמל הישן נפתח שוב לסירות הדיג', .37, .2, .8, height=.024)
+    under = [column(name, *edge, top=.42, rows=12) for name, edge in (('ג', (.52, .95)), ('ד', (.05, .48)))]
+    page = [*mixed(*top), title, *mixed(*under)]
+    assert order(laid_out(page)) == order([*top[0], *top[1], title, *under[0], *under[1]])
+
+
+def test_paragraphs_are_told_apart_in_every_column():
+    """The margins of the whole page hid the indents of the left column, and its first row always opened a paragraph."""
+    columns = [column('א', .52, .95, indents=(0, 8)), column('ב', .05, .48, indents=(5, 14))]
+    page = laid_out(mixed(*columns))
+    opened = [line.text.split()[0] for before, line in zip([None, *page], page) if before is None or before.paragraph != line.paragraph]
+    assert opened == ['א0', 'א8', 'ב5', 'ב14']
+
+
+def test_prose_with_an_uneven_left_edge_is_no_verse():
+    right = column('א', .52, .95, rows=24)
+    left = column('ב', .05, .48, rows=24)
+    for i, short in zip(range(10, 16), (.03, .045, .02, .05, .035, .025)):
+        left[i].box = (.05 + short, *left[i].box[1:])
+        left[i].kind = 'verse'
+    ragged_prose([*right, *left], {id(line): (side,) for side, rows in ((1, right), (-1, left)) for line in rows})
+    assert {line.kind for line in left} == {'text'}
+
+
+def test_verse_in_a_column_stays_verse():
+    right = column('א', .52, .95, rows=24)
+    left = column('ב', .05, .48, rows=24)
+    for i, short in zip(range(10, 16), (.18, .15, .2, .16, .19, .17)):
+        left[i].box = (.05 + short, *left[i].box[1:])
+        left[i].kind = 'verse'
+    ragged_prose([*right, *left], {id(line): (side,) for side, rows in ((1, right), (-1, left)) for line in rows})
+    assert [line.kind for line in left[10:16]] == ['verse'] * 6
+
+
+def test_verse_in_two_short_halves_is_read_row_by_row():
+    """Three or four words in each half, with uneven ends. The reader often calls such rows text."""
+    rows = []
+    for i in range(24):
+        for side, right in (('א', .82), ('ב', .47)):
+            words = 3 + (i * 7 + (side == 'ב')) % 3 % 2
+            rows.append(printed(' '.join([f'{side}{i}', *TEXT.split()[:words - 1]]), .1 + .026 * i, right - .055 * words - .01 * (i % 5), right, .014))
+    assert order(laid_out(rows)) == order(rows)
+
+
+def test_verse_in_two_wide_halves_that_the_reader_read_row_by_row_stays_so():
+    rows = []
+    for i in range(24):
+        for side, right in (('א', .90), ('ב', .47)):
+            rows.append(printed(f'{side}{i} {TEXT}', .1 + .026 * i, right - .3 - .012 * (i * 5 % 7), right, .014))
+    assert order(laid_out(rows)) == order(rows)
+
+
+def test_a_list_of_terms_is_read_row_by_row():
+    rows = []
+    for i in range(24):
+        rows.append(printed(f'מונח{i} של הים', .08 + i * .03, .77, .90))
+        rows.append(printed(f'פירוש{i} {TEXT}', .08 + i * .03, .12 + .017 * (i * 7 % 11), .70))
+    assert order(laid_out(rows)) == order(rows)
+
+
+def test_a_poem_beside_a_column_of_prose_is_read_by_itself():
+    poem = [printed(f'ש{i} {TEXT}', .1 + .02 * i + .008 * (i // 4), .62 + .02 * (i * 5 % 7), .92) for i in range(24)]
+    prose = column('פ', .08, .48, rows=26)
+    assert order(laid_out(mixed(poem, prose))) == order([*poem, *prose])
+
+
+@pytest.mark.parametrize('edges', [[(.52, .95), (.05, .48)], [(.68, .95), (.365, .635), (.05, .32)]])
+def test_columns_of_short_rows_are_put_in_order(edges):
+    """Dialogue: half the rows end early."""
+    columns = [column(name, *edge, rows=30) for name, edge in zip('אבג', edges)]
+    for shift, rows in enumerate(columns):
+        for i, line in enumerate(rows):
+            if (i * 7 + shift) % 4 < 2:
+                left, top, right, bottom = line.box
+                line.box = (left + (right - left) * (.2 + .06 * (i % 6)), top, right, bottom)
+    assert order(laid_out(mixed(*columns))) == order([line for rows in columns for line in rows])
+
+
+def test_a_newspaper_page_is_put_in_order_at_once():
+    """Every place for a cut was tried on every pair of rows: 25 seconds for a page of six columns."""
+    page = mixed(*[column(f'ט{n}ו', .06 + .146 * n, .19 + .146 * n, top=.05, rows=120, step=.0075) for n in reversed(range(6))])
+    start = time.process_time()
+    order_columns(page)
+    assert time.process_time() - start < 2

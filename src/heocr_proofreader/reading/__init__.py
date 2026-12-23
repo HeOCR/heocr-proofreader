@@ -24,7 +24,7 @@ from heocr_proofreader.layout_stanzas import poem_groups
 from heocr_proofreader.model import Box, Line, Reading, Word
 from heocr_proofreader.parts import PageJob, Reader
 from heocr_proofreader.reading._coverage import _components, recover
-from heocr_proofreader.reading._flow import order_columns, split_rows
+from heocr_proofreader.reading._flow import order_columns, ragged_prose, split_rows
 from heocr_proofreader.reading._folio import find_folios
 from heocr_proofreader.reading._note_marks import add_note_marks
 from heocr_proofreader.reading._shared_calls import share_calls
@@ -839,7 +839,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
         for line in group:
             line.kind = 'verse'
     _verse_page(lines, normal, spacing)
-    order_columns(lines)
+    column = order_columns(lines)
+    ragged_prose(lines, column)
     paragraph = 0
     previous = None
     tilt = _margin_tilt(lines)
@@ -849,7 +850,11 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
         if kind == 'text' and len(own) < 6:  # A few titles have no margin of their own.
             own += [line.box for line in lines if line.kind == 'verse' and line.box and line.words]
         margins[kind] = _margins(own, tilt)
-    for line in lines:
+        for place in {column[id(line)] for line in lines if column.get(id(line))}:  # Each printed column has its own margins.
+            own = [line.box for line in lines if line.kind == kind and line.box and line.words and column.get(id(line)) == place]
+            if len(own) >= 4:
+                margins[kind, place] = _margins(own, tilt)
+    for index, line in enumerate(lines):
         if not line.words:
             line.paragraph = paragraph
             continue
@@ -857,11 +862,17 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             gap = line.box[1] - previous.box[1]
             indent = False
             if line.kind == previous.kind and line.kind in margins:
-                left, right = margins[line.kind]
+                left, right = margins.get((line.kind, column.get(id(line))), margins[line.kind])
+                last_left, last_right = margins.get((line.kind, column.get(id(previous))), margins[line.kind])
+                step = .025
+                if column.get(id(line)):  # An indent in a narrow column is narrow. It shows against the rows next to it.
+                    after = next((other for other in lines[index + 1:] if other.box and other.words), line)
+                    clear = min(previous.box[2], after.box[2]) - line.box[2] > .035 * (right - left)
+                    step = min(step, (.035 if clear and column.get(id(after)) == column[id(line)] else .06) * (right - left))
                 shift, before = tilt * line.box[1], tilt * previous.box[1]
                 # The row before an indent is full, or it is the short end of a paragraph of one row.
-                indent = line.box[2] - shift < right - .025 and (
-                    previous.box[2] - before >= right - .025 or previous.box[0] - before > left + .06)
+                indent = line.box[2] - shift < right - step and (
+                    previous.box[2] - before >= last_right - step or previous.box[0] - before > last_left + .06)
             if line.kind == previous.kind == 'verse':
                 stanza_gap = gap > 1.65 * spacing and line.box[1] - previous.box[3] > .65 * spacing
                 if id(line) in labels or stanza_gap and id(previous) not in labels:

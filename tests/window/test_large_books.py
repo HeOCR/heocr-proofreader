@@ -1,3 +1,6 @@
+from threading import Thread
+from time import sleep
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 from heocr_proofreader.settings import Settings
@@ -60,3 +63,28 @@ def test_search_all_phrase_occurrences_reaches_matches_beyond_fifty():
     assert first["total"] == rest["total"] == 60 and len(first["matches"]) == 50
     assert len(rest["matches"]) == 10 and rest["matches"][-1]["page"] == "p29"
     assert api._session.page_view.call_count == 30
+
+
+def test_the_first_search_in_a_book_lets_other_buttons_in_between_its_pages(tmp_path):
+    api = Api(Settings(), position_file=tmp_path / "positions.json")
+    pages = tuple(f"p{n}" for n in range(6))
+    read, clicks = [], []
+
+    def view(page):
+        if page == "p2" and not clicks:  # another button, pressed while the third page is read
+            click = Thread(target=lambda: (api.call("page_view", "p5"), clicks.append(len(read))))
+            click.start()
+            waiting.append(click)
+            sleep(.2)
+        read.append(page)
+        return {"text": {"lines": [{"tokens": [{"id": "t1", "text": "ספינה"}]}]}}
+    waiting = []
+    api._session = SimpleNamespace(page_view=view)
+    api._page_ids = pages
+    api._page_with_undo = lambda page, found: found
+    found = api.search("ספינה")
+    waiting[0].join(10)
+    assert found["total"] == found["available"] == len(pages)
+    assert clicks and clicks[0] < len(pages), "the button waited for the whole search"
+    read.clear()
+    assert api.search("ספינה")["total"] == len(pages) and not read  # and every page was read once

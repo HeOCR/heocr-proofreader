@@ -191,7 +191,7 @@ def redrawn(change, draft_rows, transcription, **options):
 
     current = imported.apply(page(*draft_rows), transcription, **options)
     current = change(current)
-    again = imported.apply(merge_current(page(*draft_rows), current), transcription, before=current, **options)
+    again = imported.apply(merge_current(page(*draft_rows), imported.held(current)), transcription, before=current, **options)
     return words(current), words(again), again
 
 

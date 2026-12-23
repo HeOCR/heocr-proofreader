@@ -520,7 +520,10 @@ class Store:
 
     def pages_with_other_text(self) -> list[str]:
         """The pages that may have one, by the names of their files only."""
-        return [page for page in self.book().pages if self._other_texts(page)]
+        return [page for page in self.book().pages if self.has_other_text(page)]
+
+    def has_other_text(self, page: str) -> bool:
+        return bool(self._other_texts(page))
 
     def other_text(self, page: str) -> PageText | None:
         """The page's text from another computer, when it is not the same as this one's (``_work``)."""
@@ -786,6 +789,11 @@ class Store:
 
     def has_typed_file(self) -> bool:
         return (self._laid / "typed.docx").is_file()
+
+    def transcription_stamp(self) -> tuple:
+        """Another one for every typed text that is laid over the book."""
+        found = (self._laid / "book.txt").stat()
+        return found.st_ino, found.st_mtime_ns, found.st_size
 
     def has_transcription(self) -> bool:
         return (self._laid / "book.txt").is_file()

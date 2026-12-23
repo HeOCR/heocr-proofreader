@@ -249,7 +249,8 @@ class Session:
     def book_view(self, count: bool = True) -> dict:
         """The book, every page's state and how many places it still has to check, and what the services cost.
 
-        Without ``count`` no page's text is read: a page not counted yet has "counted": False and zeros."""
+        Without ``count`` no page's text is read: a page not counted yet has "counted": False and zeros. Texts from another
+        computer are not looked for either: the window is told of them a moment later (``_look_for_other_texts``)."""
         book = self.store.book()
         pages = []
         for page in book.pages:
@@ -260,7 +261,7 @@ class Session:
         self.store.sync_progress()
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
                 "typed_file": self.store.has_typed_file(), "review": self.review_view(),
-                "reference": self.store.has_reference(), "other_texts": self._other_texts(),
+                "reference": self.store.has_reference(), "other_texts": self._other_texts() if count else self._other_pages or [],
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
 
     def _read_and_empty(self, record: Page) -> bool:
@@ -312,8 +313,25 @@ class Session:
                         return
                     self._page_counts(self.store.page(page))
                 self._closing.wait(.002)  # whoever waits for the book goes first
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):  # held by a sync client, or of a form not known here
             traceback.print_exc()  # the page is counted, or told of, when it is asked for
+        self._look_for_other_texts()  # also when a page could not be counted
+
+    def _look_for_other_texts(self) -> None:
+        """Texts from another computer. Looking opens every page's folder, so opening the book does not wait for it."""
+        found = []
+        try:
+            for page in self.store.book().pages:
+                if self._closing.wait(.002):
+                    return
+                if self.store.has_other_text(page):
+                    found.append(page)
+        except (OSError, ValueError):
+            traceback.print_exc()
+        found = [page for page in found if self.store.has_other_text(page)]  # the person may have chosen meanwhile
+        if found:  # else the next full ``book_view`` looks once more: one may arrive after the book was opened
+            self._other_pages = found
+            self._notify("other_texts", {"pages": found})
 
     def completion(self) -> dict:
         """Completion figures for the open book."""
@@ -584,6 +602,11 @@ class Session:
                 working = replace(text, lines=rows, repeat_answers=text.repeat_answers.copy())
                 new = editing.apply(working, change, before, copy_page=False)
             else:
+                if action == "line" and "was" in change:
+                    line = next((line for line in self._reviewed(page).lines if line.id == change["line"]), None)
+                    if line is None or line.text != change["was"]:
+                        raise PartError("line_changed")  # while it was open: saving it would put the old words back
+                    change = {key: value for key, value in change.items() if key != "was"}
                 read = any(line.id == change.get("line") and line.text for line in text.lines)
                 new = (self.parts.deciding.replace_line(text, change["line"], change["text"]) if action == "line" and read
                        else editing.apply(text, change, self._repeat_answers(page)
@@ -654,6 +677,11 @@ class Session:
             reader in ("gemini", PASTED) for reader in chosen.readers) else "reader"
         return {**change, "source": source}
 
+    def whole_book(self) -> None:
+        """Raises "laying" while a typed text is still being laid over the book: what is about all of it waits for that."""
+        with self._lock:
+            self._laid()
+
     def replace_words(self, query: str, replacement: str, page: str | None) -> dict:
         """Replace matching words on the requested page or on every already-read page."""
         if not isinstance(query, str) or not query.strip() or not isinstance(replacement, str) or not replacement.strip():
@@ -681,7 +709,10 @@ class Session:
     def _about_to_change(self, page: str) -> None:
         """A file being made has each page as it was when the saving began."""
         for export in self._exports:
-            export.take(page)
+            try:
+                export.take(page)
+            except (PartError, OSError, ValueError):
+                pass  # its scan was cut again, or it can't be read: the export finds that itself, and this change goes on
 
     def _save_with_undo_revision(self, text: PageText, change: dict | None = None) -> None:
         self._about_to_change(text.page)
@@ -749,14 +780,19 @@ class Session:
 
     def import_reference(self, text: str) -> dict:
         """A reference text for the whole book (e.g. from Project Ben-Yehuda), matched to the pages heocr has read, like a
-        whole-book paste. Only compared, never a reading: {"pages", "left", "unsure", "unread"}."""
-        with self._lock:
+        whole-book paste. Only compared, never a reading: {"pages", "left", "unsure", "unread"}. The book is free meanwhile."""
+        while True:
             book = self.store.book()
             pages = [(p, r) for p in book.pages for r in self._heocr(p)]
             if not pages:
                 raise PartError("read_first")
             cut = self.parts.deciding.split_pasted(text, pages)
-            self.store.save_reference(text, cut.pages)
+            with self._lock:
+                if self._closing.is_set():
+                    raise PartError("bad_change")
+                if self.store.book().pages != book.pages:
+                    continue  # a spread was cut meanwhile: the pages are others now
+                self.store.save_reference(text, cut.pages)
             read = {p for p, _ in pages}
             return {"pages": list(cut.pages), "left": cut.left, "unsure": cut.unsure,
                     "unread": [p for p in book.pages if p not in read]}
@@ -850,7 +886,8 @@ class Session:
         the typed text it is about to get."""
         if page not in self._to_lay:
             return False
-        drawn = page in self.store.book().pages and self._draft(page, imported_now=self._to_lay[page])
+        drawn = page in self.store.book().pages and (
+            self._draft(page, imported_now=True) if self._to_lay[page] else self._remark(page))
         del self._to_lay[page]
         self.store.keep_laying(list(self._to_lay), any(self._to_lay.values()))
         if drawn:
@@ -870,9 +907,29 @@ class Session:
         except (OSError, ValueError):
             traceback.print_exc()  # what is left stays on disk for the next time
 
+    def _remark(self, page: str) -> bool:
+        """Mark the page's small differences by the setting. No word changes, and undo and redo stay, with the same marks."""
+        part, text = self.store.transcription(page), self.store.text(page)
+        if part is None or text is None or self.store.page(page).state == "done":
+            return False
+        def marked(one: PageText) -> PageText:
+            return imported.remark(one, getattr(self.settings, "review_small", "hide"), integrity=part[1])
+        new = marked(text)
+        if new == text:
+            return False
+        try:
+            self._save_with_undo_revision(new)
+        except StaleText:
+            return False
+        if page in self._undo:
+            self._undo[page] = [(marked(one), finish) for one, finish in self._undo[page]]
+        if page in self._redo:
+            self._redo[page] = [marked(one) for one in self._redo[page]]
+        return True
+
     def remark_transcription(self) -> list[str]:
-        """Make again the drafts of the pages a transcription lies over, after the person changed how small differences are
-        marked. The proofreader's words stay, as in every draft; a finished page is left as it is. Returns the pages redrawn."""
+        """Mark the small differences again on the pages a transcription lies over, after the person changed how they are marked.
+        The words, and undo, stay as they are; a finished page is left alone. Returns the pages that changed."""
         with self._laying_over():
             if not self.store.has_transcription():
                 return []
@@ -894,63 +951,77 @@ class Session:
         self._threads.append(thread)
         thread.start()
 
-    def review_changes(self) -> dict:
+    def review_changes(self, source: _ReviewExport | None = None) -> dict:
         """Where the proofread text differs from the typed transcription laid over it, word by word, page by page:
         {"rows": [{"page", "line", "typed", "text", "by"}], "edits": what makes the typed Word file say the same (None
-        when the transcription was not a Word file), "pages": pages compared, "undone": of them not yet done}."""
+        when the transcription was not a Word file), "pages": pages compared, "undone": of them not yet done}.
+
+        ``source``: the pages as an export took them, so that its file and this list say the same."""
         with self._lock:
             if not self.store.has_transcription():
                 raise PartError("no_transcription")
-            self._laid()
-            book = self.store.book()
             word_file = self.store.typed_file() is not None
-            rows: list[dict] = []
-            edits: list | None = [] if word_file else None
-            compared = undone = 0
-            for number, page in enumerate(book.pages, 1):
+        if source is None:
+            source = self._export_source(None, None, "layout")
+        rows: list[dict] = []
+        edits: list | None = [] if word_file else None
+        compared = undone = 0
+        for number, page in enumerate(source.book().pages, 1):
+            text = source.text(page)  # as the window shows it, with the choices repeated from other pages
+            with self._lock:
                 part = self.store.transcription(page)
-                text = self._reviewed(page)  # as the window shows it, with the choices repeated from other pages
-                if part is None or text is None:
-                    continue
-                compared += 1
-                undone += self.store.page(page).state != "done"
-                typed_words = part[0].split()
-                final = [(word, row, token.by == "user") for row, line in
-                         enumerate((line for line in text.lines if line.kind not in imported.SKIP_KINDS), 1)
-                         for token in line.tokens for word in token.text.split()]
                 packed = self.store.transcription_places(page) if word_file else None
-                where = ([typed_word.unpack(w[0]) for w in packed] if isinstance(packed, list) and len(packed) == len(typed_words)
-                         else None)
-                spaces = [typed_word.unpack([w[1]])[0] if w[1] else None for w in packed] if where is not None else None
-                ops = difflib.SequenceMatcher(None, typed_words, [w for w, _, _ in final], autojunk=False).get_opcodes()
-                for tag, i1, i2, j1, j2 in ops:
-                    if tag == "equal":
-                        continue
-                    near = final[j1] if j1 < len(final) else final[j1 - 1] if final else ("", 0, False)
-                    rows.append({"page": number, "line": near[1], "typed": " ".join(typed_words[i1:i2]),
-                                 "text": " ".join(w for w, _, _ in final[j1:j2]),
-                                 "by": "proofreader" if any(by for _, _, by in final[j1:j2]) or j1 == j2 else "heocr"})
-                    if where is None or edits is None:
-                        continue
-                    paired = min(i2 - i1, j2 - j1)
-                    for k in range(paired):
-                        edits += typed_word.word_edits(where[i1 + k], typed_words[i1 + k], final[j1 + k][0])
-                    for i in range(i1 + paired, i2):
-                        edits += typed_word.delete_word(where[i], spaces[i])
-                    if j1 + paired < j2:
-                        last = i1 + paired - 1
-                        edits += typed_word.insert_words(where[last] if last >= 0 else None,
-                                                         where[i2] if i2 < len(where) else None,
-                                                         [w for w, _, _ in final[j1 + paired:j2]])
-            return {"rows": rows, "edits": edits, "pages": compared, "undone": undone}
+            if part is None or text is None:
+                continue
+            compared += 1
+            undone += source.page(page).state != "done"
+            typed_words = part[0].split()
+            final = [(word, row, token.by == "user") for row, line in
+                     enumerate((line for line in text.lines if line.kind not in imported.SKIP_KINDS), 1)
+                     for token in line.tokens for word in token.text.split()]
+            where = ([typed_word.unpack(w[0]) for w in packed] if isinstance(packed, list) and len(packed) == len(typed_words)
+                     else None)
+            spaces = [typed_word.unpack([w[1]])[0] if w[1] else None for w in packed] if where is not None else None
+            ops = difflib.SequenceMatcher(None, typed_words, [w for w, _, _ in final], autojunk=False).get_opcodes()
+            for tag, i1, i2, j1, j2 in ops:
+                if tag == "equal":
+                    continue
+                near = final[j1] if j1 < len(final) else final[j1 - 1] if final else ("", 0, False)
+                rows.append({"page": number, "line": near[1], "typed": " ".join(typed_words[i1:i2]),
+                             "text": " ".join(w for w, _, _ in final[j1:j2]),
+                             "by": "proofreader" if any(by for _, _, by in final[j1:j2]) or j1 == j2 else "heocr"})
+                if where is None or edits is None:
+                    continue
+                paired = min(i2 - i1, j2 - j1)
+                for k in range(paired):
+                    edits += typed_word.word_edits(where[i1 + k], typed_words[i1 + k], final[j1 + k][0])
+                for i in range(i1 + paired, i2):
+                    edits += typed_word.delete_word(where[i], spaces[i])
+                if j1 + paired < j2:
+                    last = i1 + paired - 1
+                    edits += typed_word.insert_words(where[last] if last >= 0 else None,
+                                                     where[i2] if i2 < len(where) else None,
+                                                     [w for w, _, _ in final[j1 + paired:j2]])
+        source.complete()
+        return {"rows": rows, "edits": edits, "pages": compared, "undone": undone}
 
     def export_typed(self, target: str | Path | None, changes: str | Path | None, list_format: str = "word",
-                     labels: dict | None = None) -> dict:
-        """The typed Word file with the proofreader's corrections in it (every other byte kept), and/or the list of changes
-        as Word, CSV or text. {"rows", "pages", "undone"}."""
-        found = self.review_changes()
-        if target is not None:
-            data = self.store.typed_file()
+                     labels: dict | None = None, *, rebuilt: bool = False, progress: Callable[[float], None] | None = None) -> dict:
+        """The typed Word file with the proofreader's corrections in it (every other byte kept; ``rebuilt``: a new Ben-Yehuda file
+        instead), and/or the list of changes as Word, CSV or text. {"rows", "pages", "undone"}. ``progress`` as in ``export``."""
+        rebuilt = rebuilt and target is not None
+        with self._lock:
+            if not self.store.has_transcription():
+                raise PartError("no_transcription")
+            laid = self.store.transcription_stamp()
+            data = self.store.typed_file() if target is not None and not rebuilt else None
+        source = self._export_source(None, progress, "ben-yehuda" if rebuilt else "layout")
+        found = self.review_changes(source)
+        if self.store.transcription_stamp() != laid:
+            raise PartError("bad_change")  # another typed text came meanwhile: the list and the places are not this one's
+        if rebuilt:
+            self.parts.export.export_docx(source, Path(target), preset="ben-yehuda")
+        elif target is not None:
             if data is None or found["edits"] is None:
                 raise PartError("no_typed_file")
             self.parts.export.write_file(Path(target), typed_word.patched(data, found["edits"]))
@@ -1410,17 +1481,21 @@ class Session:
         state = self.store.page(page).state
         if not good or state == "done":
             return False
+        stamp = self.store.text_stamp(page)
         current = self.store.text(page)
         weights = self._visible_weights if page == self._visible else self.store.weights().for_vote()
-        draft = self.parts.deciding.decide(page, good, self._print(page), weights, current, **self._folio_hint(page))
-        draft.readings = sorted(good)
         transcription = self.store.transcription(page)
+        known = imported.held(current) if current and transcription is not None and not imported_now else current
+        draft = self.parts.deciding.decide(page, good, self._print(page), weights, known, **self._folio_hint(page))
+        draft.readings = sorted(good)
         if transcription is not None:
             draft = imported.apply(draft, transcription[0], integrity=transcription[1],
                                    small=getattr(self.settings, "review_small", "hide"),
                                    before=None if imported_now else current)
         if page != self._visible:
             self._revotes.pop(page, None)
+        if self.store.text_stamp(page) != stamp:
+            return False  # another computer's text came while this draft was made; its revision may well be the same
         if current and replace(draft, revision=current.revision) == current:
             return False
         self._about_to_change(page)

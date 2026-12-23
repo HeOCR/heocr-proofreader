@@ -5,7 +5,8 @@
     python3 scripts/sign_windows.py RUN_ID
 
 The certificate's key stays in Certum's SimplySign cloud. The maintainer logs in to SimplySign Desktop with the
-one-time code from their phone, when this script says so; the script never asks for, sees or stores that code. While
+one-time code from their phone, when this script says so, and then tells the script (Enter, or a file it names). The
+script never asks for, sees or stores the code, and does not look for the login before it is told. While
 they are logged in, the key is reachable as a PKCS#11 token, so log out as soon as this script says so.
 
 The Release run builds everything. It offers the app's .exe, waits, packs it into the .msi, offers that, and waits
@@ -20,6 +21,7 @@ import base64
 import json
 import os
 import re
+import select
 import subprocess
 import sys
 import tempfile
@@ -137,22 +139,38 @@ class Token:
             raise NotLoggedIn(f"The certificate is listed, but its key does not answer: {error}")
 
 
+def connected(folder, deadline):
+    """Wait for the maintainer to say they are logged in: Enter in this terminal, or the file named here."""
+    signal = folder / "connected"
+    signal.unlink(missing_ok=True)
+    keys = sys.stdin is not None and sys.stdin.isatty()
+    print(f"    Then {'press Enter here, or ' if keys else ''}run: touch {signal}", flush=True)
+    while not signal.exists():
+        if time.time() > deadline:
+            raise RuntimeError("Nobody said they were logged in")
+        if keys and select.select([sys.stdin], [], [], 0)[0]:
+            if sys.stdin.readline():
+                return
+            keys = False                        # the terminal was closed; the file still works
+        time.sleep(1)
+
+
 def log_in(folder, signer, library, pin, deadline):
-    asked = None
+    """Look for the certificate only after the maintainer says so, once each time: while nobody is logged in, every
+    look makes SimplySign Desktop open its login window over whatever they are doing."""
+    why = ""
     while True:
+        print(f"\a>>> In SimplySign Desktop's menu, choose \"Connect with cloud\" and log in.{why}", flush=True)
+        connected(folder, deadline)
         try:
             token = Token(folder, signer, library, pin)
             token.probe(folder)
-            until = run("openssl", "x509", "-in", folder / "leaf.pem", "-noout", "-enddate").strip().split("=")[1]
-            print(f"The certificate of {signer} answers. Valid until {until}.", flush=True)
-            return token
         except NotLoggedIn as error:
-            if time.time() > deadline:
-                raise RuntimeError(error)
-            if str(error) != asked:
-                asked = str(error)
-                print(f"\a>>> In SimplySign Desktop's menu, choose \"Connect with cloud\" and log in. ({asked[:300]})", flush=True)
-            time.sleep(5)
+            why = f" The last look did not find it: {str(error)[:300]}"
+            continue
+        until = run("openssl", "x509", "-in", folder / "leaf.pem", "-noout", "-enddate").strip().split("=")[1]
+        print(f"The certificate of {signer} answers. Valid until {until}.", flush=True)
+        return token
 
 
 def download(repo, run_id, name, folder, deadline):

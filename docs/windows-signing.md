@@ -14,14 +14,14 @@ Signatures are SHA-256 with an RFC 3161 timestamp from Certum, so they stay vali
 ## Once
 
 1. On the Mac: `brew install jsign osslsigncode` and `brew install --cask simplysign`.
-2. Check the login, before any build: `python3 scripts/sign_windows.py --check --signer "NAME"`, with the name (CN) on the certificate, letter for letter. It asks for the login ("Connect with cloud" in SimplySign Desktop's menu) and signs only a small test file. It also shows whether Java can load Certum's library and whether the certificate's issuer is the one we expect.
+2. Check the login, before any build: `python3 scripts/sign_windows.py --check --signer "NAME"`, with the name (CN) on the certificate, letter for letter. It asks for the login ("Connect with cloud" in SimplySign Desktop's menu), waits until you say you are logged in, and signs only a small test file. It also shows whether Java can load Certum's library and whether the certificate's issuer is the one we expect.
 3. Set the repository variable `WINDOWS_SIGNER` to that name. It is not a secret. Until it is set, builds are unsigned, as before. Once it is set, a build is signed by that name or fails.
 
 ## Each release
 
 1. Push the version tag, which starts the Release workflow. To try signing without a tag, start the workflow with `sign`.
 2. Run `python3 scripts/sign_windows.py RUN_ID`. It accepts only a Release run of a commit on `main`, and shows that commit and the signer's name.
-3. When the app is ready, the script asks for the login. Only then does the maintainer log in, with the code from their phone. Both signatures are made in that one session.
+3. When the app is ready, the script asks for the login. Only then does the maintainer log in, with the code from their phone, and then tells the script: Enter in its terminal, or the `touch` command it prints. It does not look for the login before that, because each look opens SimplySign's window. Both signatures are made in that one session.
 4. When the script says so, choose "Disconnect from cloud" in SimplySign Desktop's menu. While it is logged in, any program of that user on the Mac could sign.
 5. Leave the script running until it says how the run ended. It then deletes the branch that carried the signatures.
 

@@ -188,7 +188,7 @@ Word and `page_view.continuation` use the same decision on the printed body rows
 
 ## Testing
 
-**Nothing that a test opens may take the focus.** People work on the computers where this is tested. `scripts/smoke_app.py` reads the made-up book without a window, and then loads the window hidden (`window/check.py`, `HEOCR_PROOFREADER_WINDOW_CHECK=<file>`). On a Mac pywebview calls the app to the front even then, and the check blocks that. To look at the window itself, run `scripts/preview_window.py` and open its address in a headless browser.
+**Nothing that a test opens may take the focus.** People work on the computers where this is tested. `scripts/smoke_app.py` reads the made-up book without a window, and then loads the window hidden (`window/check.py`, `HEOCR_PROOFREADER_WINDOW_CHECK=<file>`). On a Mac pywebview calls the app to the front even then, and the check blocks that. To look at the window itself, run `scripts/preview_window.py` and open its address in a headless browser. It gives the app its own settings and an empty library, so it never opens the books of the person at that computer.
 
 - `tests/madeup/` is an invented book of three pages: a spread (with a heading, prose, a footnote and a printing error) and a poem with niqqud. It has the printed text with every word's place (`truth.json`), each reader's answer with planted mistakes, and the whole text as pasted from Gemini. `scripts/make_madeup.py` makes it.
 - `tests/support.py` opens it in a Session with readers that answer from those files, so every part can be tested without heocr, a key or a network.

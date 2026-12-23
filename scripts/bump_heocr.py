@@ -91,7 +91,9 @@ def main() -> None:
     bundle = re.search(r'^version = "(0\.1\.(\d+))"', project, re.M)
     next_beta = beta if args.keep_app_version else beta + 1
     next_bundle = bundle.group(1) if args.keep_app_version else f"0.1.{int(bundle.group(2)) + 1}"
-    pins["heocr_wheel"].update(version=new, url=url, sha256=digest)
+    was = pins["heocr_wheel"].get("commit")  # pinned by commit until this version was published
+    page = f"https://github.com/HeOCR/heocr/tree/{was}" if was else f"https://pypi.org/project/heocr/{old}/"
+    pins["heocr_wheel"] = {"version": new, "url": url, "sha256": digest}
 
     files = [(PINS, json.dumps(pins, indent=2, ensure_ascii=False) + "\n")]
     files.append(edited(ROOT / "pyproject.toml", [
@@ -102,7 +104,7 @@ def main() -> None:
     files.append(edited(ROOT / "src" / "heocr_proofreader" / "__init__.py",
                         [(f'__version__ = "0.1.0-beta.{beta}"', f'__version__ = "0.1.0-beta.{next_beta}"')]))
     files.append(edited(ROOT / "THIRD_PARTY_LICENSES.md",
-                        [(f"[`{old}`](https://pypi.org/project/heocr/{old}/)", f"[`{new}`](https://pypi.org/project/heocr/{new}/)")]))
+                        [(f"[`{old}`]({page})", f"[`{new}`](https://pypi.org/project/heocr/{new}/)")]))
     files.append(edited(ROOT / "docs" / "release.md", [
         (f"The current beta is `0.1.0-beta.{beta}`.", f"The current beta is `0.1.0-beta.{next_beta}`."),
         (f"the equivalent `0.1.0b{beta}`.", f"the equivalent `0.1.0b{next_beta}`."),

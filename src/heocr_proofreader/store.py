@@ -114,6 +114,7 @@ class Store:
         self._text_written: dict[str, str] = {}  # what this app last wrote as each page's text (its sha256)
         self._seen: dict[str, str] = {}
         self._waited_in_vain = float("-inf")  # when a damaged file was last waited for and did not change
+        self._late_looked = float("-inf")  # when a damaged copy of book.json was last looked for
         self._book_parts: dict[Path, list] = {}  # damaged copies of book.json that were looked at: their size and time
 
     # -- making and finding books ------------------------------------------------------------------
@@ -168,9 +169,11 @@ class Store:
         for a moment: the window that did it writes another."""
         damaged = False
         with self._lock:
-            for _ in range(10):  # about 2 seconds
+            for _ in range(11):  # about 2 seconds
                 try:
-                    before = path.stat()
+                    # Only a file that was found damaged is asked about: turning a page reads many, and while a long job runs
+                    # each question to the disk waits for its turn.
+                    before = path.stat() if damaged else None
                     return self._read(path)
                 except FileNotFoundError:
                     if not damaged and not path.with_name(path.name + ".damaged").exists():
@@ -179,10 +182,12 @@ class Store:
                     continue
                 except ValueError:  # bad JSON or bad UTF-8
                     damaged = True
+                    if before is None:
+                        continue
                 # Nobody is copying a file that is a few seconds old. After an interrupted copy a book can have hundreds of damaged
                 # files: once one was waited for in vain, only a file that changed this moment is waited for.
                 age = time.time() - before.st_mtime
-                if age > 5 or age > .25 and time.monotonic() - self._waited_in_vain < 30:
+                if abs(age) > 5 or age > .25 and time.monotonic() - self._waited_in_vain < 30:
                     break
                 time.sleep(.2)
                 try:
@@ -425,6 +430,9 @@ class Store:
     def _with_late_details(self, book: Book) -> Book:
         """The book, with its details from a book.json that was put aside while it was still being copied and is whole now. What
         the person typed since then stands."""
+        if time.monotonic() - self._late_looked < .5:  # the book is asked for many times in a page turn
+            return book
+        self._late_looked = time.monotonic()
         path = self.folder / "book.json"
         if not path.with_name("book.json.damaged").exists():
             return book
@@ -589,12 +597,17 @@ class Store:
     def text(self, page: str) -> PageText | None:
         path = self.page_folder(page) / "text.json"
         with self._lock:  # another thread may be putting the file aside
-            if not path.is_file() and self.text_lost(page):
+            there = path.is_file()
+            if not there and self.text_lost(page):
                 lost = path.with_name("text.json.damaged-lost")
                 if self._whole_text_in(lost, page):  # it was still being copied when it was put aside
                     replace_file(lost, path)
-            if path.is_file():
-                value = self._if_there(path)
+                    there = True
+            if there:
+                try:
+                    value = self._recover(path)
+                except FileNotFoundError:  # it went away this moment: another window is putting it aside
+                    value = None
                 if value is not None:
                     return load(PageText, value)
             elif not self.text_lost(page):

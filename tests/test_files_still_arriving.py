@@ -113,12 +113,14 @@ def test_many_damaged_files_do_not_hold_the_book(session, name, monkeypatch):
     assert waits == [.2]  # one wait for all of them
 
 
-def test_a_file_from_yesterday_is_not_waited_for(session, monkeypatch):
+@pytest.mark.parametrize("days", [-1, 1])
+def test_a_file_from_another_day_is_not_waited_for(session, monkeypatch, days):
+    """Tomorrow's too: the other computer's clock can be wrong."""
     import heocr_proofreader.store as store_module
     session.close()
     path = session.store.page_folder(PAGE) / "text.json"
     path.write_bytes(b"{")
-    os.utime(path, (time.time() - 86400,) * 2)
+    os.utime(path, (time.time() + days * 86400,) * 2)
     monkeypatch.setattr(store_module.time, "sleep", lambda seconds: pytest.fail("waited"))
     Store(session.store.folder).text(PAGE)
 
@@ -166,3 +168,16 @@ def test_a_lost_text_beside_a_newer_file_is_told_of(session):
         assert again.page_view(PAGE)["other_text"]
     finally:
         again.close()
+
+
+def test_a_whole_file_is_read_without_asking_the_disk_about_it(session, monkeypatch):
+    """While a typed file was laid over a long book, every question to the disk waited its turn, and page turns took a second."""
+    from pathlib import Path
+    session.close()
+    store = Store(session.store.folder)
+    store.book()
+    asked, real = [], Path.stat
+    monkeypatch.setattr(Path, "stat", lambda path, **more: (asked.append(path.name), real(path, **more))[1])
+    store.page(PAGE)
+    store.book()
+    assert asked == []

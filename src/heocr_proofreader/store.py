@@ -132,7 +132,12 @@ class Store:
 
     @staticmethod
     def books(library: str | os.PathLike[str]) -> list[Path]:
-        """The books in a library, the last changed first."""
+        """The books in a library, the last changed first. OSError when the folder is there and may not be read."""
+        try:
+            with os.scandir(library):  # ``glob`` finds nothing in a folder it may not read, and doesn't say so
+                pass
+        except (FileNotFoundError, NotADirectoryError):
+            return []
         found = [p for p in Path(library).glob("*" + SUFFIX) if (p / "book.json").is_file()]
         return sorted(found, key=lambda p: (p / "book.json").stat().st_mtime, reverse=True)
 

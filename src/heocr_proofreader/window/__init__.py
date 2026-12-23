@@ -378,6 +378,10 @@ class Api:
                     stores.append((store.cloud_only(), store))
                 except OSError:
                     continue  # the book disappeared between listing and stat
+            if not stores and self._settings.library and not self._settings.library_folder.is_dir():
+                # The folder the person chose was moved, renamed or is on a drive that is not connected.
+                result = {"missing": self._settings.library, "loading": False, "books": []}
+                return
             books = []
             for cloud, store in sorted(stores, key=lambda pair: pair[0]):
                 if self._closing.is_set():

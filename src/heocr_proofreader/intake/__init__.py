@@ -160,7 +160,8 @@ def create_book(paths: list[Path], library: Path, title: str | None = None,
                 if file.name in names:
                     raise PartError('unreadable')
                 with Image.open(file) as image:
-                    names.extend([file.name] * getattr(image, 'n_frames', 1))
+                    # Only a TIFF holds pages. A phone's JPEG can hold a second picture, which says how bright the first is.
+                    names.extend([file.name] * (image.n_frames if image.format == 'TIFF' else 1))
             count = len(names)
         if not count:
             raise PartError('no_pages')

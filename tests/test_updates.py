@@ -1,10 +1,16 @@
 """The check for a newer version: only on yes, at most once a day, newest published release only."""
 
 import json
+import re
+import shutil
+import subprocess
+from datetime import datetime
+
+import pytest
 
 from heocr_proofreader import updates
 from heocr_proofreader.settings import Settings
-from heocr_proofreader.window import Api
+from heocr_proofreader.window import Api, UI
 
 
 def releases(*tags, draft=False):
@@ -40,6 +46,42 @@ def test_github_is_asked_at_most_once_a_day(tmp_path):
     clock[0] += updates.DAY
     updates.check(state, "0.1.0-beta.9", now=lambda: clock[0], get=get)
     assert len(asked) == 2 and json.loads(state.read_text())["checked"] == clock[0]
+
+
+def test_a_version_that_came_out_in_the_evening_is_told_of_the_next_morning(tmp_path):
+    """The day is a day of the calendar, not the 24 hours since the last question."""
+    state, out = tmp_path / "check.json", releases("v0.1.0-beta.9")
+
+    def opened(*when):
+        return updates.check(state, "0.1.0-beta.9", now=datetime(2030, 5, *when).timestamp, get=lambda: out)
+
+    assert opened(6, 20, 0) is None
+    out += releases("v0.1.0-beta.10")  # an hour later
+    assert opened(6, 23, 30) is None  # asked already today
+    assert opened(7, 9, 50)["version"] == "0.1.0-beta.10"
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_a_closed_notice_stays_closed_until_the_next_version():
+    code = (UI / "proofreader.js").read_text("utf-8")
+    check = re.search(r"function checkForUpdate\(\) \{.*?\n\}\n", code, re.S)[0]
+    close = re.search(r'\$\("update-dismiss"\)\.onclick = .*\n', code)[0]
+    script = """
+const nodes = {}, $ = id => nodes[id] ??= {hidden: true}, state = {updates: "yes"}, t = (key, found) => found.version;
+let out = null;
+const request = async () => out;
+""" + check + close + """
+const seen = [];
+const look = async version => { out = version && {version}; checkForUpdate(); await new Promise(setImmediate); seen.push(!$("update-banner").hidden); };
+(async () => {
+  await look(null); await look("10");
+  $("update-dismiss").onclick(); seen.push(!$("update-banner").hidden);
+  await look("10"); await look("11");
+  console.log(JSON.stringify(seen));
+})();
+"""
+    done = subprocess.run(["node", "-e", script], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert json.loads(done.stdout) == [False, True, False, False, True], done.stderr
 
 
 def test_an_answer_kept_by_an_older_app_opens_the_download_page_too(tmp_path):

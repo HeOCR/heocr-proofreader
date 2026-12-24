@@ -3263,7 +3263,7 @@ $("updates-yes").onclick = () => act(() => setUpdates("yes"));
 $("updates-no").onclick = () => act(() => setUpdates("no"));
 $("settings-updates").onchange = event => act(() => setUpdates(event.target.checked ? "yes" : "no"));
 $("update-open").onclick = () => act(() => request("open_updates", "release"));
-$("update-dismiss").onclick = () => { $("update-banner").hidden = true; };
+$("update-dismiss").onclick = () => { $("update-banner").hidden = true; state.updateClosed = state.updateShown; };
 $("releases-page").onclick = () => act(() => request("open_updates", "releases"));
 $("word-note").onclick = () => openNote(state.editor.id);
 $("word-sup").onclick = async () => {
@@ -3479,8 +3479,9 @@ translate();
 setSize(state.size);
 function checkForUpdate() {
   request("new_version").then(found => {
-    if (!found) return;
+    if (!found || found.version === state.updateClosed) return;
     $("update-text").textContent = t("newVersion", found);
+    state.updateShown = found.version;
     $("update-banner").hidden = false;
   }).catch(() => {});
 }
@@ -3522,6 +3523,8 @@ async function ready() {
     state.reviewSmall = settings.review_small;
     $("updates-ask").hidden = state.updates !== "unasked";
     if (state.updates === "yes") checkForUpdate();
+    // The app can stay open for days. GitHub is still asked once a day at most (updates.check).
+    setInterval(() => { if (state.updates === "yes") checkForUpdate(); }, 3600000);
     if (state.consent === "unasked") {
       showConsent();
     } else if (settings.reask_consent) {

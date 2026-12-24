@@ -10,6 +10,7 @@ import json
 import re
 import ssl
 import time
+from datetime import date
 from pathlib import Path
 from typing import Callable
 
@@ -70,14 +71,17 @@ def fetch(timeout: float = 10) -> object:
 
 def check(state_file: Path, current: str = __version__, now: Callable[[], float] = time.time,
           get: Callable[[], object] = fetch) -> dict | None:
-    """A newer release, asking GitHub at most once a day; between questions, the last answer."""
+    """A newer release, asking GitHub at most once a day; between questions, the last answer.
+
+    A day is a day of the calendar. Counted as 24 hours, a version that came out in the evening was not told of the next morning,
+    and somebody who opened the app a little earlier each day heard of it a day late."""
     try:
         state = json.loads(state_file.read_text("utf-8"))
     except (OSError, ValueError):
         state = {}
     state = state if isinstance(state, dict) else {}
     checked = state.get("checked")
-    if type(checked) in (int, float) and 0 <= now() - checked < DAY:
+    if type(checked) in (int, float) and 0 <= now() - checked < DAY and date.fromtimestamp(checked) == date.fromtimestamp(now()):
         found = state.get("found")
         # Made again from the version alone: an answer an older app kept has GitHub's address in it.
         return newest([{"draft": False, "tag_name": "v" + str(found.get("version"))}], current) if isinstance(found, dict) else None

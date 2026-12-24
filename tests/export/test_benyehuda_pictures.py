@@ -1,5 +1,6 @@
 """Pictures and captions in the Ben-Yehuda export, on invented magazine pages: each picture stands in one printed column."""
 import pytest
+from PIL import Image, ImageDraw
 
 from heocr_proofreader.export import _benyehuda
 from heocr_proofreader.model import TextLine, Token
@@ -170,3 +171,73 @@ def test_rows_of_an_open_sentence_between_two_pictures_are_text():
     assert [block.kind for block in blocks].count('caption') == 0
     text = ' '.join(block.text for block in blocks if block.kind == 'text')
     assert f'א5 {WORDS} ב0 {WORDS} ב1 {WORDS} ג0' in text
+
+
+def test_a_box_of_text_between_the_columns_is_no_part_of_the_sentence():
+    """The sentence at the foot of the right column goes on at the top of the left one, not in the box under the picture."""
+    right = [row(f'r{i}', f'א{i} {WORDS}', y, RIGHT) for i, y in enumerate(steps(.1, 20))]
+    box = [row(f'm{i}', f'ב{i} {WORDS}', y, (.3, .7), paragraph=2) for i, y in enumerate(steps(.36, 4))]
+    left = [row(f'l{i}', f'ג{i} {WORDS}', y, LEFT, paragraph=3) for i, y in enumerate(steps(.1, 20))]
+    blocks = _benyehuda._page([*right, *box, *left], [], [picture(.2, .34, (.3, .7))])
+    assert [(block.kind, block.rows) for block in blocks if block.kind == 'text'] == [('text', 20), ('text', 4), ('text', 20)]
+
+
+def test_a_sentence_goes_on_in_the_next_column_after_a_caption():
+    right = [*column('א', RIGHT, steps(.1, 9), 1), *(row(f'r{i}', f'ב{i} {WORDS}', y, RIGHT, paragraph=2) for i, y in enumerate(steps(.32, 9)))]
+    caption = row('c', 'מפת העיר כפי שנראתה מן הגבעה הגבוהה', .3, (.35, .65), tall=.009, paragraph=3)
+    left = [row(f'l{i}', f'ג{i} {WORDS}', y, LEFT, paragraph=4) for i, y in enumerate(steps(.1, 9))]
+    blocks = _benyehuda._page([*right, caption, *left], [], [picture(.12, .29, (.35, .65))])
+    assert [block.rows for block in blocks if block.kind == 'text'] == [10, 18]
+
+
+def diagram(folder):
+    """A thick ring with four labels on it and one beside it, between two columns: the scan and the rows that were read."""
+    scan = Image.new('RGB', (1000, 1400), 'white')
+    draw = ImageDraw.Draw(scan)
+    draw.arc((330, 420, 660, 750), 0, 360, fill=(20, 120, 90), width=26)
+    lines = []
+
+    def write(ident, text, left, top, right, paragraph=1):
+        for x in range(left, right - 6, 12):  # letters
+            draw.rectangle((x, top, x + 6, top + 13), outline='black', width=2)
+        lines.append(row(ident, text, top / 1400, (left / 1000, right / 1000), paragraph=paragraph, tall=14 / 1400))
+
+    for i in range(20):
+        write(f'r{i}', f'א{i} {WORDS}', 730, 400 + 20 * i, 950)
+    for i in range(20):
+        write(f'l{i}', f'ב{i} {WORDS}', 50, 400 + 20 * i, 270, 2)
+    for i, (x, y) in enumerate([(455, 415), (620, 570), (455, 735), (300, 570)]):
+        draw.rectangle((x - 5, y - 8, x + 85, y + 24), fill=(240, 200, 110))
+        write(f'd{i}', 'שם קצר', x, y, x + 80, 3 + i)
+    write('d4', 'נכשלים', 655, 690, 700, 8)
+    path = folder / 'scan.png'
+    scan.save(path)
+    return path, lines
+
+
+def test_a_diagram_is_a_picture_and_its_labels_are_no_text(tmp_path):
+    """The words of an open drawing ran into the text, and the drawing was missing."""
+    scan, lines = diagram(tmp_path)
+    text = [line for line in lines if not line.id.startswith('d')]
+    mixed = [*lines[:6], *lines[40:], *lines[6:40]]  # the labels were read in the middle of the right column
+    figures = _benyehuda._page_figures(scan, mixed)
+    assert len(figures) == 1 and figures[0].x[0] < .31 and figures[0].x[1] > .69
+    blocks = _benyehuda._page(mixed, [], figures)
+    assert sum(block.rows for block in blocks if block.kind == 'text') == len(text)
+    assert not any('שם' in block.text or 'נכשלים' in block.text for block in blocks)
+
+
+def test_rows_that_were_not_read_are_no_diagram(tmp_path):
+    scan, lines = diagram(tmp_path)
+    figures = _benyehuda._page_figures(scan, [line for line in lines if not line.id.startswith('l')])
+    assert len(figures) == 1 and figures[0].x[0] > .28
+
+
+def test_two_photographs_with_a_caption_between_them_stay_two(tmp_path):
+    scan = Image.effect_noise((1000, 1400), 90)
+    page = Image.new('L', (1000, 1400), 'white')
+    for top in (200, 520):
+        page.paste(scan.crop((0, 0, 400, 280)), (300, top))
+    page.save(tmp_path / 'scan.png')
+    lines = [row('c', 'מפת העיר', 494 / 1400, (.45, .55), tall=12 / 1400)]
+    assert len(_benyehuda._page_figures(tmp_path / 'scan.png', lines)) == 2

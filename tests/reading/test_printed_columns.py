@@ -57,6 +57,35 @@ def test_a_title_over_both_columns_parts_the_page():
     assert order(laid_out(page)) == order([*top[0], *top[1], title, *under[0], *under[1]])
 
 
+def round_a_picture(indents=()):
+    """Two columns, narrower beside the picture that stands between them, and the caption and a box of text under the picture."""
+    def rows(name, left, right, inner_left, inner_right):
+        full, narrow = column(name, left, right, rows=40), column(name, inner_left, inner_right, rows=40, indents=indents)
+        return [narrow[i] if 8 <= i < 28 else full[i] for i in range(40)]
+
+    right, left = rows('א', .52, .95, .74, .95), rows('ב', .05, .48, .05, .26)
+    caption = [printed(f'ג{i} {TEXT}', .435 + .016 * i, .30, .70, .011) for i in range(3)]
+    box = [printed(f'ד{i} {TEXT}', .51 + .018 * i, .30, .70, .013) for i in range(6)]
+    return right, left, caption, box
+
+
+def test_columns_round_a_picture_are_read_to_their_end():
+    """The narrow rows beside the picture were read as a column of their own, before the rows above them."""
+    right, left, caption, box = round_a_picture()
+    page = sorted([*right, *left, *caption, *box], key=lambda line: (line.box[1], -line.box[2]))
+    page = laid_out(page)
+    assert order(page) == order([*right, *caption, *box, *left])
+    opened = [line.text.split()[0] for before, line in zip([None, *page], page) if before is None or before.paragraph != line.paragraph]
+    assert opened == ['א0', 'ג0', 'ד0', 'ב0']
+
+
+def test_an_indent_beside_a_picture_opens_a_paragraph():
+    right, left, caption, box = round_a_picture(indents=(14, 21))
+    page = laid_out([*right, *left, *caption, *box])
+    opened = {line.text.split()[0] for before, line in zip(page, page[1:]) if before.paragraph != line.paragraph}
+    assert {'א14', 'א21', 'ב14', 'ב21'} <= opened and len(opened) == 7
+
+
 def test_paragraphs_are_told_apart_in_every_column():
     """The margins of the whole page hid the indents of the left column, and its first row always opened a paragraph."""
     columns = [column('א', .52, .95, indents=(0, 8)), column('ב', .05, .48, indents=(5, 14))]

@@ -317,6 +317,12 @@ def load(cls: Any, data: Any) -> Any:
     return _loader(cls)(data)
 
 
+def another_block(before: Box, box: Box) -> bool:
+    """The row stands higher up than the one read before it, but not in another column: one of the two belongs to a caption or a
+    box of text between the columns."""
+    return before[1] - box[1] > .5 * (box[3] - box[1]) and min(before[2], box[2]) - max(before[0], box[0]) > .02
+
+
 def renumber(lines: list[TextLine]) -> None:
     """Count the paragraphs again: a new one where the readings had one, unless the proofreader said otherwise (``TextLine.starts``)."""
     before = [line.paragraph for line in lines]

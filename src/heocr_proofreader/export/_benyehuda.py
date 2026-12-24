@@ -32,6 +32,7 @@ from xml.sax.saxutils import escape
 
 from heocr_proofreader import marks as typed
 from heocr_proofreader.layout_marks import note_key, note_start
+from heocr_proofreader.model import another_block
 from heocr_proofreader.parts import PartError
 
 from . import _ready
@@ -269,7 +270,7 @@ def _page(lines, notes: list[str], figures=()) -> list[Blk]:
             caption = [Blk('caption', text, y=box[1], x=(box[0], box[2]), rows=len(rows))] if box else []
             blocks.extend([figure, *caption] if under else [*caption, figure])
 
-    previous = None
+    previous, previous_row = None, -1
     for row, line in enumerate(lines):
         if row in skip or line.kind in _SKIP:
             continue
@@ -283,9 +284,14 @@ def _page(lines, notes: list[str], figures=()) -> list[Blk]:
             same = (previous is not None and kind in ('text',) and previous.kind in ('text', 'footnote') and line.starts is not True
                     and blocks and blocks[-1].kind == 'text')
             if same and waiting and waiting[0][0] <= row:  # a picture lies between: only an unfinished sentence goes on after it
-                same = line.starts is False or _open(blocks[-1].text) and not _indented(lines, row, skip)
+                same = line.starts is False or _open(blocks[-1].text) and not _indented(lines, row, skip) and not (
+                    previous.box and line.box and another_block(previous.box, line.box))
             elif same:
-                same = previous.paragraph == line.paragraph
+                # The rows of a caption stood between two columns and were taken out: the sentence goes on in the next column.
+                next_column = previous_row + 1 < row and previous.box and line.box and line.box[1] < previous.box[1] \
+                    and not another_block(previous.box, line.box)
+                same = previous.paragraph == line.paragraph or next_column and line.starts is None and _open(blocks[-1].text) \
+                    and not _indented(lines, row, skip)
             if same:
                 blocks[-1].text = _ready.join(blocks[-1].text, text)
                 blocks[-1].rows += 1
@@ -293,7 +299,7 @@ def _page(lines, notes: list[str], figures=()) -> list[Blk]:
                 place(row)
                 blocks.append(Blk(kind, text, starts=line.starts, y=line.box[1] if line.box else None,
                                   x=(line.box[0], line.box[2]) if line.box else None))
-        previous = line
+        previous, previous_row = line, row
     place(len(lines))
     for index, block in enumerate(blocks):
         if block.kind == 'verse' and (index + 1 == len(blocks) or blocks[index + 1].kind != 'verse'
@@ -311,13 +317,14 @@ def _over(line, figure: Blk) -> bool:
 def _labels(lines, figure: Blk, skip) -> list[int]:
     """The rows of one or two words that the reader found inside the picture: a stray mark or a label, which belongs to the picture.
     Not a word the proofreader typed, and not a short row under a paragraph's rows: the box of a picture with text round it holds both."""
+    from . import _figures
+
     found, above = [], None
     for row, line in enumerate(lines):
         if row in skip or not line.box or line.kind in _SKIP:
             continue
         left, top, right, _ = line.box
-        goes_on = above is not None and 0 < top - above.box[1] < 2.5 * (above.box[3] - above.box[1]) and -.015 < above.box[2] - right < .07
-        if (line.kind == 'text' and line.by != 'user' and len(line.text.split()) <= 2 and not goes_on
+        if (_figures.is_label(line) and not _figures.ends_paragraph(line, above)
                 and figure.y <= top < figure.end and figure.x[0] <= left and right <= figure.x[1]):
             found.append(row)
         else:

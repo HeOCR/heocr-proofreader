@@ -18,13 +18,25 @@ def _side(line, cut):
 
 
 def _steady_right(lines):
-    edge = median(line.box[2] for line in lines)
-    return sum(abs(line.box[2] - edge) <= .016 for line in lines) * 2 >= len(lines)
+    """The rows begin at one edge, or at two: beside a picture at its right a column is narrower."""
+    edges = [line.box[2] for line in lines]
+    common = max(edges, key=lambda edge: sum(abs(other - edge) <= .016 for other in edges))
+    others = [edge for edge in edges if abs(edge - common) > .016]
+    if len(others) * 2 <= len(edges):
+        return True
+    second = max(others, key=lambda edge: sum(abs(other - edge) <= .016 for other in others))
+    return sum(abs(edge - second) > .016 for edge in others) * 4 <= len(edges)
 
 
 def _beside(a, b):
     """The two lines are printed in one row."""
     return min(a.box[3], b.box[3]) - max(a.box[1], b.box[1]) > .5 * min(a.box[3] - a.box[1], b.box[3] - b.box[1])
+
+
+def _next_to(line, other, height):
+    """Rows of two blocks side by side: small type beside larger type is seldom in the same row, but no row stands over the other."""
+    clear = other.box[0] >= line.box[2] or other.box[2] <= line.box[0]
+    return clear and abs((line.box[1] + line.box[3]) - (other.box[1] + other.box[3])) / 2 < height
 
 
 def _jumps(lines, cut):
@@ -145,7 +157,9 @@ def _column_cut(lines):
         across = sum(not side and top <= line.box[1] <= bottom for side, line in zip(sides, support))
         if across * 3 > len(pairs):
             continue
-        rank = across, -len(pairs), abs(cut - .5)
+        # Beside a picture the columns are narrower, and a strip there has no line across it. But the full rows above and below the
+        # picture do cross it, so all rows of the page are counted: the strip between the columns runs on through them.
+        rank = sides.count(0), -len(pairs), abs(cut - .5)
         if best is None or rank < best[0]:
             best = rank, cut, pairs, near_left, near_right
     if best is None:
@@ -177,7 +191,7 @@ def _arranged(lines, column, columns):
         if line.kind != 'text' or line.box[3] - line.box[1] > 1.2 * height:
             return False
         return any(any(0 < line.box[1] - other.box[1] < 3 * height for other in own)
-                   and any(_beside(line, other) for other in own)
+                   and any(_beside(line, other) or _next_to(line, other, height) for other in own)
                    and any(0 < other.box[1] - line.box[1] < 3 * height for other in own)
                    for side in (1, -1) if (own := [other for other in body if _side(other, cut) == side]))
 

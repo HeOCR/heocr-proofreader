@@ -28,10 +28,14 @@ def find(scan: Path, lines) -> list[tuple[float, float, float, float]]:
         paper = np.asarray(background, dtype=np.int16)
     pixels = np.asarray(gray, dtype=np.int16)
     ink = (pixels < 215) & (paper - pixels > 25)
+    whole, above = ink.copy(), None  # with the labels of drawings, which are part of them
     for line in lines:
         if line.box:
             x0, y0, x1, y1 = line.box
             ink[max(0, int(y0 * height) - 2):int(y1 * height) + 3, max(0, int(x0 * width) - 2):int(x1 * width) + 3] = False
+            if not is_label(line) or ends_paragraph(line, above):
+                whole[max(0, int(y0 * height) - 2):int(y1 * height) + 3, max(0, int(x0 * width) - 2):int(x1 * width) + 3] = False
+                above = line
     joined = _grown(ink)
     boxes = []
     for left, top, right, bottom in _areas(joined):
@@ -41,11 +45,75 @@ def find(scan: Path, lines) -> list[tuple[float, float, float, float]]:
         area = ink[top + 4:bottom - 3, left + 4:right - 3] if w > 0 and h > 0 else ink[:0, :0]
         if not area.size:
             continue
-        # text the reader missed has rows of ink with white between them; a picture is ink nearly throughout
+        # Text the reader missed has rows of ink with white between them. A photograph is ink nearly throughout. A diagram is open:
+        # less ink, but it goes on from row to row and from side to side, which a line of missed text or a frame does not.
         gaps = (area.mean(axis=1) < .02).mean()
-        if area.mean() >= .15 and gaps <= .15:
+        drawn = whole[top + 4:bottom - 3, left + 4:right - 3]
+        open_drawing = drawn.mean() >= .08 and (drawn.mean(axis=1) < .02).mean() <= .05 and (drawn.mean(axis=0) < .02).mean() <= .15
+        if area.mean() >= .15 and gaps <= .15 or open_drawing:
             boxes.append(((left + 4) / width, (top + 4) / height, (right - 3) / width, (bottom - 3) / height))
-    return sorted(boxes, key=lambda box: box[1])
+    boxes = [_with_labels(box, lines) for box in _bridged(boxes, lines)]
+    return sorted(_merged(boxes), key=lambda box: box[1])
+
+
+def _bridged(boxes, lines):
+    """The labels at both sides of a drawing can stand on its lines and cut it in two. Two parts with two labels between them are
+    one drawing; two photographs have one caption between them."""
+    labels = [line.box for line in lines if is_label(line)]
+
+    def touches(label, box):
+        return min(label[2], box[2]) - max(label[0], box[0]) > -.01 and min(label[3], box[3]) - max(label[1], box[1]) > -.015
+
+    out = []
+    for box in boxes:  # from the top down
+        for i, other in enumerate(out):
+            if sum(touches(label, box) and touches(label, other) for label in labels) >= 2:
+                out[i] = min(box[0], other[0]), min(box[1], other[1]), max(box[2], other[2]), max(box[3], other[3])
+                break
+        else:
+            out.append(box)
+    return out
+
+
+def _merged(boxes):
+    """A label can cut a drawing in two. Parts that lie mostly in each other's box are one picture."""
+    out = []
+    for box in sorted(boxes, key=lambda box: (box[0] - box[2]) * (box[3] - box[1])):  # the largest first
+        for i, other in enumerate(out):
+            shared = max(0, min(box[2], other[2]) - max(box[0], other[0])) * max(0, min(box[3], other[3]) - max(box[1], other[1]))
+            if shared > .5 * (box[2] - box[0]) * (box[3] - box[1]):
+                out[i] = min(box[0], other[0]), min(box[1], other[1]), max(box[2], other[2]), max(box[3], other[3])
+                break
+        else:
+            out.append(box)
+    return out
+
+
+def is_label(line) -> bool:
+    """A row of one or two words that nobody typed: beside or inside a drawing it is one of its labels."""
+    return bool(line.box and line.kind == 'text' and line.by != 'user' and 1 <= len(line.text.split()) <= 2)
+
+
+def ends_paragraph(line, above) -> bool:
+    """A short row under a paragraph's rows, beginning where they do: its last row, not a label."""
+    _, top, right, _ = line.box
+    return (above is not None and 0 < top - above.box[1] < 2.5 * (above.box[3] - above.box[1])
+            and -.015 < above.box[2] - right < .07)
+
+
+def _with_labels(box, lines):
+    """The box of the drawing with the labels that stand partly outside it: their letters were taken away with the text."""
+    above = None
+    for line in lines:
+        if not line.box:
+            continue
+        x0, y0, x1, y1 = line.box
+        if (is_label(line) and not ends_paragraph(line, above) and y0 < box[3] and box[1] < y1
+                and min(x1, box[2]) - max(x0, box[0]) > -.02):
+            box = min(x0, box[0]), min(y0, box[1]), max(x1, box[2]), max(y1, box[3])
+        else:
+            above = line
+    return box
 
 
 def _grown(ink):

@@ -21,7 +21,7 @@ from PIL import Image, ImageOps
 
 from heocr_proofreader.layout_marks import note_start
 from heocr_proofreader.layout_stanzas import poem_groups
-from heocr_proofreader.model import Box, Line, Reading, Word
+from heocr_proofreader.model import Box, Line, Reading, Word, another_block
 from heocr_proofreader.parts import PageJob, Progress, Reader
 from heocr_proofreader.reading._coverage import _components, recover
 from heocr_proofreader.reading._flow import order_columns, ragged_prose, split_rows
@@ -785,6 +785,20 @@ def _margins(boxes, tilt):
     return statistics.quantiles((box[0] - tilt * box[1] for box in boxes), n=5)[0], right
 
 
+def _beside_picture(lines, index, column, margin, tilt):
+    """Where the rows around this one begin. A picture at the right pushes them in, much further than an indent."""
+    def begins(line):
+        return line.box[2] - tilt * line.box[1]
+
+    line = lines[index]
+    if margin - begins(line) <= .1:
+        return margin
+    near = [begins(other) for other in (*lines[max(0, index - 2):index], *lines[index + 1:index + 3])
+            if other.box and other.words and other.kind == line.kind and column.get(id(other)) == column.get(id(line))
+            and abs(begins(other) - begins(line)) <= .1]
+    return max(*near, begins(line)) if len(near) >= 2 else margin
+
+
 def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginText, ...] = (),
            recognize=None) -> list[Line]:
     """Only call a line a heading or margin role when its geometry supports it."""
@@ -967,6 +981,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             if line.kind == previous.kind and line.kind in margins:
                 left, right = margins.get((line.kind, column.get(id(line))), margins[line.kind])
                 last_left, last_right = margins.get((line.kind, column.get(id(previous))), margins[line.kind])
+                if line.kind == 'text':  # Beside a picture the column is narrower, and so is its margin.
+                    right, last_right = _beside_picture(lines, index, column, right, tilt), _beside_picture(lines, at, column, last_right, tilt)
                 step = .025
                 if column.get(id(line)):  # An indent in a narrow column is narrow. It shows against the rows next to it.
                     after = next((other for other in lines[index + 1:] if other.box and other.words), line)
@@ -980,10 +996,10 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 stanza_gap = gap > 1.65 * spacing and line.box[1] - previous.box[3] > .65 * spacing
                 if id(line) in labels or stanza_gap and id(previous) not in labels:
                     paragraph += 1
-            elif line.kind != previous.kind or gap > normal * 1.8 or indent:
+            elif line.kind != previous.kind or gap > normal * 1.8 or indent or another_block(previous.box, line.box):
                 paragraph += 1
         line.paragraph = paragraph
-        previous = line
+        previous, at = line, index
     return lines
 
 

@@ -158,6 +158,39 @@ def test_columns_of_short_rows_are_put_in_order(edges):
     assert order(laid_out(mixed(*columns))) == order([line for rows in columns for line in rows])
 
 
+def interview(end='.'):
+    """Two columns of questions and answers of one to three rows, read straight across."""
+    columns = [column(name, *edge, rows=30) for name, edge in zip('אב', [(.52, .95), (.05, .48)])]
+    for shift, rows in enumerate(columns):
+        for i, line in enumerate(rows):
+            if (i + shift) % 5 in (1, 3):  # the last row of a paragraph
+                left, top, right, bottom = line.box
+                line.box = (left + (right - left) * (.3 + .08 * (i % 5)), top, right, bottom)
+                line.words[-1].text += end
+    return columns
+
+
+def test_an_interview_read_across_its_columns_is_put_in_order():
+    columns = interview()
+    page = [line for pair in zip(*columns) for line in pair]
+    assert order(laid_out(page)) == order([*columns[0], *columns[1]])
+
+
+def test_short_rows_that_end_no_sentence_stay_as_they_were_read():
+    page = [line for pair in zip(*interview(end='')) for line in pair]
+    assert order(laid_out(page)) == order(page)
+
+
+def test_rows_set_far_apart_are_one_paragraph():
+    """Each full row of a magazine set with much white between its rows became a paragraph of its own."""
+    rows = column('א', .1, .9, rows=20, step=.023)
+    rows[9].box = (.6, *rows[9].box[1:])
+    for line in rows[10:]:
+        line.box = (line.box[0], line.box[1] + .012, line.box[2], line.box[3] + .012)  # white between two paragraphs
+    laid_out(rows)
+    assert [line.paragraph for line in rows] == [0] * 10 + [1] * 10
+
+
 def test_a_newspaper_page_is_put_in_order_at_once():
     """Every place for a cut was tried on every pair of rows: 25 seconds for a page of six columns."""
     page = mixed(*[column(f'ט{n}ו', .06 + .146 * n, .19 + .146 * n, top=.05, rows=120, step=.0075) for n in reversed(range(6))])

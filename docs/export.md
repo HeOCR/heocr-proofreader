@@ -76,6 +76,8 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
 - One kind of quotation marks (`"` and `'`), gershayim, maqaf (`־` inside a word) and dash (`–` with a space each side, none between
   numbers); no space before `, . ; : ! ?`; Hebrew letter ligatures and doubled niqqud marks are normalised.
 - `**bold**` is bold, `^{12}` is superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
+- Light words printed on a dark box, as at the opening of a magazine column, are bold (`boxed.py` finds the boxes on the scan). Where the
+  proofreader typed bold marks in the line, those count instead.
 - Letter-spaced emphasis (four or more single letters with a space between, such as מ ו ד ג ש) is one bold word (`**מודגש**`): the
   Ben-Yehuda way to give printed letter-spacing. Shorter runs are left alone.
 - A caption (text beside a picture) has a green background. Latin text is a left-to-right run inside the right-to-left paragraph.

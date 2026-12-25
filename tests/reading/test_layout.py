@@ -190,6 +190,30 @@ def test_the_ordinary_reading_decides_about_columns(monkeypatch, tmp_path):
     assert reading.Heocr()._extract(PageJob('p', scan), 'old-print') is plain and len(asked) == 1
 
 
+def test_rows_that_the_photo_reader_joined_are_read_apart(monkeypatch, tmp_path):
+    """The words of a drawing were joined to the rows beside it, in both readers. A word parted from its row by a space is not that."""
+    from types import SimpleNamespace as N
+    import heocr
+
+    def document(rows, photo):
+        return N(pages=[N(index=0, width=1000, height=900, flags=['ocr_photo_pieces'] if photo else [])],
+                 blocks=[N(page=0, lines=[N(bbox=box) for box in rows])])
+
+    scan, model = tmp_path / 'scan.png', tmp_path / 'model.onnx'
+    Image.new('L', (1000, 900), 236).save(scan)
+    monkeypatch.setattr(reading, '_n2_model', lambda: (model, '0' * 64))
+    monkeypatch.setattr(reading, '_n2_runtime_available', lambda: True)
+    monkeypatch.setattr(reading, '_share_n2_session', lambda digest: None)
+    left, right = ([(x, 100 + 30 * y, x + 250, 120 + 30 * y) for y in range(20)] for x in (50, 700))
+    for at, white, apart in ((330, 30, True), (308, 8, False)):
+        labels = [(at, 100 + 30 * y, at + 80, 120 + 30 * y) for y in (4, 9, 14)]
+        joined = [(50, y0, x1, y1) for _, y0, x1, y1 in labels]
+        photo = document([*(row for row in left if row[1] not in [y0 for _, y0, *_ in labels]), *joined, *right], True)
+        ordinary = document([*left, *labels, *right], False)
+        monkeypatch.setattr(heocr, 'extract', lambda *a, ocr_photo_pieces=True, **k: photo if ocr_photo_pieces else ordinary)
+        for reader in (reading.Heocr(), reading.HeocrN2()):
+            assert reader._extract(PageJob('p', scan), 'modern-documents') is (ordinary if apart else photo)
+
 
 def test_a_page_of_plain_prose_is_read_once(monkeypatch, tmp_path):
     """The second reading only tells about columns. Two columns that the photo reader ran together still get it."""

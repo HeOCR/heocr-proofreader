@@ -11,6 +11,7 @@ import stat
 import statistics
 import threading
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from difflib import SequenceMatcher
 from functools import lru_cache
 from inspect import signature
@@ -19,6 +20,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from heocr_proofreader import boxed
 from heocr_proofreader.layout_marks import note_start
 from heocr_proofreader.layout_stanzas import poem_groups
 from heocr_proofreader.model import Box, Line, Reading, Word, another_block
@@ -785,6 +787,14 @@ def _margins(boxes, tilt):
     return statistics.quantiles((box[0] - tilt * box[1] for box in boxes), n=5)[0], right
 
 
+def _pitch(lines, column):
+    """How far the rows of prose stand from each other, each measured to the next one of its own column."""
+    rows = [line for line in lines if line.kind == 'text' and line.box and len(line.words) >= 4]
+    gaps = [below.box[1] - row.box[1] for row, below in zip(rows, rows[1:])
+            if below.box[1] > row.box[1] and column.get(id(row)) == column.get(id(below))]
+    return statistics.median(gaps) if len(gaps) >= 6 else 0
+
+
 def _beside_picture(lines, index, column, margin, tilt):
     """Where the rows around this one begin. A picture at the right pushes them in, much further than an indent."""
     def begins(line):
@@ -971,13 +981,14 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             own = [line.box for line in lines if line.kind == kind and line.box and line.words and column.get(id(line)) == place]
             if len(own) >= 4:
                 margins[kind, place] = _margins(own, tilt)
+    pitch = _pitch(lines, column)
     for index, line in enumerate(lines):
         if not line.words:
             line.paragraph = paragraph
             continue
         if previous and line.box and previous.box:
             gap = line.box[1] - previous.box[1]
-            indent = False
+            indent, wide = False, normal * 1.8
             if line.kind == previous.kind and line.kind in margins:
                 left, right = margins.get((line.kind, column.get(id(line))), margins[line.kind])
                 last_left, last_right = margins.get((line.kind, column.get(id(previous))), margins[line.kind])
@@ -989,6 +1000,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                     clear = min(previous.box[2], after.box[2]) - line.box[2] > .035 * (right - left)
                     step = min(step, (.035 if clear and column.get(id(after)) == column[id(line)] else .06) * (right - left))
                 shift, before = tilt * line.box[1], tilt * previous.box[1]
+                if line.kind == 'text' and previous.box[0] - before <= last_left + .06 * (last_right - last_left):
+                    wide = max(wide, min(1.35 * pitch, 2.6 * normal))  # Rows set far apart: a full row goes on in the next one.
                 # The row before an indent is full, or it is the short end of a paragraph of one row.
                 indent = line.box[2] - shift < right - step and (
                     previous.box[2] - before >= last_right - step or previous.box[0] - before > last_left + .06)
@@ -996,7 +1009,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 stanza_gap = gap > 1.65 * spacing and line.box[1] - previous.box[3] > .65 * spacing
                 if id(line) in labels or stanza_gap and id(previous) not in labels:
                     paragraph += 1
-            elif line.kind != previous.kind or gap > normal * 1.8 or indent or another_block(previous.box, line.box):
+            elif line.kind != previous.kind or gap > wide or indent or another_block(previous.box, line.box):
                 paragraph += 1
         line.paragraph = paragraph
         previous, at = line, index
@@ -1104,6 +1117,37 @@ def _white_strip(document, scan: Path) -> bool:
     return any(rows[i:i + size].mean(axis=0).max() > .8 for i in range(len(rows) - size + 1))
 
 
+def _ran_together(document, ordinary) -> int:
+    """How many rows of ``document`` hold two rows that ``ordinary`` reads side by side, with clear white between them."""
+    def rows(source):
+        return [(block.page or 0, *line.bbox) for block in source.blocks for line in block.lines or []]
+
+    def inside(part, whole):
+        return (part[0] == whole[0] and whole[2] < (part[2] + part[4]) / 2 < whole[4]
+                and min(part[3], whole[3]) - max(part[1], whole[1]) > .8 * (part[3] - part[1]))
+
+    parts, count = rows(ordinary), 0
+    for whole in rows(document):
+        own = sorted((part for part in parts if inside(part, whole)), key=lambda part: part[1])
+        count += any(b[1] - a[3] > a[4] - a[2] and min(a[4], b[4]) - max(a[2], b[2]) > .4 * min(a[4] - a[2], b[4] - b[2])
+                     for a, b in zip(own, own[1:]))
+    return count
+
+
+def _in_columns(job, doc, read):
+    """The reading to keep of a page that heocr took for a photo.
+
+    A page saved without its resolution, and old paper, count as photos. The photo reader reads the letters better, but it runs
+    narrow columns together, joins the words of a drawing to the text beside it and takes verse in two halves apart (heocr 0.4.0
+    to 0.4.24). When the ordinary reading sees such rows otherwise, the ordinary one is right. A page of plain prose needs no
+    second reading."""
+    if job.print == 'pointed' or not any('ocr_photo_pieces' in page.flags for page in doc.pages) or not (
+            _side_by_side(doc) or _white_strip(doc, job.scan)):
+        return doc
+    ordinary = read(ocr_photo_pieces=False)
+    return ordinary if _side_by_side(ordinary) != _side_by_side(doc) or _ran_together(doc, ordinary) >= 2 else doc
+
+
 def _without_rows_across(lines, size):
     """Faint small print can be cut into rows that stand upright across the printed lines. A Hebrew row is never much
     taller than wide, so such a row is dropped, and the printed lines are found again where nothing was read."""
@@ -1145,16 +1189,7 @@ class Heocr:
             return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
                                  repairs=False, ocr_model=model, **_line_reader_options(job), **(tell or {}), **more)
 
-        doc = read(**({'ocr_photo_pieces': False} if job.print == 'pointed' else {}))
-        if job.print != 'pointed' and any('ocr_photo_pieces' in page.flags for page in doc.pages) and (
-                _side_by_side(doc) or _white_strip(doc, job.scan)):
-            # heocr takes old paper for a photo. Its photo reader reads the letters better, but it runs narrow columns
-            # together and takes verse in two halves apart (heocr 0.4.0 and 0.4.1). When the ordinary reading sees the
-            # page otherwise, the ordinary one is right about it. A page of plain prose needs no second reading.
-            ordinary = read(ocr_photo_pieces=False)
-            if _side_by_side(ordinary) != _side_by_side(doc):
-                return ordinary
-        return doc
+        return _in_columns(job, read(**({'ocr_photo_pieces': False} if job.print == 'pointed' else {})), read)
 
     def _read_document(self, job: PageJob, cancel: threading.Event):
         share_calls(_processors)
@@ -1176,10 +1211,13 @@ class Heocr:
         result = queue.Queue(maxsize=1)
         def run():
             try:
-                doc, model, fallback = self._read_document(job, cancel)
-                if job.tell:
-                    job.tell(Progress('finish'))  # the rows heocr left out, and the order of them all
-                result.put((self._finish(job, doc, model, fallback, cancel), None))
+                with boxed.readable(job.scan) as scan:
+                    page = replace(job, scan=scan)
+                    doc, model, fallback = self._read_document(page, cancel)
+                    if job.tell:
+                        job.tell(Progress('finish'))  # the rows heocr left out, and the order of them all
+                    answer = self._finish(page, doc, model, fallback, cancel)
+                result.put((answer, None))
             except _cancelled():
                 pass  # nobody waits for the answer
             except Exception as exc:
@@ -1447,9 +1485,13 @@ class HeocrN2(Heocr):
             options['ocr_photo_pieces'] = False
         options.update(_line_reader_options(job), **(tell or {}))
         _share_n2_session(digest)
-        return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
-                             repairs=False, ocr_model=model,
-                             crnn_model=str(path), crnn_sha256=digest, **options)
+
+        def read(**more):
+            return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
+                                 repairs=False, ocr_model=model,
+                                 crnn_model=str(path), crnn_sha256=digest, **{**options, **more})
+
+        return _in_columns(job, read(), read)
 
 
 def local_readers() -> list[Reader]:

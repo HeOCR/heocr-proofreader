@@ -14,7 +14,7 @@ What the file has:
 * poetry: every line a paragraph of its own, stanzas apart, printed line numbers ``{5}`` kept in the margin;
 * a word cut at the end of a line is joined (with the lexicon, as in the proofreading-ready export);
 * one kind of quotation marks, gershayim, maqaf and dash; no space before ``, . ; : ! ?``;
-* bold (``**bold**``), superscript (``^{12}``) and Rashi script (``<r>text</r>``, the font Noto Rashi Hebrew);
+* bold (``**bold**``, and light words on a dark box), superscript (``^{12}``) and Rashi script (``<r>text</r>``, the font Noto Rashi Hebrew);
 * a picture with its caption, on a green background, next to it: never inside a paragraph, and a sentence goes on past them; Latin text as its own left-to-right run;
 * right-to-left throughout, in the font Narkisim.
 """
@@ -233,7 +233,7 @@ def _footnote_text(group) -> str:
     return text[len(mark):].strip() if mark else text
 
 
-def _page(lines, notes: list[str], figures=()) -> list[Blk]:
+def _page(lines, notes: list[str], figures=(), boxes=()) -> list[Blk]:
     lines = part_notes([line for line in lines if line.text.strip()])
     refs: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
     skip: set[int] = set()
@@ -250,11 +250,16 @@ def _page(lines, notes: list[str], figures=()) -> list[Blk]:
     waiting = sorted(((_row_after(lines, figure, skip), figure, rows, under) for figure, rows, under in waiting), key=lambda item: item[0])
 
     def text_of(row: int, line) -> str:
-        words = []
-        for col, token in enumerate(t for t in line.tokens if t.text.strip()):
+        words, tokens = [], [t for t in line.tokens if t.text.strip()]
+        # A heading is bold as it is, and bold marks that the proofreader typed count instead.
+        typed = line.kind == 'heading' or '**' in line.text or sum(other.text.count('**') for other in lines[:row]) % 2
+        strong = [not typed and any(_inside(token.box, box) for box in boxes) for token in tokens]
+        for col, token in enumerate(tokens):
             value = token.text
             for start, stop, number in sorted(refs.get((row, col), ()), reverse=True):
                 value = value[:start] + f'{REF_OPEN}{number}{REF_CLOSE}' + value[stop:]
+            if strong[col]:  # the words of one box are bold together
+                value = '**' * (col == 0 or not strong[col - 1]) + value + '**' * (col + 1 == len(tokens) or not strong[col + 1])
             words.append(value)
         return ' '.join(words)
 
@@ -434,6 +439,23 @@ def typed_notes(blocks: list[Blk], notes: list[str]) -> list[Blk]:
     return out
 
 
+def _inside(word, box) -> bool:
+    return bool(word) and box[0] < (word[0] + word[2]) / 2 < box[2] and box[1] < (word[1] + word[3]) / 2 < box[3]
+
+
+def _page_boxes(scan) -> list[tuple[float, float, float, float]]:
+    """The dark boxes with light words on a page's scan; none when there is no scan or it cannot be read."""
+    from PIL import Image
+
+    from heocr_proofreader import boxed
+
+    try:
+        with Image.open(scan) as image:
+            return boxed.find(image)
+    except Exception:  # like the pictures: the text is exported whatever goes wrong with one scan
+        return []
+
+
 def _page_figures(scan, lines) -> list[Blk]:
     """The pictures of a page cut from its scan, as blocks; none when there is no scan or it cannot be read."""
     from . import _figures
@@ -461,7 +483,7 @@ def pages_of(store) -> tuple[list[list[Blk]], list[str], int, list[str]]:
             continue
         strong += sum(t.mark == 'strong' for t in text.tokens())
         figures = _page_figures(store.scan(page), text.lines)
-        blocks = _page(text.lines, notes, figures)
+        blocks = _page(text.lines, notes, figures, _page_boxes(store.scan(page)))
         if blocks:
             pages.append(blocks)
     if complete := getattr(store, 'complete', None):  # a book that can change while the pictures are looked for

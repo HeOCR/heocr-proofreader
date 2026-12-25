@@ -111,7 +111,12 @@ def _is_full(lines):
     """Most rows of the column are full."""
     rows = sorted(lines, key=lambda line: line.box[1])
     edge = quantiles((line.box[0] for line in rows), n=10)[0]
-    return sum(_no_room(a, b, edge) for a, b in zip(rows, rows[1:])) >= .7 * (len(rows) - 1)
+    full = [_no_room(a, b, edge) for a, b in zip(rows, rows[1:])]
+    if sum(full) >= .7 * len(full):
+        return True
+    # Short paragraphs, as in an interview, have many short last rows. Those end a sentence, which the halves of a verse seldom do.
+    ended = sum(not room and row.text.rstrip('"”״\'’)').endswith(('.', '?', '!', ':')) for room, row in zip(full, rows))
+    return sum(full) >= .4 * len(full) and sum(full) + ended >= .85 * len(full)
 
 
 def _by_rows(pairs, place):

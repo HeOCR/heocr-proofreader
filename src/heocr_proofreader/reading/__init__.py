@@ -11,6 +11,7 @@ import stat
 import statistics
 import threading
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from difflib import SequenceMatcher
 from functools import lru_cache
 from inspect import signature
@@ -19,6 +20,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from heocr_proofreader import boxed
 from heocr_proofreader.layout_marks import note_start
 from heocr_proofreader.layout_stanzas import poem_groups
 from heocr_proofreader.model import Box, Line, Reading, Word, another_block
@@ -785,6 +787,14 @@ def _margins(boxes, tilt):
     return statistics.quantiles((box[0] - tilt * box[1] for box in boxes), n=5)[0], right
 
 
+def _pitch(lines, column):
+    """How far the rows of prose stand from each other, each measured to the next one of its own column."""
+    rows = [line for line in lines if line.kind == 'text' and line.box and len(line.words) >= 4]
+    gaps = [below.box[1] - row.box[1] for row, below in zip(rows, rows[1:])
+            if below.box[1] > row.box[1] and column.get(id(row)) == column.get(id(below))]
+    return statistics.median(gaps) if len(gaps) >= 6 else 0
+
+
 def _beside_picture(lines, index, column, margin, tilt):
     """Where the rows around this one begin. A picture at the right pushes them in, much further than an indent."""
     def begins(line):
@@ -971,13 +981,14 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             own = [line.box for line in lines if line.kind == kind and line.box and line.words and column.get(id(line)) == place]
             if len(own) >= 4:
                 margins[kind, place] = _margins(own, tilt)
+    pitch = _pitch(lines, column)
     for index, line in enumerate(lines):
         if not line.words:
             line.paragraph = paragraph
             continue
         if previous and line.box and previous.box:
             gap = line.box[1] - previous.box[1]
-            indent = False
+            indent, wide = False, normal * 1.8
             if line.kind == previous.kind and line.kind in margins:
                 left, right = margins.get((line.kind, column.get(id(line))), margins[line.kind])
                 last_left, last_right = margins.get((line.kind, column.get(id(previous))), margins[line.kind])
@@ -989,6 +1000,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                     clear = min(previous.box[2], after.box[2]) - line.box[2] > .035 * (right - left)
                     step = min(step, (.035 if clear and column.get(id(after)) == column[id(line)] else .06) * (right - left))
                 shift, before = tilt * line.box[1], tilt * previous.box[1]
+                if line.kind == 'text' and previous.box[0] - before <= last_left + .06 * (last_right - last_left):
+                    wide = max(wide, min(1.35 * pitch, 2.6 * normal))  # Rows set far apart: a full row goes on in the next one.
                 # The row before an indent is full, or it is the short end of a paragraph of one row.
                 indent = line.box[2] - shift < right - step and (
                     previous.box[2] - before >= last_right - step or previous.box[0] - before > last_left + .06)
@@ -996,7 +1009,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 stanza_gap = gap > 1.65 * spacing and line.box[1] - previous.box[3] > .65 * spacing
                 if id(line) in labels or stanza_gap and id(previous) not in labels:
                     paragraph += 1
-            elif line.kind != previous.kind or gap > normal * 1.8 or indent or another_block(previous.box, line.box):
+            elif line.kind != previous.kind or gap > wide or indent or another_block(previous.box, line.box):
                 paragraph += 1
         line.paragraph = paragraph
         previous, at = line, index
@@ -1176,10 +1189,13 @@ class Heocr:
         result = queue.Queue(maxsize=1)
         def run():
             try:
-                doc, model, fallback = self._read_document(job, cancel)
-                if job.tell:
-                    job.tell(Progress('finish'))  # the rows heocr left out, and the order of them all
-                result.put((self._finish(job, doc, model, fallback, cancel), None))
+                with boxed.readable(job.scan) as scan:
+                    page = replace(job, scan=scan)
+                    doc, model, fallback = self._read_document(page, cancel)
+                    if job.tell:
+                        job.tell(Progress('finish'))  # the rows heocr left out, and the order of them all
+                    answer = self._finish(page, doc, model, fallback, cancel)
+                result.put((answer, None))
             except _cancelled():
                 pass  # nobody waits for the answer
             except Exception as exc:

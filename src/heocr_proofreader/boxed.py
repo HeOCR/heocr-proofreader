@@ -55,7 +55,7 @@ def find(image) -> list[tuple[float, float, float, float]]:
         if w < 1.2 * h or w < .03 * width:
             continue
         inside, solid = pixels[box[1]:box[3], box[0]:box[2]], dark[box[1]:box[3], box[0]:box[2]]
-        if not .45 <= solid.mean() <= .93 or inside[solid].std() > 26:
+        if not .45 <= solid.mean() <= .96 or inside[solid].std() > 26:
             continue  # a rule or a bar without words, or a part of a photograph
         light = inside > (np.median(inside[solid]) + paper) / 2
         # Letters: several light shapes, nearly all of one height, standing clear of the rim.

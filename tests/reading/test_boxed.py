@@ -29,6 +29,12 @@ def test_a_dark_box_with_light_words_is_found_in_its_place():
     assert box == pytest.approx((.7, 200 / 1400, .9, 238 / 1400), abs=.004)
 
 
+def test_a_box_with_much_dark_round_small_words_is_found():
+    with magazine('') as page:
+        ImageDraw.Draw(page).text((720, 210), 'HARBOUR OPENS', font=ImageFont.load_default(17), fill='white')
+        assert len(boxed.find(page)) == 1
+
+
 @pytest.mark.parametrize('kind', ['no words', 'photograph', 'light box', 'plain page', 'black page'])
 def test_other_dark_places_are_no_boxes(kind):
     with magazine('' if kind == 'no words' else 'HARBOUR OPENS', (225, 215, 190) if kind == 'light box' else BROWN) as page:

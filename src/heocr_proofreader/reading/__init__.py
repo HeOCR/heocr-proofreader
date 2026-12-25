@@ -1117,6 +1117,37 @@ def _white_strip(document, scan: Path) -> bool:
     return any(rows[i:i + size].mean(axis=0).max() > .8 for i in range(len(rows) - size + 1))
 
 
+def _ran_together(document, ordinary) -> int:
+    """How many rows of ``document`` hold two rows that ``ordinary`` reads side by side, with clear white between them."""
+    def rows(source):
+        return [(block.page or 0, *line.bbox) for block in source.blocks for line in block.lines or []]
+
+    def inside(part, whole):
+        return (part[0] == whole[0] and whole[2] < (part[2] + part[4]) / 2 < whole[4]
+                and min(part[3], whole[3]) - max(part[1], whole[1]) > .8 * (part[3] - part[1]))
+
+    parts, count = rows(ordinary), 0
+    for whole in rows(document):
+        own = sorted((part for part in parts if inside(part, whole)), key=lambda part: part[1])
+        count += any(b[1] - a[3] > a[4] - a[2] and min(a[4], b[4]) - max(a[2], b[2]) > .4 * min(a[4] - a[2], b[4] - b[2])
+                     for a, b in zip(own, own[1:]))
+    return count
+
+
+def _in_columns(job, doc, read):
+    """The reading to keep of a page that heocr took for a photo.
+
+    A page saved without its resolution, and old paper, count as photos. The photo reader reads the letters better, but it runs
+    narrow columns together, joins the words of a drawing to the text beside it and takes verse in two halves apart (heocr 0.4.0
+    to 0.4.24). When the ordinary reading sees such rows otherwise, the ordinary one is right. A page of plain prose needs no
+    second reading."""
+    if job.print == 'pointed' or not any('ocr_photo_pieces' in page.flags for page in doc.pages) or not (
+            _side_by_side(doc) or _white_strip(doc, job.scan)):
+        return doc
+    ordinary = read(ocr_photo_pieces=False)
+    return ordinary if _side_by_side(ordinary) != _side_by_side(doc) or _ran_together(doc, ordinary) >= 2 else doc
+
+
 def _without_rows_across(lines, size):
     """Faint small print can be cut into rows that stand upright across the printed lines. A Hebrew row is never much
     taller than wide, so such a row is dropped, and the printed lines are found again where nothing was read."""
@@ -1158,16 +1189,7 @@ class Heocr:
             return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
                                  repairs=False, ocr_model=model, **_line_reader_options(job), **(tell or {}), **more)
 
-        doc = read(**({'ocr_photo_pieces': False} if job.print == 'pointed' else {}))
-        if job.print != 'pointed' and any('ocr_photo_pieces' in page.flags for page in doc.pages) and (
-                _side_by_side(doc) or _white_strip(doc, job.scan)):
-            # heocr takes old paper for a photo. Its photo reader reads the letters better, but it runs narrow columns
-            # together and takes verse in two halves apart (heocr 0.4.0 and 0.4.1). When the ordinary reading sees the
-            # page otherwise, the ordinary one is right about it. A page of plain prose needs no second reading.
-            ordinary = read(ocr_photo_pieces=False)
-            if _side_by_side(ordinary) != _side_by_side(doc):
-                return ordinary
-        return doc
+        return _in_columns(job, read(**({'ocr_photo_pieces': False} if job.print == 'pointed' else {})), read)
 
     def _read_document(self, job: PageJob, cancel: threading.Event):
         share_calls(_processors)
@@ -1463,9 +1485,13 @@ class HeocrN2(Heocr):
             options['ocr_photo_pieces'] = False
         options.update(_line_reader_options(job), **(tell or {}))
         _share_n2_session(digest)
-        return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
-                             repairs=False, ocr_model=model,
-                             crnn_model=str(path), crnn_sha256=digest, **options)
+
+        def read(**more):
+            return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
+                                 repairs=False, ocr_model=model,
+                                 crnn_model=str(path), crnn_sha256=digest, **{**options, **more})
+
+        return _in_columns(job, read(), read)
 
 
 def local_readers() -> list[Reader]:

@@ -83,6 +83,11 @@ This can reunite halves that the local reading separated with a footnote.
 When a vote would leave a measured word empty, the draft keeps the word
 from that box and marks it softly. A genuinely unread line still needs review.
 
+When the two local readers put the same rows in a different order, the second
+reader's rows are matched to the draft's rows by their place on the scan and
+follow the draft's order before words are aligned. A row with no match stays
+behind the row it followed. The draft keeps the order of its own reader.
+
 With only the two local readers, a measured row supplied by the peer can
 be displayed for review between two neighbouring rows they both read.
 A narrow inline label or note-reference fragment belongs to the adjacent

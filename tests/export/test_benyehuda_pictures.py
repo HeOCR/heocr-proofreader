@@ -75,6 +75,40 @@ def test_a_caption_on_two_rows_is_one_caption():
     assert blocks[2].text == 'השוק הישן ביום חמישי לפני רדת הגשם'
 
 
+@pytest.mark.parametrize('stamp', [False, True])
+def test_two_short_rows_under_a_drawing_on_its_own_page_are_its_caption(stamp):
+    """Nothing but a drawing on the page: the rows under it are in the text's own type. A stamp in the corner was read as a letter."""
+    page = [row('s', 'ב', .01, (.03, .15), tall=.07)] if stamp else []
+    page += [row('c', 'הבית הקטן של האופה.', .75, None, x=(.27, .68), tall=.03, paragraph=1),
+             row('d', '"כיכר הלחם"', .78, None, x=(.38, .56), tall=.023, paragraph=2)]
+    blocks = _benyehuda._page(page, [], [picture(.1, .73, (.08, .92))])
+    assert shape(blocks)[-2:] == [('figure', ''), ('caption', 'הבית הקטן של האופה. "כיכר הלחם"')]
+    assert len(blocks) == (3 if stamp else 2)
+
+
+def test_a_caption_row_that_was_read_in_pieces_is_one_row():
+    """The reader gave the second row first and the first row in three pieces."""
+    page = [row('d', '"כיכר הלחם"', .774, None, x=(.39, .565), tall=.023),
+            row('a', 'הבית הקטן של', .754, None, x=(.42, .684), tall=.022, paragraph=2),
+            row('b', 'האופה', .752, None, x=(.37, .418), tall=.015, paragraph=3),
+            row('c', 'הזקן.', .752, None, x=(.275, .345), tall=.014, paragraph=4)]
+    blocks = _benyehuda._page(page, [], [picture(.12, .734, (.087, .93))])
+    assert shape(blocks) == [('figure', ''), ('caption', 'הבית הקטן של האופה הזקן. "כיכר הלחם"')]
+
+
+def test_the_rows_of_two_columns_under_a_picture_are_not_one_row():
+    page = [*column('א', (.52, .95), steps(.5, 4), 1), *column('ב', (.05, .485), steps(.5, 4), 2)]
+    blocks = _benyehuda._page(page, [], [picture(.1, .49, (.05, .95))])
+    assert not any('א0' in block.text and 'ב0' in block.text for block in blocks)
+
+
+def test_a_centred_row_under_a_picture_does_not_take_the_text_below_it():
+    caption = row('c', 'הבית הקטן', .5, None, x=(.65, .82), paragraph=1)
+    said = [row('d', 'מי שם ?', .52, None, x=(.66, .81), paragraph=2), *column('ב', RIGHT, steps(.54, 4), 3)]
+    blocks = _benyehuda._page([caption, *said], [], [picture(.1, .49, RIGHT)])
+    assert [block.text for block in blocks if block.kind == 'caption'] == ['הבית הקטן']
+
+
 def test_the_paragraph_after_a_picture_stays_one_of_its_own():
     """The sentence above it has ended, or the row under it is indented."""
     ended = _benyehuda._page([*column('א', RIGHT, steps(.1, 4), 1), *column('ב', RIGHT, steps(.5, 5), 2)], [], [picture(.23, .48, RIGHT)])

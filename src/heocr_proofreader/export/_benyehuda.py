@@ -25,7 +25,7 @@ import re
 import tempfile
 import unicodedata
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from statistics import median
 from xml.sax.saxutils import escape
@@ -355,7 +355,38 @@ def _indented(lines, row: int, skip) -> bool:
                 and .012 < after.box[2] - line.box[2] < .1)
 
 
+def _beside(a, b) -> bool:
+    """Two boxes in one printed row."""
+    return min(a[3], b[3]) - max(a[1], b[1]) > .5 * min(a[3] - a[1], b[3] - b[1])
+
+
 def _caption(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool]:
+    """The rows of the picture's caption from the top down, and whether they stand under it. A short row that was read in pieces
+    is taken as one row."""
+    width = figure.x[1] - figure.x[0]
+    loose = sorted((row for row, line in enumerate(lines) if row not in skip and line.box and line.kind == 'text' and line.by != 'user'
+                    and _over(line, figure) and (line.box[1] >= figure.end - .01 or line.box[3] <= figure.y + .01)),
+                   key=lambda row: -lines[row].box[2])
+    joined, pieces = list(lines), {}
+    while loose:
+        own = [loose.pop(0)]
+        box = lines[own[0]].box
+        for row in [*loose]:
+            other = lines[row].box
+            if _beside(box, other) and -.01 <= box[0] - other[2] <= .04 and box[2] - other[0] <= .6 * width:
+                own.append(row)
+                loose.remove(row)
+                box = other[0], min(box[1], other[1]), box[2], max(box[3], other[3])
+        if len(own) > 1:
+            pieces[min(own)] = own
+            joined[min(own)] = replace(lines[min(own)], tokens=[token for row in own for token in lines[row].tokens], box=box)
+    found, under = _caption_rows(joined, figure, skip | {row for head, own in pieces.items() for row in own if row != head}, figures)
+    if not any(_beside(joined[a].box, joined[b].box) for a, b in zip(found, found[1:])):
+        found = sorted(found, key=lambda row: joined[row].box[1])
+    return [piece for row in found for piece in pieces.get(row, [row])], under
+
+
+def _caption_rows(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool]:
     """The rows of the picture's caption, and whether they stand under it. Without a clear sign that it is one, a line stays text."""
     text = [line for line in lines if line.box and line.kind == 'text' and len(line.text.split()) >= 3]
     height = median(line.box[3] - line.box[1] for line in text) if text else 1.0
@@ -378,8 +409,10 @@ def _caption(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool]:
         return tall(line) < .75 * height or len(line.text) >= 12 and broad(line) < .82 * letter and tall(line) < 1.1 * height
 
     def cut_short(row):
-        """The text before the row stops in the middle of a sentence."""
-        before = next((line for index, line in reversed([*enumerate(lines[:row])]) if index not in skip and line.kind not in _SKIP), None)
+        """The text before the row stops in the middle of a sentence. One letter alone is no text: a stamp or a stain was read as one."""
+        before = next((line for index, line in reversed([*enumerate(lines[:row])]) if index not in skip and line.kind not in _SKIP
+                       and not (index in group and line.box[1] > lines[row].box[1])  # the caption's lower row, given first
+                       and (line.by == 'user' or len(line.text.strip()) > 1)), None)
         return before is not None and before.kind == 'text' and _open(before.text)
 
     for under in (True, False):
@@ -403,9 +436,14 @@ def _caption(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool]:
         if len(group) <= 6 and not wide and sum(small(lines[row]) for row in group) * 2 > len(group):
             return group, under  # smaller type
         nearest = lines[rows[0]]
+
+        def centred(line):
+            return (line.box[2] - line.box[0] <= .6 * width
+                    and abs((line.box[0] + line.box[2]) / 2 - (figure.x[0] + figure.x[1]) / 2) <= min(.1, .15 * width))
         # A row in the text's own type that has a full stop is the text's, if the sentence before it had none, or if only white marks it.
-        if len(nearest.text.split()) <= 6 and not (cut_short(rows[0]) and not _open(nearest.text)) and nearest.box[2] - nearest.box[0] <= .6 * width \
-                and abs((nearest.box[0] + nearest.box[2]) / 2 - (figure.x[0] + figure.x[1]) / 2) <= min(.1, .15 * width):
+        if len(nearest.text.split()) <= 6 and not (cut_short(rows[0]) and not _open(nearest.text)) and centred(nearest):
+            if len(group) <= 3 and after is None and all(centred(lines[row]) for row in group):
+                return group, under  # a few short lines in the middle, and no text beyond them
             return rows[:1], under  # a short line in the middle
         last = lines[group[-1]].box[1]
         parted = after is not None and any(last < other.y < lines[after].box[1] and _over(lines[group[-1]], other) for other in figures)

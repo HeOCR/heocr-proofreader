@@ -198,3 +198,43 @@ def test_a_newspaper_page_is_put_in_order_at_once():
     start = time.process_time()
     order_columns(page)
     assert time.process_time() - start < 2
+
+
+def test_a_row_read_in_two_pieces_and_one_out_of_its_place_go_back_into_their_column():
+    right, left = column('ימין', .52, .95), column('שמאל', .05, .48)
+    ends = printed('קצה השורה', .10 + 7 * .02, .05, .20)
+    left[7].box = (.23, *left[7].box[1:])
+    lines = [*right, left[-1], *left[:-1], ends]
+    lines = laid_out(lines)
+    assert lines == [*right, *left[:8], ends, *left[8:]]
+    assert len({line.paragraph for line in lines}) == 1
+
+
+def test_a_large_quotation_that_stands_out_of_its_column_does_not_move_the_margin():
+    right, left = column('ימין', .52, .92, rows=24), column('שמאל', .05, .48, rows=24)
+    for i, line in enumerate(right[4:14]):  # beside a round picture
+        line.box = (.52 + .02 * min(i, 9 - i) + .1, *line.box[1:])
+    quotation = [printed('הגשם ירד על הבתים', .10 + i * .02, .60, .95, .024) for i in (20, 22)]
+    lines = laid_out([*right[:20], *quotation, *left])
+    assert len({line.paragraph for line in right[:20]}) == 1
+
+
+def test_a_large_quotation_with_rows_of_the_column_beside_it_stands_after_the_column():
+    right, left = column('ימין', .52, .95), column('שמאל', .05, .48)
+    for line in right[8:12]:
+        line.box = (.52, line.box[1], .66, line.box[3])
+    quotation = printed('הגשם ירד על הבתים', .10 + 9 * .02, .70, .97, .024)
+    lines = laid_out([*right[:9], quotation, *right[9:], *left])
+    assert lines == [*right, quotation, *left]
+
+
+def test_a_caption_across_the_strip_with_rows_beside_it_does_not_part_the_page():
+    right, left = column('ימין', .52, .95), column('שמאל', .05, .48)
+    for rows, edges in ((right, (.80, .95)), (left, (.05, .20))):
+        for line in rows[6:14]:
+            line.box = (edges[0], line.box[1], edges[1], line.box[3])
+    caption = printed('נמל קטן בקצה המפרץ', .10 + 13 * .02, .30, .78)
+    caption.kind = 'caption'
+    lines = [*right[:14], *left[:14], caption, *right[14:], *left[14:]]
+    order_columns(lines)
+    assert lines == [*right, *left, caption]

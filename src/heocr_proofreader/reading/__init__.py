@@ -1147,7 +1147,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             own += [line.box for line in lines if line.kind == 'verse' and line.box and line.words]
         margins[kind] = _margins(own, tilt)
         for place in {column[id(line)] for line in lines if column.get(id(line))}:  # Each printed column has its own margins.
-            own = [line.box for line in lines if line.kind == kind and line.box and line.words and column.get(id(line)) == place]
+            own = [line.box for line in lines if line.kind == kind and line.box and line.words and column.get(id(line)) == place
+                   and line.box[3] - line.box[1] < 1.5 * normal]  # A quotation in large type can stand out of its column.
             if len(own) >= 4:
                 margins[kind, place] = _margins(own, tilt)
     pitch = _pitch(lines, column)
@@ -1176,7 +1177,13 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 # The row before an indent is full, or it is the short end of a paragraph of one row.
                 indent = line.box[2] - shift < right - step and (
                     previous.box[2] - before >= last_right - step or previous.box[0] - before > last_left + .06)
-            if line.kind == previous.kind == 'verse':
+            # The second piece of a row that was read in two goes on from the first.
+            pieces = (line.kind == previous.kind == 'text' and column.get(id(line)) == column.get(id(previous))
+                      and (column.get(id(line)) or art is not None and art.any()) and line.box[2] <= previous.box[0]
+                      and abs(sum(line.box[1::2]) - sum(previous.box[1::2])) < normal and previous.box[0] - line.box[2] < 3 * normal)
+            if pieces:
+                pass
+            elif line.kind == previous.kind == 'verse':
                 stanza_gap = gap > 1.65 * spacing and line.box[1] - previous.box[3] > .65 * spacing
                 if id(line) in labels or stanza_gap and id(previous) not in labels:
                     paragraph += 1

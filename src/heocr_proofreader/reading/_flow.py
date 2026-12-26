@@ -190,11 +190,19 @@ def prose_columns(lines) -> bool:
 
 
 def _down(lines):
-    """One column from the top down. Where the lines do not stand under each other it is not one, and the reader's order stays."""
-    down = sorted(lines, key=lambda line: line.box[1])
-    apart = sum(min(a.box[2], b.box[2]) - max(a.box[0], b.box[0]) < .5 * min(a.box[2] - a.box[0], b.box[2] - b.box[0])
-                for a, b in zip(down, down[1:]))
-    return down if apart * 20 <= len(lines) else list(lines)
+    """One column from the top down. Where the lines do not stand under each other it is not one, and the reader's order stays. A row that
+    was read in two pieces is read from right to left."""
+    rows = []
+    for line in sorted(lines, key=lambda line: line.box[1] + line.box[3]):
+        if rows and all(_beside(line, other) and (line.box[2] <= other.box[0] or line.box[0] >= other.box[2]) for other in rows[-1]):
+            rows[-1].append(line)
+        else:
+            rows.append([line])
+    if sum(len(row) > 1 for row in rows) * 10 > len(rows):
+        return list(lines)
+    spans = [(min(line.box[0] for line in row), max(line.box[2] for line in row)) for row in rows]
+    apart = sum(min(a[1], b[1]) - max(a[0], b[0]) < .5 * min(a[1] - a[0], b[1] - b[0]) for a, b in zip(spans, spans[1:]))
+    return [line for row in rows for line in sorted(row, key=lambda line: -line.box[2])] if apart * 20 <= len(lines) else list(lines)
 
 
 def _aside(line, own, height):
@@ -202,9 +210,17 @@ def _aside(line, own, height):
     It does not belong in the middle of a sentence."""
     if line.box[3] - line.box[1] > 6 * height and line.box[2] - line.box[0] < .1:
         return True
+    tall = line.box[3] - line.box[1]
+    if tall > 1.6 * height and line.words and any(other.words and other.box[3] - other.box[1] < 1.3 * height and _next_to(line, other, height)
+                                                  for other in own):
+        return True  # a quotation in large type, with the rows of the column beside it
     if line.kind == 'caption' or not line.words or len(line.words) > 2:
         return line.kind == 'caption'
-    apart = 1.5 * (line.box[3] - line.box[1])
+    apart, middle = 1.5 * min(tall, height), (line.box[0] + line.box[2]) / 2
+    if any(other.kind != 'caption' and height / 2 < abs(other.box[1] - line.box[1]) < 3 * height
+           and (len(other.words) > 2 and other.box[0] < middle < other.box[2] or abs(other.box[2] - line.box[2]) < .3 * height)
+           for other in own):
+        return False  # the rows over it or under it reach there, or begin there: it is a row of the text, or the end of one
     return any(other.kind != 'caption' and len(other.words) > len(line.words) and _next_to(line, other, height)
                and max(other.box[0] - line.box[2], line.box[0] - other.box[2]) > apart for other in own)
 
@@ -222,7 +238,7 @@ def _arranged(lines, column, columns):
         """The columns go on beside it: a caption between them, not a title above them."""
         if _boxed_in(line, lines, height):
             return True
-        if line.kind != 'text' or line.box[3] - line.box[1] > 1.2 * height:
+        if line.kind not in ('text', 'caption') or line.box[3] - line.box[1] > 1.2 * height:
             return False
         return any(any(0 < line.box[1] - other.box[1] < 3 * height for other in own)
                    and any(_beside(line, other) or _next_to(line, other, height) for other in own)
@@ -256,7 +272,8 @@ def _arranged(lines, column, columns):
         if section is not None and not (sides[1] and sides[-1]):
             whole += section
             continue
-        result += sorted(whole, key=lambda line: place[id(line)])
+        for side, own in groupby(sorted(whole, key=lambda line: place[id(line)]), key=side_of):
+            result += _down(list(own)) if side else own
         whole = []
         # The text goes on in the next column. A box of text between the columns would cut a sentence in two, so it comes after them.
         box = [line for line in sides[0] if line.words and _boxed_in(line, lines, height)]

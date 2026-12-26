@@ -393,11 +393,12 @@ class Api:
                 entry = {"id": path.name, "title": path.stem, "total": 0, "done": None,
                          "page": 1, "started": False, "opened": ""}
                 try:
-                    book = store.book()
+                    lost = store.without_details()  # its book.json may still be on its way from another computer: write none
+                    book = store.as_found() if lost else store.book()
                     saved = self._positions.get(book.id, {})
                     if not isinstance(saved, dict):
                         saved = {}
-                    progress = book.progress
+                    progress = None if lost else book.progress
                     saved_page = saved.get("page")
                     position = book.pages.index(saved_page) if saved_page in book.pages else (progress.first if progress else 0)
                     entry.update(title=book.title, total=progress.total if progress else len(book.pages),
@@ -870,7 +871,7 @@ class Api:
                 continue
             store = Store(path)
             try:
-                if not store.cloud_only():
+                if not store.cloud_only() and not store.without_details():
                     stores.append(store)
             except OSError:
                 continue
@@ -1313,7 +1314,7 @@ class Api:
         if sys.platform == "darwin":
             command = ["/usr/bin/open", "-R", str(target)]
         elif sys.platform == "win32":
-            command = ["explorer", f"/select,{target}"]
+            command = f'explorer /select,"{target}"'  # Explorer wants the quotes round the path only, not round it all
         else:
             command = ["xdg-open", str(target.parent)]
         try:

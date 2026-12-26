@@ -137,7 +137,7 @@ def test_pasted_text_stands_in_for_the_api(tmp_path):
 def test_a_whole_book_is_pasted_only_after_reading(tmp_path):
     session = open_madeup(tmp_path, services=False)
     try:
-        session._closing.set()  # nothing is read
+        session.close()  # nothing more is read, and what was being read is done
         for p in PAGES:
             for f in (session.store.page_folder(p) / "readings").glob("*.json"):
                 f.unlink()

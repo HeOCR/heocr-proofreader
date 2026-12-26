@@ -904,11 +904,23 @@ def _corner_folio(lines, gray, normal, spacing, recognize):
     return None
 
 
+def _read_twice(whole, part) -> bool:
+    """``part`` stands inside the longer row ``whole``, and its words are there too."""
+    inside = min(whole.box[2], part.box[2]) - max(whole.box[0], part.box[0]) > .9 * (part.box[2] - part.box[0])
+    if not inside or part.box[2] - part.box[0] > .9 * (whole.box[2] - whole.box[0]):
+        return False
+    same = SequenceMatcher(None, part.text, whole.text, autojunk=False).get_matching_blocks()
+    return sum(block.size for block in same if block.size > 2) >= .8 * len(part.text)
+
+
 def _one_row(lines, pieces, gray, recognize):
     """Read the pieces of one printed row again as a whole. The first of them becomes the row and the others go.
     When the whole can't be read, the pieces that have words are joined, and the unread ones stay to be seen."""
     box = tuple(pick(piece.box[side] for piece in pieces) for side, pick in enumerate((min, min, max, max)))
     answer = (_read_margin_crops(gray, recognize, [box]) or [''])[0]
+    doubles = {id(b) for b in pieces for a in pieces if a is not b and a.words and b.words and _read_twice(a, b)}
+    lines[:] = [line for line in lines if id(line) not in doubles]
+    pieces = [piece for piece in pieces if id(piece) not in doubles]
     known = sum(char.isalnum() for piece in pieces for char in piece.text)
     if sum(char.isalnum() for char in answer) < .7 * known:
         pieces = sorted((piece for piece in pieces if piece.words), key=lambda piece: -piece.box[2])

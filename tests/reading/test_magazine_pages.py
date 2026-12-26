@@ -257,3 +257,12 @@ def test_the_pieces_of_a_head_that_cannot_be_read_as_one_are_joined():
     page.row('הים', 40, 535)
     page.book()
     assert [line.text for line in page.laid(lambda crops: [''] * len(crops)) if line.box[1] < .07] == ['מסע אל הים']
+
+
+def test_a_part_of_a_row_that_was_read_twice_is_not_joined_to_it_again():
+    whole = Line([Word(word) for word in 'שוק הדגים הישן ליד נמל קטן'.split()], box=(.30, .40, .80, .412))
+    part = Line([Word(word) for word in 'שוק הדגים הישן'.split()], box=(.55, .402, .80, .411))
+    lines = [whole, part]
+    with Image.new('L', (1000, 1400), 'white') as gray:
+        reading._one_row(lines, [whole, part], gray, lambda image, boxes: ['' for _ in boxes])
+    assert [line.text for line in lines] == ['שוק הדגים הישן ליד נמל קטן'] and lines[0].box == (.30, .40, .80, .412)

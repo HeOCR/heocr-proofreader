@@ -25,6 +25,7 @@ import re
 import tempfile
 import unicodedata
 import zipfile
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
@@ -42,6 +43,7 @@ BEN_YEHUDA = 'ben-yehuda'
 # The mark at the place of a picture (section 10 of the typing guidelines), red in the Word file: the one place to change it.
 # ``file`` is the number of the scan in the book, ``picture`` the number of the picture in that scan.
 PICTURE_MARK, PICTURE_COLOR = 'תמונה {picture} קובץ {file}', 'FF0000'
+TABLE_MARK = 'טבלה {picture} קובץ {file}'  # a ruled table that was not read: the guidelines ask to type it
 
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -72,6 +74,7 @@ class Blk:
     rows: int = 1  # how many lines the block has been joined from
     end: float = 0.0  # a 'figure': where it ends on the page (0 to 1)
     image: bytes = b''  # a 'figure': the picture as JPEG; empty when its place is marked with the text
+    table: bool = False  # a 'figure': a ruled table that was not read
     size: tuple[int, int] = (0, 0)  # and its size in pixels
 
 
@@ -246,7 +249,8 @@ def _page(lines, notes: list[str], figures=(), boxes=()) -> list[Blk]:
         skip.update(range(place, place + len(group)))
     waiting = []  # the pictures: the row each one goes before, and the rows of its caption
     for figure in figures:
-        skip.update(_labels(lines, figure, skip))
+        if not figure.table:  # what was read of a table is text
+            skip.update(_labels(lines, figure, skip))
         rows, under = _caption(lines, figure, skip, figures)
         skip.update(rows)
         waiting.append((figure, rows, under))
@@ -471,7 +475,7 @@ def _page_figures(scan, lines, cut=True) -> list[Blk]:
         blocks = []
         for box in found:
             data, size = _figures.crop(scan, box) if cut else (b'', (0, 0))
-            blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size))
+            blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size, table=_figures.is_table(scan, box)))
         return blocks
     except Exception:  # the pictures are a bonus: whatever goes wrong with one scan, the text is still exported
         return []
@@ -480,7 +484,7 @@ def _page_figures(scan, lines, cut=True) -> list[Blk]:
 def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str], int, list[str]]:
     """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
     book, undone, strong, pages, notes = store.book(), [], 0, [], []
-    marked: dict[int, int] = {}  # the pictures of each scan so far: both pages of a spread are in one
+    marked = Counter()  # the pictures and the tables of each scan so far: both pages of a spread are in one
     for page in book.pages:
         if store.page(page).state != 'done':
             undone.append(page)
@@ -491,12 +495,12 @@ def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str],
         figures = _page_figures(store.scan(page), text.lines, cut=pictures == 'picture')
         blocks = _page(text.lines, notes, figures, _page_boxes(store.scan(page)))
         if pictures == 'none':
-            blocks = [block for block in blocks if block.kind != 'figure']
+            blocks = [block for block in blocks if block.kind != 'figure' or block.table]
         file = store.page(page).source_index
         for block in blocks:
             if block.kind == 'figure':
-                marked[file] = marked.get(file, 0) + 1
-                block.text = PICTURE_MARK.format(picture=marked[file], file=file + 1)
+                marked[file, block.table] += 1
+                block.text = (TABLE_MARK if block.table else PICTURE_MARK).format(picture=marked[file, block.table], file=file + 1)
         if blocks:
             pages.append(blocks)
     if complete := getattr(store, 'complete', None):  # a book that can change while the pictures are looked for

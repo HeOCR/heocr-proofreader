@@ -242,12 +242,18 @@ def test_a_ruled_table_is_no_picture_and_keeps_its_words(tmp_path, rows, cols, w
                 draw.rectangle((at, y, at + 8, y + 18), fill=20)
             lines.append(boxed(f't{row}-{col}', ' '.join([f'תא{row}', f'טור{col}'][:words]),
                                (x / 1000, y / 1400, (x + .6 * wide) / 1000, (y + 18) / 1400), paragraph=len(lines)))
-    store = book(tmp_path, lines)
+    store, target = book(tmp_path, lines), tmp_path / 'out.docx'
     scan.rotate(lean, fillcolor=248).save(store.scan('p1'))
-    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
-    found = texts(read(tmp_path / 'out.docx'))
+    export_docx(store, target, preset='ben-yehuda')
+    found = texts(read(target))
     assert not any('קובץ' in text for text in found)
     assert sorted(' '.join(found).split()) == sorted(' '.join(line.text for line in lines).split())
+    # Nothing was read in it: a mark says that a table is to be typed here, also when pictures are not marked.
+    store = book(tmp_path / 'unread', [boxed('a', 'פסקה לפני הטבלה .', (.1, .05, .9, .07))])
+    scan.rotate(lean, fillcolor=248).save(store.scan('p1'))
+    for pictures in ('mark', 'none'):
+        export_docx(store, target, preset='ben-yehuda', pictures=pictures)
+        assert texts(read(target)) == ['פסקה לפני הטבלה.', 'טבלה 1 קובץ 1']
 
 
 def test_a_page_with_only_text_has_no_pictures(tmp_path):

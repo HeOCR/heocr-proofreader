@@ -66,8 +66,8 @@ def _gaps(line: TextLine) -> list[tuple[int, float, bool]]:
     width, found = line.box[2] - line.box[0], []
     for i, (right, left) in enumerate(zip(tokens, tokens[1:]), 1):
         others = [broad(token) for token in tokens if token is not right and token is not left and token.exact]
-        clear = False
-        if right.exact and left.exact and len(others) >= 2:
+        clear = right.box[0] - left.box[2] >= .6 * (line.box[3] - line.box[1])  # the reader measured the white on the scan
+        if not clear and right.exact and left.exact and len(others) >= 2:
             usual = median(others)
             extra = right.box[2] - left.box[0] - usual * (letters(right) + letters(left))
             both = sorted((broad(right), broad(left)))
@@ -81,7 +81,7 @@ def _halves(rows: list[TextLine]) -> dict[str, int]:
     if len(rows) < 3 or not all(row.box for row in rows):
         return {}
     left, right = min(row.box[0] for row in rows), max(row.box[2] for row in rows)
-    gaps = {row.id: [gap for gap in _gaps(row) if .25 < (gap[1] - left) / (right - left) < .75] for row in rows}
+    gaps = {row.id: [gap for gap in _gaps(row) if .4 < (gap[1] - left) / (right - left) < .6] for row in rows}
     measured = sum(sum(token.exact for token in row.tokens) >= 4 for row in rows)
     clear = [(ident, middle) for ident, own in gaps.items() for _, middle, shown in own if shown]
     if not clear:

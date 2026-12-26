@@ -29,6 +29,7 @@ from heocr_proofreader.parts import PageJob, Progress, Reader
 from heocr_proofreader.reading._apart import over_each_other, part_page, pictures, without_pictures
 from heocr_proofreader.reading._coverage import _components, recover
 from heocr_proofreader.reading._flow import ends_short, order_columns, prose_in_columns, prose_round_a_picture, ragged_prose, split_rows
+from heocr_proofreader.reading._halves import verse_in_halves, without_poems
 from heocr_proofreader.reading._folio import _letter_height, find_folios
 from heocr_proofreader.reading._note_marks import add_note_marks
 from heocr_proofreader.reading._shared_calls import share_calls
@@ -1145,6 +1146,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             line.kind = 'verse'
     if not full:
         _verse_page(lines, normal, spacing)
+    with image.convert('L') as gray:
+        verse_in_halves(lines, gray, normal, spacing)
     column = order_columns(lines)
     ragged_prose(lines, column)
     prose_in_columns(lines, column, below_rule)
@@ -1469,6 +1472,8 @@ class Heocr:
                 lines[:] = _without_rows_across(lines, image.size)
                 rows = table_rows(doc, image, spread_words, recognize)
                 lines[:] = without_doubles(lines, rows)
+                with image.convert('L') as gray:
+                    rows = without_poems(lines, rows, gray)
                 art = pictures(image)
 
                 def read(gray, boxes):

@@ -32,6 +32,7 @@ from heocr_proofreader.reading._flow import ends_short, order_columns, prose_in_
 from heocr_proofreader.reading._folio import _letter_height, find_folios
 from heocr_proofreader.reading._note_marks import add_note_marks
 from heocr_proofreader.reading._shared_calls import share_calls
+from heocr_proofreader.reading._sideways import put_beside, sideways
 from heocr_proofreader.reading._tables import covered, put_back, table_rows, without_doubles
 from heocr_proofreader.reading._type import SQUARE, Print, coloured, differ
 
@@ -1477,9 +1478,11 @@ class Heocr:
                 lines[:], rows = part_page(lines, rows, image, art, read)
                 recover(without_pictures(covered(image, rows), art), lines, recognize, cancel, pointed=job.print == 'pointed')
                 lines[:] = over_each_other(lines, image, read)
+                strips = sideways(lines, image, recognize)
                 if cancel.is_set():
                     return Reading(self.id, self.family, 'failed', reason='cancelled')
                 self._layout(job.page, lines, image, recognize, art)
+                put_beside(lines, strips)
                 for line, source in scored:
                     _attach_confidence(line, source)
                 if not cancel.is_set() and (digits := _digit_reader()):

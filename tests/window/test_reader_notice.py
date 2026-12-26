@@ -29,3 +29,17 @@ assert.equal(readerNotice(disabled, {...view, readings: [{status:"failed", reaso
 assert.equal(readerNotice(book, {...view, page:{state:"done"}}, new Set(["gemini"])), null);
 """
     subprocess.run([shutil.which("node"), "-"], input=selector + script, text=True, check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node is needed to run the browser’s status selector")
+def test_a_wide_scan_that_was_kept_whole_may_be_two_pages():
+    script = """
+const assert = require("node:assert/strict");
+const page = {side: "whole", width: 2900, height: 2260, state: "ready"};
+assert.equal(mayBeTwoPages(page), true);
+assert.equal(mayBeTwoPages({...page, width: 1600}), false);
+assert.equal(mayBeTwoPages({...page, side: "right"}), false);
+assert.equal(mayBeTwoPages({...page, width: 0, height: 0}), false);
+for (const state of ["open", "done"]) assert.equal(mayBeTwoPages({...page, state}), false);
+"""
+    subprocess.run([shutil.which("node"), "-"], input=(UI / "reader-notice.js").read_text(encoding="utf-8") + script, text=True, check=True)

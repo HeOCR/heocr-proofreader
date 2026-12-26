@@ -250,6 +250,11 @@ function updatePageStatus(view) {
   $("done").disabled = !view.text || view.page.state === "done";
   $("page-print").value = view.page.print ?? state.book.print;
   $("page-print").disabled = view.page.state === "done";
+  const twoPages = mayBeTwoPages(view.page);
+  const splitLabel = $("split").querySelector("span");
+  splitLabel.dataset.t = twoPages ? "splitTwoPages" : "splitScan";
+  splitLabel.textContent = t(splitLabel.dataset.t);
+  $("split").classList.toggle("suggested", twoPages);
   drawReviewStatus();
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, reader_family_count: families};

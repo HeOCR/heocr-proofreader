@@ -39,6 +39,7 @@ from . import _ready
 from ._notes import paired_notes, part_notes
 
 BEN_YEHUDA = 'ben-yehuda'
+PICTURE_PLACE = '[תמונה]'  # what stands at the place of a picture, in the Word file and the text file: the one place to change it
 
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -68,7 +69,7 @@ class Blk:
     x: tuple[float, float] | None = None  # the first line's left and right edge (0 to 1)
     rows: int = 1  # how many lines the block has been joined from
     end: float = 0.0  # a 'figure': where it ends on the page (0 to 1)
-    image: bytes = b''  # a 'figure': the picture as JPEG
+    image: bytes = b''  # a 'figure': the picture as JPEG; empty when only its place is marked
     size: tuple[int, int] = (0, 0)  # and its size in pixels
 
 
@@ -456,8 +457,9 @@ def _page_boxes(scan) -> list[tuple[float, float, float, float]]:
         return []
 
 
-def _page_figures(scan, lines) -> list[Blk]:
-    """The pictures of a page cut from its scan, as blocks; none when there is no scan or it cannot be read."""
+def _page_figures(scan, lines, cut=True) -> list[Blk]:
+    """The pictures of a page as blocks, cut from its scan or (without ``cut``) only their places; none when there is no scan
+    or it cannot be read."""
     from . import _figures
 
     try:
@@ -466,14 +468,14 @@ def _page_figures(scan, lines) -> list[Blk]:
         found = _figures.find(scan, lines)
         blocks = []
         for box in found:
-            data, size = _figures.crop(scan, box)
+            data, size = _figures.crop(scan, box) if cut else (b'', (0, 0))
             blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size))
         return blocks
     except Exception:  # the pictures are a bonus: whatever goes wrong with one scan, the text is still exported
         return []
 
 
-def pages_of(store) -> tuple[list[list[Blk]], list[str], int, list[str]]:
+def pages_of(store, pictures=False) -> tuple[list[list[Blk]], list[str], int, list[str]]:
     book, undone, strong, pages, notes = store.book(), [], 0, [], []
     for page in book.pages:
         if store.page(page).state != 'done':
@@ -482,7 +484,7 @@ def pages_of(store) -> tuple[list[list[Blk]], list[str], int, list[str]]:
         if not text:
             continue
         strong += sum(t.mark == 'strong' for t in text.tokens())
-        figures = _page_figures(store.scan(page), text.lines)
+        figures = _page_figures(store.scan(page), text.lines, cut=pictures)
         blocks = _page(text.lines, notes, figures, _page_boxes(store.scan(page)))
         if blocks:
             pages.append(blocks)
@@ -627,7 +629,9 @@ def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | Non
     body, used = [], []
     media = media if media is not None else []
     for block in blocks:
-        if block.kind == 'figure':
+        if block.kind == 'figure' and not block.image:
+            body.append(_para(_run(PICTURE_PLACE), jc='center'))
+        elif block.kind == 'figure':
             media.append(block.image)
             body.append(_para(_drawing(len(media), block.size), jc='center', after=60))
         elif block.kind == 'verse':
@@ -676,14 +680,15 @@ STYLES = (
 )
 
 
-def export(store, target: Path) -> dict:
-    """Write the book as a Ben-Yehuda Word file. Returns {"pages", "undone", "strong"} like the other Word exports."""
+def export(store, target: Path, *, pictures: bool = False) -> dict:
+    """Write the book as a Ben-Yehuda Word file. Returns {"pages", "undone", "strong"} like the other Word exports.
+    ``pictures``: the pictures themselves, cut from the scans, instead of a mark at their places."""
     from . import _check_editor_lock
 
     target = Path(target)
     _check_editor_lock(target)
     ODD[0] = 0
-    pages, undone, strong, notes = pages_of(store)
+    pages, undone, strong, notes = pages_of(store, pictures)
     media: list[bytes] = []
     body, footnotes = document_parts(paragraphs(pages), notes, media)
     ns = (f'xmlns:w="{W}" xmlns:r="{R}"')
@@ -733,7 +738,7 @@ def export(store, target: Path) -> dict:
 def text_of(blocks: list[Blk], notes: list[str]) -> str:
     """The same paragraphs, joins and tidying as the Word file, as plain text: a blank line between paragraphs, a heading
     and a caption on lines of their own, verse a line each with a blank line between stanzas, a footnote reference as ``[n]``
-    and the notes listed after the text, numbered in the order of their references. Pictures are left out."""
+    and the notes listed after the text, numbered in the order of their references. A picture is ``PICTURE_PLACE``."""
     body, used = [], []
 
     def refs(text: str) -> str:
@@ -746,8 +751,6 @@ def text_of(blocks: list[Blk], notes: list[str]) -> str:
 
     verse = []
     for block in blocks:
-        if block.kind == 'figure':
-            continue
         if block.kind == 'verse':
             match = _NUMBER.match(block.text)
             line = refs(tidy(_NUMBER.sub('', block.text)))
@@ -759,7 +762,7 @@ def text_of(blocks: list[Blk], notes: list[str]) -> str:
         if verse:
             body.append('\n'.join(verse))
             verse = []
-        body.append(refs(block.text))
+        body.append(PICTURE_PLACE if block.kind == 'figure' else refs(block.text))
     if verse:
         body.append('\n'.join(verse))
     for index, number in enumerate(used, 1):

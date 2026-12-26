@@ -46,6 +46,8 @@ class Settings:
     """To ask GitHub once a day whether a newer version is out (``updates``). Only the person's own click sets "yes"."""
     review_file: Literal["typed", "ben-yehuda"] = "typed"
     """Reviewing a typed Word file, the corrected file is that file with the corrections in it, or a new Ben-Yehuda file."""
+    by_pictures: Literal["place", "picture"] = "place"
+    """In a Ben-Yehuda Word file: a mark where each picture stands, or the picture itself, cut from the scan."""
     review_list: Literal["word", "csv", "text"] = "word"  # the list of changes beside it
     review_small: Literal["after", "show", "hide"] = "after"
     """A typed word that differs from the print only in niqqud, punctuation or ו/י: marked softly, to look at after the

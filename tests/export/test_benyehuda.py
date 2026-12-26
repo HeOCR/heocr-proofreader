@@ -3,7 +3,7 @@
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from heocr_proofreader.export import _benyehuda, export_docx
+from heocr_proofreader.export import _benyehuda, export_docx, export_text
 from heocr_proofreader.model import Page, PageText, TextLine, Token
 from heocr_proofreader.store import Store
 
@@ -164,7 +164,7 @@ def test_pictures_are_cut_from_the_scan_and_placed_with_their_caption(tmp_path):
     scan.paste(Image.effect_noise((400, 300), 90).convert('RGB'), (200, 300))
     scan.save(store.scan('p1'))
     target = tmp_path / 'out.docx'
-    export_docx(store, target, preset='ben-yehuda')
+    export_docx(store, target, preset='ben-yehuda', pictures=True)
     with ZipFile(target) as archive:
         names = archive.namelist()
         picture = Image.open(io.BytesIO(archive.read('word/media/image1.jpg')))
@@ -176,13 +176,36 @@ def test_pictures_are_cut_from_the_scan_and_placed_with_their_caption(tmp_path):
     assert order == ['פסקה לפני התמונה.', 'drawing', 'איור 1: כיתוב לתמונה', 'פסקה אחרי התמונה.']
 
 
+def test_a_picture_is_a_mark_at_its_place_unless_it_is_asked_for(tmp_path):
+    import random
+
+    from PIL import Image
+
+    store = book(tmp_path, [
+        boxed('a', 'פסקה לפני התמונה .', (.1, .05, .9, .09)),
+        boxed('c', 'איור 1: כיתוב לתמונה', (.3, .62, .7, .66), 'caption', 2),
+        boxed('b', 'פסקה אחרי התמונה .', (.1, .75, .9, .79), paragraph=3),
+    ])
+    random.seed(1)
+    scan = Image.new('RGB', (800, 1000), 'white')
+    scan.paste(Image.effect_noise((400, 300), 90).convert('RGB'), (200, 300))
+    scan.save(store.scan('p1'))
+    expected = ['פסקה לפני התמונה.', _benyehuda.PICTURE_PLACE, 'איור 1: כיתוב לתמונה', 'פסקה אחרי התמונה.']
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    with ZipFile(tmp_path / 'out.docx') as archive:
+        assert not [n for n in archive.namelist() if n.startswith('word/media')]
+    assert texts(read(tmp_path / 'out.docx')) == expected
+    export_text(store, tmp_path / 'out.txt', preset='ben-yehuda')
+    assert (tmp_path / 'out.txt').read_text('utf-8') == '\n\n'.join(expected) + '\n'
+
+
 def test_a_page_with_only_text_has_no_pictures(tmp_path):
     from PIL import Image
 
     store = book(tmp_path, [boxed('a', 'רק טקסט .', (.1, .05, .9, .09))])
     Image.new('RGB', (800, 1000), 'white').save(store.scan('p1'))
     target = tmp_path / 'out.docx'
-    export_docx(store, target, preset='ben-yehuda')
+    export_docx(store, target, preset='ben-yehuda', pictures=True)
     with ZipFile(target) as archive:
         assert not [n for n in archive.namelist() if n.startswith('word/media')]
 
@@ -198,7 +221,7 @@ def test_lines_of_text_the_reader_missed_are_not_taken_for_a_picture(tmp_path):
             draw.rectangle((x, 300 + row * 30, x + 9, 318 + row * 30), fill='black')
     scan.save(store.scan('p1'))
     target = tmp_path / 'out.docx'
-    export_docx(store, target, preset='ben-yehuda')
+    export_docx(store, target, preset='ben-yehuda', pictures=True)
     with ZipFile(target) as archive:
         assert not [n for n in archive.namelist() if n.startswith('word/media')]
 
@@ -214,7 +237,7 @@ def test_a_real_scan_with_a_picture_and_a_caption(tmp_path):
     store = book(tmp_path, [boxed(f'l{i}', row[4], tuple(row[:4])) for i, row in enumerate(rows)])
     shutil.copy(folder / 'palmarion-1898-moon.jpg', store.scan('p1'))
     target = tmp_path / 'out.docx'
-    export_docx(store, target, preset='ben-yehuda')
+    export_docx(store, target, preset='ben-yehuda', pictures=True)
     with ZipFile(target) as archive:
         assert [n for n in archive.namelist() if n.startswith('word/media')] == ['word/media/image1.jpg']
     document = read(target)

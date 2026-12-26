@@ -2875,6 +2875,8 @@ function exportRange() {
 function showExportKind() {
   const kind = $("export-kind").value;
   $("layout-option").hidden = kind === "by" || kind === "textby" || kind === "typed";
+  $("pictures-option").hidden = kind !== "by" && !(kind === "typed" && state.reviewFile === "ben-yehuda");
+  $("export-pictures").checked = state.byPictures === "picture";
   $("marks-option").hidden = !["text", "textby"].includes(kind);
   $("export-range").hidden = kind === "typed";  // the typed file is given back whole
   const hint = {ready: "exportHintReady", by: "exportHintBy", text: "exportHintText", textby: "exportHintText"}[kind];
@@ -2882,6 +2884,9 @@ function showExportKind() {
   drawUnread();
 }
 $("export-kind").onchange = showExportKind;
+$("export-pictures").onchange = event => act(async () => {
+  state.byPictures = (await request("preference", "by_pictures", event.target.checked ? "picture" : "place")).by_pictures;
+});
 $("export-first").oninput = $("export-last").oninput = drawUnread;
 $("export-read-all").onclick = () => act(async () => {
   await call("read_all", true);
@@ -3519,6 +3524,7 @@ async function ready() {
     setShare(settings.scan_share);
     state.updates = settings.updates;
     state.reviewFile = settings.review_file;
+    state.byPictures = settings.by_pictures;
     state.reviewList = settings.review_list;
     state.reviewSmall = settings.review_small;
     $("updates-ask").hidden = state.updates !== "unasked";

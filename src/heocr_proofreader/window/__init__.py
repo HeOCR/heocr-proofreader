@@ -33,7 +33,7 @@ UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "related_word", "looked",
     "set_book", "set_page_print", "replace_words", "set_split", "read_all", "read_again", "paste", "completion", "history",
-    "reference_diff", "keep_text",
+    "reference_diff", "keep_text", "found_pictures",
 }
 REFERENCE_MAX_BYTES = 32 * 1024 * 1024
 
@@ -75,7 +75,7 @@ def page_html(bridge: str = "") -> str:
         return (UI / name).read_text(encoding="utf-8")
 
     strings = json.dumps(_strings(), ensure_ascii=True).replace("<", "\\u003c")
-    script = f"{bridge}\nconst STRINGS = {strings};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('proofreader.js')}\n{read('credits.js')}"
+    script = f"{bridge}\nconst STRINGS = {strings};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('pictures.js')}\n{read('proofreader.js')}\n{read('credits.js')}"
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
 
     def font_url(match: re.Match[str]) -> str:

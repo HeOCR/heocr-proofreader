@@ -104,7 +104,7 @@ def test_a_table_goes_back_between_the_lines_around_it():
                                              'ולא בשבת', 'אחרי הטבלה', 'וסוף']
     assert [line.paragraph for line in lines] == [0, 0, 1, 2, 3, 4, 5, 5, 6, 6]
     # Nothing of the table is left for the search for print that was not read.
-    assert min(_tables.covered(scan, found).convert('L').getdata()) > 200
+    assert _tables.covered(scan, found).convert("L").getextrema()[0] > 200
     assert _tables.covered(scan, []) is scan
 
 

@@ -15,6 +15,7 @@ import re
 from dataclasses import dataclass
 
 from heocr_proofreader import marks as typed
+from heocr_proofreader.pictures import shown
 
 READY = 'proofreading-ready'
 LAYOUT = 'layout'
@@ -105,6 +106,7 @@ def ready_pages(store) -> tuple[list[list[Block]], list[str], int]:
         text = store.text(page)
         if not text:
             continue
+        text = shown(text)
         strong += sum(t.mark == 'strong' for t in text.tokens())
         if blocks := page_blocks(text.lines):
             pages.append(blocks)

@@ -358,14 +358,19 @@ function drawPage(view) {
     if (columns.has(line.id)) row.append(el("p", t(columns.get(line.id)), "column-label"));
     if (line.by === "user" && line.tokens.every(token => token.by === "user")) row.classList.add("added-line");
     if (index && line.paragraph !== list[index - 1].paragraph) row.classList.add("paragraph");
+    const inPicture = view.in_picture?.includes(line.id);
+    if (inPicture) {
+      row.classList.add("in-picture");
+      row.title = t("inPictureHelp");
+    }
     const number = button(String(index + 1), event => {
       if (state.selectingLines) toggleKindLine(line.id);
       else act(() => openLine(line.id, event.detail === 0));
     }, "line-number");
     number.dataset.line = line.id;
     lineNodes.set(line.id, number);
-    if (!["text", "verse"].includes(line.kind)) {
-      number.dataset.kindLabel = t(line.kind);
+    if (inPicture || !["text", "verse"].includes(line.kind)) {
+      number.dataset.kindLabel = t(inPicture ? "inPicture" : line.kind);
     }
     number.title = t("line", {number: index + 1});
     number.setAttribute("aria-label", t("lineWithKind", {number: index + 1, kind: t(line.kind)}));
@@ -408,6 +413,7 @@ function drawPage(view) {
   positionEditor();
   drawReaderStatus();
   drawReaderButton();
+  drawPictures();
   scheduleFit(true);
   if ($("readers-dialog").open) drawReaders();
 }
@@ -2060,6 +2066,7 @@ async function showRelatedWord(editor) {
 }
 
 function openEditor(editor) {
+  if (pictures.on) setPictureMode(false);  // the editor opens a gap in the scan
   state.editor = editor;
   $("related-word").hidden = true;
   const {mode, id, number, choices, text, reason} = editor;
@@ -3360,6 +3367,7 @@ divider.onkeyup = event => {
 };
 
 const frame = $("image-frame");
+startPictures();
 let drag;
 frame.onpointerdown = event => {
   if (event.button !== 0 || event.target.closest("#scan-band")) return;

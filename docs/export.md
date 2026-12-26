@@ -92,6 +92,9 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   the captions stay. The app remembers the choice. A caption is a line the proofreader marked as one, or a short centred line just under
   or over the picture. A heuristic: dense areas only, so a faint line drawing may be missed, and a page of text the reader missed is not
   taken for a picture (it has gaps between its rows).
+- The proofreader can mark pictures on the scan (the button above it; `window/ui/pictures.js`): draw a box, move it, size it, take it away,
+  or say that something the app found is no picture. What they said goes before what is found there (`pictures.py`), and the rows inside
+  a marked picture are left out of every kind of export.
 - A ruled table (rules in both directions; the sides can be open) is a Word table, as section 10 asks, its first column on the right. A
   cell over several columns is one cell; one over several rows is not known. In the text file a row is a line, with ` | ` between the
   cells. heocr gives the words of the cells; `reading/_tables.py` puts them in the page's text, a row to a line, or a line for every

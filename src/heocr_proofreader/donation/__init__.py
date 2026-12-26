@@ -16,7 +16,7 @@ from typing import BinaryIO
 
 from PIL import Image
 
-from heocr_proofreader import __version__, net, settings as app_settings
+from heocr_proofreader import __version__, net, pictures, settings as app_settings
 from heocr_proofreader.marks import MARKUP_VERSION, has_marks
 from heocr_proofreader.settings import Settings, app_folder
 from heocr_proofreader.store import Store
@@ -271,7 +271,7 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
             return False
 
         lines, raised = [], []
-        for line in text.lines:
+        for line in pictures.shown(text).lines:
             line_text = line.text
             if not line_text.strip():
                 continue

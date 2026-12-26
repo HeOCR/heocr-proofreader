@@ -134,7 +134,13 @@ INLINE_ICONS
         <button id="zoom-fit" class="icon-button" data-title="fit"><svg class="ico" aria-hidden="true"><use href="#icon-fit-width"/></svg></button>
         <button id="zoom-in" class="icon-button" data-title="zoomIn"><svg class="ico" aria-hidden="true"><use href="#icon-zoom-in"/></svg></button>
         <div class="spacer"></div>
+        <button id="mark-pictures" class="quiet-button" type="button" aria-pressed="false" data-title="markPicturesHelp"><svg class="ico" aria-hidden="true"><use href="#icon-image-file"/></svg><span data-t="markPictures"></span></button>
         <button id="split" class="quiet-button" data-title="splitScan"><svg class="ico" aria-hidden="true"><use href="#icon-cut"/></svg><span data-t="splitScan"></span></button>
+      </div>
+      <div id="picture-bar" hidden>
+        <p data-t="pictureHint"></p>
+        <button id="add-picture" type="button" data-t="addPicture"></button>
+        <button id="pictures-ready" type="button" data-t="picturesReady"></button>
       </div>
       <div id="scan" tabindex="0" data-label="scan">
         <div id="image-frame" hidden>
@@ -148,6 +154,7 @@ INLINE_ICONS
           <div id="scan-bottom" class="scan-part" hidden><img id="image-tail" draggable="false" alt=""></div>
           <span id="scan-row" aria-hidden="true" hidden></span>
           <span id="scan-mark" class="box" hidden></span>
+          <div id="picture-layer" tabindex="-1" role="group" data-label="markPictures" hidden></div>
         </div>
         <p id="scan-status" role="status"></p>
       </div>

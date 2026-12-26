@@ -39,6 +39,10 @@ from . import _ready
 from ._notes import paired_notes, part_notes
 
 BEN_YEHUDA = 'ben-yehuda'
+# The mark at the place of a picture (section 10 of the typing guidelines), red in the Word file: the one place to change it.
+# ``file`` is the number of the scan in the book, ``picture`` the number of the picture in that scan.
+PICTURE_MARK, PICTURE_COLOR = 'תמונה {picture} קובץ {file}', 'FF0000'
+TABLE_MARK = 'טבלה {picture} קובץ {file}'  # a ruled table that was not read: the guidelines ask to type it
 
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -68,7 +72,8 @@ class Blk:
     x: tuple[float, float] | None = None  # the first line's left and right edge (0 to 1)
     rows: int = 1  # how many lines the block has been joined from
     end: float = 0.0  # a 'figure': where it ends on the page (0 to 1)
-    image: bytes = b''  # a 'figure': the picture as JPEG
+    image: bytes = b''  # a 'figure': the picture as JPEG; empty when its place is marked with the text
+    table: bool = False  # a 'figure': a ruled table that was not read
     size: tuple[int, int] = (0, 0)  # and its size in pixels
 
 
@@ -243,7 +248,8 @@ def _page(lines, notes: list[str], figures=(), boxes=()) -> list[Blk]:
         skip.update(range(place, place + len(group)))
     waiting = []  # the pictures: the row each one goes before, and the rows of its caption
     for figure in figures:
-        skip.update(_labels(lines, figure, skip))
+        if not figure.table:  # what was read of a table is text
+            skip.update(_labels(lines, figure, skip))
         rows, under = _caption(lines, figure, skip, figures)
         skip.update(rows)
         waiting.append((figure, rows, under))
@@ -456,8 +462,9 @@ def _page_boxes(scan) -> list[tuple[float, float, float, float]]:
         return []
 
 
-def _page_figures(scan, lines) -> list[Blk]:
-    """The pictures of a page cut from its scan, as blocks; none when there is no scan or it cannot be read."""
+def _page_figures(scan, lines, cut=True) -> list[Blk]:
+    """The pictures of a page as blocks, cut from its scan or (without ``cut``) only their places; none when there is no scan
+    or it cannot be read."""
     from . import _figures
 
     try:
@@ -466,15 +473,17 @@ def _page_figures(scan, lines) -> list[Blk]:
         found = _figures.find(scan, lines)
         blocks = []
         for box in found:
-            data, size = _figures.crop(scan, box)
-            blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size))
+            data, size = _figures.crop(scan, box) if cut else (b'', (0, 0))
+            blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size, table=_figures.is_table(scan, box)))
         return blocks
     except Exception:  # the pictures are a bonus: whatever goes wrong with one scan, the text is still exported
         return []
 
 
-def pages_of(store) -> tuple[list[list[Blk]], list[str], int, list[str]]:
+def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str], int, list[str]]:
+    """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
     book, undone, strong, pages, notes = store.book(), [], 0, [], []
+    marked: dict[tuple[int, bool], int] = {}  # the pictures and the tables of each scan so far: both pages of a spread are in one
     for page in book.pages:
         if store.page(page).state != 'done':
             undone.append(page)
@@ -482,8 +491,15 @@ def pages_of(store) -> tuple[list[list[Blk]], list[str], int, list[str]]:
         if not text:
             continue
         strong += sum(t.mark == 'strong' for t in text.tokens())
-        figures = _page_figures(store.scan(page), text.lines)
+        figures = _page_figures(store.scan(page), text.lines, cut=pictures == 'picture')
         blocks = _page(text.lines, notes, figures, _page_boxes(store.scan(page)))
+        if pictures == 'none':
+            blocks = [block for block in blocks if block.kind != 'figure' or block.table]
+        file = store.page(page).source_index
+        for block in blocks:
+            if block.kind == 'figure':
+                marked[file, block.table] = marked.get((file, block.table), 0) + 1
+                block.text = (TABLE_MARK if block.table else PICTURE_MARK).format(picture=marked[file, block.table], file=file + 1)
         if blocks:
             pages.append(blocks)
     if complete := getattr(store, 'complete', None):  # a book that can change while the pictures are looked for
@@ -518,7 +534,7 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
 
 # -- Word --------------------------------------------------------------------------------------------------------------------
 
-def _rpr(bold=False, raised=False, rashi=False, italic=False, latin=False, odd=False) -> str:
+def _rpr(bold=False, raised=False, rashi=False, italic=False, latin=False, odd=False, color='') -> str:
     props = ''
     if rashi:
         props += f'<w:rFonts w:ascii="{RASHI}" w:hAnsi="{RASHI}" w:cs="{RASHI}"/>'
@@ -526,6 +542,8 @@ def _rpr(bold=False, raised=False, rashi=False, italic=False, latin=False, odd=F
         props += '<w:b/><w:bCs/>'
     if italic:
         props += '<w:i/><w:iCs/>'
+    if color:
+        props += f'<w:color w:val="{color}"/>'
     if odd:
         props += '<w:highlight w:val="yellow"/>'
     if raised:
@@ -627,7 +645,9 @@ def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | Non
     body, used = [], []
     media = media if media is not None else []
     for block in blocks:
-        if block.kind == 'figure':
+        if block.kind == 'figure' and not block.image:
+            body.append(_para(_run(block.text, color=PICTURE_COLOR), jc='center'))
+        elif block.kind == 'figure':
             media.append(block.image)
             body.append(_para(_drawing(len(media), block.size), jc='center', after=60))
         elif block.kind == 'verse':
@@ -676,14 +696,15 @@ STYLES = (
 )
 
 
-def export(store, target: Path) -> dict:
-    """Write the book as a Ben-Yehuda Word file. Returns {"pages", "undone", "strong"} like the other Word exports."""
+def export(store, target: Path, *, pictures: str = 'mark') -> dict:
+    """Write the book as a Ben-Yehuda Word file. Returns {"pages", "undone", "strong"} like the other Word exports.
+    ``pictures`` as in ``pages_of``."""
     from . import _check_editor_lock
 
     target = Path(target)
     _check_editor_lock(target)
     ODD[0] = 0
-    pages, undone, strong, notes = pages_of(store)
+    pages, undone, strong, notes = pages_of(store, pictures)
     media: list[bytes] = []
     body, footnotes = document_parts(paragraphs(pages), notes, media)
     ns = (f'xmlns:w="{W}" xmlns:r="{R}"')
@@ -733,7 +754,7 @@ def export(store, target: Path) -> dict:
 def text_of(blocks: list[Blk], notes: list[str]) -> str:
     """The same paragraphs, joins and tidying as the Word file, as plain text: a blank line between paragraphs, a heading
     and a caption on lines of their own, verse a line each with a blank line between stanzas, a footnote reference as ``[n]``
-    and the notes listed after the text, numbered in the order of their references. Pictures are left out."""
+    and the notes listed after the text, numbered in the order of their references. A picture is its mark."""
     body, used = [], []
 
     def refs(text: str) -> str:
@@ -746,8 +767,6 @@ def text_of(blocks: list[Blk], notes: list[str]) -> str:
 
     verse = []
     for block in blocks:
-        if block.kind == 'figure':
-            continue
         if block.kind == 'verse':
             match = _NUMBER.match(block.text)
             line = refs(tidy(_NUMBER.sub('', block.text)))
@@ -767,11 +786,12 @@ def text_of(blocks: list[Blk], notes: list[str]) -> str:
     return '\n\n'.join(part for part in body if part.strip()) + '\n'
 
 
-def export_text(store, target: Path, *, keep_marks: bool = True) -> dict:
-    """Write the book as a Ben-Yehuda text file: what the Word file holds, in plain text (see ``text_of``)."""
+def export_text(store, target: Path, *, keep_marks: bool = True, pictures: str = 'mark') -> dict:
+    """Write the book as a Ben-Yehuda text file: what the Word file holds, in plain text (see ``text_of``).
+    ``pictures`` is ``none`` to leave out the marks at their places."""
     target = Path(target)
     ODD[0] = 0
-    pages, undone, strong, notes = pages_of(store)
+    pages, undone, strong, notes = pages_of(store, 'none' if pictures == 'none' else 'mark')
     body = text_of(paragraphs(pages), notes)
     if not keep_marks:
         body = typed.strip_marks(body)

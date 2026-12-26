@@ -954,6 +954,7 @@ class Api:
             "text_face": self._settings.text_face,
             "updates": self._settings.updates,
             "review_file": self._settings.review_file,
+            "by_pictures": self._settings.by_pictures,
             "review_list": self._settings.review_list,
             "review_small": self._settings.review_small,
         }
@@ -967,6 +968,7 @@ class Api:
             or name == "scan_share" and type(value) is int and 25 <= value <= 75
             or name == "updates" and value in ("yes", "no")
             or name == "review_file" and value in ("typed", "ben-yehuda")
+            or name == "by_pictures" and value in ("mark", "picture", "none")
             or name == "review_list" and value in ("word", "csv", "text")
             or name == "review_small" and value in ("after", "show", "hide")
         )
@@ -1145,8 +1147,9 @@ class Api:
         target = Path(chosen if isinstance(chosen, str) else chosen[0])
         if target.suffix.lower() != ".docx":
             return {"error": "docx_extension"}
+        pictures = self._settings.by_pictures
         return self._write_export(session, target, "export to Word (Ben-Yehuda)" if ben_yehuda else "export to Word", lambda: (
-            session.export(target, preset="ben-yehuda", pages=pages, progress=self._export_progress) if ben_yehuda
+            session.export(target, preset="ben-yehuda", pictures=pictures, pages=pages, progress=self._export_progress) if ben_yehuda
             else session.export(target, preserve_lines=True, pages=pages, progress=self._export_progress) if layout
             else session.export(target, preset="proofreading-ready", pages=pages, progress=self._export_progress)))
 
@@ -1216,11 +1219,13 @@ class Api:
                  "proofreader": "changesByProofreader", "heocr": "changesByHeocr"}
         headers = {key: labels[name] for key, name in names.items()}
         rebuilt = self._settings.review_file == "ben-yehuda"
+        pictures = self._settings.by_pictures
 
         def write() -> dict:
             changes = self._list_path(target.with_name(
                 f"{target.stem} - {labels['changesSuffix']}.{ {'word': 'docx', 'csv': 'csv', 'text': 'txt'}[kind] }"))
-            result = session.export_typed(target, changes, kind, headers, rebuilt=rebuilt, progress=self._export_progress)
+            result = session.export_typed(target, changes, kind, headers, rebuilt=rebuilt, pictures=pictures,
+                                          progress=self._export_progress)
             self._lists_written[changes] = _digest(changes)
             return {**result, "changes": str(changes)}
 
@@ -1254,7 +1259,7 @@ class Api:
         if target.suffix.lower() != ".txt":
             return {"error": "txt_extension"}
         return self._write_export(session, target, "save as text", lambda: session.export_text(
-            target, keep_marks=keep_marks, pages=pages, progress=self._export_progress,
+            target, keep_marks=keep_marks, pictures=self._settings.by_pictures, pages=pages, progress=self._export_progress,
             preset="ben-yehuda" if ben_yehuda else "layout" if layout else "proofreading-ready"))
 
     def credits(self) -> dict:

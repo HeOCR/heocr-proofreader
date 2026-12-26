@@ -376,3 +376,32 @@ def test_the_page_goes_on_working_while_a_file_is_saved():
     harness = (page + TEST).replace("STRINGS_JSON", (UI / "strings.json").read_text(encoding="utf-8")).replace("SCRIPT", json.dumps(script))
     result = subprocess.run([shutil.which("node"), "-"], input=harness, text=True, encoding="utf-8", capture_output=True, timeout=30)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("how", ["word", "typed"])
+def test_what_stands_at_the_place_of_a_picture_is_as_chosen(tmp_path, monkeypatch, how):
+    from heocr_proofreader import typed_word
+    from typed_fixture import typed_file
+
+    api, session = opened(tmp_path, monkeypatch, tmp_path / "book.docx")
+    asked, real = [], session.parts.export.export_docx
+
+    def noted(*args, **options):
+        asked.append(options["pictures"])
+        return real(*args, **options)
+
+    monkeypatch.setattr(session.parts.export, "export_docx", noted)
+    if how == "typed":
+        typed = typed_word.read(typed_file())
+        api._settings.review_file = "ben-yehuda"
+        session.import_transcription(typed.text, typed=typed, typed_file=typed_file())
+    save = api.export_typed if how == "typed" else lambda: api.export_word(ben_yehuda=True)
+    try:
+        assert "error" not in save()
+        for choice in ("picture", "none"):
+            assert api.preference("by_pictures", choice)["by_pictures"] == choice
+            assert "error" not in save()
+        assert api.preference("by_pictures", "both") == {"error": "bad_change"}
+        assert asked == ["mark", "picture", "none"]
+    finally:
+        api._stop()

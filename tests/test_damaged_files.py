@@ -172,3 +172,39 @@ def test_a_cut_line_in_the_costs_costs_that_line_only(tmp_path):
     assert store.spent() == 0.25
     store.add_cost("gemini", "p0002", 0.5)  # not glued to the cut line
     assert store.spent() == 0.75
+
+
+def test_a_book_without_its_book_file_is_listed_and_opens(tmp_path):
+    from heocr_proofreader.settings import Settings
+    from heocr_proofreader.window import Api
+    session = open_madeup(tmp_path / "library", services=False, title="ספר לדוגמה", public_domain="yes")
+    store = session.store
+    session.close()
+    path = store.folder / "book.json"
+    whole = path.read_bytes()
+    path.unlink()
+    (tmp_path / "library" / ("ריק" + store.folder.suffix)).mkdir()  # a folder with no pages is no book
+    api = Api(Settings(library=str(tmp_path / "library")), position_file=tmp_path / "positions.json")
+    try:
+        api.library()
+        assert api._library_done.wait(5)
+        entry, = api.library(False)
+        assert (entry["title"], entry["total"], entry["done"]) == ("ספר לדוגמה", len(PAGES), None)
+        assert api._library_stores() == [] and not path.exists()  # looking at the list writes nothing: the file may still come
+        path.write_bytes(whole)
+        assert Store(store.folder).book().public_domain == "yes"
+        path.unlink()
+        assert "error" not in api.open_book(store.folder.name)
+        book = Store(store.folder).book()
+        assert (book.pages, book.public_domain) == (PAGES, "unknown") and path.is_file()
+    finally:
+        api._stop()
+
+
+def test_a_folder_that_is_gone_is_no_book(tmp_path):
+    import pytest
+    store = Store.create(tmp_path, "ספר")
+    (store.folder / "book.json").unlink()
+    assert Store.books(tmp_path) == []
+    with pytest.raises(FileNotFoundError):
+        store.book()

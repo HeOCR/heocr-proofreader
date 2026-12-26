@@ -97,6 +97,11 @@ def _dataless(path: Path) -> bool:
     return bool(getattr(path.stat(), "st_flags", 0) & getattr(stat, "SF_DATALESS", 0x40000000))
 
 
+def _has_pages(folder: Path) -> bool:
+    """A book's folder with pages in it: also a book whose ``book.json`` was lost, or has not come yet from another computer."""
+    return any(_PAGE.fullmatch(p.name) for p in (folder / "pages").glob("p*"))
+
+
 def _work(text: PageText) -> tuple:
     """What a person can have changed in a page and would miss: its words line by line, what they said of a line, the notes and the pictures."""
     return ([(line.text, line.kind if line.by == "user" else "", line.starts, [token.sup for token in line.tokens if token.sup])
@@ -146,8 +151,8 @@ class Store:
                 pass
         except (FileNotFoundError, NotADirectoryError):
             return []
-        found = [p for p in Path(library).glob("*" + SUFFIX) if (p / "book.json").is_file()]
-        return sorted(found, key=lambda p: (p / "book.json").stat().st_mtime, reverse=True)
+        found = [p for p in Path(library).glob("*" + SUFFIX) if (p / "book.json").is_file() or _has_pages(p)]
+        return sorted(found, key=lambda p: (p / "book.json" if (p / "book.json").is_file() else p).stat().st_mtime, reverse=True)
 
     # -- paths -------------------------------------------------------------------------------------
 
@@ -346,7 +351,11 @@ class Store:
 
     def cloud_only(self) -> bool:
         """A metadata query only. Opening the file may start a long iCloud download."""
-        return _dataless(self.folder / "book.json")
+        return not self.without_details() and _dataless(self.folder / "book.json")
+
+    def without_details(self) -> bool:
+        """The pages are here and ``book.json`` is not."""
+        return not (self.folder / "book.json").is_file() and _has_pages(self.folder)
 
     def download(self, progress: Callable[[int, int], None] = lambda left, total: None) -> None:
         """Bring back the book's files that iCloud keeps only in the cloud (macOS evicts them when the disk is short), by
@@ -403,17 +412,21 @@ class Store:
     def book(self) -> Book:
         """A damaged book.json (cut short by a crash, a full disk or a sync client) must not keep the person from their pages:
         a whole copy that was being written then is taken, and otherwise the book is put together from its folder. The
-        details typed for the book go back to their defaults, so nothing is donated by mistake."""
+        details typed for the book go back to their defaults, so nothing is donated by mistake. So does a missing one, when
+        the pages are here; only opening the book writes a new one (``as_found``)."""
         path = self.folder / "book.json"
         with self._lock:
             try:
                 return self._with_late_details(load(Book, self._arrived(path)))
             except ValueError:
                 pass
+            except FileNotFoundError:
+                if not _has_pages(self.folder):
+                    raise
             try:
                 book = load(Book, self._read(path.with_name("book.json.new")))
             except (OSError, ValueError):
-                book = self._found_book()
+                book = self.as_found()
             try:  # book.json itself stays in its place until the new one is whole: without it the library doesn't list the book
                 self._replace_damaged_book(path, book)
             except OSError:
@@ -423,7 +436,7 @@ class Store:
     def _replace_damaged_book(self, path: Path, book: Book) -> None:
         """The damaged file stays under a second name, and is that same file and not a copy of it: a program that is still
         writing it goes on under that name, and its details are there when it is done (``_with_late_details``)."""
-        if not any(kept.samefile(path) for kept in self.folder.glob("book.json.damaged*")):
+        if path.exists() and not any(kept.samefile(path) for kept in self.folder.glob("book.json.damaged*")):
             aside = self._aside(path)
             try:
                 os.link(path, aside)
@@ -495,8 +508,8 @@ class Store:
                 pass
         return now
 
-    def _found_book(self) -> Book:
-        """The book as its folder shows it, without book.json."""
+    def as_found(self) -> Book:
+        """The book as its folder shows it, without book.json. Nothing is written."""
         pages = sorted((p.name for p in (self.folder / "pages").glob("p*") if _PAGE.fullmatch(p.name)),
                        key=lambda p: (int(p[1:].rstrip("rl")), p.endswith("l")))  # the right page of a spread comes first
         files = sorted((p.name for p in self.source.glob("*") if p.is_file() and not p.name.startswith(".")),

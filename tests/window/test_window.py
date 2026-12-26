@@ -62,7 +62,11 @@ def test_open_scan_edit_and_close_without_calling_js(tmp_path, monkeypatch):
         report = api.export_word()
         assert report["path"] == str(target)
         assert api.reveal_export() is None
-        assert len(commands) == 1 and str(target if sys.platform in ("darwin", "win32") else target.parent) in commands[0][-1]
+        said = commands.pop()
+        assert not commands and str(target if sys.platform in ("darwin", "win32") else target.parent) in (said if isinstance(said, str) else said[-1])
+        with monkeypatch.context() as on_windows:  # the quotes round the path alone: a folder with spaces opened the wrong window
+            on_windows.setattr("heocr_proofreader.window.sys.platform", "win32")
+            assert api.reveal_export() is None and commands.pop() == f'explorer /select,"{target}"'
         assert report["pages"] == 3
         assert report["undone"] == ["p0001l", "p0002"]
         assert isinstance(report["strong"], int)

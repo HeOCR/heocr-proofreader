@@ -118,6 +118,10 @@ def _part_box(marks, left, right, gray, size):
             max(mark[2] for mark in own) / width, max(mark[3] for mark in own) / height)
 
 
+def _letters(text):
+    return sum(char.isalnum() for char in text)
+
+
 def _words(text):
     return [Word(word) for word in text.split()]
 
@@ -204,6 +208,18 @@ def part_rows(lines, image, art, read, loose=()):
         if not sure and not white:
             return lines
 
+        def printed(line, good):
+            """Words of a row that stand on a dark ground that looks like a picture, as in a shaded cell: a second reading of that place
+            finds the same ones. What was read out of a photograph is not found again."""
+            _, marks, spans, _ = rows[id(line)]
+            left, top, right, bottom = line.box
+            if sum(map(_letters, (part.text for part in good))) > _letters(line.text) - 5:
+                return []
+            boxes = [(max(left, a / width), top, min(right, b / width), bottom) for a, b in spans if b - a > 3 * size]
+            return [Line(_words(text), box=box) for box, text in zip(boxes, read(gray, boxes) if boxes else ())
+                    if _letters(text) >= 5 and sum(block.size for block in SequenceMatcher(
+                        None, text, line.text, autojunk=False).get_matching_blocks() if block.size > 2) >= .8 * len(text)]
+
         def parted(chosen):
             """The lines after the rows in ``chosen`` have been parted at their gaps. The words are read from the scan."""
             pieces, crops = {}, []
@@ -228,6 +244,8 @@ def part_rows(lines, image, art, read, loose=()):
                 good = [Line(_words(text), box=box) for box, text in own if any(char.isalnum() for char in text)]
                 same = SequenceMatcher(None, ' '.join(text for _, text in own), line.text, autojunk=False).ratio()
                 # What was read inside a picture is no print, so the row can lose words there.
+                if good and rows[id(line)][2]:
+                    good = sorted([*good, *printed(line, good)], key=lambda part: -part.box[2])
                 out += good if good and (rows[id(line)][2] or len(good) == len(own) and same >= .5) else [line]
             return out
 

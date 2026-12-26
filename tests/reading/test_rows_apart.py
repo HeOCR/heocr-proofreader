@@ -195,3 +195,17 @@ def test_a_drawing_label_read_with_the_row_beside_it_is_parted_and_a_speaker_sta
             lines.append(said)
         out = part_rows(lines, page.scan, pictures(page.scan), page.read)
         assert len(out) == 20 + label
+
+
+def test_words_on_a_dark_ground_that_are_read_there_again_stay_and_those_of_a_photograph_go():
+    page, pairs = round_a_photo()
+    lines = [line for i, pair in enumerate(pairs) for line in pair]
+    row = across(*pairs[6])
+    row.words = [Word(word) for word in 'הסירה חזרה ארבעה כוכבים בלילה והדייג ישב'.split()]
+    lines = [row if line is pairs[6][0] else line for line in lines if line is not pairs[6][1]]
+    out = part_rows(list(lines), page.scan, pictures(page.scan), page.read)
+    assert 'ארבעה כוכבים בלילה' not in texts(out) and {'הסירה חזרה', 'והדייג ישב'} <= set(texts(out))
+    page.rows.append(('ארבעה כוכבים בלילה', (400, 100 + 6 * STEP, 600, 100 + 6 * STEP + TALL)))
+    out = part_rows(list(lines), page.scan, pictures(page.scan), page.read)
+    at = texts(out).index('ארבעה כוכבים בלילה')
+    assert texts(out)[at - 1:at + 2] == ['הסירה חזרה', 'ארבעה כוכבים בלילה', 'והדייג ישב']

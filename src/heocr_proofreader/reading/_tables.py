@@ -11,6 +11,7 @@ from ..model import Line
 class Rows:
     table: tables.Table
     lines: list[Line]
+    ruled: bool = True  # whether its rules are on the scan
 
 
 def table_rows(document, image, spread, recognize) -> list[Rows]:
@@ -73,7 +74,7 @@ def _lines(block, box, found, gray, spread, read) -> Rows:
         for cell in cells:
             lines += [Line(spread(text, place), box=place, paragraph=number) for text, place in cell]
             number += 1
-    return Rows(table, lines)
+    return Rows(table, lines, any(table is own for own in found))
 
 
 def _places(box, found, rows: int, cols: int):

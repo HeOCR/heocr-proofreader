@@ -40,6 +40,7 @@ from heocr_proofreader.pictures import found_apart, marked, shown
 
 from . import _ready
 from ._notes import paired_notes, part_notes
+from ._paragraphs import continues_page, opens_page, printed_body
 from ._tables import cells_of
 
 BEN_YEHUDA = 'ben-yehuda'
@@ -70,6 +71,7 @@ class Blk:
     kind: str  # 'text', 'heading', 'verse', 'caption', 'figure' or 'table'
     text: str
     starts: bool | None = None  # the line opened a paragraph (printed indent), when the draft knows
+    joins: bool | None = None  # a page's first text: it goes on from the page before, or not, when the margins or the person tell
     stanza: int = 0
     last: bool = False  # the last line of a stanza
     y: float | None = None  # where the block opens on its page (0 to 1), when the lines have places
@@ -334,7 +336,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]
             same = (previous is not None and kind in ('text',) and previous.kind in ('text', 'footnote') and line.starts is not True
                     and blocks and blocks[-1].kind == 'text')
             if same and waiting and waiting[0][0] <= row:  # a picture lies between: only an unfinished sentence goes on after it
-                same = line.starts is False or _open(blocks[-1].text) and not _indented(lines, row, skip) and not (
+                same = line.starts is False or not _other_type(previous, line) and _open(blocks[-1].text) and not _indented(lines, row, skip) and not (
                     previous.box and line.box and another_block(previous.box, line.box))
             elif same:
                 # The rows of a caption stood between two columns and were taken out: the sentence goes on in the next column.
@@ -342,6 +344,8 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]
                     and not another_block(previous.box, line.box)
                 same = previous.paragraph == line.paragraph or next_column and line.starts is None and _open(blocks[-1].text) \
                     and not _indented(lines, row, skip)
+            if kind == 'caption' and previous is not None and previous.kind == 'caption' and blocks and blocks[-1].kind == 'caption':
+                same = previous.paragraph == line.paragraph and line.starts is not True  # the rows of a caption with no picture found
             if same:
                 blocks[-1].text = _ready.join(blocks[-1].text, text)
                 blocks[-1].rows += 1
@@ -358,6 +362,16 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]
     return typed_notes(blocks, notes)
 
 
+def _other_type(a, b) -> bool:
+    """One of two rows in different paragraphs is a quotation or a title in large type: letters both taller and wider."""
+    if a.paragraph == b.paragraph or not (a.box and b.box and len(a.text) > 5 and len(b.text) > 5):
+        return False
+    small, large = sorted((a, b), key=lambda line: line.box[3] - line.box[1])
+    tall = (large.box[3] - large.box[1]) / (small.box[3] - small.box[1])
+    wide = (large.box[2] - large.box[0]) / len(large.text) / ((small.box[2] - small.box[0]) / len(small.text))
+    return tall > 1.5 and wide > 1.25
+
+
 def _over(line, figure: Blk) -> bool:
     """The line is printed in the picture's column: over it or under it, not beside it."""
     left, _, right, _ = line.box
@@ -369,12 +383,12 @@ def _labels(lines, figure: Blk, skip) -> list[int]:
     Not a word the proofreader typed, and not a short row under a paragraph's rows: the box of a picture with text round it holds both."""
     from . import _figures
 
-    found, above = [], None
+    found, above, text = [], None, _figures.in_the_text(lines)
     for row, line in enumerate(lines):
         if row in skip or not line.box or line.kind in _SKIP:
             continue
         left, top, right, _ = line.box
-        if (_figures.is_label(line) and not _figures.ends_paragraph(line, above)
+        if (_figures.is_label(line) and id(line) not in text and not _figures.ends_paragraph(line, above)
                 and figure.y <= top < figure.end and figure.x[0] <= left and right <= figure.x[1]):
             found.append(row)
         else:
@@ -463,6 +477,10 @@ def _caption_rows(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool
     for under in (True, False):
         rows = sorted((row for row in near if (lines[row].box[1] >= figure.end - .01 if under else lines[row].box[3] <= figure.y + .01)),
                       key=lambda row: lines[row].box[1], reverse=not under)
+        marked = next((row for row in rows if lines[row].kind == 'caption'), None)
+        if marked is not None and not any(min(lines[row].box[2], lines[marked].box[2]) > max(lines[row].box[0], lines[marked].box[0])
+                                          for row in rows[:rows.index(marked)]):
+            rows = [row for row in rows if lines[row].kind == 'caption']  # what stands nearer is the other column's text
         if not rows or (lines[rows[0]].box[1] > figure.end + .09 if under else lines[rows[0]].box[1] < figure.y - .09):
             continue
         group, after = rows[:1], None
@@ -613,12 +631,13 @@ def _book_page(store, page: str, figure: Blk) -> str:
         number = a + step * (at - i)
         if not rest and step in (1, 2) and number > 0:  # 2: only every second page has its number, or a scan has two pages
             return str(number)
-    return own[0][0] if own else '?'
+    return own[0][0] if own and own[0][0].strip('0') else '?'  # no page has the number 0: it was misread
 
 
 def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str], int, list[str]]:
     """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
     book, undone, strong, pages, notes = store.book(), [], 0, [], []
+    before: list = []
     for page in book.pages:
         if store.page(page).state != 'done':
             undone.append(page)
@@ -637,6 +656,10 @@ def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str],
         for block in blocks:
             if block.kind == 'figure':
                 block.text = (TABLE_MARK if block.table else PICTURE_MARK).format(page=_book_page(store, page, block), file=file)
+        body = [line for line in printed_body(text.lines) if line.kind != 'caption']
+        if first := next((block for block in blocks if block.kind not in ('figure', 'caption')), None):
+            first.joins = True if continues_page(before, body) else False if opens_page(before, body) else None
+        before = body or before
         if blocks:
             pages.append(blocks)
     if complete := getattr(store, 'complete', None):  # a book that can change while the pictures are looked for
@@ -651,7 +674,8 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
     for blocks in pages:
         before = next((block for block in reversed(out) if block.kind not in beside), None)
         first = next((block for block in blocks if block.kind not in beside), None)
-        goes_on = (before and first and before.kind == first.kind == 'text' and first.starts is not True and _open(before.text))
+        goes_on = (before and first and before.kind == first.kind == 'text' and first.starts is not True
+                   and (first.joins or first.joins is None and _open(before.text)))
         for block in blocks:
             if goes_on and block is first:
                 before.text = _ready.join(before.text, block.text)

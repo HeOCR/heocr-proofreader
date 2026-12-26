@@ -26,12 +26,14 @@ from heocr_proofreader.layout_marks import note_start
 from heocr_proofreader.layout_stanzas import poem_groups
 from heocr_proofreader.model import Box, Line, Reading, Word, another_block
 from heocr_proofreader.parts import PageJob, Progress, Reader
+from heocr_proofreader.reading._apart import over_each_other, part_page, pictures, without_pictures
 from heocr_proofreader.reading._coverage import _components, recover
-from heocr_proofreader.reading._flow import order_columns, ragged_prose, split_rows
-from heocr_proofreader.reading._folio import find_folios
+from heocr_proofreader.reading._flow import ends_short, order_columns, prose_in_columns, prose_round_a_picture, ragged_prose, split_rows
+from heocr_proofreader.reading._folio import _letter_height, find_folios
 from heocr_proofreader.reading._note_marks import add_note_marks
 from heocr_proofreader.reading._shared_calls import share_calls
 from heocr_proofreader.reading._tables import covered, put_back, table_rows, without_doubles
+from heocr_proofreader.reading._type import SQUARE, Print, coloured, differ
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
 os.environ['HEOCR_MODELS'] = str(RESOURCES / 'models')
@@ -257,6 +259,40 @@ def _speck(line, lines, gray, normal):
     if height > 6 * normal and (right - left) * gray.width < .5 * height * gray.height:
         return True  # upright, such as the shadow of a binding
     return signs <= 2 and height > 1.2 * normal and _drawn(gray, line.box)
+
+
+def _dirt(line, gray, letter, ink):
+    """Whether a row of no more than three signs is only dirt: every speck is much lower than a letter, or it is much paler
+    than the print of this page. ``letter`` is a letter's height in pixels, ``ink`` how much darker than its paper the print is.
+    Three stars or dots are all of one size, and stay."""
+    import numpy as np
+
+    if sum(char.isalnum() for char in line.text) > 3 or line.words and not any(char.isalnum() for char in line.text):
+        return False
+    with _gray_crop(gray, line.box) as crop:
+        if min(crop.size) < 3:
+            return False
+        parts = [box for box, count in _components(crop) if count >= 3]
+        page = np.asarray(crop, dtype=np.int16)
+    if not parts:
+        return False  # a shadow or a rule: others decide
+    heights = [box[3] - box[1] for box in parts]
+    if max(heights) < .42 * letter:
+        return not (2 <= len(parts) <= 7 and min(heights) >= .7 * max(heights))
+    tall = [page[top:bottom, left:right] for left, top, right, bottom in parts if bottom - top >= .42 * letter]
+    return max(np.percentile(page, 90) - np.percentile(part, 10) for part in tall) < .4 * ink
+
+
+def _print_ink(gray, lines):
+    """How much darker than its paper the print of these rows is."""
+    import numpy as np
+
+    marks = []
+    for line in lines:
+        with _gray_crop(gray, line.box) as crop:
+            if min(crop.size) >= 3:
+                marks.append(float(np.subtract(*np.percentile(np.asarray(crop), (90, 3)))))
+    return statistics.median(marks) if marks else 0
 
 
 def _ornament_line(line, gray, normal):
@@ -635,7 +671,8 @@ def _ink_height(gray, box):
     return rows / gray.height
 
 
-_ITEM_MARK = re.compile(r"^(?:[-–•*]|[0-9]+[.)]|[א-תA-Za-z][.)]|\w{1,12}:)\s")
+_SENTENCE_END = re.compile(r"[.?!:][\"”״'’)]*$")
+_ITEM_MARK = re.compile(r"^(?:[-–•*■]|[0-9]+[.)]|[א-תA-Za-z][.)]|\w{1,12}:)\s")
 
 
 def _ragged(ends, width):
@@ -831,8 +868,89 @@ def _beside_picture(lines, index, column, margin, tilt):
     return max(*near, begins(line)) if len(near) >= 2 else margin
 
 
+def _corner_folio(lines, gray, normal, spacing, recognize):
+    """A page number with no title beside it, close to the text: the last row, or at the outer corner the first one.
+
+    A paragraph never ends in a short row at the left, and a number alone in the middle is no part of one. At the right edge a
+    number could be the last word of a paragraph ("in the year / 1948"), so there the row before it has to end the paragraph."""
+    rows = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])
+    body = [line for line in rows if len(line.words) > 2]
+    if len(body) < 5:
+        return None
+    left, right = (statistics.median(line.box[side] for line in body) for side in (0, 2))
+    for line, beside in ((rows[-1], rows[-2]), (rows[0], rows[1])):
+        at_foot = line is rows[-1]
+        a, top, b, bottom = line.box
+        others = [other for other in rows if other is not line]
+        if (b - a >= .10 or len(line.words) > 1 or len(line.text) > 5 or not (bottom > .5 if at_foot else top < .25)
+                or any(other.box[3] - .35 * normal > top if at_foot else other.box[1] + .35 * normal < bottom for other in others)
+                or any(_NUMBER.fullmatch(other.text) and abs(other.box[0] - a) < .05 for other in others)):
+            continue
+        number = line.text.strip('.,-–—־ ') if line.text[-1:] not in '.,:;' else line.text
+        if not re.fullmatch('[0-9]{1,4}', number) and recognize:
+            answer = next(iter(_read_margin_crops(gray, recognize, [line.box])), '')
+            number = answer if re.fullmatch('[0-9]{1,4}', answer) else number
+        digits = re.fullmatch('[0-9]{1,4}', number)
+        if not digits and not _NUMBER.fullmatch(number):
+            continue
+        outer = a < left + .06 and b < left + .5 * (right - left)
+        middle = at_foot and abs((a + b) / 2 - (left + right) / 2) < .06
+        closed = (beside.box[0] > left + .08 * (right - left) or beside.text.rstrip('"״”').endswith(('.', '?', '!'))
+                  or abs(line.box[1] - beside.box[1]) > 1.35 * spacing)
+        if outer or middle or at_foot and digits and len(number) < 4 and b > right - .06 and closed:
+            if number != line.text:
+                line.words = [Word(number)]
+            return line
+    return None
+
+
+def _read_twice(whole, part) -> bool:
+    """``part`` stands inside the longer row ``whole``, and its words are there too."""
+    inside = min(whole.box[2], part.box[2]) - max(whole.box[0], part.box[0]) > .9 * (part.box[2] - part.box[0])
+    if not inside or part.box[2] - part.box[0] > .9 * (whole.box[2] - whole.box[0]):
+        return False
+    same = SequenceMatcher(None, part.text, whole.text, autojunk=False).get_matching_blocks()
+    return sum(block.size for block in same if block.size > 2) >= .8 * len(part.text)
+
+
+def _one_row(lines, pieces, gray, recognize):
+    """Read the pieces of one printed row again as a whole. The first of them becomes the row and the others go.
+    When the whole can't be read, the pieces that have words are joined, and the unread ones stay to be seen."""
+    box = tuple(pick(piece.box[side] for piece in pieces) for side, pick in enumerate((min, min, max, max)))
+    answer = (_read_margin_crops(gray, recognize, [box]) or [''])[0]
+    doubles = {id(b) for b in pieces for a in pieces if a is not b and a.words and b.words and _read_twice(a, b)}
+    lines[:] = [line for line in lines if id(line) not in doubles]
+    pieces = [piece for piece in pieces if id(piece) not in doubles]
+    known = sum(char.isalnum() for piece in pieces for char in piece.text)
+    if sum(char.isalnum() for char in answer) < .7 * known:
+        pieces = sorted((piece for piece in pieces if piece.words), key=lambda piece: -piece.box[2])
+        answer = ' '.join(piece.text for piece in pieces)
+        box = tuple(pick(piece.box[side] for piece in pieces) for side, pick in enumerate((min, min, max, max)))
+    keep = next(piece for piece in pieces if piece.words)
+    keep.words, keep.box = spread_words(answer, box), box
+    lines[:] = [line for line in lines if line is keep or not any(line is piece for piece in pieces)]
+
+
+def _whole_rows(lines, rows, gray, recognize, normal, apart=1.8):
+    """Join the pieces of a caption's rows, or of a running head. Pale print is often read in pieces, some of them not at all."""
+    near = apart * normal * gray.height / gray.width
+    left = sorted(rows, key=lambda line: line.box[1])
+    while left:
+        row = [left.pop(0)]
+        grown = True
+        while grown:
+            box = tuple(pick(piece.box[side] for piece in row) for side, pick in enumerate((min, min, max, max)))
+            more = [line for line in left if abs(line.box[1] + line.box[3] - box[1] - box[3]) < normal
+                    and line.box[0] - box[2] < near and box[0] - line.box[2] < near]
+            left = [line for line in left if not any(line is other for other in more)]
+            row += more
+            grown = bool(more)
+        if len(row) > 1 and any(line.words for line in row):
+            _one_row(lines, row, gray, recognize)
+
+
 def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginText, ...] = (),
-           recognize=None) -> list[Line]:
+           recognize=None, art=None) -> list[Line]:
     """Only call a line a heading or margin role when its geometry supports it."""
     positioned = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])
     if not positioned:
@@ -854,7 +972,24 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             main = [line for line in main if id(line) not in ornaments] or positioned
             if not positioned:
                 return lines
+        ink, letter = _print_ink(gray, main), _letter_height(gray, normal)
+        dirt = {id(line) for line in lines if line.box and _dirt(line, gray, letter, ink)}
+        if dirt and any(id(line) not in dirt for line in positioned):
+            lines[:] = [line for line in lines if id(line) not in dirt]
+            positioned = [line for line in positioned if id(line) not in dirt]
+            main = [line for line in main if id(line) not in dirt] or positioned
+        if recognize is not None:
+            top = [line for line in lines if line.box and line.box[1] < .07 and not _NUMBER.fullmatch(line.text)]
+            under = [line.box[1] for line in positioned if line.box[1] >= .07]
+            if len(top) > 1 and under and min(under) - max(line.box[3] for line in top) > 1.5 * normal:
+                _whole_rows(lines, top, gray, recognize, normal, 2.5)
+                positioned = [line for line in positioned if any(line is other for other in lines)]
+                main = [line for line in main if any(line is other for other in lines)] or positioned
         rules = _printed_rules(gray)
+        if art is not None:  # the edge of a picture is no printed line
+            down, across = art.shape
+            rules = [rule for rule in rules if art[max(0, int(rule[1] * down) - 2):int(rule[3] * down) + 3,
+                                                   int(rule[0] * across):int(rule[2] * across) + 1].mean() < .3]
         ink_density = statistics.median(_density(gray, line.box) for line in main)
         ink_heights = {id(line): _ink_height(gray, line.box) for line in positioned}
         body_ink = statistics.median(ink_heights[id(line)] for line in main)
@@ -869,6 +1004,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
         if printed:
             folios.add(id(printed[0]))
             headers.update(id(line) for line in printed[1])
+        elif corner := _corner_folio(lines, gray, normal, spacing, recognize):
+            folios.add(id(corner))
         for edge in positioned if not printed else ():
             y = edge.box[1]
             if id(edge) in seen or not (y < .15 or edge.box[3] > .90):
@@ -919,6 +1056,13 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
         if recognize is not None:
             split_rows(lines, gray, lambda boxes: _read_margin_crops(gray, recognize, boxes))
         positioned = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])
+        look, squares = Print(image, normal), set()
+        for line in positioned:
+            if id(line) not in folios | headers and (square := look.square(line, gray)):
+                words = line.words[1:] if len(line.words) > 1 and not any(char.isalnum() for char in line.words[0].text) else line.words
+                line.words = [Word(SQUARE), *words]
+                line.box = min(line.box[0], square[0]), min(line.box[1], square[1]), max(line.box[2], square[2]), max(line.box[3], square[3])
+                squares.add(id(line))
         below_rule = _below_note_rule([line for line in positioned if id(line) not in folios | headers], rules)
         for i, line in enumerate(positioned):
             left, top, right, bottom = box = line.box
@@ -981,6 +1125,17 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 and note.box[1] <= (line.box[1]+line.box[3])/2 <= note.box[3] for note in notes):
             line.kind = 'footnote'
 
+    if art is not None and art.any():
+        tinted = coloured(lines, look)
+        for line in lines:
+            if id(line) in tinted:
+                line.kind, line.note = 'caption', None
+        if tinted and recognize is not None:
+            with image.convert('L') as gray:
+                captions = [line for line in lines if id(line) in tinted]
+                _whole_rows(lines, captions + [line for line in lines if line.box and not line.words and any(
+                    abs(line.box[1] + line.box[3] - other.box[1] - other.box[3]) < normal for other in captions)], gray, recognize, normal)
+
     full = _full_rows(lines)
     _verse_runs(lines, spacing, full)
     stanzas = poem_groups(lines)
@@ -992,6 +1147,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
         _verse_page(lines, normal, spacing)
     column = order_columns(lines)
     ragged_prose(lines, column)
+    prose_in_columns(lines, column, below_rule)
+    beside_art = prose_round_a_picture(lines) if art is not None and art.any() else set()
     paragraph = 0
     previous = None
     tilt = _margin_tilt(lines)
@@ -1002,10 +1159,12 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             own += [line.box for line in lines if line.kind == 'verse' and line.box and line.words]
         margins[kind] = _margins(own, tilt)
         for place in {column[id(line)] for line in lines if column.get(id(line))}:  # Each printed column has its own margins.
-            own = [line.box for line in lines if line.kind == kind and line.box and line.words and column.get(id(line)) == place]
+            own = [line.box for line in lines if line.kind == kind and line.box and line.words and column.get(id(line)) == place
+                   and line.box[3] - line.box[1] < 1.5 * normal]  # A quotation in large type can stand out of its column.
             if len(own) >= 4:
                 margins[kind, place] = _margins(own, tilt)
     pitch = _pitch(lines, column)
+    quotations = _large_type(lines, normal) if any(column.values()) or art is not None and art.any() else set()
     for index, line in enumerate(lines):
         if not line.words:
             line.paragraph = paragraph
@@ -1024,20 +1183,43 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                     clear = min(previous.box[2], after.box[2]) - line.box[2] > .035 * (right - left)
                     step = min(step, (.035 if clear and column.get(id(after)) == column[id(line)] else .06) * (right - left))
                 shift, before = tilt * line.box[1], tilt * previous.box[1]
+                if line.kind == 'text' and (column.get(id(line)) or id(line) in beside_art):
+                    wide = max(wide, min(1.35 * pitch, 2.6 * normal))
                 if line.kind == 'text' and previous.box[0] - before <= last_left + .06 * (last_right - last_left):
                     wide = max(wide, min(1.35 * pitch, 2.6 * normal))  # Rows set far apart: a full row goes on in the next one.
                 # The row before an indent is full, or it is the short end of a paragraph of one row.
                 indent = line.box[2] - shift < right - step and (
                     previous.box[2] - before >= last_right - step or previous.box[0] - before > last_left + .06)
-            if line.kind == previous.kind == 'verse':
+            # The second piece of a row that was read in two goes on from the first.
+            pieces = (line.kind == previous.kind == 'text' and column.get(id(line)) == column.get(id(previous))
+                      and (column.get(id(line)) or art is not None and art.any()) and line.box[2] <= previous.box[0]
+                      and abs(sum(line.box[1::2]) - sum(previous.box[1::2])) < normal and previous.box[0] - line.box[2] < 3 * normal)
+            large = id(line) in quotations, id(previous) in quotations
+            if pieces or all(large) and gap < 2 * (line.box[3] - line.box[1]) and not another_block(previous.box, line.box):
+                pass
+            elif line.kind == previous.kind == 'text' and any(large):
+                paragraph += 1  # A quotation in large type, and the text it stands in.
+            elif line.kind == previous.kind == 'verse':
                 stanza_gap = gap > 1.65 * spacing and line.box[1] - previous.box[3] > .65 * spacing
                 if id(line) in labels or stanza_gap and id(previous) not in labels:
                     paragraph += 1
-            elif line.kind != previous.kind or gap > wide or indent or another_block(previous.box, line.box):
+            elif (line.kind != previous.kind or gap > wide or indent or another_block(previous.box, line.box) or id(line) in squares
+                  or line.kind == 'text' and column.get(id(line)) and _SENTENCE_END.search(previous.text)
+                  and (differ(look.weight(previous), look.weight(line)) or ends_short(lines, at, column))):
                 paragraph += 1
         line.paragraph = paragraph
         previous, at = line, index
     return lines
+
+
+def _large_type(lines, normal) -> set:
+    """The rows of text in large type. A row that is only tall, as with a large first letter, has letters as narrow as the others."""
+    rows = [line for line in lines if line.kind == 'text' and line.box and len(line.text) > 5]
+    if len(rows) < 6:
+        return set()
+    wide = {id(line): (line.box[2] - line.box[0]) / len(line.text) for line in rows}
+    usual = statistics.median(wide.values())
+    return {id(line) for line in rows if line.box[3] - line.box[1] > 1.5 * normal and wide[id(line)] > 1.25 * usual}
 
 
 def _line_reader_options(job) -> dict:
@@ -1188,9 +1370,9 @@ class Heocr:
         # The workflow creates one set of readers per open book.
         self._page_margins: dict[str, tuple[MarginText, ...]] = {}
 
-    def _layout(self, page: str, lines: list[Line], image: Image.Image, recognize=None) -> None:
+    def _layout(self, page: str, lines: list[Line], image: Image.Image, recognize=None, art=None) -> None:
         others = tuple(margin for name, margins in self._page_margins.items() if name != page for margin in margins)
-        layout(lines, image, others, recognize)
+        layout(lines, image, others, recognize, art)
         positioned = sorted((line for line in lines if line.box), key=lambda line: line.box[1])
         edges = [positioned[0], positioned[-1]] if len(positioned) > 1 else positioned
         self._page_margins[page] = tuple(margin for line in edges if (margin := _margin_text(line)))
@@ -1287,10 +1469,17 @@ class Heocr:
                 lines[:] = _without_rows_across(lines, image.size)
                 rows = table_rows(doc, image, spread_words, recognize)
                 lines[:] = without_doubles(lines, rows)
-                recover(covered(image, rows), lines, recognize, cancel, pointed=job.print == 'pointed')
+                art = pictures(image)
+
+                def read(gray, boxes):
+                    return _read_margin_crops(gray, recognize, boxes)
+
+                lines[:], rows = part_page(lines, rows, image, art, read)
+                recover(without_pictures(covered(image, rows), art), lines, recognize, cancel, pointed=job.print == 'pointed')
+                lines[:] = over_each_other(lines, image, read)
                 if cancel.is_set():
                     return Reading(self.id, self.family, 'failed', reason='cancelled')
-                self._layout(job.page, lines, image, recognize)
+                self._layout(job.page, lines, image, recognize, art)
                 for line, source in scored:
                     _attach_confidence(line, source)
                 if not cancel.is_set() and (digits := _digit_reader()):

@@ -70,20 +70,21 @@ def round_a_picture(indents=()):
 
 
 def test_columns_round_a_picture_are_read_to_their_end():
-    """The narrow rows beside the picture were read as a column of their own, before the rows above them."""
+    """The narrow rows beside the picture were read as a column of their own, before the rows above them. The text goes on from the
+    right column to the left one, so the box of text between them comes after both."""
     right, left, caption, box = round_a_picture()
     page = sorted([*right, *left, *caption, *box], key=lambda line: (line.box[1], -line.box[2]))
     page = laid_out(page)
-    assert order(page) == order([*right, *caption, *box, *left])
+    assert order(page) == order([*right, *left, *caption, *box])
     opened = [line.text.split()[0] for before, line in zip([None, *page], page) if before is None or before.paragraph != line.paragraph]
-    assert opened == ['א0', 'ג0', 'ד0', 'ב0']
+    assert opened == ['א0', 'ג0', 'ד0']
 
 
 def test_an_indent_beside_a_picture_opens_a_paragraph():
     right, left, caption, box = round_a_picture(indents=(14, 21))
     page = laid_out([*right, *left, *caption, *box])
     opened = {line.text.split()[0] for before, line in zip(page, page[1:]) if before.paragraph != line.paragraph}
-    assert {'א14', 'א21', 'ב14', 'ב21'} <= opened and len(opened) == 7
+    assert {'א14', 'א21', 'ב14', 'ב21'} <= opened and len(opened) == 6
 
 
 def test_paragraphs_are_told_apart_in_every_column():
@@ -197,3 +198,59 @@ def test_a_newspaper_page_is_put_in_order_at_once():
     start = time.process_time()
     order_columns(page)
     assert time.process_time() - start < 2
+
+
+def test_a_row_read_in_two_pieces_and_one_out_of_its_place_go_back_into_their_column():
+    right, left = column('ימין', .52, .95), column('שמאל', .05, .48)
+    ends = printed('קצה השורה', .10 + 7 * .02, .05, .20)
+    left[7].box = (.23, *left[7].box[1:])
+    lines = [*right, left[-1], *left[:-1], ends]
+    lines = laid_out(lines)
+    assert lines == [*right, *left[:8], ends, *left[8:]]
+    assert len({line.paragraph for line in lines}) == 1
+
+
+def test_a_large_quotation_that_stands_out_of_its_column_does_not_move_the_margin():
+    right, left = column('ימין', .52, .92, rows=24), column('שמאל', .05, .48, rows=24)
+    for i, line in enumerate(right[4:14]):  # beside a round picture
+        line.box = (.52 + .02 * min(i, 9 - i) + .1, *line.box[1:])
+    quotation = [printed('הגשם ירד על הבתים', .10 + i * .02, .60, .95, .024) for i in (20, 22)]
+    lines = laid_out([*right[:20], *quotation, *left])
+    assert len({line.paragraph for line in right[:20]}) == 1
+
+
+def test_a_large_quotation_with_rows_of_the_column_beside_it_stands_after_the_column():
+    right, left = column('ימין', .52, .95), column('שמאל', .05, .48)
+    for line in right[8:12]:
+        line.box = (.52, line.box[1], .66, line.box[3])
+    quotation = printed('הגשם ירד על הבתים', .10 + 9 * .02, .70, .97, .024)
+    lines = laid_out([*right[:9], quotation, *right[9:], *left])
+    assert lines == [*right, quotation, *left]
+
+
+def test_a_caption_across_the_strip_with_rows_beside_it_does_not_part_the_page():
+    right, left = column('ימין', .52, .95), column('שמאל', .05, .48)
+    for rows, edges in ((right, (.80, .95)), (left, (.05, .20))):
+        for line in rows[6:14]:
+            line.box = (edges[0], line.box[1], edges[1], line.box[3])
+    caption = printed('נמל קטן בקצה המפרץ', .10 + 13 * .02, .30, .78)
+    caption.kind = 'caption'
+    lines = [*right[:14], *left[:14], caption, *right[14:], *left[14:]]
+    order_columns(lines)
+    assert lines == [*right, *left, caption]
+
+
+def test_a_large_quotation_is_one_paragraph_apart_from_the_text_before_and_after_it():
+    right, left = column('ימין', .52, .95, rows=20), column('שמאל', .05, .48)
+    quotation = [printed('הגשם ירד על כל', y, .54, .95, .024) for y in (.51, .54)]
+    lines = laid_out([*right, *quotation, *left])
+    assert lines == [*right, *quotation, *left]
+    assert quotation[0].paragraph == quotation[1].paragraph
+    assert right[-1].paragraph < quotation[0].paragraph < left[0].paragraph
+
+
+def test_a_row_with_a_tall_first_letter_does_not_leave_its_paragraph():
+    right, left = column('ימין', .52, .95), column('שמאל', .05, .48)
+    right[0].box = (*right[0].box[:3], right[0].box[1] + .026)
+    laid_out([*right, *left])
+    assert len({line.paragraph for line in right}) == 1

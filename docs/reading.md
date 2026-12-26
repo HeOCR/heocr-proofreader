@@ -124,6 +124,9 @@ colour, and the square. On a page with a picture, a few rows in another colour t
 A page number close to the text, with no title beside it, counts when it stands alone at the outer corner or in the middle, or at the
 right edge under a paragraph that has ended. Specks and pale marks of the other side above the text are dropped; three stars stay.
 
+The print right under a picture is often small, slanted and coloured, and heocr can give scraps of it. When a piece of it has no words,
+`reading/_under.py` finds its rows by their ink and reads each one whole. The scraps stay when that does not find more known words.
+
 ### Processors
 
 n2 is loaded once and stays loaded while the app is open. It uses all processors but one, which stays for the ordinary reader. Set `HEOCR_PROOFREADER_CPU_THREADS=4` to measure what a computer with four processors does. The words don't depend on the number.

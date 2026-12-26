@@ -31,6 +31,7 @@ from heocr_proofreader.reading._flow import order_columns, ragged_prose, split_r
 from heocr_proofreader.reading._folio import find_folios
 from heocr_proofreader.reading._note_marks import add_note_marks
 from heocr_proofreader.reading._shared_calls import share_calls
+from heocr_proofreader.reading._tables import covered, put_back, table_rows, without_doubles
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
 os.environ['HEOCR_MODELS'] = str(RESOURCES / 'models')
@@ -1284,7 +1285,9 @@ class Heocr:
                 return Reading(self.id, self.family, 'failed', reason='cancelled')
             with Image.open(job.scan) as image, self._line_reader(doc, cancel) as recognize:
                 lines[:] = _without_rows_across(lines, image.size)
-                recover(image, lines, recognize, cancel, pointed=job.print == 'pointed')
+                rows = table_rows(doc, image, spread_words, recognize)
+                lines[:] = without_doubles(lines, rows)
+                recover(covered(image, rows), lines, recognize, cancel, pointed=job.print == 'pointed')
                 if cancel.is_set():
                     return Reading(self.id, self.family, 'failed', reason='cancelled')
                 self._layout(job.page, lines, image, recognize)
@@ -1293,6 +1296,7 @@ class Heocr:
                 if not cancel.is_set() and (digits := _digit_reader()):
                     with image.convert('L') as gray:
                         add_note_marks(gray, lines, digits)
+                put_back(lines, rows)  # only now: a table's rows are no verse, no heading and no columns
             return Reading(self.id, self.family, 'ok' if lines else 'empty',
                            reason='model_fallback' if fallback and lines else '', lines=lines,
                            version=f'{heocr.__version__} ({model})', raw=doc.text)

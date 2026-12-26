@@ -92,8 +92,13 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   the captions stay. The app remembers the choice. A caption is a line the proofreader marked as one, or a short centred line just under
   or over the picture. A heuristic: dense areas only, so a faint line drawing may be missed, and a page of text the reader missed is not
   taken for a picture (it has gaps between its rows).
-- A ruled table (rules in both directions) is no picture. Its words stay in the text, a cell or a row to a line; it is not made into a
-  Word table yet. When most of its cells were not read, a red mark `טבלה 12 קובץ 4` (`TABLE_MARK`) says that a table is to be typed
-  there, also when pictures are not marked. With the pictures themselves, the table is cut from the scan like a picture.
+- A ruled table (rules in both directions; the sides can be open) is a Word table, as section 10 asks, its first column on the right. A
+  cell over several columns is one cell; one over several rows is not known. In the text file a row is a line, with ` | ` between the
+  cells. heocr gives the words of the cells; `reading/_tables.py` puts them in the page's text, a row to a line, or a line for every
+  printed line of a cell. Nothing about the table is saved with the page: the export finds the rules on the scan again (`tables.py`) and
+  sees which word stands between which (`export/_tables.py`). In a draft made before beta.38 the places of the words are only guessed;
+  such a table stays text until its page is read again.
+- When most cells of a table were not read, a red mark `טבלה 12 קובץ 4` (`TABLE_MARK`) says that a table is to be typed there, also when
+  pictures are not marked. With the pictures themselves, the table is cut from the scan like a picture.
 
 Look-alike letters of other scripts inside a Hebrew word (an Arabic waw for a vav, a Cyrillic letter) are replaced by the Hebrew letter when the match is unambiguous; any other foreign-script letter stuck to Hebrew, or character outside the usual set, is highlighted yellow for a last check. The result of the export has an `odd` count of such characters.

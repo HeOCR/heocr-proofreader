@@ -22,6 +22,8 @@ _PREFIXES = {
     for article in ('', 'ה')
 } - {''}
 
+_BEFORE_NUMBER = re.compile(r'^([\'"(\[]*)(?:' + '|'.join(sorted(_PREFIXES, key=len, reverse=True)) + r')[-־–](?=[0-9])')
+
 # Minimum confidence of an emitted letter, on a 0–1 scale.
 SOFT_CONFIDENCE = .85
 STRONG_CONFIDENCE = .80
@@ -50,7 +52,8 @@ def _known(word: str) -> bool:
 def word_evidence(text: str, *, label: bool = False) -> str:
     """Return 'signs', 'unknown', or no evidence. The original text stays intact."""
     unknown = False
-    for part in _COMPONENT.findall(unpointed(text)):
+    text = _BEFORE_NUMBER.sub(r'\1', unpointed(text))  # the letter of "in 1948" is no malformed word
+    for part in _COMPONENT.findall(text):
         hebrew = _HEBREW.findall(part)
         if _LATIN.search(part) or (hebrew and any(c.isdecimal() for c in part)):
             return 'signs'

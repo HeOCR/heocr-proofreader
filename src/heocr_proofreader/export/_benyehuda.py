@@ -36,6 +36,7 @@ from heocr_proofreader.deciding._margin import folio_value
 from heocr_proofreader.layout_marks import note_key, note_start
 from heocr_proofreader.model import another_block
 from heocr_proofreader.parts import PartError
+from heocr_proofreader.pictures import found_apart, marked, shown
 
 from . import _ready
 from ._notes import paired_notes, part_notes
@@ -551,22 +552,31 @@ def _page_tables(scan) -> list:
         return []
 
 
-def _page_figures(scan, lines, tables=(), cut=True) -> list[Blk]:
+def _page_figures(scan, text, tables=(), cut=True) -> list[Blk]:
     """The pictures of a page as blocks, cut from its scan or (without ``cut``) only their places; none when there is no scan
-    or it cannot be read."""
+    or it cannot be read. What the proofreader marked on the scan goes before what is found there."""
     from . import _figures
 
     try:
         if not scan.is_file():
             return []
-        found = _figures.find(scan, lines, tables)
+        by_hand = marked(text)
         blocks = []
-        for box in found:
+        for box in sorted(found_apart(_figures.find(scan, text.lines, tables), text) + by_hand, key=lambda box: box[1]):
             data, size = _figures.crop(scan, box) if cut else (b'', (0, 0))
-            blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size, table=_figures.is_table(box, tables)))
+            blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size,
+                              table=box not in by_hand and _figures.is_table(box, tables)))
         return blocks
     except Exception:  # the pictures are a bonus: whatever goes wrong with one scan, the text is still exported
         return []
+
+
+def found_on(scan, text) -> list[dict]:
+    """The pictures and unread tables found on a scan, without those at a place the proofreader spoke about: for the window."""
+    text = shown(text)
+    return [{'box': [block.x[0], block.y, block.x[1], block.end], 'table': block.table}
+            for block in _page_figures(scan, replace(text, pictures=[own for own in text.pictures if own.kind == 'none']), _page_tables(scan), cut=False)
+            if found_apart([(block.x[0], block.y, block.x[1], block.end)], text)]
 
 
 def _numbers(text) -> list[tuple[str, object]]:
@@ -615,10 +625,11 @@ def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str],
         text = store.text(page)
         if not text:
             continue
+        text = shown(text)
         strong += sum(t.mark == 'strong' for t in text.tokens())
         scan = store.scan(page)
         tables = _page_tables(scan)
-        figures = _page_figures(scan, text.lines, tables, cut=pictures == 'picture')
+        figures = _page_figures(scan, text, tables, cut=pictures == 'picture')
         blocks = _page(text.lines, notes, figures, _page_boxes(scan), tables)
         if pictures == 'none':
             blocks = [block for block in blocks if block.kind != 'figure' or block.table]

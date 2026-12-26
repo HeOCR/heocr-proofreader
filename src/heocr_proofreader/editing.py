@@ -14,6 +14,7 @@ from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import replace
 
+from heocr_proofreader import pictures
 from heocr_proofreader.model import Box, LineKind, Note, PageText, TextLine, Token, renumber
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import now
@@ -72,7 +73,7 @@ def required_review(token: Token) -> str | None:
 def page_review(text: PageText | None) -> dict:
     places = []
     if text is not None:
-        for line in text.lines:
+        for line in pictures.shown(text).lines:
             for token in line.tokens:
                 required = required_review(token)
                 if required or token.mark:
@@ -84,11 +85,11 @@ def page_review(text: PageText | None) -> dict:
 
 def read_page(text: PageText) -> PageText:
     """Settle the presented draft as one page-level decision."""
-    blocker = next((token for token in text.tokens() if required_review(token)), None)
+    blocker = next((token for token in pictures.shown(text).tokens() if required_review(token)), None)
     if blocker:
         raise PartError("unread_places", blocker.id)
     text = copy.deepcopy(text)
-    for token in text.tokens():
+    for token in pictures.shown(text).tokens():
         if token.by != "user":
             token.flagged = token.flagged or bool(token.mark)
             token.by, token.settled_by, token.mark = "user", "page", ""
@@ -267,7 +268,7 @@ def page_stats(text: PageText | None) -> dict[str, int]:
     left: still marked. unflagged: words the proofreader changed, removed or added where nothing was marked.
     """
     stats = dict.fromkeys(STATS, 0)
-    for token in text.tokens() if text else ():
+    for token in pictures.shown(text).tokens() if text else ():
         drafted = bool(token.choices) or bool(token.why) or token.by == "draft"
         was = token.flagged or bool(token.mark) or bool(token.review_source)
         if not drafted:  # a word the proofreader wrote; "flagged" here: in place of others, which are counted themselves
@@ -326,7 +327,7 @@ def apply_repeats(text: PageText, answers: dict[str, tuple[str, str]]) -> PageTe
 def repeated_places(text: PageText) -> list[list[str]]:
     """Visible marks a shared reading may settle together, in transcript order."""
     groups: dict[str, list[str]] = {}
-    for token in text.tokens():
+    for token in pictures.shown(text).tokens():
         if token.mark and token.by != "user" and (key := repeat_key(token)):
             groups.setdefault(key, []).append(token.id)
     return [group for group in groups.values() if len(group) > 1]
@@ -335,7 +336,7 @@ def repeated_places(text: PageText) -> list[list[str]]:
 def review_groups(text: PageText) -> dict[str, list[list[str]]]:
     """Review actions, with all member token IDs available for inspection."""
     groups: dict[str, dict[tuple, list[str]]] = {"strong": {}, "soft": {}}
-    for token in text.tokens():
+    for token in pictures.shown(text).tokens():
         if not token.mark:
             continue
         key = repeat_key(token)
@@ -577,6 +578,21 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
         note.text = value
     elif do == "unnote":
         text.notes = [n for n in text.notes if n.id != change["note"]]
+    elif do in ("picture", "no_picture"):  # marked on the scan. "picture": one that has an id is moved. "no_picture": taken away
+        ident = change.get("picture")
+        own = next((one for one in text.pictures if one.id == ident and one.kind == "picture"), None)
+        if ident is not None and own is None:
+            raise PartError("no_such_place")
+        try:
+            box = own.box if own and do == "no_picture" else pictures.proper(change.get("box"))
+            instead = pictures.proper(change["instead"]) if change.get("instead") is not None else None
+        except ValueError as error:
+            raise PartError("bad_change", str(error)) from None
+        ident = ident or new_id("p")
+        if do == "picture":
+            pictures.mark(text, ident, box, instead)
+        else:
+            pictures.unmark(text, ident, box)
     else:
         raise PartError("bad_change", str(do))
     return text

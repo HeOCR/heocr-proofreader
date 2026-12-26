@@ -18,7 +18,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
-from heocr_proofreader import editing, imported, typed_word
+from heocr_proofreader import editing, imported, pictures, typed_word
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
@@ -172,7 +172,7 @@ def _window_word(token: Token) -> dict:
 
 def _window_text(text: PageText) -> dict:
     return {
-        "revision": text.revision, "notes": dump(text.notes),
+        "revision": text.revision, "notes": dump(text.notes), "pictures": dump(text.pictures),
         "lines": [
             {"id": line.id, "kind": line.kind, "by": line.by, "paragraph": line.paragraph,
              "box": dump(line.box), "starts": line.starts,
@@ -370,6 +370,7 @@ class Session:
                 "review": editing.page_review(text), "stats": editing.page_stats(text),
                 "continuation": self._continuation(page, text),
                 "repeated_places": editing.repeated_places(text) if text else [],
+                "in_picture": [line.id for line in text.lines if pictures.inside(line, text)] if text else [],
                 "readings": readings, "busy": busy,
                 "progress": {reader: told for reader in busy if (told := self._progress.get((page, reader)))}, "undo": bool(self._undo.get(page)),
                 "redo": bool(self._redo.get(page)), "line_edits": True,
@@ -390,7 +391,7 @@ class Session:
                 and all(reader.id in results or self._not_ready(reader) for reader in self._local))
 
     def _continuation(self, page: str, text: PageText | None) -> dict | None:
-        current, _, _ = printed_rows(printed_body(text.lines if text else []))
+        current, _, _ = printed_rows(printed_body(pictures.shown(text).lines if text else []))
         if not current or current[0].kind not in BODY_KINDS:
             return None
         pages = self.store.book().pages
@@ -398,7 +399,7 @@ class Session:
         if not index:
             return None
         previous = self._reviewed(pages[index-1])
-        before, _, _ = printed_rows(printed_body(previous.lines if previous else []))
+        before, _, _ = printed_rows(printed_body(pictures.shown(previous).lines if previous else []))
         return {"line": current[0].id, "joins": continues_page(before, current),
                 "enabled": bool(before and before[-1].kind == current[0].kind)}
 
@@ -553,7 +554,8 @@ class Session:
                     raise PartError("stale_page", page)
                 self._read_page(page, text or PageText(page), change)
                 return self.page_view(page)
-            text = self._whole_text(page) or PageText(page) if action in ("insert_line", "undo", "redo") else self._text(page)
+            empty_too = action in ("insert_line", "undo", "redo") or action in ("picture", "no_picture") and self._can_finish_blank(page, None)
+            text = self._whole_text(page) or PageText(page) if empty_too else self._text(page)
             finish = None
             if self.store.changed_elsewhere(page) and (page in self._undo_revision or page in self._redo_revision):
                 self._clear_undo(page)  # the steps belong to this computer's text, and would take the other one's words out
@@ -683,6 +685,14 @@ class Session:
         source = "human" if chosen is None else "gemini" if chosen.readers and all(
             reader in ("gemini", PASTED) for reader in chosen.readers) else "reader"
         return {**change, "source": source}
+
+    def found_pictures(self, page: str) -> list[dict]:
+        """The pictures that the export finds on the page by itself, beside those marked by hand: their boxes, and which are tables."""
+        from heocr_proofreader.export._benyehuda import found_on
+
+        with self._lock:
+            text = self._reviewed(page) or PageText(page)
+        return found_on(self.store.scan(page), text)
 
     def whole_book(self) -> None:
         """Raises "laying" while a typed text is still being laid over the book: what is about all of it waits for that."""
@@ -1102,8 +1112,8 @@ class Session:
                 hint = self._folio_hint(page)
                 priors = self.parts.deciding.decide(page, readings, kind, Weights(), **hint)
                 learned = self.parts.deciding.decide(page, readings, kind, shadow, **hint)
-                check = self.parts.deciding.check_weights(text, priors, learned)
-            learning = self.parts.deciding.learn(Weights(), kind, readings, text)
+                check = self.parts.deciding.check_weights(pictures.shown(text), priors, learned)
+            learning = self.parts.deciding.learn(Weights(), kind, readings, pictures.shown(text))
             self._adjust_learning(page, learning, 1, check)
             if finish is not None:
                 finish.learning = learning

@@ -53,6 +53,7 @@ Arrows between parts always go through `workflow.Session`. No part imports anoth
 - **Reading**: what one reader saw on one page: lines of words, a kind for each line, a place for each word when the reader knows it. Never changed afterwards.
 - **PageText**: the text being proofread: lines of **tokens**. A token records its text, reader choices and mark. A settled token has `by="user"` and `settled_by="word"` for an individual decision or `"page"` for a whole-page review. Older user tokens load as word decisions. `looked` records a reported visit to a place.
 - **Lines**: their kind and their paragraphs come from the readings each time the draft is made. Only what the proofreader said is kept: a kind with `by="user"`, and `starts`, which is their word on whether a paragraph begins there. `paragraph` is counted from both by `model.renumber`. So the draft is the same in whatever order the readers answer.
+- **Pictures** marked by hand are in `PageText.pictures`, so undo, redo and a new draft keep them. The rows inside one stay in the text but do not count (`pictures.shown`): they are not exported, donated, learned from or asked about. `page_view.in_picture` has their ids. A version before beta.38 opens such a page, but drops the marks when it saves it.
 - **Weights**: how often each reader was right, by kind of print, letters and niqqud apart. Only counts.
 
 **Places** are fractions of the page's own `scan.jpg` (0 to 1, from the top left), never pixels.
@@ -112,6 +113,8 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 | `{"do": "split_line", "line", "after"}` | two lines, the second one begins after this token |
 | `{"do": "join_line", "line"}` | this line and the next one become one |
 | `{"do": "note", "token" or null, "text"}`, `{"do": "edit_note", "note", "text"}`, `{"do": "unnote", "note"}` | add, edit or remove a private remark |
+| `{"do": "picture", "box", "picture" or none, "instead" or none}` | a picture is here on the scan: a new one, or `picture` (its id) moved. `instead` is the old place of a box that `found_pictures` gave and that was moved |
+| `{"do": "no_picture", "picture" or "box"}` | no picture is here: one marked by hand goes, or the export's own find at this place is not used |
 | `{"do": "undo"}` | back one change |
 | `{"do": "redo"}` | put back the change the last undo took back; any other change, a finished page undone, a new vote or a change from another window ends what can be put back. `page_view.redo` says whether there is one |
 

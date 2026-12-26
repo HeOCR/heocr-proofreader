@@ -98,10 +98,11 @@ def _dataless(path: Path) -> bool:
 
 
 def _work(text: PageText) -> tuple:
-    """What a person can have changed in a page and would miss: its words line by line, what they said of a line, and the notes."""
+    """What a person can have changed in a page and would miss: its words line by line, what they said of a line, the notes and the pictures."""
     return ([(line.text, line.kind if line.by == "user" else "", line.starts, [token.sup for token in line.tokens if token.sup])
              for line in text.lines if line.text],
-            sorted((note.text, note.token or "") for note in text.notes))
+            sorted((note.text, note.token or "") for note in text.notes),
+            sorted((picture.kind, *picture.box) for picture in text.pictures))
 
 
 class Store:

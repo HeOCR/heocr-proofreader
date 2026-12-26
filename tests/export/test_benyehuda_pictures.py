@@ -3,7 +3,7 @@ import pytest
 from PIL import Image, ImageDraw
 
 from heocr_proofreader.export import _benyehuda
-from heocr_proofreader.model import TextLine, Token
+from heocr_proofreader.model import PageText, TextLine, Token
 
 RIGHT, LEFT = (.52, .95), (.05, .48)
 WORDS = 'הרוח נשבה מן הים אל תוך הרחובות הצרים'
@@ -254,7 +254,7 @@ def test_a_diagram_is_a_picture_and_its_labels_are_no_text(tmp_path):
     scan, lines = diagram(tmp_path)
     text = [line for line in lines if not line.id.startswith('d')]
     mixed = [*lines[:6], *lines[40:], *lines[6:40]]  # the labels were read in the middle of the right column
-    figures = _benyehuda._page_figures(scan, mixed)
+    figures = _benyehuda._page_figures(scan, PageText('p1', mixed))
     assert len(figures) == 1 and figures[0].x[0] < .31 and figures[0].x[1] > .69
     blocks = _benyehuda._page(mixed, [], figures)
     assert sum(block.rows for block in blocks if block.kind == 'text') == len(text)
@@ -263,7 +263,7 @@ def test_a_diagram_is_a_picture_and_its_labels_are_no_text(tmp_path):
 
 def test_rows_that_were_not_read_are_no_diagram(tmp_path):
     scan, lines = diagram(tmp_path)
-    figures = _benyehuda._page_figures(scan, [line for line in lines if not line.id.startswith('l')])
+    figures = _benyehuda._page_figures(scan, PageText('p1', [line for line in lines if not line.id.startswith('l')]))
     assert len(figures) == 1 and figures[0].x[0] > .28
 
 
@@ -274,4 +274,4 @@ def test_two_photographs_with_a_caption_between_them_stay_two(tmp_path):
         page.paste(scan.crop((0, 0, 400, 280)), (300, top))
     page.save(tmp_path / 'scan.png')
     lines = [row('c', 'מפת העיר', 494 / 1400, (.45, .55), tall=12 / 1400)]
-    assert len(_benyehuda._page_figures(tmp_path / 'scan.png', lines)) == 2
+    assert len(_benyehuda._page_figures(tmp_path / 'scan.png', PageText('p1', lines))) == 2

@@ -68,7 +68,7 @@ TEST = r"""
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node runs the window's script")
 def test_no_button_leaves_the_editor_while_typed_text_is_not_saved():
-    script = "\n".join((UI / name).read_text(encoding="utf-8") for name in ("reader-notice.js", "band.js", "proofreader.js", "credits.js"))
+    script = "\n".join((UI / name).read_text(encoding="utf-8") for name in ("reader-notice.js", "band.js", "pictures.js", "proofreader.js", "credits.js"))
     page = HARNESS[:HARNESS.index("    async ({state}) => {")]
     stub = "  addEventListener() {}, removeEventListener() {},\n"
     assert page.count(stub) == 1

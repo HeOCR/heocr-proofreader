@@ -100,6 +100,15 @@ def test_rows_read_across_the_white_between_two_columns_are_parted():
     assert texts(part_rows(lines, page.scan, pictures(page.scan), page.read)) == texts([line for pair in pairs for line in pair])
 
 
+def test_the_white_between_the_columns_is_seen_over_a_quotation_in_large_type():
+    """The rows beside the quotation were read well. The one after it was not, and the next ones like it stand over the quotation."""
+    page = Page()
+    pairs = [(page.row('הסירה חזרה אל המזח לפני הערב', 100 + i * STEP, 930), page.row('והדייג ישב לתקן את הרשת שלו', 100 + i * STEP, 460))
+             for i in range(24)]
+    lines = [line for i, pair in enumerate(pairs) for line in ([across(*pair)] if i in (4, 5, 6, 11) else pair)]
+    assert texts(part_rows(lines, page.scan, pictures(page.scan), page.read)) == texts([line for pair in pairs for line in pair])
+
+
 def test_every_part_gets_its_own_words():
     """The rows are asked for in another order than they stand in: first those at the photograph, then those at the white strip."""
     page, pairs = round_a_photo(rows=0)
@@ -209,3 +218,19 @@ def test_words_on_a_dark_ground_that_are_read_there_again_stay_and_those_of_a_ph
     out = part_rows(list(lines), page.scan, pictures(page.scan), page.read)
     at = texts(out).index('ארבעה כוכבים בלילה')
     assert texts(out)[at - 1:at + 2] == ['הסירה חזרה', 'ארבעה כוכבים בלילה', 'והדייג ישב']
+
+
+def test_a_small_row_inside_a_row_of_large_type_is_none():
+    from heocr_proofreader.reading._apart import _without_edges
+
+    def row(text, *box):
+        return Line([Word(word) for word in text.split()], box=box)
+
+    body = [row('הסירה חזרה אל הנמל עם ערב', .1, .1 + .02 * i, .45, .112 + .02 * i) for i in range(10)]
+    title = row('הגשר נפתח בערב', .1, .40, .55, .43)
+    feet = row('וחוזה חר רחוי בם', .15, .415, .50, .428)
+    beside = row('המים היו שקטים', .6, .41, .9, .422)
+    block = row('הסירה חזרה אל הנמל עם ערב והגשר נפתח בערב וכל המים היו שקטים', .1, .5, .45, .54)  # a box round several rows is no large type
+    within = row('הגשר נפתח בערב', .1, .515, .45, .527)
+    lines = [*body, title, feet, beside, block, within]
+    assert _without_edges(lines) == [*body, title, beside, block, within]

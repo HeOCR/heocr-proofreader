@@ -174,9 +174,10 @@ def part_rows(lines, image, art, read, loose=()):
                 rows[id(line)] = line, marks, spans, _gaps(marks, 1.25 * size)
 
         def supported(line, gap):
-            """The same white runs on in the rows near this one: a strip between columns, not a wide space."""
+            """The same white runs on in the rows near this one, or over and under a quotation in large type: a strip between columns,
+            not a wide space."""
             near = [(max(gap[0], other[0]), min(gap[1], other[1])) for key, (row, _, _, gaps) in rows.items() if key != id(line)
-                    and abs(row.box[1] - line.box[1]) < 9 * normal for other in gaps]
+                    and abs(row.box[1] - line.box[1]) < 14 * normal for other in gaps]
             return sum(b - a > .8 * size for a, b in near) >= 3
 
         def label(line, gap):
@@ -274,9 +275,28 @@ def _joined_titles(lines):
     return [line for line in lines if id(line) not in gone]
 
 
+def _without_edges(lines):
+    """The feet of large letters, or their heads, can be read as a small row of its own. No print stands inside a row of large type."""
+    placed = [line for line in lines if line.box and line.words]
+    if len(placed) < 6:
+        return lines
+    normal = median(line.box[3] - line.box[1] for line in placed)
+    letter = median((line.box[2] - line.box[0]) / max(1, len(line.text)) for line in placed)
+    large = [line for line in placed if 1.6 * normal < line.box[3] - line.box[1] < 5 * normal and len(line.words) > 1
+             and (line.box[2] - line.box[0]) / len(line.text) > 1.25 * letter]  # not a box round several rows
+
+    def inside(line):
+        left, top, right, bottom = line.box
+        return any(bottom - top < .65 * (row.box[3] - row.box[1]) and left >= row.box[0] - .5 * normal and right <= row.box[2] + .5 * normal
+                   and min(bottom, row.box[3]) - max(top, row.box[1]) > .9 * (bottom - top) for row in large)
+
+    return [line for line in lines if not (line.box and line.words and inside(line))]
+
+
 def over_each_other(lines, image, read):
     """A printed row that was read as two rows whose boxes touch or cover a part of each other: its words are there twice or cut in two. It
     is read again as one."""
+    lines = _without_edges(lines)
     placed = [line for line in lines if line.box and line.words]
     normal = median(line.box[3] - line.box[1] for line in placed) if placed else 0
     pairs, used = [], set()

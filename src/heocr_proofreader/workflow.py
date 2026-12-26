@@ -53,6 +53,7 @@ class _ReviewExport:
                  pictures: bool = False):
         self._session, self._progress = session, progress
         self._book = session.store.book()
+        self.all_pages = self._book.pages  # for the page number of a picture: also those that are not exported
         if pages is not None:  # only pages first to last (1 = the first page of the book): the book as the export sees it
             first, last = pages
             self._book = replace(self._book, pages=self._book.pages[first - 1:last])
@@ -112,6 +113,9 @@ class _ReviewExport:
 
     def text(self, page: str) -> PageText | None:
         return self._pages[page][1]
+
+    def any_text(self, page: str) -> PageText | None:
+        return self._session.store.text(page)
 
     def scan(self, page: str) -> Path:  # the Ben-Yehuda export cuts pictures from the scans, page after page
         self._went_on()

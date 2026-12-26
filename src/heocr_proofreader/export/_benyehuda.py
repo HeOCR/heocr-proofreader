@@ -336,7 +336,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]
             same = (previous is not None and kind in ('text',) and previous.kind in ('text', 'footnote') and line.starts is not True
                     and blocks and blocks[-1].kind == 'text')
             if same and waiting and waiting[0][0] <= row:  # a picture lies between: only an unfinished sentence goes on after it
-                same = line.starts is False or _open(blocks[-1].text) and not _indented(lines, row, skip) and not (
+                same = line.starts is False or not _other_type(previous, line) and _open(blocks[-1].text) and not _indented(lines, row, skip) and not (
                     previous.box and line.box and another_block(previous.box, line.box))
             elif same:
                 # The rows of a caption stood between two columns and were taken out: the sentence goes on in the next column.
@@ -360,6 +360,16 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]
                                       or blocks[index + 1].stanza != block.stanza):
             block.last = True
     return typed_notes(blocks, notes)
+
+
+def _other_type(a, b) -> bool:
+    """One of two rows in different paragraphs is a quotation or a title in large type: letters both taller and wider."""
+    if a.paragraph == b.paragraph or not (a.box and b.box and len(a.text) > 5 and len(b.text) > 5):
+        return False
+    small, large = sorted((a, b), key=lambda line: line.box[3] - line.box[1])
+    tall = (large.box[3] - large.box[1]) / (small.box[3] - small.box[1])
+    wide = (large.box[2] - large.box[0]) / len(large.text) / ((small.box[2] - small.box[0]) / len(small.text))
+    return tall > 1.5 and wide > 1.25
 
 
 def _over(line, figure: Blk) -> bool:

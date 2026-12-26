@@ -339,3 +339,11 @@ def test_a_marked_caption_goes_with_its_picture_when_the_other_columns_text_is_n
 def test_the_rows_of_a_caption_whose_picture_was_not_found_are_one_paragraph():
     blocks = _benyehuda._page([*column('א', RIGHT, steps(.1, 4), 1), *marked_caption()], [])
     assert [(block.kind, block.rows) for block in blocks] == [('text', 5), ('caption', 3)]
+
+
+def test_a_large_quotation_does_not_run_into_the_text_when_a_picture_stands_there():
+    above = [row(f'a{i}', f'א{i} {WORDS}', y, RIGHT) for i, y in enumerate(steps(.1, 5))]
+    quotation = [row(f'q{i}', 'הגשם ירד על כל הבתים', .21 + .03 * i, RIGHT, tall=.024, paragraph=2) for i in range(2)]
+    below = column('ב', RIGHT, steps(.28, 5), 3)
+    blocks = _benyehuda._page([*above, *quotation, *below], [], [picture(.20, .27, (.30, .95))])
+    assert [block.rows for block in blocks if block.kind == 'text'] == [5, 2, 6]

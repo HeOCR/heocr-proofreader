@@ -113,6 +113,8 @@ columns (`reading/_apart.py`). The pictures are found on the scan as dense areas
 missed lines are looked for. A joined row is cut at the edge of the picture or at the white strip, and its parts are read again as
 crops; when they cannot be read, the row stays as it was. heocr can give the text at both sides of a picture as a table of two columns.
 Without printed rules that is no table, and its rows go back to their columns.
+Beside a quotation in large type the white strip is looked for in the rows over and under it. A small row that lies inside a row of
+large type is dropped: it is the feet or the heads of its letters, read once more.
 
 `reading/_flow.py` puts the columns in order. Captions, labels of a drawing and quotations set upright stand after the text of their
 column, not inside a sentence. In a column a new paragraph also begins at a black square (`■`, kept in the text), and after the end of a

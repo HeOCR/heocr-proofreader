@@ -67,7 +67,7 @@ Word file is built are adapted, with credit, from **scan2word** by Boris Segal (
 his tool that talks to Gemini is not used: the input is heocr's reading as the proofreader corrected it.
 
 - Paragraphs by the source, joined over a page break when the paragraph is not finished (no closing mark, and the next page does not
-  open with an indented line). Running heads and page numbers are left out.
+  open with an indented line). When the last row stops short and the next page opens with an indent, they are never joined. Running heads and page numbers are left out.
 - Real Word footnotes, anchored where the page refers to them (a printed note at the foot is paired with its one reference in the
   text; the proofreader's typed `[^1]` notes work the same). A note that cannot be paired stays in the text.
 - Poetry: every line is a paragraph, stanzas are set apart; a printed line number typed as `{5} text` stays as the number in the

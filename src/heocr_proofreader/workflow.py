@@ -18,12 +18,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
-from heocr_proofreader import editing, imported, typed_word
+from heocr_proofreader import editing, imported, pictures, typed_word
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
 from heocr_proofreader.model import Book, Page, PageText, Reading, Token, Weights, dump, reading_from_text
-from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Reader
+from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Progress, Reader
 from heocr_proofreader.settings import CONSENT_VERSION, Settings
 from heocr_proofreader.store import StaleText, Store, now
 
@@ -53,6 +53,7 @@ class _ReviewExport:
                  pictures: bool = False):
         self._session, self._progress = session, progress
         self._book = session.store.book()
+        self.all_pages = self._book.pages  # for the page number of a picture: also those that are not exported
         if pages is not None:  # only pages first to last (1 = the first page of the book): the book as the export sees it
             first, last = pages
             self._book = replace(self._book, pages=self._book.pages[first - 1:last])
@@ -113,6 +114,9 @@ class _ReviewExport:
     def text(self, page: str) -> PageText | None:
         return self._pages[page][1]
 
+    def any_text(self, page: str) -> PageText | None:
+        return self._session.store.text(page)
+
     def scan(self, page: str) -> Path:  # the Ben-Yehuda export cuts pictures from the scans, page after page
         self._went_on()
         self.complete()
@@ -158,7 +162,7 @@ def _keep_looked(current: PageText, new: PageText) -> PageText:
 def _window_word(token: Token) -> dict:
     # The transcript needs display fields. Its review metadata is sent separately.
     word = {"id": token.id, "text": token.text, "mark": token.mark}
-    for field in ("why", "settled_by", "box", "choices"):
+    for field in ("why", "settled_by", "box", "choices", "sup"):
         if value := getattr(token, field):
             word[field] = dump(value)
     if token.by == "user":
@@ -168,7 +172,7 @@ def _window_word(token: Token) -> dict:
 
 def _window_text(text: PageText) -> dict:
     return {
-        "revision": text.revision, "notes": dump(text.notes),
+        "revision": text.revision, "notes": dump(text.notes), "pictures": dump(text.pictures),
         "lines": [
             {"id": line.id, "kind": line.kind, "by": line.by, "paragraph": line.paragraph,
              "box": dump(line.box), "starts": line.starts,
@@ -204,6 +208,7 @@ class Session:
             self._review_read = {page for page in store.book().pages
                                  if any(r.family == "heocr" for r in store.readings(page).values())}
         self._busy: set[tuple[str, str]] = set()  # (page, reader) being read now
+        self._progress: dict[tuple[str, str], dict] = {}  # and how far each of them is, once it has said so
         self._held = 0.0  # dollars of the paid readings being made now
         self._tried: set[tuple[str, str]] = set()  # failed in this session: asked again only by read_again
         self._undo: dict[str, list[tuple[PageText, _FinishUndo | None]]] = {}
@@ -365,7 +370,9 @@ class Session:
                 "review": editing.page_review(text), "stats": editing.page_stats(text),
                 "continuation": self._continuation(page, text),
                 "repeated_places": editing.repeated_places(text) if text else [],
-                "readings": readings, "busy": busy, "undo": bool(self._undo.get(page)),
+                "in_picture": [line.id for line in text.lines if pictures.inside(line, text)] if text else [],
+                "readings": readings, "busy": busy,
+                "progress": {reader: told for reader in busy if (told := self._progress.get((page, reader)))}, "undo": bool(self._undo.get(page)),
                 "redo": bool(self._redo.get(page)), "line_edits": True,
                 "other_text": self.store.other_text(page) is not None}
 
@@ -384,7 +391,7 @@ class Session:
                 and all(reader.id in results or self._not_ready(reader) for reader in self._local))
 
     def _continuation(self, page: str, text: PageText | None) -> dict | None:
-        current, _, _ = printed_rows(printed_body(text.lines if text else []))
+        current, _, _ = printed_rows(printed_body(pictures.shown(text).lines if text else []))
         if not current or current[0].kind not in BODY_KINDS:
             return None
         pages = self.store.book().pages
@@ -392,7 +399,7 @@ class Session:
         if not index:
             return None
         previous = self._reviewed(pages[index-1])
-        before, _, _ = printed_rows(printed_body(previous.lines if previous else []))
+        before, _, _ = printed_rows(printed_body(pictures.shown(previous).lines if previous else []))
         return {"line": current[0].id, "joins": continues_page(before, current),
                 "enabled": bool(before and before[-1].kind == current[0].kind)}
 
@@ -547,7 +554,8 @@ class Session:
                     raise PartError("stale_page", page)
                 self._read_page(page, text or PageText(page), change)
                 return self.page_view(page)
-            text = self._whole_text(page) or PageText(page) if action in ("insert_line", "undo", "redo") else self._text(page)
+            empty_too = action in ("insert_line", "undo", "redo") or action in ("picture", "no_picture") and self._can_finish_blank(page, None)
+            text = self._whole_text(page) or PageText(page) if empty_too else self._text(page)
             finish = None
             if self.store.changed_elsewhere(page) and (page in self._undo_revision or page in self._redo_revision):
                 self._clear_undo(page)  # the steps belong to this computer's text, and would take the other one's words out
@@ -655,7 +663,8 @@ class Session:
             if word_patch:
                 prior = {token.id: editing.with_repeated_choice(token, before) for token in text.tokens()}
                 reviewed = self._review_text(new, record)
-                updated = [_window_word(token) for token in reviewed.tokens()
+                # The window lays these over the words it has, so letters that are no longer raised must be said too.
+                updated = [{**_window_word(token), "sup": dump(token.sup)} for token in reviewed.tokens()
                            if token.id == change["token"] or (token.text, token.mark) !=
                            (prior[token.id].text, prior[token.id].mark)]
                 patch = {"revision": new.revision, "words": updated}
@@ -676,6 +685,14 @@ class Session:
         source = "human" if chosen is None else "gemini" if chosen.readers and all(
             reader in ("gemini", PASTED) for reader in chosen.readers) else "reader"
         return {**change, "source": source}
+
+    def found_pictures(self, page: str) -> list[dict]:
+        """The pictures that the export finds on the page by itself, beside those marked by hand: their boxes, and which are tables."""
+        from heocr_proofreader.export._benyehuda import found_on
+
+        with self._lock:
+            text = self._reviewed(page) or PageText(page)
+        return found_on(self.store.scan(page), text)
 
     def whole_book(self) -> None:
         """Raises "laying" while a typed text is still being laid over the book: what is about all of it waits for that."""
@@ -1006,9 +1023,10 @@ class Session:
         return {"rows": rows, "edits": edits, "pages": compared, "undone": undone}
 
     def export_typed(self, target: str | Path | None, changes: str | Path | None, list_format: str = "word",
-                     labels: dict | None = None, *, rebuilt: bool = False, progress: Callable[[float], None] | None = None) -> dict:
+                     labels: dict | None = None, *, rebuilt: bool = False, pictures: str = 'mark', progress: Callable[[float], None] | None = None) -> dict:
         """The typed Word file with the proofreader's corrections in it (every other byte kept; ``rebuilt``: a new Ben-Yehuda file
-        instead), and/or the list of changes as Word, CSV or text. {"rows", "pages", "undone"}. ``progress`` as in ``export``."""
+        instead), and/or the list of changes as Word, CSV or text. {"rows", "pages", "undone"}. ``pictures`` and ``progress`` as in
+        ``export``."""
         rebuilt = rebuilt and target is not None
         with self._lock:
             if not self.store.has_transcription():
@@ -1020,7 +1038,7 @@ class Session:
         if self.store.transcription_stamp() != laid:
             raise PartError("bad_change")  # another typed text came meanwhile: the list and the places are not this one's
         if rebuilt:
-            self.parts.export.export_docx(source, Path(target), preset="ben-yehuda")
+            self.parts.export.export_docx(source, Path(target), preset="ben-yehuda", pictures=pictures)
         elif target is not None:
             if data is None or found["edits"] is None:
                 raise PartError("no_typed_file")
@@ -1094,8 +1112,8 @@ class Session:
                 hint = self._folio_hint(page)
                 priors = self.parts.deciding.decide(page, readings, kind, Weights(), **hint)
                 learned = self.parts.deciding.decide(page, readings, kind, shadow, **hint)
-                check = self.parts.deciding.check_weights(text, priors, learned)
-            learning = self.parts.deciding.learn(Weights(), kind, readings, text)
+                check = self.parts.deciding.check_weights(pictures.shown(text), priors, learned)
+            learning = self.parts.deciding.learn(Weights(), kind, readings, pictures.shown(text))
             self._adjust_learning(page, learning, 1, check)
             if finish is not None:
                 finish.learning = learning
@@ -1154,17 +1172,23 @@ class Session:
             self._wake.notify_all()
             return pages
 
-    def export(self, target: str | Path, *, preserve_lines: bool = False, preset: str = 'layout',
+    def export(self, target: str | Path, *, preserve_lines: bool = False, preset: str = 'layout', pictures: str = 'mark',
                pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None) -> dict:
+        """``pictures``: at their places in a Ben-Yehuda file a "mark", the "picture" cut from the scan, or "none"."""
         source = self._export_source(pages, progress, preset)
+        if preset == 'ben-yehuda':
+            return self.parts.export.export_docx(source, Path(target), preset=preset, pictures=pictures)
         if preset != 'layout':
             return self.parts.export.export_docx(source, Path(target), preset=preset)
         if preserve_lines:
             return self.parts.export.export_docx(source, Path(target), preserve_lines=True)
         return self.parts.export.export_docx(source, Path(target))
 
-    def export_text(self, target: str | Path, *, keep_marks: bool = True, preset: str = 'layout',
+    def export_text(self, target: str | Path, *, keep_marks: bool = True, preset: str = 'layout', pictures: str = 'mark',
                     pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None) -> dict:
+        if preset == 'ben-yehuda':
+            return self.parts.export.export_text(self._export_source(pages, progress, preset), Path(target), keep_marks=keep_marks,
+                                                 preset=preset, pictures=pictures)
         return self.parts.export.export_text(self._export_source(pages, progress, preset), Path(target), keep_marks=keep_marks, preset=preset)
 
     def _export_source(self, pages: tuple[int, int] | None, progress: Callable[[float], None] | None, preset: str) -> _ReviewExport:
@@ -1386,6 +1410,7 @@ class Session:
             finally:
                 with self._wake:
                     self._busy.discard((job[0], job[1].id))
+                    self._progress.pop((job[0], job[1].id), None)
                     self._wake.notify_all()
                 self._notify("page", {"page": job[0]})
 
@@ -1429,8 +1454,15 @@ class Session:
                 self._wake.notify_all()
                 return reserve(amount)
 
+        def tell(progress: Progress) -> None:
+            # Without the lock: a reader never waits for the window here, nor the window for a reader.
+            if not finished:
+                told = dump(progress)
+                self._progress[page, reader.id] = told
+                self._notify("progress", {"page": page, "reader": reader.id, **told})
+
         job = PageJob(page=page, scan=self.scan(page), print=self._print(page), instructions=book.instructions,
-                      reserve_retry=reserve_retry if reader.paid else None)
+                      reserve_retry=reserve_retry if reader.paid else None, tell=tell)
         most = reader.estimate(job) if reader.paid else 0.0
         if most and not reserve(most):
             if self._closing.is_set():

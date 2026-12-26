@@ -67,7 +67,7 @@ Word file is built are adapted, with credit, from **scan2word** by Boris Segal (
 his tool that talks to Gemini is not used: the input is heocr's reading as the proofreader corrected it.
 
 - Paragraphs by the source, joined over a page break when the paragraph is not finished (no closing mark, and the next page does not
-  open with an indented line). Running heads and page numbers are left out.
+  open with an indented line). When the last row stops short and the next page opens with an indent, they are never joined. Running heads and page numbers are left out.
 - Real Word footnotes, anchored where the page refers to them (a printed note at the foot is paired with its one reference in the
   text; the proofreader's typed `[^1]` notes work the same). A note that cannot be paired stays in the text.
 - Poetry: every line is a paragraph, stanzas are set apart; a printed line number typed as `{5} text` stays as the number in the
@@ -76,14 +76,35 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
 - One kind of quotation marks (`"` and `'`), gershayim, maqaf (`־` inside a word) and dash (`–` with a space each side, none between
   numbers); no space before `, . ; : ! ?`; Hebrew letter ligatures and doubled niqqud marks are normalised.
 - `**bold**` is bold, `^{12}` is superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
+- Light words printed on a dark box, as at the opening of a magazine column, are bold (`boxed.py` finds the boxes on the scan). Where the
+  proofreader typed bold marks in the line, those count instead.
 - Letter-spaced emphasis (four or more single letters with a space between, such as מ ו ד ג ש) is one bold word (`**מודגש**`): the
   Ben-Yehuda way to give printed letter-spacing. Shorter runs are left alone.
 - A caption (text beside a picture) has a green background. Latin text is a left-to-right run inside the right-to-left paragraph.
 - Right to left everywhere; font Narkisim 12 pt; headings use Word's Heading 1.
 
 - Pictures: the reader gives lines of text only, so a picture is found on the scan as a large connected area of ink that no text
-  line covers (a photograph, a drawing, a map; `export/_figures.py`). It is cut from the scan and placed in the file at its place
-  among the paragraphs (by height on the page), with its green caption: a line the proofreader marked as a caption, or a short centred line just under or over the picture. A heuristic: dense areas only, so a faint
-  line drawing may be missed, and a page of text the reader missed is not taken for a picture (it has gaps between its rows).
+  line covers (a photograph, a drawing, a map; `export/_figures.py`). As section 10 of the typing guidelines asks, a mark stands at its
+  place among the paragraphs (by height on the page), red in the Word file: `תמונה 12 קובץ 4` is a picture on page 12 of the book, in
+  the fourth scan (`PICTURE_MARK` in `export/_benyehuda.py`). The page is the number printed there, or the one that fits the numbers
+  before and after it; `?` when they do not say. Its caption is typed under it, green in the Word file. In the export window the
+  person can choose the pictures themselves instead, cut from the scan (Word only), or no mark, for pictures that may not be published;
+  the captions stay. The app remembers the choice. A caption is a line the proofreader marked as one, or a short centred line just under
+  or over the picture; a line of a marked caption goes before the other column's text that stands nearer. A heuristic: dense areas, the
+  dark areas that the reader kept out of the text (a pale photograph), and a drawing whose lines are one mark that goes through its whole
+  inside. A drawing in several faint pieces may be missed, and a page of text the reader missed is not taken for a picture (it has gaps
+  between its rows). A row of one or two words inside a picture is its label and is left out, but not a row of a paragraph with longer
+  rows and not a title in large type.
+- The proofreader can mark pictures on the scan (the button above it; `window/ui/pictures.js`): draw a box, move it, size it, take it away,
+  or say that something the app found is no picture. What they said goes before what is found there (`pictures.py`), and the rows inside
+  a marked picture are left out of every kind of export.
+- A ruled table (rules in both directions; the sides can be open) is a Word table, as section 10 asks, its first column on the right. A
+  cell over several columns is one cell; one over several rows is not known. In the text file a row is a line, with ` | ` between the
+  cells. heocr gives the words of the cells; `reading/_tables.py` puts them in the page's text, a row to a line, or a line for every
+  printed line of a cell. Nothing about the table is saved with the page: the export finds the rules on the scan again (`tables.py`) and
+  sees which word stands between which (`export/_tables.py`). In a draft made before beta.38 the places of the words are only guessed;
+  such a table stays text until its page is read again.
+- When most cells of a table were not read, a red mark `טבלה 12 קובץ 4` (`TABLE_MARK`) says that a table is to be typed there, also when
+  pictures are not marked. With the pictures themselves, the table is cut from the scan like a picture.
 
 Look-alike letters of other scripts inside a Hebrew word (an Arabic waw for a vav, a Cyrillic letter) are replaced by the Hebrew letter when the match is unambiguous; any other foreign-script letter stuck to Hebrew, or character outside the usual set, is highlighted yellow for a last check. The result of the export has an `odd` count of such characters.

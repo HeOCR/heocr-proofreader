@@ -10,6 +10,10 @@ on:
         description: Create an unpublished rehearsal draft
         type: boolean
         default: false
+      sign:
+        description: Sign Windows too (a tag always does, once WINDOWS_SIGNER is set)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,12 +52,13 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read
-      actions: read   # SignPath reads the artifact
-      id-token: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       WHEEL_OPTION: ${{ needs.plan.outputs.wheel_option }}
       PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+      WINDOWS_SIGNER: ${{ vars.WINDOWS_SIGNER }}   # the name on our certificate; not set: unsigned
+      SIGNED: ${{ vars.WINDOWS_SIGNER != '' && (github.ref_type == 'tag' || inputs.sign) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -71,28 +76,49 @@ jobs:
           briefcase create windows -a heocr_proofreader --no-input
           briefcase build windows -a heocr_proofreader --no-input
           python scripts/prune_desktop_bundle.py build/heocr_proofreader/windows/app/src/app_packages
-          briefcase package windows -a heocr_proofreader --adhoc-sign --no-input
-      - id: unsigned
+      # The app's .exe is signed before it goes into the installer, then the installer itself. The maintainer signs
+      # with scripts/sign_windows.py; this run only attaches the signatures (docs/windows-signing.md).
+      - name: Offer the app for signing
+        if: env.SIGNED == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: proofreader-windows-msi-unsigned
-          path: dist/*.msi
-      - name: Sign with SignPath
-        if: github.ref_type == 'tag' && vars.SIGNPATH_ORGANIZATION_ID != ''
-        uses: signpath/github-action-submit-signing-request@v1
+          name: to-sign-exe-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/heocr_proofreader/windows/app/src/HeOCR Proofreader.exe
+          if-no-files-found: error
+          retention-days: 1
+      - name: Attach the app's signature
+        if: env.SIGNED == 'true'
+        shell: pwsh
+        run: ./scripts/attach_windows_signature.ps1 -File 'build/heocr_proofreader/windows/app/src/HeOCR Proofreader.exe' -Kind exe -Signer $env:WINDOWS_SIGNER
+      - run: briefcase package windows -a heocr_proofreader --adhoc-sign --no-input
+      - uses: actions/upload-artifact@v4
         with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          output-artifact-directory: dist/signed
-      - name: Choose and test the installer
+          name: ${{ env.SIGNED == 'true' && format('to-sign-msi-{0}-{1}', github.run_id, github.run_attempt) || 'proofreader-windows-msi-unsigned' }}
+          path: dist/*.msi
+          if-no-files-found: error
+      - name: Attach the installer's signature
+        if: env.SIGNED == 'true'
+        shell: pwsh
+        run: ./scripts/attach_windows_signature.ps1 -File (Get-Item dist/*.msi).FullName -Kind msi -Signer $env:WINDOWS_SIGNER
+      - name: Check both signatures as installed
+        if: env.SIGNED == 'true'
         shell: pwsh
         run: |
-          $msi = Get-ChildItem dist/signed/*.msi -ErrorAction SilentlyContinue
-          if (!$msi) { $msi = Get-ChildItem dist/*.msi }
+          $ErrorActionPreference = 'Stop'
+          $msi = (Get-Item dist/*.msi).FullName
+          $out = Join-Path $env:RUNNER_TEMP 'signed-payload'
+          $done = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/a `"$msi`" /qn TARGETDIR=`"$out`""
+          if ($done.ExitCode -ne 0) { throw "The installer could not be unpacked: $($done.ExitCode)" }
+          $app = @(Get-ChildItem $out -Recurse -File -Filter 'HeOCR Proofreader.exe')
+          if ($app.Count -ne 1) { throw "Expected one app in the installer, found $($app.Count)" }
+          $one = ./scripts/check_windows_signature.ps1 -File $msi -Signer $env:WINDOWS_SIGNER
+          $two = ./scripts/check_windows_signature.ps1 -File $app[0].FullName -Signer $env:WINDOWS_SIGNER
+          if ($one -ne $two) { throw 'The app and the installer have different certificates' }
+          Write-Output "Signed by $env:WINDOWS_SIGNER, with timestamps: $one"
+      - name: Test the installer
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem dist/*.msi
           if (@($msi).Count -ne 1) { throw "Expected one MSI" }
           New-Item -ItemType Directory stage | Out-Null
           $staged = "stage/HeOCR-Proofreader-$env:VERSION-windows-x64.msi"
@@ -103,8 +129,6 @@ jobs:
           & scripts/test_windows_install.ps1 $staged
       - name: Install it over the version published last
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $last = gh release list --exclude-drafts --limit 20 --json tagName,createdAt --jq 'sort_by(.createdAt) | last | .tagName'
           if (!$last -or $last -eq "v$env:VERSION") { Write-Host "No earlier release"; exit 0 }

@@ -210,6 +210,15 @@ class Note:
 
 
 @dataclass
+class Picture:
+    """What the proofreader said about a place on the scan: a picture is here, or none is, whatever the export finds."""
+
+    id: str
+    box: Box
+    kind: Literal["picture", "none"] = "picture"
+
+
+@dataclass
 class PageText:
     """``pages/<id>/text.json``."""
 
@@ -222,6 +231,7 @@ class PageText:
     shaped: bool = False  # the proofreader inserted, split, joined or filled lines: from then on later readings keep to these lines
     reader_families: list[Family] | None = None  # None: saved by a version that only recorded reader IDs
     repeat_answers: dict[str, str] = field(default_factory=dict)
+    pictures: list[Picture] = field(default_factory=list)  # marked by hand; the rows inside one do not count (``pictures.shown``)
 
     @property
     def reader_family_count(self) -> int:
@@ -315,6 +325,12 @@ def _loader(cls: Any):
 def load(cls: Any, data: Any) -> Any:
     """``dump`` the other way round. Unknown names are ignored, missing ones get their default."""
     return _loader(cls)(data)
+
+
+def another_block(before: Box, box: Box) -> bool:
+    """The row stands higher up than the one read before it, but not in another column: one of the two belongs to a caption or a
+    box of text between the columns."""
+    return before[1] - box[1] > .5 * (box[3] - box[1]) and min(before[2], box[2]) - max(before[0], box[0]) > .02
 
 
 def renumber(lines: list[TextLine]) -> None:

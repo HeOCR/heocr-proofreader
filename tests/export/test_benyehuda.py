@@ -3,7 +3,9 @@
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from heocr_proofreader.export import _benyehuda, export_docx
+import pytest
+
+from heocr_proofreader.export import _benyehuda, export_docx, export_text
 from heocr_proofreader.model import Page, PageText, TextLine, Token
 from heocr_proofreader.store import Store
 
@@ -164,7 +166,7 @@ def test_pictures_are_cut_from_the_scan_and_placed_with_their_caption(tmp_path):
     scan.paste(Image.effect_noise((400, 300), 90).convert('RGB'), (200, 300))
     scan.save(store.scan('p1'))
     target = tmp_path / 'out.docx'
-    export_docx(store, target, preset='ben-yehuda')
+    export_docx(store, target, preset='ben-yehuda', pictures='picture')
     with ZipFile(target) as archive:
         names = archive.namelist()
         picture = Image.open(io.BytesIO(archive.read('word/media/image1.jpg')))
@@ -176,13 +178,119 @@ def test_pictures_are_cut_from_the_scan_and_placed_with_their_caption(tmp_path):
     assert order == ['פסקה לפני התמונה.', 'drawing', 'איור 1: כיתוב לתמונה', 'פסקה אחרי התמונה.']
 
 
+def picture_page(store, page):
+    import random
+
+    from PIL import Image
+
+    random.seed(1)
+    scan = Image.new('RGB', (800, 1000), 'white')
+    scan.paste(Image.effect_noise((400, 300), 90).convert('RGB'), (200, 300))
+    scan.save(store.scan(page))
+
+
+def with_a_picture():
+    return [boxed('a', 'פסקה לפני התמונה .', (.1, .05, .9, .09)),
+            boxed('c', 'איור 1: כיתוב לתמונה', (.3, .62, .7, .66), 'caption', 2),
+            boxed('b', 'פסקה אחרי התמונה .', (.1, .75, .9, .79), paragraph=3)]
+
+
+def test_a_red_mark_stands_at_the_place_of_a_picture_unless_something_else_is_asked_for(tmp_path):
+    store = book(tmp_path, with_a_picture())
+    picture_page(store, 'p1')
+    target, plain = tmp_path / 'out.docx', tmp_path / 'out.txt'
+    marked = ['פסקה לפני התמונה.', 'תמונה ? קובץ 1', 'איור 1: כיתוב לתמונה', 'פסקה אחרי התמונה.']
+    export_docx(store, target, preset='ben-yehuda')
+    with ZipFile(target) as archive:
+        assert not [n for n in archive.namelist() if n.startswith('word/media')]
+    assert texts(read(target)) == marked
+    red = [''.join(t.text or '' for t in r.iter(W + 't')) for r in read(target).iter(W + 'r') if r.find(f'{W}rPr/{W}color') is not None]
+    assert red == ['תמונה ? קובץ 1']
+    export_text(store, plain, preset='ben-yehuda')
+    assert plain.read_text('utf-8') == '\n\n'.join(marked) + '\n'
+    # Pictures that may not be published are not marked. Their captions are text and stay.
+    export_docx(store, target, preset='ben-yehuda', pictures='none')
+    export_text(store, plain, preset='ben-yehuda', pictures='none')
+    assert texts(read(target)) == [marked[0], *marked[2:]] and plain.read_text('utf-8') == '\n\n'.join([marked[0], *marked[2:]]) + '\n'
+
+
+@pytest.mark.parametrize('numbers, state, page', [
+    (['11', '12', '13'], 'ready', '12'),
+    (['- 11 -', None, '13'], 'ready', '12'),  # the page with the picture has no number
+    (['11', None, '12'], 'ready', '?'),  # a plate, not counted in the book
+    ([None, None, '13'], 'ready', '?'),  # one number says too little
+    ([None, '0', '13'], 'ready', '?'),  # no page has the number 0
+    (['11', '72', '13'], 'ready', '12'),  # misread
+    (['11', '72', '13'], 'done', '72'),  # the person has seen it
+    (['11', '12', '31'], 'ready', '12'),
+    (['10', None, '14'], 'ready', '12'),  # every second page has a number
+    (['9', 'י״ב', '3'], 'ready', 'י״ב'),
+])
+def test_the_mark_has_the_page_of_the_book_and_the_number_of_the_scan(tmp_path, numbers, state, page):
+    def numbered(number):
+        return [*with_a_picture(), *([boxed('n', number, (.45, .95, .55, .97), 'page_number', 9)] if number else [])]
+
+    store = book(tmp_path, *map(numbered, numbers))
+    picture_page(store, 'p2')
+    store.save_page(Page('p2', 3, state=state))
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    assert [text for text in texts(read(tmp_path / 'out.docx')) if 'קובץ' in text] == [f'תמונה {page} קובץ 4']
+
+
+def test_on_an_uncut_spread_the_mark_has_the_number_on_the_side_of_the_picture(tmp_path):
+    store = book(tmp_path, [*with_a_picture(), boxed('r', '12', (.9, .95, .94, .97), 'page_number', 9),
+                            boxed('l', '13', (.2, .95, .24, .97), 'page_number', 9)])
+    picture_page(store, 'p1')
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    assert 'תמונה 13 קובץ 1' in texts(read(tmp_path / 'out.docx'))
+
+
+@pytest.mark.parametrize('lean', [0, 1])
+@pytest.mark.parametrize('rows, cols, words', [(4, 3, 1), (8, 4, 2), (10, 5, 1), (12, 2, 2)])
+def test_a_ruled_table_is_no_picture_and_keeps_its_words(tmp_path, rows, cols, words, lean):
+    from PIL import Image, ImageDraw
+
+    scan = Image.new('L', (1000, 1400), 248)
+    draw = ImageDraw.Draw(scan)
+    wide, high, lines = 760 / cols, 50, []
+    for row in range(rows + 1):
+        draw.line((120, 300 + row * high, 880, 300 + row * high), fill=20, width=4)
+    for col in range(cols + 1):
+        draw.line((120 + col * wide, 300, 120 + col * wide, 300 + rows * high), fill=20, width=4)
+    for row in range(rows):
+        for col in range(cols):
+            x, y = 120 + (col + .2) * wide, 315 + row * high
+            for at in range(int(x), int(x + .6 * wide), 12):
+                draw.rectangle((at, y, at + 8, y + 18), fill=20)
+            lines.append(boxed(f't{row}-{col}', ' '.join([f'תא{row}', f'טור{col}'][:words]),
+                               (x / 1000, y / 1400, (x + .6 * wide) / 1000, (y + 18) / 1400), paragraph=len(lines)))
+    store, target = book(tmp_path, lines), tmp_path / 'out.docx'
+    scan.rotate(lean, fillcolor=248).save(store.scan('p1'))
+    export_docx(store, target, preset='ben-yehuda')
+    found = texts(read(target))
+    assert not any('קובץ' in text for text in found)
+    assert sorted(' '.join(found).split()) == sorted(' '.join(line.text for line in lines).split())
+    table, = read(target).iter(W + 'tbl')
+    cells = [[''.join(t.text or '' for t in cell.iter(W + 't')) for cell in row.iter(W + 'tc')] for row in table.iter(W + 'tr')]
+    assert cells == [[' '.join([f'תא{row}', f'טור{col}'][:words]) for col in reversed(range(cols))] for row in range(rows)]
+    assert table.find(f'{W}tblPr/{W}bidiVisual') is not None and len(table.findall(f'{W}tblGrid/{W}gridCol')) == cols
+    export_text(store, tmp_path / 'out.txt', preset='ben-yehuda')
+    assert (tmp_path / 'out.txt').read_text('utf-8') == '\n'.join(' | '.join(row) for row in cells) + '\n'
+    # Nothing was read in it: a mark says that a table is to be typed here, also when pictures are not marked.
+    store = book(tmp_path / 'unread', [boxed('a', 'פסקה לפני הטבלה .', (.1, .05, .9, .07))])
+    scan.rotate(lean, fillcolor=248).save(store.scan('p1'))
+    for pictures in ('mark', 'none'):
+        export_docx(store, target, preset='ben-yehuda', pictures=pictures)
+        assert texts(read(target)) == ['פסקה לפני הטבלה.', 'טבלה ? קובץ 1']
+
+
 def test_a_page_with_only_text_has_no_pictures(tmp_path):
     from PIL import Image
 
     store = book(tmp_path, [boxed('a', 'רק טקסט .', (.1, .05, .9, .09))])
     Image.new('RGB', (800, 1000), 'white').save(store.scan('p1'))
     target = tmp_path / 'out.docx'
-    export_docx(store, target, preset='ben-yehuda')
+    export_docx(store, target, preset='ben-yehuda', pictures='picture')
     with ZipFile(target) as archive:
         assert not [n for n in archive.namelist() if n.startswith('word/media')]
 
@@ -198,7 +306,7 @@ def test_lines_of_text_the_reader_missed_are_not_taken_for_a_picture(tmp_path):
             draw.rectangle((x, 300 + row * 30, x + 9, 318 + row * 30), fill='black')
     scan.save(store.scan('p1'))
     target = tmp_path / 'out.docx'
-    export_docx(store, target, preset='ben-yehuda')
+    export_docx(store, target, preset='ben-yehuda', pictures='picture')
     with ZipFile(target) as archive:
         assert not [n for n in archive.namelist() if n.startswith('word/media')]
 
@@ -214,7 +322,7 @@ def test_a_real_scan_with_a_picture_and_a_caption(tmp_path):
     store = book(tmp_path, [boxed(f'l{i}', row[4], tuple(row[:4])) for i, row in enumerate(rows)])
     shutil.copy(folder / 'palmarion-1898-moon.jpg', store.scan('p1'))
     target = tmp_path / 'out.docx'
-    export_docx(store, target, preset='ben-yehuda')
+    export_docx(store, target, preset='ben-yehuda', pictures='picture')
     with ZipFile(target) as archive:
         assert [n for n in archive.namelist() if n.startswith('word/media')] == ['word/media/image1.jpg']
     document = read(target)
@@ -223,3 +331,56 @@ def test_a_real_scan_with_a_picture_and_a_caption(tmp_path):
     caption = paragraphs[at + 1]
     assert caption.find(f'{W}pPr/{W}shd').get(W + 'fill') == 'E2F0D9'
     assert at > 0 and len(paragraphs) > at + 2  # text before the picture and after its caption
+
+
+def ruled(store, joined=()):
+    from PIL import Image, ImageDraw
+
+    scan = Image.new('L', (1000, 1400), 248)
+    draw = ImageDraw.Draw(scan)
+    for y in (500, 560, 620, 680):
+        draw.line((100, y, 900, y), fill=20, width=3)
+        for col, x in enumerate((100, 300, 600, 900)):
+            if y < 680 and ((y - 500) // 60, col - 1) not in joined:
+                draw.line((x, y, x, y + 60), fill=20, width=3)
+    scan.save(store.scan('p1'))
+
+
+def table_row(name, texts, y, places=((.65, .85), (.35, .55), (.12, .28)), **more):
+    """A row of the table as one line, its words in their cells, from the right."""
+    line = boxed(name, ' '.join(texts), (.12, y, .85, y + .015), **more)
+    words = iter(line.tokens)
+    for text, (left, right) in zip(texts, places):
+        for _ in text.split():
+            next(words).box = (left, y, right, y + .015)
+    return line
+
+
+def test_a_table_in_a_page_with_a_wide_cell_an_empty_one_and_a_word_the_person_added(tmp_path):
+    rows = [table_row('r0', ['שם', 'מחיר והערה'], .373, ((.65, .85), (.2, .5)), paragraph=1),
+            table_row('r1', ['לחם', '**12**', 'טרי'], .416, paragraph=2), table_row('r2', ['חלב', '7'], .459, paragraph=3)]
+    rows[1].tokens.append(Token('new', 'מאוד', by='user'))  # typed: it has no place of its own
+    store = book(tmp_path, [boxed('a', 'משפט שלא נגמר', (.1, .1, .9, .12)), *rows, boxed('b', 'אחרי הטבלה .', (.1, .6, .9, .62), paragraph=4)])
+    ruled(store, joined={(0, 0)})
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    body = read(tmp_path / 'out.docx').find(W + 'body')
+    kinds = [child.tag.removeprefix(W) for child in body]
+    assert kinds == ['p', 'tbl', 'p', 'p', 'sectPr']  # an empty paragraph after the table
+    table = body.find(W + 'tbl')
+    assert [[(''.join(t.text or '' for t in cell.iter(W + 't')), (span := cell.find(f'{W}tcPr/{W}gridSpan')) is not None and span.get(W + 'val'))
+             for cell in row.iter(W + 'tc')] for row in table.iter(W + 'tr')] == [
+        [('שם', False), ('מחיר והערה', '2')], [('לחם', False), ('12', False), ('טרי מאוד', False)], [('חלב', False), ('7', False), ('', False)]]
+    assert [''.join(t.text for t in r.iter(W + 't')) for r in table.iter(W + 'r') if r.find(f'{W}rPr/{W}b') is not None] == ['12']
+
+
+def test_rows_whose_words_have_only_guessed_places_stay_text(tmp_path):
+    """Drafts of earlier versions: the words are spread over the row, and run over the rules."""
+    rows = [boxed(f'r{n}', 'לחםשחורוטרימאוד שנים־עשר טרי', (.12, y, .85, y + .015), paragraph=n) for n, y in enumerate((.373, .416, .459))]
+    for line in rows:
+        for token, (left, right) in zip(line.tokens, ((.45, .85), (.25, .44), (.12, .24))):
+            token.box = left, line.box[1], right, line.box[3]
+    store = book(tmp_path, rows)
+    ruled(store)
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    assert not list(read(tmp_path / 'out.docx').iter(W + 'tbl'))
+    assert len(texts(read(tmp_path / 'out.docx'))) == 3

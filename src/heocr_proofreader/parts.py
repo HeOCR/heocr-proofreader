@@ -35,6 +35,19 @@ class PartError(Exception):
 
 
 @dataclass(frozen=True)
+class Progress:
+    """How far a reader is with a page: finished work, never an estimate.
+
+    ``stage`` is one of heocr's ("open", "layout", "ocr", "lines", "tables", "order", "finish"); others can come. ``lines`` is None in a
+    stage without a count. ``round`` goes up when the page's lines are read once more, and ``line`` then starts again."""
+
+    stage: str
+    line: int = 0
+    lines: int | None = None
+    round: int = 1
+
+
+@dataclass(frozen=True)
 class PageJob:
     """One page to read."""
 
@@ -44,6 +57,8 @@ class PageJob:
     instructions: str = ""  # the proofreader's, for this book
     # Settle the first answer and reserve the maximum for both retry parts.
     reserve_retry: Callable[[float, float], bool] | None = field(default=None, repr=False, compare=False)
+    # A reader that knows how far it is says so here, from any thread. It returns at once.
+    tell: Callable[[Progress], None] | None = field(default=None, repr=False, compare=False)
 
 
 @runtime_checkable

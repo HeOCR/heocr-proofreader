@@ -14,8 +14,9 @@ What the file has:
 * poetry: every line a paragraph of its own, stanzas apart, printed line numbers ``{5}`` kept in the margin;
 * a word cut at the end of a line is joined (with the lexicon, as in the proofreading-ready export);
 * one kind of quotation marks, gershayim, maqaf and dash; no space before ``, . ; : ! ?``;
-* bold (``**bold**``), superscript (``^{12}``) and Rashi script (``<r>text</r>``, the font Noto Rashi Hebrew);
-* a caption (text beside a picture) on a green background; Latin text as its own left-to-right run;
+* bold (``**bold**``, and light words on a dark box), superscript (``^{12}``) and Rashi script (``<r>text</r>``, the font Noto Rashi Hebrew);
+* a ruled table as a Word table, when most of its cells were read;
+* a picture with its caption, on a green background, next to it: never inside a paragraph, and a sentence goes on past them; Latin text as its own left-to-right run;
 * right-to-left throughout, in the font Narkisim.
 """
 from __future__ import annotations
@@ -25,18 +26,28 @@ import re
 import tempfile
 import unicodedata
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from statistics import median
 from xml.sax.saxutils import escape
 
 from heocr_proofreader import marks as typed
+from heocr_proofreader.deciding._margin import folio_value
 from heocr_proofreader.layout_marks import note_key, note_start
+from heocr_proofreader.model import another_block
 from heocr_proofreader.parts import PartError
+from heocr_proofreader.pictures import found_apart, marked, shown
 
 from . import _ready
 from ._notes import paired_notes, part_notes
+from ._paragraphs import continues_page, opens_page, printed_body
+from ._tables import cells_of
 
 BEN_YEHUDA = 'ben-yehuda'
+# The mark at the place of a picture (section 10 of the typing guidelines), red in the Word file: the one place to change it.
+# ``page`` is the page number printed in the book (``?`` when it can't be known), ``file`` the number of the scan.
+PICTURE_MARK, PICTURE_COLOR = 'תמונה {page} קובץ {file}', 'FF0000'
+TABLE_MARK = 'טבלה {page} קובץ {file}'  # a ruled table that was not read: the guidelines ask to type it
 
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -57,17 +68,21 @@ _MAQAF_BEFORE = re.compile(r'(?<=[0-9A-Za-z])-(?=[\u05d0-\u05ea])')
 
 @dataclass
 class Blk:
-    kind: str  # 'text', 'heading', 'verse' or 'caption'
+    kind: str  # 'text', 'heading', 'verse', 'caption', 'figure' or 'table'
     text: str
     starts: bool | None = None  # the line opened a paragraph (printed indent), when the draft knows
+    joins: bool | None = None  # a page's first text: it goes on from the page before, or not, when the margins or the person tell
     stanza: int = 0
     last: bool = False  # the last line of a stanza
     y: float | None = None  # where the block opens on its page (0 to 1), when the lines have places
     x: tuple[float, float] | None = None  # the first line's left and right edge (0 to 1)
     rows: int = 1  # how many lines the block has been joined from
     end: float = 0.0  # a 'figure': where it ends on the page (0 to 1)
-    image: bytes = b''  # a 'figure': the picture as JPEG
+    image: bytes = b''  # a 'figure': the picture as JPEG; empty when its place is marked with the text
+    table: bool = False  # a 'figure': a ruled table that was not read
     size: tuple[int, int] = (0, 0)  # and its size in pixels
+    cells: list[list[tuple[str, int]]] = field(default_factory=list)  # a 'table': of each row, from the right, the texts and their columns
+    widths: list[float] = field(default_factory=list)  # and how wide the columns are, from the right
 
 
 # -- foreign letters ---------------------------------------------------------------------------------------------------------
@@ -231,7 +246,7 @@ def _footnote_text(group) -> str:
     return text[len(mark):].strip() if mark else text
 
 
-def _page(lines, notes: list[str], cuts=()) -> list[Blk]:
+def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]:
     lines = part_notes([line for line in lines if line.text.strip()])
     refs: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
     skip: set[int] = set()
@@ -239,36 +254,107 @@ def _page(lines, notes: list[str], cuts=()) -> list[Blk]:
         notes.append(_footnote_text(group))
         refs.setdefault((row, col), []).append((start, stop, len(notes)))
         skip.update(range(place, place + len(group)))
+    in_table = {}  # the first line of each table, with the table and all its lines
+    for table in tables:
+        if own := cells_of(table, lines, skip):
+            in_table[min(own)] = table, own
+            skip.update(own)
+    waiting = []  # the pictures: the row each one goes before, and the rows of its caption
+    for figure in figures:
+        if not figure.table:  # what was read of a table is text
+            skip.update(_labels(lines, figure, skip))
+        rows, under = _caption(lines, figure, skip, figures)
+        skip.update(rows)
+        waiting.append((figure, rows, under))
+    waiting = sorted(((_row_after(lines, figure, skip), figure, rows, under) for figure, rows, under in waiting), key=lambda item: item[0])
 
-    def text_of(row: int, line) -> str:
-        words = []
-        for col, token in enumerate(t for t in line.tokens if t.text.strip()):
+    def words_of(row: int, line) -> list[str]:
+        words, tokens = [], [t for t in line.tokens if t.text.strip()]
+        # A heading is bold as it is, and bold marks that the proofreader typed count instead.
+        typed = line.kind == 'heading' or '**' in line.text or sum(other.text.count('**') for other in lines[:row]) % 2
+        strong = [not typed and any(_inside(token.box, box) for box in boxes) for token in tokens]
+        for col, token in enumerate(tokens):
             value = token.text
             for start, stop, number in sorted(refs.get((row, col), ()), reverse=True):
                 value = value[:start] + f'{REF_OPEN}{number}{REF_CLOSE}' + value[stop:]
+            if strong[col]:  # the words of one box are bold together
+                value = '**' * (col == 0 or not strong[col - 1]) + value + '**' * (col + 1 == len(tokens) or not strong[col + 1])
             words.append(value)
-        return ' '.join(words)
+        return words
+
+    def text_of(row: int, line) -> str:
+        return ' '.join(words_of(row, line))
+
+    def table_block(table, own) -> Blk:
+        texts: dict[tuple[int, int], list[str]] = {}
+        for row, places in own.items():  # the words of one printed line of a cell are joined to those of the line before
+            pieces: dict[tuple[int, int], list[str]] = {}
+            for place, word in zip(places, words_of(row, lines[row])):
+                pieces.setdefault(place, []).append(word)
+            for place, words in pieces.items():
+                texts.setdefault(place, []).append(' '.join(words))
+        cells = []
+        for row in range(table.rows):
+            cells.append([])
+            for first, last in reversed(table.pieces(row)):
+                text = ''
+                for piece in texts.get((row, first), ()):
+                    text = _ready.join(text, piece) if text else piece
+                cells[-1].append((tidy(text), last - first + 1))
+        x0, y0, x1, y1 = table.box
+        middle = table.rows // 2
+        widths = [box[2] - box[0] for box in (table.cell_box(middle, col) for col in reversed(range(table.cols)))]
+        return Blk('table', '\n'.join(' | '.join(text for text, _ in row) for row in cells), y=y0, end=y1, x=(x0, x1), cells=cells, widths=widths)
 
     blocks: list[Blk] = []
-    previous = None
+
+    def place(row: int) -> None:
+        while waiting and waiting[0][0] <= row:
+            _, figure, rows, under = waiting.pop(0)
+            text = ''
+            for own in rows:
+                text = _ready.join(text, text_of(own, lines[own]).strip()) if text else text_of(own, lines[own]).strip()
+            box = lines[rows[0]].box if rows else None
+            caption = [Blk('caption', text, y=box[1], x=(box[0], box[2]), rows=len(rows))] if box else []
+            blocks.extend([figure, *caption] if under else [*caption, figure])
+
+    previous, previous_row = None, -1
     for row, line in enumerate(lines):
+        if row in in_table:
+            place(row)
+            blocks.append(table_block(*in_table[row]))
+            previous = None  # what comes after a table is a new paragraph
         if row in skip or line.kind in _SKIP:
             continue
         text = text_of(row, line).strip()
         kind = {'footnote': 'text'}.get(line.kind, line.kind)
         if kind == 'verse':
+            if not (previous is not None and previous.kind == 'verse' and previous.paragraph == line.paragraph):
+                place(row)  # never inside a stanza
             blocks.append(Blk('verse', text, stanza=line.paragraph, y=line.box[1] if line.box else None))
         else:
             same = (previous is not None and kind in ('text',) and previous.kind in ('text', 'footnote') and line.starts is not True
-                    and previous.paragraph == line.paragraph and blocks and blocks[-1].kind == 'text'
-                    and not _cut(previous, line, cuts))
+                    and blocks and blocks[-1].kind == 'text')
+            if same and waiting and waiting[0][0] <= row:  # a picture lies between: only an unfinished sentence goes on after it
+                same = line.starts is False or not _other_type(previous, line) and _open(blocks[-1].text) and not _indented(lines, row, skip) and not (
+                    previous.box and line.box and another_block(previous.box, line.box))
+            elif same:
+                # The rows of a caption stood between two columns and were taken out: the sentence goes on in the next column.
+                next_column = previous_row + 1 < row and previous.box and line.box and line.box[1] < previous.box[1] \
+                    and not another_block(previous.box, line.box)
+                same = previous.paragraph == line.paragraph or next_column and line.starts is None and _open(blocks[-1].text) \
+                    and not _indented(lines, row, skip)
+            if kind == 'caption' and previous is not None and previous.kind == 'caption' and blocks and blocks[-1].kind == 'caption':
+                same = previous.paragraph == line.paragraph and line.starts is not True  # the rows of a caption with no picture found
             if same:
                 blocks[-1].text = _ready.join(blocks[-1].text, text)
                 blocks[-1].rows += 1
             else:
+                place(row)
                 blocks.append(Blk(kind, text, starts=line.starts, y=line.box[1] if line.box else None,
                                   x=(line.box[0], line.box[2]) if line.box else None))
-        previous = line
+        previous, previous_row = line, row
+    place(len(lines))
     for index, block in enumerate(blocks):
         if block.kind == 'verse' and (index + 1 == len(blocks) or blocks[index + 1].kind != 'verse'
                                       or blocks[index + 1].stanza != block.stanza):
@@ -276,13 +362,160 @@ def _page(lines, notes: list[str], cuts=()) -> list[Blk]:
     return typed_notes(blocks, notes)
 
 
-def _cut(before, line, cuts) -> bool:
-    """A picture lies between two lines: they are not one paragraph."""
-    if not (before.box and line.box):
+def _other_type(a, b) -> bool:
+    """One of two rows in different paragraphs is a quotation or a title in large type: letters both taller and wider."""
+    if a.paragraph == b.paragraph or not (a.box and b.box and len(a.text) > 5 and len(b.text) > 5):
         return False
-    # and a short line right under a picture (its caption) does not run on into the text after it
-    return any(before.box[1] < cut <= line.box[1] or (cut - .01 <= before.box[1] <= cut + .09 and before.box[2] - before.box[0] < .3)
-               or (cut - .09 <= line.box[1] < cut and line.box[2] - line.box[0] < .3) for cut in cuts)
+    small, large = sorted((a, b), key=lambda line: line.box[3] - line.box[1])
+    tall = (large.box[3] - large.box[1]) / (small.box[3] - small.box[1])
+    wide = (large.box[2] - large.box[0]) / len(large.text) / ((small.box[2] - small.box[0]) / len(small.text))
+    return tall > 1.5 and wide > 1.25
+
+
+def _over(line, figure: Blk) -> bool:
+    """The line is printed in the picture's column: over it or under it, not beside it."""
+    left, _, right, _ = line.box
+    return min(right, figure.x[1]) - max(left, figure.x[0]) > .5 * min(right - left, figure.x[1] - figure.x[0])
+
+
+def _labels(lines, figure: Blk, skip) -> list[int]:
+    """The rows of one or two words that the reader found inside the picture: a stray mark or a label, which belongs to the picture.
+    Not a word the proofreader typed, and not a short row under a paragraph's rows: the box of a picture with text round it holds both."""
+    from . import _figures
+
+    found, above, text = [], None, _figures.in_the_text(lines)
+    for row, line in enumerate(lines):
+        if row in skip or not line.box or line.kind in _SKIP:
+            continue
+        left, top, right, _ = line.box
+        if (_figures.is_label(line) and id(line) not in text and not _figures.ends_paragraph(line, above)
+                and figure.y <= top < figure.end and figure.x[0] <= left and right <= figure.x[1]):
+            found.append(row)
+        else:
+            above = line
+    return found
+
+
+def _row_after(lines, figure: Blk, skip) -> int:
+    """The first row that is read after the picture: the next one down its own column."""
+    middle = (figure.y + figure.end) / 2
+    rows = [(row, line) for row, line in enumerate(lines) if row not in skip and line.box and line.kind not in _SKIP]
+    own = [(row, line.box[1] > middle) for row, line in rows if _over(line, figure)]
+    if own:
+        return next((row for row, below in own if below), own[-1][0] + 1)
+    return next((row for row, line in rows if line.box[1] > figure.y), len(lines))
+
+
+def _indented(lines, row: int, skip) -> bool:
+    """The line opens a paragraph: it starts further in than the line under it."""
+    line = lines[row]
+    after = next((other for index, other in enumerate(lines[row + 1:], row + 1) if index not in skip), None)
+    return bool(line.box and after and after.box and after.kind == line.kind and after.box[1] > line.box[1]
+                and .012 < after.box[2] - line.box[2] < .1)
+
+
+def _beside(a, b) -> bool:
+    """Two boxes in one printed row."""
+    return min(a[3], b[3]) - max(a[1], b[1]) > .5 * min(a[3] - a[1], b[3] - b[1])
+
+
+def _caption(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool]:
+    """The rows of the picture's caption from the top down, and whether they stand under it. A short row that was read in pieces
+    is taken as one row."""
+    width = figure.x[1] - figure.x[0]
+    loose = sorted((row for row, line in enumerate(lines) if row not in skip and line.box and line.kind == 'text' and line.by != 'user'
+                    and _over(line, figure) and (line.box[1] >= figure.end - .01 or line.box[3] <= figure.y + .01)),
+                   key=lambda row: -lines[row].box[2])
+    joined, pieces = list(lines), {}
+    while loose:
+        own = [loose.pop(0)]
+        box = lines[own[0]].box
+        for row in [*loose]:
+            other = lines[row].box
+            if _beside(box, other) and -.01 <= box[0] - other[2] <= .04 and box[2] - other[0] <= .6 * width:
+                own.append(row)
+                loose.remove(row)
+                box = other[0], min(box[1], other[1]), box[2], max(box[3], other[3])
+        if len(own) > 1:
+            pieces[min(own)] = own
+            joined[min(own)] = replace(lines[min(own)], tokens=[token for row in own for token in lines[row].tokens], box=box)
+    found, under = _caption_rows(joined, figure, skip | {row for head, own in pieces.items() for row in own if row != head}, figures)
+    if not any(_beside(joined[a].box, joined[b].box) for a, b in zip(found, found[1:])):
+        found = sorted(found, key=lambda row: joined[row].box[1])
+    return [piece for row in found for piece in pieces.get(row, [row])], under
+
+
+def _caption_rows(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool]:
+    """The rows of the picture's caption, and whether they stand under it. Without a clear sign that it is one, a line stays text."""
+    text = [line for line in lines if line.box and line.kind == 'text' and len(line.text.split()) >= 3]
+    height = median(line.box[3] - line.box[1] for line in text) if text else 1.0
+    steps = [step for a, b in zip(text, text[1:]) if 0 < (step := b.box[1] - a.box[1]) < 4 * height]
+    pitch = median(steps) if steps else 1.5 * height
+    width = figure.x[1] - figure.x[0]
+    near = [row for row, line in enumerate(lines) if row not in skip and line.box and _over(line, figure)
+            and (line.kind == 'caption' or line.kind == 'text' and line.by != 'user')]  # what the proofreader calls text is text
+
+    def tall(line):
+        return line.box[3] - line.box[1]
+
+    def broad(line):
+        return (line.box[2] - line.box[0]) / len(line.text)
+
+    letter = median(map(broad, text)) if text else 1.0
+
+    def small(line):
+        """Smaller type than the page's. The letters' width tells it best: one low letter makes a row of small type tall."""
+        return tall(line) < .75 * height or len(line.text) >= 12 and broad(line) < .82 * letter and tall(line) < 1.1 * height
+
+    def cut_short(row):
+        """The text before the row stops in the middle of a sentence. One letter alone is no text: a stamp or a stain was read as one."""
+        before = next((line for index, line in reversed([*enumerate(lines[:row])]) if index not in skip and line.kind not in _SKIP
+                       and not (index in group and line.box[1] > lines[row].box[1])  # the caption's lower row, given first
+                       and (line.by == 'user' or len(line.text.strip()) > 1)), None)
+        return before is not None and before.kind == 'text' and _open(before.text)
+
+    for under in (True, False):
+        rows = sorted((row for row in near if (lines[row].box[1] >= figure.end - .01 if under else lines[row].box[3] <= figure.y + .01)),
+                      key=lambda row: lines[row].box[1], reverse=not under)
+        marked = next((row for row in rows if lines[row].kind == 'caption'), None)
+        if marked is not None and not any(min(lines[row].box[2], lines[marked].box[2]) > max(lines[row].box[0], lines[marked].box[0])
+                                          for row in rows[:rows.index(marked)]):
+            rows = [row for row in rows if lines[row].kind == 'caption']  # what stands nearer is the other column's text
+        if not rows or (lines[rows[0]].box[1] > figure.end + .09 if under else lines[rows[0]].box[1] < figure.y - .09):
+            continue
+        group, after = rows[:1], None
+        for row in rows[1:]:
+            a, b = lines[group[-1]], lines[row]
+            if (a.kind != b.kind or abs(b.box[1] - a.box[1]) > 1.35 * pitch or (b if under else a).starts is True
+                    or small(lines[group[0]]) and not small(b) and tall(b) > .9 * height):
+                after = row
+                break
+            group.append(row)
+        group.sort()
+        first = lines[group[0]]
+        if first.kind == 'caption':
+            return group, under
+        wide = any(line.box[0] < figure.x[0] - .03 or line.box[2] > figure.x[1] + .03 for line in (lines[row] for row in group))
+        if len(group) <= 6 and not wide and sum(small(lines[row]) for row in group) * 2 > len(group):
+            return group, under  # smaller type
+        nearest = lines[rows[0]]
+
+        def centred(line):
+            return (line.box[2] - line.box[0] <= .6 * width
+                    and abs((line.box[0] + line.box[2]) / 2 - (figure.x[0] + figure.x[1]) / 2) <= min(.1, .15 * width))
+        # A row in the text's own type that has a full stop is the text's, if the sentence before it had none, or if only white marks it.
+        if len(nearest.text.split()) <= 6 and not (cut_short(rows[0]) and not _open(nearest.text)) and centred(nearest):
+            if len(group) <= 3 and after is None and all(centred(lines[row]) for row in group):
+                return group, under  # a few short lines in the middle, and no text beyond them
+            return rows[:1], under  # a short line in the middle
+        last = lines[group[-1]].box[1]
+        parted = after is not None and any(last < other.y < lines[after].box[1] and _over(lines[group[-1]], other) for other in figures)
+        if under and not parted and _open(lines[group[-1]].text) and after is not None and len(group) <= 3 and not wide and lines[after].box[1] - last > 1.35 * pitch:
+            return group, under  # white under it, and not only the next picture
+        if under and _open(first.text) and len(rows) > 1 and first.box[2] - first.box[0] <= .6 * width:
+            if lines[rows[1]].paragraph == first.paragraph or not cut_short(group[0]):
+                return group[:1], under  # a short line that no paragraph ends with
+    return [], True
 
 
 def typed_notes(blocks: list[Blk], notes: list[str]) -> list[Blk]:
@@ -307,54 +540,126 @@ def typed_notes(blocks: list[Blk], notes: list[str]) -> list[Blk]:
     return out
 
 
-def _page_figures(scan, lines) -> list[Blk]:
-    """The pictures of a page cut from its scan, as blocks; none when there is no scan or it cannot be read."""
+def _inside(word, box) -> bool:
+    return bool(word) and box[0] < (word[0] + word[2]) / 2 < box[2] and box[1] < (word[1] + word[3]) / 2 < box[3]
+
+
+def _page_boxes(scan) -> list[tuple[float, float, float, float]]:
+    """The dark boxes with light words on a page's scan; none when there is no scan or it cannot be read."""
+    from PIL import Image
+
+    from heocr_proofreader import boxed
+
+    try:
+        with Image.open(scan) as image:
+            return boxed.find(image)
+    except Exception:  # like the pictures: the text is exported whatever goes wrong with one scan
+        return []
+
+
+def _page_tables(scan) -> list:
+    """The ruled tables of a page; none when there is no scan or it cannot be read."""
+    from PIL import Image
+
+    from heocr_proofreader import tables
+
+    try:
+        with Image.open(scan) as image:
+            return tables.find(image)
+    except Exception:  # like the pictures: the text is exported whatever goes wrong with one scan
+        return []
+
+
+def _page_figures(scan, text, tables=(), cut=True) -> list[Blk]:
+    """The pictures of a page as blocks, cut from its scan or (without ``cut``) only their places; none when there is no scan
+    or it cannot be read. What the proofreader marked on the scan goes before what is found there."""
     from . import _figures
 
     try:
         if not scan.is_file():
             return []
-        found = _figures.find(scan, lines)
+        by_hand = marked(text)
         blocks = []
-        for box in found:
-            data, size = _figures.crop(scan, box)
-            blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size))
+        for box in sorted(found_apart(_figures.find(scan, text.lines, tables), text) + by_hand, key=lambda box: box[1]):
+            data, size = _figures.crop(scan, box) if cut else (b'', (0, 0))
+            blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size,
+                              table=box not in by_hand and _figures.is_table(box, tables)))
         return blocks
     except Exception:  # the pictures are a bonus: whatever goes wrong with one scan, the text is still exported
         return []
 
 
-def _place(blocks: list[Blk], figures: list[Blk]) -> list[Blk]:
-    """Each picture goes before the first block that opens lower on the page than the picture's top."""
-    for figure in figures:
-        # a stray mark or a label the reader found inside the picture belongs to the picture
-        blocks = [b for b in blocks if not (b.kind == 'text' and b.rows == 1 and b.y is not None and figure.y <= b.y < figure.end
-                                            and len(b.text.split()) <= 2 and b.x and figure.x[0] <= b.x[0] and b.x[1] <= figure.x[1])]
-        at = next((i for i, b in enumerate(blocks) if b.y is not None and b.y > figure.y), len(blocks))
-        blocks.insert(at, figure)
-        # a short line centred just under or just over the picture is its caption, whatever the reader made of its letters
-        for near in (blocks[at + 1] if at + 1 < len(blocks) else None, blocks[at - 1] if at else None):
-            if (near is not None and near.kind == 'text' and near.rows == 1 and near.x and near.y is not None
-                    and figure.y - .09 <= near.y <= figure.end + .09 and len(near.text.split()) <= 6
-                    and near.x[1] - near.x[0] <= .6 * (figure.x[1] - figure.x[0])
-                    and abs((near.x[0] + near.x[1]) / 2 - (figure.x[0] + figure.x[1]) / 2) <= .1):
-                near.kind = 'caption'
-    return blocks
+def found_on(scan, text) -> list[dict]:
+    """The pictures and unread tables found on a scan, without those at a place the proofreader spoke about: for the window."""
+    text = shown(text)
+    return [{'box': [block.x[0], block.y, block.x[1], block.end], 'table': block.table}
+            for block in _page_figures(scan, replace(text, pictures=[own for own in text.pictures if own.kind == 'none']), _page_tables(scan), cut=False)
+            if found_apart([(block.x[0], block.y, block.x[1], block.end)], text)]
 
 
-def pages_of(store) -> tuple[list[list[Blk]], list[str], int, list[str]]:
+def _numbers(text) -> list[tuple[str, object]]:
+    """The page numbers printed on a page, as text, with their places."""
+    return [(folio_value(line.text) or line.text.strip(' -‐‑–—−.'), line.box) for line in (text.lines if text else ())
+            if line.kind == 'page_number' and line.text.strip()]
+
+
+def _book_page(store, page: str, figure: Blk) -> str:
+    """The number of the book's page that a picture is on: the one printed there, else by the numbers before and after it. A plate
+    between pages 12 and 13 has no number, and neither has a page whose neighbours do not fit together: ``?``."""
+    pages, read = getattr(store, 'all_pages', store.book().pages), getattr(store, 'any_text', store.text)
+    at = pages.index(page)
+    own = _numbers(store.text(page))
+    if len(own) > 1 and all(box for _, box in own):  # a spread that was not cut
+        middle = sum(figure.x) / 2
+        own.sort(key=lambda number: abs((number[1][0] + number[1][2]) / 2 - middle))
+    if own and (store.page(page).state == 'done' or not own[0][0].isdecimal()):
+        return own[0][0]
+
+    def near(steps):
+        found = []
+        for i in steps:
+            values = {value for value, _ in _numbers(read(pages[i])) if value.isdecimal()}
+            if len(values) == 1:
+                found.append((i, int(values.pop())))
+                if len(found) == 2:
+                    break
+        return found
+
+    before, after = near(range(at - 1, max(-1, at - 11), -1)), near(range(at + 1, min(len(pages), at + 11)))
+    for (i, a), (j, b) in ([(before[0], after[0])] if before and after else [pair for pair in (before, after) if len(pair) == 2]):
+        step, rest = divmod(b - a, j - i)
+        number = a + step * (at - i)
+        if not rest and step in (1, 2) and number > 0:  # 2: only every second page has its number, or a scan has two pages
+            return str(number)
+    return own[0][0] if own and own[0][0].strip('0') else '?'  # no page has the number 0: it was misread
+
+
+def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str], int, list[str]]:
+    """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
     book, undone, strong, pages, notes = store.book(), [], 0, [], []
+    before: list = []
     for page in book.pages:
         if store.page(page).state != 'done':
             undone.append(page)
         text = store.text(page)
         if not text:
             continue
+        text = shown(text)
         strong += sum(t.mark == 'strong' for t in text.tokens())
-        figures = _page_figures(store.scan(page), text.lines)
-        blocks = _page(text.lines, notes, [f.y for f in figures] + [f.end for f in figures])
-        if figures:
-            blocks = _place(blocks, figures)
+        scan = store.scan(page)
+        tables = _page_tables(scan)
+        figures = _page_figures(scan, text, tables, cut=pictures == 'picture')
+        blocks = _page(text.lines, notes, figures, _page_boxes(scan), tables)
+        if pictures == 'none':
+            blocks = [block for block in blocks if block.kind != 'figure' or block.table]
+        file = store.page(page).source_index + 1
+        for block in blocks:
+            if block.kind == 'figure':
+                block.text = (TABLE_MARK if block.table else PICTURE_MARK).format(page=_book_page(store, page, block), file=file)
+        body = [line for line in printed_body(text.lines) if line.kind != 'caption']
+        if first := next((block for block in blocks if block.kind not in ('figure', 'caption')), None):
+            first.joins = True if continues_page(before, body) else False if opens_page(before, body) else None
+        before = body or before
         if blocks:
             pages.append(blocks)
     if complete := getattr(store, 'complete', None):  # a book that can change while the pictures are looked for
@@ -365,16 +670,20 @@ def pages_of(store) -> tuple[list[list[Blk]], list[str], int, list[str]]:
 def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
     """All the pages' blocks in order; an unfinished paragraph goes on over the page break."""
     out: list[Blk] = []
+    beside = 'figure', 'caption'
     for blocks in pages:
-        for index, block in enumerate(blocks):
-            if (index == 0 and out and out[-1].kind == 'text' and block.kind == 'text' and block.starts is not True
-                    and _open(out[-1].text)):
-                out[-1].text = _ready.join(out[-1].text, block.text)
+        before = next((block for block in reversed(out) if block.kind not in beside), None)
+        first = next((block for block in blocks if block.kind not in beside), None)
+        goes_on = (before and first and before.kind == first.kind == 'text' and first.starts is not True
+                   and (first.joins or first.joins is None and _open(before.text)))
+        for block in blocks:
+            if goes_on and block is first:
+                before.text = _ready.join(before.text, block.text)
             else:
                 out.append(block)
     kept = []
     for block in out:
-        if block.kind == 'figure':
+        if block.kind in ('figure', 'table'):  # the cells are tidy already
             kept.append(block)
             continue
         if block.kind != 'verse':
@@ -386,7 +695,7 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
 
 # -- Word --------------------------------------------------------------------------------------------------------------------
 
-def _rpr(bold=False, raised=False, rashi=False, italic=False, latin=False, odd=False) -> str:
+def _rpr(bold=False, raised=False, rashi=False, italic=False, latin=False, odd=False, color='') -> str:
     props = ''
     if rashi:
         props += f'<w:rFonts w:ascii="{RASHI}" w:hAnsi="{RASHI}" w:cs="{RASHI}"/>'
@@ -394,6 +703,8 @@ def _rpr(bold=False, raised=False, rashi=False, italic=False, latin=False, odd=F
         props += '<w:b/><w:bCs/>'
     if italic:
         props += '<w:i/><w:iCs/>'
+    if color:
+        props += f'<w:color w:val="{color}"/>'
     if odd:
         props += '<w:highlight w:val="yellow"/>'
     if raised:
@@ -488,6 +799,27 @@ def _drawing(number: int, size: tuple[int, int]) -> str:
             '</pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>')
 
 
+TEXT_WIDTH = 9026  # of the page, in twentieths of a point
+
+
+def _table(block: Blk, used: list) -> str:
+    """A Word table, its first column on the right, with a rule around every cell."""
+    widths = [round(width / sum(block.widths) * TEXT_WIDTH) for width in block.widths]
+    rows = ''
+    for row in block.cells:
+        rows, at = rows + '<w:tr>', 0
+        for text, columns in row:
+            span = f'<w:gridSpan w:val="{columns}"/>' if columns > 1 else ''
+            rows += (f'<w:tc><w:tcPr><w:tcW w:w="{sum(widths[at:at + columns])}" w:type="dxa"/>{span}</w:tcPr>'
+                     + _para(_inline(text, used), after=0) + '</w:tc>')
+            at += columns
+        rows += '</w:tr>'
+    rules = ''.join(f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="auto"/>' for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'))
+    return (f'<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="{sum(widths)}" w:type="dxa"/><w:tblBorders>{rules}</w:tblBorders></w:tblPr>'
+            f'<w:tblGrid>{"".join(f"""<w:gridCol w:w="{width}"/>""" for width in widths)}</w:tblGrid>{rows}</w:tbl>'
+            + _para('', after=0))  # Word joins two tables that have nothing between them
+
+
 def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | None = None) -> tuple[str, list[str]]:
     """The body xml and the footnotes' xml, one footnote per reference, in the order of the references. The pictures' bytes are
     added to ``media``: picture n is ``word/media/image{n}.jpg``, related as ``img{n}``."""
@@ -495,9 +827,13 @@ def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | Non
     body, used = [], []
     media = media if media is not None else []
     for block in blocks:
-        if block.kind == 'figure':
+        if block.kind == 'figure' and not block.image:
+            body.append(_para(_run(block.text, color=PICTURE_COLOR), jc='center'))
+        elif block.kind == 'figure':
             media.append(block.image)
             body.append(_para(_drawing(len(media), block.size), jc='center', after=60))
+        elif block.kind == 'table':
+            body.append(_table(block, used))
         elif block.kind == 'verse':
             match = _NUMBER.match(block.text)
             line = tidy(_NUMBER.sub('', block.text))
@@ -544,14 +880,15 @@ STYLES = (
 )
 
 
-def export(store, target: Path) -> dict:
-    """Write the book as a Ben-Yehuda Word file. Returns {"pages", "undone", "strong"} like the other Word exports."""
+def export(store, target: Path, *, pictures: str = 'mark') -> dict:
+    """Write the book as a Ben-Yehuda Word file. Returns {"pages", "undone", "strong"} like the other Word exports.
+    ``pictures`` as in ``pages_of``."""
     from . import _check_editor_lock
 
     target = Path(target)
     _check_editor_lock(target)
     ODD[0] = 0
-    pages, undone, strong, notes = pages_of(store)
+    pages, undone, strong, notes = pages_of(store, pictures)
     media: list[bytes] = []
     body, footnotes = document_parts(paragraphs(pages), notes, media)
     ns = (f'xmlns:w="{W}" xmlns:r="{R}"')
@@ -601,7 +938,8 @@ def export(store, target: Path) -> dict:
 def text_of(blocks: list[Blk], notes: list[str]) -> str:
     """The same paragraphs, joins and tidying as the Word file, as plain text: a blank line between paragraphs, a heading
     and a caption on lines of their own, verse a line each with a blank line between stanzas, a footnote reference as ``[n]``
-    and the notes listed after the text, numbered in the order of their references. Pictures are left out."""
+    and the notes listed after the text, numbered in the order of their references. A picture is its mark. A table has a line for each
+    row, with ``|`` between the cells."""
     body, used = [], []
 
     def refs(text: str) -> str:
@@ -614,8 +952,6 @@ def text_of(blocks: list[Blk], notes: list[str]) -> str:
 
     verse = []
     for block in blocks:
-        if block.kind == 'figure':
-            continue
         if block.kind == 'verse':
             match = _NUMBER.match(block.text)
             line = refs(tidy(_NUMBER.sub('', block.text)))
@@ -635,11 +971,12 @@ def text_of(blocks: list[Blk], notes: list[str]) -> str:
     return '\n\n'.join(part for part in body if part.strip()) + '\n'
 
 
-def export_text(store, target: Path, *, keep_marks: bool = True) -> dict:
-    """Write the book as a Ben-Yehuda text file: what the Word file holds, in plain text (see ``text_of``)."""
+def export_text(store, target: Path, *, keep_marks: bool = True, pictures: str = 'mark') -> dict:
+    """Write the book as a Ben-Yehuda text file: what the Word file holds, in plain text (see ``text_of``).
+    ``pictures`` is ``none`` to leave out the marks at their places."""
     target = Path(target)
     ODD[0] = 0
-    pages, undone, strong, notes = pages_of(store)
+    pages, undone, strong, notes = pages_of(store, 'none' if pictures == 'none' else 'mark')
     body = text_of(paragraphs(pages), notes)
     if not keep_marks:
         body = typed.strip_marks(body)

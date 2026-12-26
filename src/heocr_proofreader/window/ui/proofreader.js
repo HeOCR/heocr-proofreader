@@ -250,6 +250,11 @@ function updatePageStatus(view) {
   $("done").disabled = !view.text || view.page.state === "done";
   $("page-print").value = view.page.print ?? state.book.print;
   $("page-print").disabled = view.page.state === "done";
+  const twoPages = mayBeTwoPages(view.page);
+  const splitLabel = $("split").querySelector("span");
+  splitLabel.dataset.t = twoPages ? "splitTwoPages" : "splitScan";
+  splitLabel.textContent = t(splitLabel.dataset.t);
+  $("split").classList.toggle("suggested", twoPages);
   drawReviewStatus();
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, reader_family_count: families};
@@ -353,14 +358,19 @@ function drawPage(view) {
     if (columns.has(line.id)) row.append(el("p", t(columns.get(line.id)), "column-label"));
     if (line.by === "user" && line.tokens.every(token => token.by === "user")) row.classList.add("added-line");
     if (index && line.paragraph !== list[index - 1].paragraph) row.classList.add("paragraph");
+    const inPicture = view.in_picture?.includes(line.id);
+    if (inPicture) {
+      row.classList.add("in-picture");
+      row.title = t("inPictureHelp");
+    }
     const number = button(String(index + 1), event => {
       if (state.selectingLines) toggleKindLine(line.id);
       else act(() => openLine(line.id, event.detail === 0));
     }, "line-number");
     number.dataset.line = line.id;
     lineNodes.set(line.id, number);
-    if (!["text", "verse"].includes(line.kind)) {
-      number.dataset.kindLabel = t(line.kind);
+    if (inPicture || !["text", "verse"].includes(line.kind)) {
+      number.dataset.kindLabel = t(inPicture ? "inPicture" : line.kind);
     }
     number.title = t("line", {number: index + 1});
     number.setAttribute("aria-label", t("lineWithKind", {number: index + 1, kind: t(line.kind)}));
@@ -403,6 +413,7 @@ function drawPage(view) {
   positionEditor();
   drawReaderStatus();
   drawReaderButton();
+  drawPictures();
   scheduleFit(true);
   if ($("readers-dialog").open) drawReaders();
 }
@@ -851,14 +862,16 @@ async function downloadThenOpen(id, ticket) {
 
 let libraryRequest = 0;
 let libraryMessage = "";
+let libraryMissing = "";  // the folder the person chose for the books, when it is not there
 
 function libraryStatus(key, retry = false) {
   libraryMessage = key;
   const note = $("library-status");
   note.hidden = !key;
-  note.textContent = key ? t(key) : "";
+  note.textContent = key ? t(key, {folder: `\u2068${libraryMissing}\u2069`}) : "";
   $("library-retry").hidden = !retry;
   $("no-books").hidden = !!key || !!state.libraryBooks.length;
+  $("no-books-folder").hidden = $("no-books").hidden;
 }
 
 async function loadLibrary(preview = false) {
@@ -872,6 +885,12 @@ async function loadLibrary(preview = false) {
       const result = await request("library", refresh);
       refresh = false;
       if (id !== libraryRequest || state.book) return;
+      if (result.missing) {
+        libraryMissing = result.missing;
+        libraryStatus("libraryMissing", true);
+        drawLibrary([], false);
+        return;
+      }
       if (!result.loading) {
         libraryStatus("");
         drawLibrary(result, document.activeElement === document.body);
@@ -896,12 +915,23 @@ async function loadLibrary(preview = false) {
   }
 }
 
+// An empty library says which folder it looked in: books kept in another one are not lost.
+async function paintBooksFolder() {
+  try {
+    const folder = await request("library_folder", "show");
+    $("no-books-folder").textContent = t("noBooksFolder", {folder: `\u2068${folder.path}\u2069`});
+  } catch (error) {
+    $("no-books-folder").textContent = "";
+  }
+}
+
 function drawLibrary(books, focus = true) {
   state.libraryBooks = books;
   libraryRows.clear();
   const empty = !libraryMessage && !books.length;
   $("welcome").classList.toggle("empty-library", empty);
-  $("no-books").hidden = !empty;
+  $("no-books").hidden = $("no-books-folder").hidden = !empty;
+  if (empty) paintBooksFolder();
   $("welcome-open").classList.toggle("primary", empty);
   $("remove-all-books").hidden = books.length < 2;
   paintLibraryBack();
@@ -1121,9 +1151,53 @@ function drawWaiting(view) {
     const reading = view.busy.includes(reader.id);
     const mark = result?.status === "ok" ? "check" : reading ? "spinner" : "info";
     const row = el("li");
-    row.append(icon(mark), bidiText(el("bdi"), t(reader.id)), el("span", readerMessage(reader, result, reading), "quiet"));
+    row.append(icon(mark), bidiText(el("bdi"), t(reader.id)),
+      ...(reading ? progressParts(reader.id) : [el("span", readerMessage(reader, result, reading), "quiet")]));
     return row;
   }));
+}
+
+// The words and the bar of a reader at work. New progress changes them in place: nothing is drawn again, and no screen
+// reader hears of every line.
+function progressParts(reader) {
+  const words = el("span", "", "quiet reader-stage");
+  const bar = el("div", "", "reader-progress");
+  bar.append(el("i"));
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-label", t("readerProgress", {reader: t(reader)}));
+  bar.setAttribute("aria-valuemin", "0");
+  for (const part of [words, bar]) {
+    part.dataset.progressOf = reader;
+    showProgress(part, state.view.progress?.[reader]);
+  }
+  return [words, bar];
+}
+
+function showProgress(part, progress) {
+  const {key, values, full} = readerStage(progress);
+  const words = t(key, values);
+  if (!part.classList.contains("reader-progress")) {
+    part.textContent = words;
+    return;
+  }
+  part.classList.toggle("uncounted", full === null);
+  part.firstChild.style.inlineSize = full === null ? "" : `${100 * full}%`;
+  part.setAttribute("aria-valuetext", words);
+  if (full === null) {
+    part.removeAttribute("aria-valuenow");
+    part.removeAttribute("aria-valuemax");
+  } else {
+    part.setAttribute("aria-valuemax", progress.lines);
+    part.setAttribute("aria-valuenow", progress.line);
+  }
+}
+
+function takeProgress(event) {
+  if (event.page !== state.view?.page.id || !state.view.busy.includes(event.reader)) return;
+  (state.view.progress ??= {})[event.reader] = event;
+  for (const part of document.querySelectorAll("[data-progress-of]")) {
+    if (part.dataset.progressOf === event.reader) showProgress(part, event);
+  }
 }
 
 function successfulReadings(view) {
@@ -1147,6 +1221,7 @@ function drawReaderStatus() {
   const problem = result && !busy;
   if (notice.textContent !== text) notice.replaceChildren(icon(busy ? "spinner" : problem ? "warning" : "info"), el("span", text));
   notice.classList.toggle("warning", Boolean(problem));
+  $("notice-progress").replaceChildren(...(busy ? [progressParts(result.reader)[1]] : []));
   line.title = text;
   line.hidden = !text || !view?.text;
   $("review-page").hidden = !single || !problem || !tokens().length;
@@ -1213,8 +1288,9 @@ function drawReaders() {
     const problem = !busy && (reading ? ["failed", "refused"].includes(reading.status) :
       enabled && Boolean(reader.ready || state.overCap.get(state.page)?.has(id)));
     const label = el("p", "", `reader-summary${success ? " success" : problem ? " problem-text" : ""}`);
+    const [stage, bar] = busy ? progressParts(id) : [];
     label.append(icon(busy ? "spinner" : success ? "check" : problem ? "warning" : "info"),
-      el("span", readerMessage(reader, reading, busy)));
+      stage ?? el("span", readerMessage(reader, reading, busy)));
     const controls = el("div", "", "reader-buttons");
     if (id !== "gemini-pasted") {
       const toggle = el("label", "", "reader-toggle");
@@ -1256,7 +1332,7 @@ function drawReaders() {
       retry.dataset.readerControl = `retry-${id}`;
       controls.append(retry);
     }
-    row.append(about, label, controls);
+    row.append(about, label, controls, ...(bar ? [bar] : []));
     return row;
   }));
   $("spent").textContent = t("spent", {cost: costLabel(book.spent_usd)});
@@ -1990,6 +2066,7 @@ async function showRelatedWord(editor) {
 }
 
 function openEditor(editor) {
+  if (pictures.on) setPictureMode(false);  // the editor opens a gap in the scan
   state.editor = editor;
   $("related-word").hidden = true;
   const {mode, id, number, choices, text, reason} = editor;
@@ -2527,7 +2604,7 @@ function chooseConsent(choice) {
     consentSummary();
     refreshContribute();
     drawSettings();
-    if (first) $("consent-dialog").close();
+    if (first || choice === "no") $("consent-dialog").close();
     else drawContribute();
     // Pages finished before the yes were never queued: offer them once, with one confirmation.
     if (state.consent === "yes") offerFinished(await drawDonation());
@@ -2810,6 +2887,10 @@ function exportRange() {
 function showExportKind() {
   const kind = $("export-kind").value;
   $("layout-option").hidden = kind === "by" || kind === "textby" || kind === "typed";
+  $("pictures-option").hidden = !["by", "textby"].includes(kind) && !(kind === "typed" && state.reviewFile === "ben-yehuda");
+  const cut = $("export-pictures").querySelector("[value=picture]");
+  cut.hidden = cut.disabled = kind === "textby";  // a text file holds no pictures
+  $("export-pictures").value = kind === "textby" && state.byPictures === "picture" ? "mark" : state.byPictures;
   $("marks-option").hidden = !["text", "textby"].includes(kind);
   $("export-range").hidden = kind === "typed";  // the typed file is given back whole
   const hint = {ready: "exportHintReady", by: "exportHintBy", text: "exportHintText", textby: "exportHintText"}[kind];
@@ -2817,6 +2898,9 @@ function showExportKind() {
   drawUnread();
 }
 $("export-kind").onchange = showExportKind;
+$("export-pictures").onchange = event => act(async () => {
+  state.byPictures = (await request("preference", "by_pictures", event.target.value)).by_pictures;
+});
 $("export-first").oninput = $("export-last").oninput = drawUnread;
 $("export-read-all").onclick = () => act(async () => {
   await call("read_all", true);
@@ -3198,7 +3282,7 @@ $("updates-yes").onclick = () => act(() => setUpdates("yes"));
 $("updates-no").onclick = () => act(() => setUpdates("no"));
 $("settings-updates").onchange = event => act(() => setUpdates(event.target.checked ? "yes" : "no"));
 $("update-open").onclick = () => act(() => request("open_updates", "release"));
-$("update-dismiss").onclick = () => { $("update-banner").hidden = true; };
+$("update-dismiss").onclick = () => { $("update-banner").hidden = true; state.updateClosed = state.updateShown; };
 $("releases-page").onclick = () => act(() => request("open_updates", "releases"));
 $("report-mail").onclick = () => act(() => request("report_problem", "mail"));
 $("report-page").onclick = () => act(() => request("report_problem", "page"));
@@ -3285,6 +3369,7 @@ divider.onkeyup = event => {
 };
 
 const frame = $("image-frame");
+startPictures();
 let drag;
 frame.onpointerdown = event => {
   if (event.button !== 0 || event.target.closest("#scan-band")) return;
@@ -3338,6 +3423,7 @@ async function poll() {
             state.dirtyCards.add(event.page);
             if (preparedPage?.view.page.id === event.page) preparedPage = null;
           }
+          if (event.name === "progress") takeProgress(event);
           if (event.name === "laying") {
             state.laying = event.read < event.pages || !event.pages ? event : null;
             drawReviewBanner();
@@ -3415,8 +3501,9 @@ translate();
 setSize(state.size);
 function checkForUpdate() {
   request("new_version").then(found => {
-    if (!found) return;
+    if (!found || found.version === state.updateClosed) return;
     $("update-text").textContent = t("newVersion", found);
+    state.updateShown = found.version;
     $("update-banner").hidden = false;
   }).catch(() => {});
 }
@@ -3454,10 +3541,13 @@ async function ready() {
     setShare(settings.scan_share);
     state.updates = settings.updates;
     state.reviewFile = settings.review_file;
+    state.byPictures = settings.by_pictures;
     state.reviewList = settings.review_list;
     state.reviewSmall = settings.review_small;
     $("updates-ask").hidden = state.updates !== "unasked";
     if (state.updates === "yes") checkForUpdate();
+    // The app can stay open for days. GitHub is still asked once a day at most (updates.check).
+    setInterval(() => { if (state.updates === "yes") checkForUpdate(); }, 3600000);
     if (state.consent === "unasked") {
       showConsent();
     } else if (settings.reask_consent) {

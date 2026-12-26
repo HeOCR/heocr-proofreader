@@ -10,6 +10,7 @@ from xml.sax.saxutils import escape
 
 from heocr_proofreader.model import TextLine, Token
 from heocr_proofreader.parts import PartError
+from heocr_proofreader.pictures import shown
 from heocr_proofreader.store import Store
 
 from heocr_proofreader import marks as typed
@@ -189,11 +190,11 @@ def _check_editor_lock(target: Path) -> None:
         raise PartError("file_open")
 
 
-def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, preset: str = _ready.LAYOUT) -> dict:
+def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, preset: str = _ready.LAYOUT, pictures: str = 'mark') -> dict:
     target = Path(target)
     _check_editor_lock(target)
     if preset == _benyehuda.BEN_YEHUDA:
-        return _benyehuda.export(store, target)
+        return _benyehuda.export(store, target, pictures=pictures)
     if preset not in _ready.PRESETS:
         raise ValueError(preset)
     if preset == _ready.READY:
@@ -205,7 +206,7 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, pre
     paragraphs: list[tuple[str, list[str]]] = []
     footnotes: list[str] = []
     comments: list[str] = []
-    pages = [store.text(page) for page in book.pages]
+    pages = [shown(text) if (text := store.text(page)) else None for page in book.pages]
     layouts = [printed_rows(part_notes([line for line in text.lines if line.text.strip()])) if text else ([], {}, set())
                for text in pages]
     bodies = [printed_body(lines) for lines, _, _ in layouts]

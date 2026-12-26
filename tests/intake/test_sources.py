@@ -22,6 +22,21 @@ def test_image_order_and_tiff_frames(tmp_path):
             assert max(abs(a-b) for a, b in zip(image.getpixel((10, 10)), Image.new('RGB', (1, 1), color).getpixel((0, 0)))) < 5
 
 
+@pytest.mark.parametrize('name, form', [('photo.jpg', 'MPO'), ('moving.png', 'PNG')])
+def test_a_photo_with_a_second_picture_in_it_is_one_page(tmp_path, name, form):
+    """Phones put a small picture of the brightness (HDR) behind the photo, in the same JPEG file."""
+    photo = tmp_path / name
+    Image.new('RGB', (1200, 1600), 'white').save(photo, form, save_all=True, append_images=[Image.new('RGB', (600, 800), 'gray')])
+    with Image.open(photo) as image:
+        assert image.format == form and image.n_frames == 2
+    store = intake.create_book([photo], tmp_path / 'library')
+    assert store.book().pages == ['p0001'] and store.book().source.files == [name]
+    with Image.open(intake.prepare_scan(store, 'p0001')) as scan:
+        assert scan.size == (1200, 1600) and scan.getpixel((600, 800)) == (255, 255, 255)
+    together = intake.create_book([photo, Path(__file__).parents[1] / 'madeup' / 'scans' / '1.png'], tmp_path / 'library')
+    assert len(together.book().source.files) == 2
+
+
 def test_pdf_pages(tmp_path):
     import pypdfium2 as pdfium
     pdf = pdfium.PdfDocument.new()

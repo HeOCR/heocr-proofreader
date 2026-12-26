@@ -7,6 +7,7 @@ from pathlib import Path
 
 from heocr_proofreader.marks import strip_marks
 from heocr_proofreader.parts import PartError
+from heocr_proofreader.pictures import shown
 from heocr_proofreader.store import Store
 
 from . import _ready
@@ -15,11 +16,11 @@ BEN_YEHUDA = 'ben-yehuda'
 SKIP = ('running_head', 'page_number')
 
 
-def export_text(store: Store, target: Path, *, keep_marks: bool = True, preset: str = _ready.LAYOUT) -> dict:
+def export_text(store: Store, target: Path, *, keep_marks: bool = True, preset: str = _ready.LAYOUT, pictures: str = 'mark') -> dict:
     target = Path(target)
     if preset == BEN_YEHUDA:
         from . import _benyehuda
-        return _benyehuda.export_text(store, target, keep_marks=keep_marks)
+        return _benyehuda.export_text(store, target, keep_marks=keep_marks, pictures=pictures)
     if preset not in _ready.PRESETS:
         raise ValueError(preset)
     book, undone, pages = store.book(), [], []
@@ -32,7 +33,7 @@ def export_text(store: Store, target: Path, *, keep_marks: bool = True, preset: 
         if store.page(page).state != 'done':
             undone.append(page)
         text = store.text(page)
-        rows = [line.text for line in (text.lines if text else []) if line.text.strip() and line.kind not in SKIP]
+        rows = [line.text for line in (shown(text).lines if text else []) if line.text.strip() and line.kind not in SKIP]
         if rows:
             pages.append('\n'.join(rows))
     return _write(target, pages, len(book.pages), undone, keep_marks)

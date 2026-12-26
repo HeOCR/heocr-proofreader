@@ -1,7 +1,7 @@
-"""Preserve the traversal of two sustained columns of Hebrew prose."""
+"""The order in which printed columns of Hebrew prose are read."""
 
 from difflib import SequenceMatcher
-from itertools import combinations, groupby
+from itertools import groupby
 from statistics import median, quantiles
 
 from heocr_proofreader.model import Line, Word
@@ -18,39 +18,34 @@ def _side(line, cut):
 
 
 def _steady_right(lines):
-    edge = median(line.box[2] for line in lines)
-    return sum(abs(line.box[2] - edge) <= .016 for line in lines) * 2 >= len(lines)
+    """The rows begin at one edge, or at two: beside a picture at its right a column is narrower."""
+    edges = [line.box[2] for line in lines]
+    common = max(edges, key=lambda edge: sum(abs(other - edge) <= .016 for other in edges))
+    others = [edge for edge in edges if abs(edge - common) > .016]
+    if len(others) * 2 <= len(edges):
+        return True
+    second = max(others, key=lambda edge: sum(abs(other - edge) <= .016 for other in others))
+    return sum(abs(edge - second) > .016 for edge in others) * 4 <= len(edges)
 
 
-def _three_columns(lines):
-    groups = []
-    for line in sorted(lines, key=lambda line: line.box[2]):
-        if not groups or line.box[2] - groups[-1][0].box[2] > .025:
-            groups.append([])
-        groups[-1].append(line)
-    bounds = [(median(l.box[0] for l in group), min(l.box[1] for l in group),
-               median(l.box[2] for l in group), max(l.box[3] for l in group))
-              for group in groups if len(group) >= 8]
-    return any(a[2] <= b[0] + .01 and b[2] <= c[0] + .01
-               and min(a[3], b[3], c[3]) - max(a[1], b[1], c[1]) >= .20
-               for a, b, c in combinations(bounds, 3))
+def _beside(a, b):
+    """The two lines are printed in one row."""
+    return min(a.box[3], b.box[3]) - max(a.box[1], b.box[1]) > .5 * min(a.box[3] - a.box[1], b.box[3] - b.box[1])
 
 
-def _column_sections(lines, cut, top, bottom):
-    section = []
-    for line in sorted(lines, key=lambda line: (line.box[1] + line.box[3], -line.box[2])):
-        y = (line.box[1] + line.box[3]) / 2
-        if not top <= y <= bottom or (not _side(line, cut) and line.words):
-            yield section
-            yield [line]
-            section = []
-        else:
-            section.append(line)
-    yield section
+def _next_to(line, other, height):
+    """Rows of two blocks side by side: small type beside larger type is seldom in the same row, but no row stands over the other."""
+    clear = other.box[0] >= line.box[2] or other.box[2] <= line.box[0]
+    return clear and abs((line.box[1] + line.box[3]) - (other.box[1] + other.box[3])) / 2 < height
+
+
+def _boxed_in(line, lines, height):
+    """The columns go on at both sides of it: a row of a box of text, or of a caption, that stands between them."""
+    return len({other.box[0] > line.box[0] for other in lines if len(other.words) >= 2 and _next_to(line, other, height)}) == 2
 
 
 def _jumps(lines, cut):
-    sides = [side for line in lines if line.words and (side := _side(line, cut))]
+    sides = [side for line in lines if (side := _side(line, cut))]
     return sum(a != b for a, b in zip(sides, sides[1:]))
 
 
@@ -106,35 +101,286 @@ def split_rows(lines, gray, read):
                         Line([Word(word) for word in words[at:]], box=(x0, y0, start + .002, y1))]
 
 
+def _body(lines):
+    """Rows that can be a column's prose. Shorter ones can be verse in two halves, word lists or notes in the margin."""
+    return [line for line in lines if line.kind in ('text', 'verse', 'footnote') and line.box[2] - line.box[0] >= .12 and len(line.words) >= 4]
+
+
+def _no_room(line, after, edge):
+    """The first word of the next row had no room left in this one: the row is full, as in prose."""
+    word = after.text.split()[0]
+    return line.box[0] - edge < (after.box[2] - after.box[0]) * (len(word) + 1) / len(after.text)
+
+
+def _is_full(lines):
+    """Most rows of the column are full."""
+    rows = sorted(lines, key=lambda line: line.box[1])
+    edge = quantiles((line.box[0] for line in rows), n=10)[0]
+    full = [_no_room(a, b, edge) for a, b in zip(rows, rows[1:])]
+    if sum(full) >= .7 * len(full):
+        return True
+    # Short paragraphs, as in an interview, have many short last rows. Those end a sentence, which the halves of a verse seldom do.
+    ended = sum(not room and row.text.rstrip('"”״\'’)').endswith(('.', '?', '!', ':')) for room, row in zip(full, rows))
+    return sum(full) >= .4 * len(full) and sum(full) + ended >= .85 * len(full)
+
+
+def _by_rows(pairs, place):
+    """The reader went from the right row to the left one beside it, all the way down: so it reads verse in halves and lists."""
+    return sum(place[id(left)] == place[id(right)] + 1 for right, left in pairs) * 2 > len(pairs)
+
+
+def column_cut(lines):
+    """Where the white strip between two columns of prose runs, or None. With more columns: the strip that the fewest lines cross."""
+    place = {id(line): at for at, line in enumerate(lines)}
+    support = sorted(_body(lines), key=lambda line: line.box[1])
+    if len(support) < 16:
+        return None
+    tallest = max(line.box[3] - line.box[1] for line in support)
+    beside = []  # of each row, the ones printed in the same row: looked for once, a newspaper page has hundreds of rows
+    for i, a in enumerate(support):
+        for j in range(i + 1, len(support)):
+            if support[j].box[1] > a.box[3] or support[j].box[1] > a.box[1] + tallest:
+                break
+            if _beside(a, support[j]):
+                beside.append((i, j) if a.box[0] < support[j].box[0] else (j, i))  # the left one first
+    # A box of text between the columns has a column at each side. It crosses the strip, but says less against it than a full row.
+    height = median(line.box[3] - line.box[1] for line in support)
+    weight = [.5 if _boxed_in(line, lines, height) else 1 for line in support]
+    best = None
+    cuts = {round(x / .003): x for line in support for x in (line.box[0] - .003, line.box[2] + .003)}
+    for cut in sorted(cuts.values()):
+        sides = [_side(line, cut) for line in support]
+        if min(sides.count(-1), sides.count(1)) < 8:
+            continue
+        # Of each side, the lines next to the strip: the side can have more than one column.
+        behind = {i if sides[i] < 0 else j for i, j in beside
+                  if sides[i] == sides[j] != 0 and support[i].box[2] <= support[j].box[0]}
+        near = [i for i, side in enumerate(sides) if side and i not in behind]
+        near_left = [support[i] for i in near if sides[i] < 0]
+        near_right = [support[i] for i in near if sides[i] > 0]
+        if min(len(near_left), len(near_right)) < 8:
+            continue
+        # The right row first, then the left one beside it.
+        pairs = [(support[j], support[i]) for i, j in beside if sides[i] < 0 < sides[j] and i not in behind and j not in behind]
+        if len(pairs) < 6 or not (_steady_right(near_left) and _steady_right(near_right)):
+            continue
+        if sum(a.kind == b.kind == 'verse' for a, b in pairs) >= 3:
+            continue  # verse in two halves, or two poems beside each other: left as it was read
+        top, bottom = min(a.box[1] for a, _ in pairs), max(a.box[3] for a, _ in pairs)
+        across = sum(each for side, line, each in zip(sides, support, weight) if not side and top <= line.box[1] <= bottom)
+        if across * 3 > len(pairs):
+            continue
+        # Beside a picture the columns are narrower, and a strip there has no line across it. But the full rows above and below the
+        # picture do cross it, so all rows of the page are counted: the strip between the columns runs on through them.
+        rank = sum(each for side, each in zip(sides, weight) if not side), -len(pairs), abs(cut - .5)
+        if best is None or rank < best[0]:
+            best = rank, cut, pairs, near_left, near_right
+    if best is None:
+        return None
+    _, cut, pairs, left, right = best
+    # Read by rows, only full rows of prose show that these are columns. A reader that jumped between them saw them itself.
+    return cut if not _by_rows(pairs, place) or _is_full(left) or _is_full(right) else None
+
+
+def prose_columns(lines) -> bool:
+    """Whether the page has two columns of prose beside each other, by the places of its lines alone."""
+    cut = column_cut(lines)
+    return cut is not None and any(_is_full(own) for side in (-1, 1)
+                                   if len(own := [line for line in _body(lines) if _side(line, cut) == side]) >= 8)
+
+
+def _down(lines):
+    """One column from the top down. Where the lines do not stand under each other it is not one, and the reader's order stays. A row that
+    was read in two pieces is read from right to left."""
+    rows = []
+    for line in sorted(lines, key=lambda line: line.box[1] + line.box[3]):
+        if rows and all(_beside(line, other) and (line.box[2] <= other.box[0] or line.box[0] >= other.box[2]) for other in rows[-1]):
+            rows[-1].append(line)
+        else:
+            rows.append([line])
+    if sum(len(row) > 1 for row in rows) * 10 > len(rows):
+        return list(lines)
+    spans = [(min(line.box[0] for line in row), max(line.box[2] for line in row)) for row in rows]
+    apart = sum(min(a[1], b[1]) - max(a[0], b[0]) < .5 * min(a[1] - a[0], b[1] - b[0]) for a, b in zip(spans, spans[1:]))
+    return [line for row in rows for line in sorted(row, key=lambda line: -line.box[2])] if apart * 20 <= len(lines) else list(lines)
+
+
+def _aside(line, own, height):
+    """A caption, a quotation set upright, or a label of a drawing in the same row as the text of the column but well apart from it.
+    It does not belong in the middle of a sentence."""
+    if line.box[3] - line.box[1] > 6 * height and line.box[2] - line.box[0] < .1:
+        return True
+    tall = line.box[3] - line.box[1]
+    if tall > 1.6 * height and line.words and any(other.words and other.box[3] - other.box[1] < 1.3 * height and _next_to(line, other, height)
+                                                  for other in own):
+        return True  # a quotation in large type, with the rows of the column beside it
+    if line.kind == 'caption' or not line.words or len(line.words) > 2:
+        return line.kind == 'caption'
+    apart, middle = 1.5 * min(tall, height), (line.box[0] + line.box[2]) / 2
+    if any(other.kind != 'caption' and height / 2 < abs(other.box[1] - line.box[1]) < 3 * height
+           and (len(other.words) > 2 and other.box[0] < middle < other.box[2] or abs(other.box[2] - line.box[2]) < .3 * height)
+           for other in own):
+        return False  # the rows over it or under it reach there, or begin there: it is a row of the text, or the end of one
+    return any(other.kind != 'caption' and len(other.words) > len(line.words) and _next_to(line, other, height)
+               and max(other.box[0] - line.box[2], line.box[0] - other.box[2]) > apart for other in own)
+
+
+def _arranged(lines, column, columns):
+    """The lines of a page, or of one of its columns, in the order they are read. ``columns`` gets the column of each."""
+    columns.update((id(line), column) for line in lines)
+    cut = column_cut(lines)
+    if cut is None:
+        return None
+    body = _body(lines)
+    height = median(line.box[3] - line.box[1] for line in body)
+
+    def inset(line):
+        """The columns go on beside it: a caption between them, not a title above them."""
+        if _boxed_in(line, lines, height):
+            return True
+        if line.kind not in ('text', 'caption') or line.box[3] - line.box[1] > 1.2 * height:
+            return False
+        return any(any(0 < line.box[1] - other.box[1] < 3 * height for other in own)
+                   and any(_beside(line, other) or _next_to(line, other, height) for other in own)
+                   and any(0 < other.box[1] - line.box[1] < 3 * height for other in own)
+                   for side in (1, -1) if (own := [other for other in body if _side(other, cut) == side]))
+
+    def side_of(line):
+        """A quotation in large type can reach a little over the strip, into the room that the rows of the other column leave it."""
+        side = _side(line, cut)
+        if side or not line.words or not line.box[0] < cut < line.box[2]:
+            return side
+        over = min(cut - line.box[0], line.box[2] - cut) / (line.box[2] - line.box[0])
+        own = -1 if cut - line.box[0] > line.box[2] - cut else 1
+        beside = {other.box[0] > line.box[0] for other in body if other is not line and _next_to(line, other, height)}
+        return own if over < .15 and beside == {own < 0} else 0
+
+    first, last = min(line.box[1] for line in body), max(line.box[3] for line in body)
+    sections = [[]]
+    for line in sorted(lines, key=lambda line: (line.box[1] + line.box[3], -line.box[2])):
+        y = (line.box[1] + line.box[3]) / 2
+        if (line.kind not in ('page_number', 'running_head') and first <= y <= last
+                and (side_of(line) or not line.words or inset(line))):
+            sections[-1].append(line)  # A missing row can straddle the strip. It must stay visible, but it breaks no column.
+        else:
+            sections += [[line], []]
+    place = {id(line): i for i, line in enumerate(lines)}
+    result, whole = [], []  # ``whole``: what is not printed in two columns, in the order it was read
+    for section in [*sections, None]:
+        sides = {side: sorted((line for line in section or () if side_of(line) == side), key=lambda line: place[id(line)])
+                 for side in (1, 0, -1)}
+        if section is not None and not (sides[1] and sides[-1]):
+            whole += section
+            continue
+        for side, own in groupby(sorted(whole, key=lambda line: place[id(line)]), key=side_of):
+            result += _down(list(own)) if side else own
+        whole = []
+        # The text goes on in the next column. A box of text between the columns would cut a sentence in two, so it comes after them.
+        box = [line for line in sides[0] if line.words and _boxed_in(line, lines, height)]
+        if len(box) >= 4:  # it has margins and paragraphs of its own
+            columns.update((id(line), (*column, 0)) for line in box)
+        box = box if len(box) >= 4 else [line for line in sides[0] if line.kind == 'caption']
+        for side in (1, 0, -1):
+            aside = box if side == 0 else [line for line in sides[side] if _aside(line, sides[side], height)]
+            own = [line for line in sides[side] if not any(line is other for other in aside)]
+            result += (_arranged(own, (*column, side), columns) or _down(own)) if side else own
+            if side:
+                columns.update((id(line), (*column, side)) for line in aside)
+                result += sorted(aside, key=lambda line: line.box[1])
+        result += _down(box)
+    rows = {id(line) for line in body}
+    if _jumps([line for line in result if id(line) in rows], cut) > _jumps([line for line in lines if id(line) in rows], cut):
+        return list(lines)
+    return result
+
+
 def order_columns(lines):
-    """Repair a clear column jump without changing words or paired verse rows."""
-    support = [line for line in lines if line.box and line.kind == 'text'
-               and line.box[2] - line.box[0] >= .16 and len(line.words) >= 4]
-    if len(support) < 16 or _three_columns(support):
-        return
-    cuts = {x for line in support for x in (line.box[0] - .003, line.box[2] + .003)
-            if .28 <= x <= .72}
-    for cut in sorted(cuts, key=lambda x: abs(x - .5)):
-        left = [line for line in support if line.box[2] <= cut - .002]
-        right = [line for line in support if line.box[0] >= cut + .002]
-        if min(len(left), len(right)) < 8:
+    """Put a page of printed columns in the order it is read: down the right column, then the one to its left. The words do not
+    change, and pages without columns stay as they are. Returns the column of each line, by its ``id``."""
+    columns, after, last = {}, {}, None
+    for line in lines:  # A line without a place goes where the line before it goes.
+        if line.box:
+            last = id(line)
+        else:
+            after.setdefault(last, []).append(line)
+    if found := _arranged([line for line in lines if line.box], (), columns):
+        lines[:] = [*after.get(None, ()), *(each for line in found for each in (line, *after.get(id(line), ())))]
+    return columns
+
+
+def ragged_prose(lines, columns):
+    """Prose set with an uneven left edge in a narrow column looks like verse. It is prose when the rows are full: the first word
+    of the next row had no room left. The rows of a poem end sooner."""
+    for column in {place for place in columns.values() if place}:
+        own = [line for line in lines if columns.get(id(line)) == column and line.box and line.words]
+        sure = [line.box[0] for line in own if line.kind == 'text' and line.box[2] - line.box[0] >= .12]
+        if len(sure) < 6:
             continue
-        tops = [min(line.box[1] for line in group) for group in (left, right)]
-        bottoms = [max(line.box[3] for line in group) for group in (left, right)]
-        if min(bottoms) - max(tops) < .20 or not all(_steady_right(group) for group in (left, right)):
+        edge = quantiles(sure, n=10)[0]
+        for verse, group in groupby(own, key=lambda line: line.kind == 'verse'):
+            group = list(group)
+            if not verse or len(group) < 3:
+                continue
+            full = 0
+            for line, after in zip(group, group[1:]):
+                full += _no_room(line, after, edge)
+            if full >= .9 * (len(group) - 1):
+                for line in group:
+                    line.kind = 'text'
+
+
+def prose_in_columns(lines, columns, below_rule=()):
+    """Beside a picture the rows of a column are short, like verse, and can look like notes under it. Verse has white over it or under
+    it. Rows that go on from the text of their column, at the same distance, are text; the ids in ``below_rule`` are notes for sure."""
+    for column in {place for place in columns.values() if place}:
+        own = sorted((line for line in lines if columns.get(id(line)) == column and line.box and line.words
+                      and line.kind in ('text', 'verse', 'footnote')), key=lambda line: line.box[1])
+        gaps = [b.box[1] - a.box[1] for a, b in zip(own, own[1:])]
+        if len(own) < 8:
             continue
-        top, bottom = min(tops), max(bottoms)
-        if any(not line.box or line.kind == 'verse' and top <= line.box[1] <= bottom for line in lines):
-            return
-        # A missing box can straddle the seam. It must stay visible, but it
-        # does not establish a full-width printed row or break both columns.
-        # Actual spanning text divides successive column sections.
-        result = []
-        for section in _column_sections(lines, cut, top, bottom):
-            sides = {_side(line, cut) for line in section if line.words}
-            if {-1, 1} <= sides:
-                section.sort(key=lambda line: (-_side(line, cut), line.box[1]))
-            result.extend(section)
-        if _jumps(result, cut) <= _jumps(lines, cut):
-            lines[:] = result
-            return
+        pitch = median(gaps)
+        runs = [list(run) for _, run in groupby(own, key=lambda line: line.kind)]
+        for i, run in enumerate(runs):
+            if run[0].kind == 'text' or len(run) == len(own) or any(id(line) in below_rule for line in run):
+                continue
+            over = run[0].box[1] - runs[i-1][-1].box[1] if i else None
+            under = runs[i+1][0].box[1] - run[-1].box[1] if i + 1 < len(runs) else None
+            if run[0].kind == 'footnote':
+                # Notes are set in small type, with their rows closer to each other. These are the rows under a picture.
+                rows = [b.box[1] - a.box[1] for a, b in zip(run, run[1:])]
+                if len(rows) >= 2 and all(abs(row - pitch) <= .06 * pitch for row in rows) and (
+                        median(line.box[3] - line.box[1] for line in run) >= .93 * median(line.box[3] - line.box[1] for line in own)):
+                    for line in run:
+                        line.kind, line.note = 'text', None
+            elif all(gap is None or gap <= 1.3 * pitch for gap in (over, under)):
+                for line in run:
+                    line.kind = 'text'
+
+
+def prose_round_a_picture(lines):
+    """The rows of prose that follow the edge of a drawing get shorter and longer little by little, and look like verse. Each of them is as
+    full as the rows next to it, and few end with a sign of punctuation. For a page with a picture only. Returns the ids of the rows that are prose."""
+    found = set()
+    for verse, group in groupby([line for line in lines if line.box and line.words], key=lambda line: line.kind == 'verse'):
+        group = list(group)
+        if not verse or len(group) < 12:
+            continue
+        lefts = [line.box[0] for line in group]
+        full = sum(_no_room(a, b, min(lefts[max(0, i - 2):i + 3])) for i, (a, b) in enumerate(zip(group, group[1:])))
+        ends = sum(line.text.rstrip('"”״')[-1:] in '.,;:!?' for line in group)
+        if full >= .9 * (len(group) - 1) and ends <= .4 * len(group):
+            for line in group:
+                line.kind = 'text'
+                found.add(id(line))
+    return found
+
+
+def ends_short(lines, index, columns):
+    """The row ends a sentence, and the first word of the next row had room left in it: the last row of a paragraph."""
+    line = lines[index]
+    after = next((other for other in lines[index + 1:] if other.box and other.words), None)
+    if after is None or not line.text.rstrip('"”״\'’)').endswith(('.', '?', '!', ':')):
+        return False
+    near = [other.box[0] for other in lines[max(0, index - 3):index + 4] if other.box and other.words and other.kind == line.kind
+            and columns.get(id(other)) == columns.get(id(line)) and abs(other.box[1] - line.box[1]) < 5 * (line.box[3] - line.box[1])]
+    return not _no_room(line, after, min(near) + .02)

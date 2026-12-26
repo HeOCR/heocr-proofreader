@@ -32,6 +32,23 @@ def _opens_at_edge(pixels, x: int, height: int, shoulder: int) -> bool:
             and max(change for _, change in edge_shadows) >= 13)
 
 
+def _falls_into_shadow(pixels, x: int, height: int, shoulder: int) -> bool:
+    """The paper bends down into the binding, so on one side at least it darkens step by step towards the fold, from top to
+    bottom. Beside a crease in a flat sheet, a printed rule or the white between two columns it does not."""
+    bands = 8
+    for side in (-1, 1):
+        bent = 0
+        for band in range(bands):
+            rows = range(round(height * (.06 + .11 * band)), round(height * (.06 + .11 * (band + 1))))
+            # The paper between the lines of print, at six distances from the fold: the farthest first.
+            paper = [sorted(pixels[x + side * step * shoulder, y] for y in rows)[3 * len(rows) // 4] for step in range(6, 0, -1)]
+            bent += (paper[0] - paper[-1] >= 14 and paper[0] - paper[3] >= 5
+                     and all(near <= far + 2 for far, near in zip(paper, paper[1:])))
+        if bent >= .75 * bands:
+            return True
+    return False
+
+
 def dark_fold(preview: Image.Image) -> float | None:
     """Return a sustained dark fold with evidence of two separate leaves."""
     width, height = preview.size
@@ -46,14 +63,13 @@ def dark_fold(preview: Image.Image) -> float | None:
         for x in middle
     ]
     best = max(range(len(contrasts)), key=contrasts.__getitem__)
-    if contrasts[best] < .54 * len(rows):
+    if contrasts[best] < .40 * len(rows):
         return None
     neighbours = contrasts[max(0, best - 1):best] + contrasts[best + 1:best + 2]
-    if max(neighbours, default=0) < .40 * len(rows):
-        return None
-
     x = middle[best]
-    if not _opens_at_edge(pixels, x, height, shoulder):
+    clear = contrasts[best] >= .54 * len(rows) and max(neighbours, default=0) >= .40 * len(rows)
+    # On a light background the edges of the leaves do not show, and the fold can be faint; the bent paper still tells.
+    if not (clear and _opens_at_edge(pixels, x, height, shoulder)) and not _falls_into_shadow(pixels, x, height, shoulder):
         return None
     # Table rules or other ink joining both sides veto a vertical cut.
     crossed = sum(

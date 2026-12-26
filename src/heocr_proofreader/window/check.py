@@ -14,7 +14,9 @@ from pathlib import Path
 
 SECONDS = 90
 PAGE = """JSON.stringify({title: document.title, language: document.documentElement.lang,
-  open: document.getElementById("welcome-open")?.textContent ?? "", books: document.getElementById("books")?.children.length ?? -1})"""
+  open: document.getElementById("welcome-open")?.textContent ?? "", books: document.getElementById("books")?.children.length ?? -1,
+  titles: [...document.querySelectorAll("#books .library-title")].map(title => title.textContent),
+  folder: document.getElementById("no-books-folder")?.textContent ?? "", library: libraryMessage})"""
 
 
 class _Quiet:
@@ -53,7 +55,9 @@ def watch(window, target: Path) -> None:
             try:
                 if window.events.loaded.wait(1):
                     found = json.loads(window.evaluate_js(PAGE) or "{}")
-                    problem = "" if found.get("open") else "the page has no words yet"
+                    problem = ("the page has no words yet" if not found.get("open") else
+                               "the library is still loading" if found.get("library") in ("libraryLoading", "libraryCloud", "librarySlow")
+                               else "")
                     if not problem:
                         break
             except Exception as error:  # noqa: BLE001 - reported

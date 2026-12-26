@@ -89,6 +89,22 @@ A rule can establish the start of a small-type commentary block even when
 the first OCR box overlaps the rule. Note continuation follows the same
 column. This keeps the first lines of the commentary with its footnotes.
 
+### Magazine pages
+
+A page with photographs or drawings is read a second time where rows were joined over a picture or over the white between two
+columns (`reading/_apart.py`). The pictures are found on the scan as dense areas with no rows in them, and are painted white before
+missed lines are looked for. A joined row is cut at the edge of the picture or at the white strip, and its parts are read again as
+crops; when they cannot be read, the row stays as it was. heocr can give the text at both sides of a picture as a table of two columns.
+Without printed rules that is no table, and its rows go back to their columns.
+
+`reading/_flow.py` puts the columns in order. Captions, labels of a drawing and quotations set upright stand after the text of their
+column, not inside a sentence. In a column a new paragraph also begins at a black square (`■`, kept in the text), and after the end of a
+sentence where bold print changes to regular or the row before stops short. `reading/_type.py` measures how thick the strokes are, the
+colour, and the square. On a page with a picture, a few rows in another colour that are no heavier than the text are captions.
+
+A page number close to the text, with no title beside it, counts when it stands alone at the outer corner or in the middle, or at the
+right edge under a paragraph that has ended. Specks and pale marks of the other side above the text are dropped; three stars stay.
+
 ### Processors
 
 n2 is loaded once and stays loaded while the app is open. It uses all processors but one, which stays for the ordinary reader. Set `HEOCR_PROOFREADER_CPU_THREADS=4` to measure what a computer with four processors does. The words don't depend on the number.

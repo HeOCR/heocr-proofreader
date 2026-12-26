@@ -93,6 +93,7 @@ INLINE_ICONS
     <button id="remove-all-books" type="button" class="quiet-button" hidden data-t="removeAllBooks"></button>
     <section id="open-panel" data-label="open">
       <h2 id="no-books" data-t="noBooks" hidden></h2>
+      <p id="no-books-folder" class="quiet library-path" hidden></p>
       <div id="open-actions">
         <button id="welcome-open" class="primary" aria-describedby="book-file-types"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="open"></span></button>
         <button id="open-folder"><svg class="ico" aria-hidden="true"><use href="#icon-image-file"/></svg><span data-t="openFolder"></span></button>
@@ -133,7 +134,13 @@ INLINE_ICONS
         <button id="zoom-fit" class="icon-button" data-title="fit"><svg class="ico" aria-hidden="true"><use href="#icon-fit-width"/></svg></button>
         <button id="zoom-in" class="icon-button" data-title="zoomIn"><svg class="ico" aria-hidden="true"><use href="#icon-zoom-in"/></svg></button>
         <div class="spacer"></div>
+        <button id="mark-pictures" class="quiet-button" type="button" aria-pressed="false" data-title="markPicturesHelp"><svg class="ico" aria-hidden="true"><use href="#icon-image-file"/></svg><span data-t="markPictures"></span></button>
         <button id="split" class="quiet-button" data-title="splitScan"><svg class="ico" aria-hidden="true"><use href="#icon-cut"/></svg><span data-t="splitScan"></span></button>
+      </div>
+      <div id="picture-bar" hidden>
+        <p data-t="pictureHint"></p>
+        <button id="add-picture" type="button" data-t="addPicture"></button>
+        <button id="pictures-ready" type="button" data-t="picturesReady"></button>
       </div>
       <div id="scan" tabindex="0" data-label="scan">
         <div id="image-frame" hidden>
@@ -147,6 +154,7 @@ INLINE_ICONS
           <div id="scan-bottom" class="scan-part" hidden><img id="image-tail" draggable="false" alt=""></div>
           <span id="scan-row" aria-hidden="true" hidden></span>
           <span id="scan-mark" class="box" hidden></span>
+          <div id="picture-layer" tabindex="-1" role="group" data-label="markPictures" hidden></div>
         </div>
         <p id="scan-status" role="status"></p>
       </div>
@@ -178,6 +186,7 @@ INLINE_ICONS
       </div>
       <div id="reader-status" class="page-notice" hidden>
         <span id="notice-message" role="status"></span>
+        <span id="notice-progress"></span>
         <button id="notice-action" class="quiet-button" hidden></button>
       </div>
       <p id="reading-hint" class="visually-hidden" hidden></p>
@@ -701,6 +710,12 @@ INLINE_ICONS
       </select></label>
     <p id="export-kind-hint" class="quiet"></p>
     <label id="layout-option" class="inline-check"><input id="export-layout" type="checkbox"><span data-t="exportLayout"></span></label>
+    <label id="pictures-option" class="export-kind" hidden><span data-t="exportPictures"></span>
+      <select id="export-pictures">
+        <option value="mark" data-t="exportPicturesMark"></option>
+        <option value="picture" data-t="exportPicturesCut"></option>
+        <option value="none" data-t="exportPicturesNone"></option>
+      </select></label>
     <label id="marks-option" class="inline-check" hidden><input id="text-marks" type="checkbox" checked><span data-t="textKeepMarks"></span></label>
     <button id="save-export" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="chooseWordFile"></span></button>
   </div>

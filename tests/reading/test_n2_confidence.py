@@ -37,15 +37,15 @@ def test_n2_requests_scores_only_when_extract_supports_them(monkeypatch):
 
     def legacy(source, **options):
         assert 'crnn_word_confidence' not in options
-        return 'legacy'
+        return SimpleNamespace(pages=[], name='legacy')
 
     def modern(source, *, crnn_word_confidence=False, **options):
         assert crnn_word_confidence
-        return 'scored'
+        return SimpleNamespace(pages=[], name='scored')
 
     for extract, expected in [(legacy, 'legacy'), (modern, 'scored')]:
         monkeypatch.setattr(heocr, 'extract', extract)
-        assert reading.HeocrN2()._extract(job, 'invented') == expected
+        assert reading.HeocrN2()._extract(job, 'invented').name == expected
 
 
 def test_n2_stays_loaded_with_several_processors_and_other_models_are_left_alone(tmp_path, monkeypatch):

@@ -1,5 +1,6 @@
 """Turn the draft's verse segments into printed rows for Word."""
 from dataclasses import replace
+from itertools import groupby
 import re
 from statistics import median
 
@@ -9,6 +10,7 @@ from heocr_proofreader.model import TextLine
 
 _MARKER = re.compile(r"(?:\d{1,3}|[א-ת])[.׳״'):]?|[א-ת]{1,2}[׳״][א-ת][.:)]?|\((?:\d{1,3}|[א-ת])\)")
 _GUTTER = .045  # fraction of the scanned page width
+_SAME_PLACE = .04
 
 
 def _same_row(a: TextLine, b: TextLine, *, gap: float = .015) -> bool:
@@ -46,6 +48,58 @@ def _split_at(line: TextLine) -> int | None:
     # A gutter is also visibly wider than the type beside it.
     height = max(box[3] - box[1] for box in (tokens[index - 1].box, tokens[index].box))
     return index if gap >= max(_GUTTER, 3 * typical, 1.5 * height) else None
+
+
+def _gaps(line: TextLine) -> list[tuple[int, float, bool]]:
+    """Every place where a row can part into halves: its word, its middle, and whether the row itself shows a gap there. A reader
+    can give the white between two words to both of them, so that no gap is left: then both are too wide for their letters."""
+    tokens = [token for token in line.tokens if token.text.strip()]
+    if len(tokens) < 3 or not all(token.box for token in tokens) or any(a.box[2] < b.box[2] for a, b in zip(tokens, tokens[1:])):
+        return []
+
+    def letters(token):
+        return max(1, sum(ch.isalnum() for ch in token.text))
+
+    def broad(token):
+        return (token.box[2] - token.box[0]) / letters(token)
+
+    width, found = line.box[2] - line.box[0], []
+    for i, (right, left) in enumerate(zip(tokens, tokens[1:]), 1):
+        others = [broad(token) for token in tokens if token is not right and token is not left and token.exact]
+        clear = False
+        if right.exact and left.exact and len(others) >= 2:
+            usual = median(others)
+            extra = right.box[2] - left.box[0] - usual * (letters(right) + letters(left))
+            both = sorted((broad(right), broad(left)))
+            clear = both[0] >= 1.05 * usual and both[1] >= 1.3 * usual and extra >= .04 * width
+        found.append((i, (right.box[0] + left.box[2]) / 2, clear))
+    return found
+
+
+def _halves(rows: list[TextLine]) -> dict[str, int]:
+    """The halves of a poem whose rows part at one place: most rows with measured words show the gap there, and the others follow."""
+    if len(rows) < 3 or not all(row.box for row in rows):
+        return {}
+    left, right = min(row.box[0] for row in rows), max(row.box[2] for row in rows)
+    gaps = {row.id: [gap for gap in _gaps(row) if .25 < (gap[1] - left) / (right - left) < .75] for row in rows}
+    measured = sum(sum(token.exact for token in row.tokens) >= 4 for row in rows)
+    clear = [(ident, middle) for ident, own in gaps.items() for _, middle, shown in own if shown]
+    if not clear:
+        return {}
+
+    def close(at):
+        return {ident for ident, middle in clear if abs(middle - at) <= _SAME_PLACE}
+
+    best = max((middle for _, middle in clear), key=lambda at: len(close(at)))
+    if len(close(best)) < max(3, .6 * measured):
+        return {}
+    at = median(middle for _, middle in clear if abs(middle - best) <= _SAME_PLACE)
+    out = {}
+    for ident, own in gaps.items():
+        near = sorted((gap for gap in own if abs(gap[1] - at) <= _SAME_PLACE), key=lambda gap: (not gap[2], abs(gap[1] - at)))
+        if near and (near[0][2] or len(near) == 1 or abs(near[1][1] - at) - abs(near[0][1] - at) >= .01):
+            out[ident] = near[0][0]
+    return out
 
 
 def _marker(line: TextLine, following: TextLine | None) -> bool:
@@ -107,4 +161,10 @@ def printed_rows(lines: list[TextLine]) -> tuple[list[TextLine], dict[str, int],
             if (index := _split_at(line)) is not None:
                 splits[line.id] = index
         rows.append(line)
+    # From HeOCR_Join, a script that a volunteer proofreader (GitHub: ehud-s) wrote and shared in issue 291: the rows of a poem
+    # tell together where its halves part, when the words' boxes leave no gap. The code is new.
+    for verse, own in groupby(rows, key=lambda row: row.kind == 'verse' and not all(token.id in markers for token in row.tokens)):
+        own = list(own)
+        if verse and not any(row.id in splits for row in own):
+            splits.update(_halves(own))
     return rows, splits, markers

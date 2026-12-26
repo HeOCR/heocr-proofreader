@@ -4,9 +4,20 @@ Export writes the current text of all read pages, including pages the proofreade
 
 Word uses the same text and reading order as the draft, including running heads, printed folios at their shown positions, hyphens and notes. Prose rows can share a paragraph. A printed folio inside a continued paragraph keeps its own line. Empty review places have no draft words and do not generate text.
 
-Each printed verse row has a line break within its stanza. A detached stanza label keeps its line. A tab separates the measured halves of a printed row. A stanza starts a new paragraph. A short centered speaker label stays on its printed row, with any stage direction beside it and a line break before the speech. Inline speaker cues have a separate run.
+Each printed verse row has a line break within its stanza. A detached stanza label keeps its line. A tab separates the measured halves of a printed row. When the boxes of the words touch, although the print has a gap between the halves, the rows of the poem tell together where it is: most of them have two words that are too wide for their letters at the same place. A stanza starts a new paragraph. A short centered speaker label stays on its printed row, with any stage direction beside it and a line break before the speech. Inline speaker cues have a separate run.
 
 A printed note becomes a Word footnote when its mark at the foot and its unique body reference agree. Both marks keep their displayed text. Any unpaired or ambiguous note rows stay in the document where they appeared in the draft. The Word note has a bookmark at its original place in the reading order, including when a printed folio follows it. The proofreader's own annotations are Word comments.
+
+All three kinds of Word file find the notes of the whole book in the same way (`export/_notes.py`):
+
+- A mark in the text is a raised number (`⁴`), a number with a bracket or right behind a word, letters that the proofreader raised, `^{4}` or a typed `[^4]`. It can lead to a printed note as well as to a typed `[^4]:` one. Two notes with one mark, or two places for a printed one, are not linked: nothing is guessed.
+- A note without a full stop at the foot of a page goes on in the rows that open the foot of the next page, when these have no mark and the next note there has the next number, or no mark on that page lacks its note.
+- A paragraph without a mark under a note is that note's next paragraph, when no mark on the page lacks its note.
+- Between notes 4 and 6, a paragraph without a mark is note 5, when the text has one 4, one 5 and one 6 in that order.
+
+These rules, and the ones for lists, chapter summaries and the halves of a poem below, come from HeOCR_Join, a script that a volunteer proofreader (GitHub: ehud-s) wrote and shared in [issue 291](https://github.com/HeOCR/heocr-proofreader/issues/291). The code here is new.
+
+Two things are paragraphs in every kind of file although the readers do not show them as such (`export/_structure.py`). Rows that open with א. and ב., or (1) and (2), at the same distance from the edge and with only prose between them, each start a paragraph, also over a page break; one such row alone does not. Two or more centred rows of one width under a chapter's title, with white under them, are one paragraph. What the proofreader said about a paragraph goes before both.
 
 A full prose line can continue onto the next page when the opening is flush and the last line is unfinished. A colon, dialogue dash, heading, verse or list starts a new paragraph. After a sentence ends, a full line continues only when the other paragraphs show that this book indents its openings and the next line is flush. The checkbox on the first body line shows the decision. Changing it saves an explicit join or break.
 
@@ -14,7 +25,7 @@ The screen-to-Word test checks each word of the invented book in order, includin
 
 ## Typed marks and the text export
 
-`**bold**`, `^{12}` and `[^1]` with a `[^1]: note` line (`heocr_proofreader.marks`) are kept in the saved text. The Word export turns them into real bold, real superscript and real footnotes. The printed marker is kept as typed (per page, not renumbered): a footnote marker uses Word's custom mark, so a book whose notes are not 1..n keeps its own signs. A mark with no partner (an odd number of `**` on a page, a `[^9]` with no note line) stays plain text. The text export (`export_text`) writes a UTF-8 `.txt` of the book without running heads and page numbers; the marks are kept by default, or stripped with `strip_marks`.
+`**bold**`, `^{12}` and `[^1]` with a `[^1]: note` line (`heocr_proofreader.marks`) are kept in the saved text. The Word export turns them into real bold, real superscript and real footnotes. The printed marker is kept as typed (per page, not renumbered): a footnote marker uses Word's custom mark, so a book whose notes are not 1..n keeps its own signs, and the mark stands at the head of the note too. A mark with no partner (an odd number of `**` on a page, a `[^9]` with no note line) stays plain text. The text export (`export_text`) writes a UTF-8 `.txt` of the book without running heads and page numbers; the marks are kept by default, or stripped with `strip_marks`.
 
 ## The proofreading-ready preset
 
@@ -25,6 +36,7 @@ The Word and text exports of the app default to the **proofreading-ready** prese
 - A word split at the end of a line by a hyphen or a maqaf is joined when the two halves make a word of the lexicon (`deciding/hebrew_words.txt.gz`, with prefixes). A maqaf whose halves are both words and whose join is not a word (a real compound such as על־ידי) keeps its maqaf, with no space. A hyphen that makes no word stays as printed.
 - No space before `? ! : ; . , )` and none after `(`.
 - Letter-spaced emphasis (four or more single letters separated by spaces, such as מ ו ד ג ש) becomes one word marked bold (`**מודגש**`), real bold in Word. Shorter runs are left alone.
+- In the Word file a printed note that has its place in the text is a Word footnote with its printed mark. In the text file the notes stay where they were read.
 - Proofreader notes (Word comments) and the printed layout (verse halves, tabs) are not part of this preset.
 
 ## Importing an existing transcription
@@ -69,13 +81,13 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
 - Paragraphs by the source, joined over a page break when the paragraph is not finished (no closing mark, and the next page does not
   open with an indented line). When the last row stops short and the next page opens with an indent, they are never joined. Running heads and page numbers are left out.
 - Real Word footnotes, anchored where the page refers to them (a printed note at the foot is paired with its one reference in the
-  text; the proofreader's typed `[^1]` notes work the same). A note that cannot be paired stays in the text.
+  text; the proofreader's typed `[^1]` notes work the same), and numbered by Word. The bracket of a mark, as in `¹)`, goes with it. A note that cannot be paired stays in the text, after the paragraph that goes on over the page.
 - Poetry: every line is a paragraph, stanzas are set apart; a printed line number typed as `{5} text` stays as the number in the
   margin with a hanging indent.
 - A word split at the end of a line is joined (lexicon, as in the proofreading-ready export).
 - One kind of quotation marks (`"` and `'`), gershayim, maqaf (`־` inside a word) and dash (`–` with a space each side, none between
   numbers); no space before `, . ; : ! ?`; Hebrew letter ligatures and doubled niqqud marks are normalised.
-- `**bold**` is bold, `^{12}` is superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
+- `**bold**` is bold, `^{12}` and the letters that the proofreader raised are superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
 - Light words printed on a dark box, as at the opening of a magazine column, are bold (`boxed.py` finds the boxes on the scan). Where the
   proofreader typed bold marks in the line, those count instead.
 - Letter-spaced emphasis (four or more single letters with a space between, such as מ ו ד ג ש) is one bold word (`**מודגש**`): the

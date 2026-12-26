@@ -199,13 +199,13 @@ def test_a_red_mark_stands_at_the_place_of_a_picture_unless_something_else_is_as
     store = book(tmp_path, with_a_picture())
     picture_page(store, 'p1')
     target, plain = tmp_path / 'out.docx', tmp_path / 'out.txt'
-    marked = ['פסקה לפני התמונה.', 'תמונה 1 קובץ 1', 'איור 1: כיתוב לתמונה', 'פסקה אחרי התמונה.']
+    marked = ['פסקה לפני התמונה.', 'תמונה ? קובץ 1', 'איור 1: כיתוב לתמונה', 'פסקה אחרי התמונה.']
     export_docx(store, target, preset='ben-yehuda')
     with ZipFile(target) as archive:
         assert not [n for n in archive.namelist() if n.startswith('word/media')]
     assert texts(read(target)) == marked
     red = [''.join(t.text or '' for t in r.iter(W + 't')) for r in read(target).iter(W + 'r') if r.find(f'{W}rPr/{W}color') is not None]
-    assert red == ['תמונה 1 קובץ 1']
+    assert red == ['תמונה ? קובץ 1']
     export_text(store, plain, preset='ben-yehuda')
     assert plain.read_text('utf-8') == '\n\n'.join(marked) + '\n'
     # Pictures that may not be published are not marked. Their captions are text and stay.
@@ -214,13 +214,34 @@ def test_a_red_mark_stands_at_the_place_of_a_picture_unless_something_else_is_as
     assert texts(read(target)) == [marked[0], *marked[2:]] and plain.read_text('utf-8') == '\n\n'.join([marked[0], *marked[2:]]) + '\n'
 
 
-def test_the_mark_has_the_number_of_the_scan_and_of_the_picture_in_it(tmp_path):
-    store = book(tmp_path, with_a_picture(), with_a_picture(), with_a_picture())
-    for page, file in (('p1', 0), ('p2', 3), ('p3', 3)):  # the last two are one spread
-        picture_page(store, page)
-        store.save_page(Page(page, file, state='done'))
+@pytest.mark.parametrize('numbers, state, page', [
+    (['11', '12', '13'], 'ready', '12'),
+    (['- 11 -', None, '13'], 'ready', '12'),  # the page with the picture has no number
+    (['11', None, '12'], 'ready', '?'),  # a plate, not counted in the book
+    ([None, None, '13'], 'ready', '?'),  # one number says too little
+    (['11', '72', '13'], 'ready', '12'),  # misread
+    (['11', '72', '13'], 'done', '72'),  # the person has seen it
+    (['11', '12', '31'], 'ready', '12'),
+    (['10', None, '14'], 'ready', '12'),  # every second page has a number
+    (['9', 'י״ב', '3'], 'ready', 'י״ב'),
+])
+def test_the_mark_has_the_page_of_the_book_and_the_number_of_the_scan(tmp_path, numbers, state, page):
+    def numbered(number):
+        return [*with_a_picture(), *([boxed('n', number, (.45, .95, .55, .97), 'page_number', 9)] if number else [])]
+
+    store = book(tmp_path, *map(numbered, numbers))
+    picture_page(store, 'p2')
+    store.save_page(Page('p2', 3, state=state))
     export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
-    assert [text for text in texts(read(tmp_path / 'out.docx')) if 'קובץ' in text] == ['תמונה 1 קובץ 1', 'תמונה 1 קובץ 4', 'תמונה 2 קובץ 4']
+    assert [text for text in texts(read(tmp_path / 'out.docx')) if 'קובץ' in text] == [f'תמונה {page} קובץ 4']
+
+
+def test_on_an_uncut_spread_the_mark_has_the_number_on_the_side_of_the_picture(tmp_path):
+    store = book(tmp_path, [*with_a_picture(), boxed('r', '12', (.9, .95, .94, .97), 'page_number', 9),
+                            boxed('l', '13', (.2, .95, .24, .97), 'page_number', 9)])
+    picture_page(store, 'p1')
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    assert 'תמונה 13 קובץ 1' in texts(read(tmp_path / 'out.docx'))
 
 
 @pytest.mark.parametrize('lean', [0, 1])
@@ -253,7 +274,7 @@ def test_a_ruled_table_is_no_picture_and_keeps_its_words(tmp_path, rows, cols, w
     scan.rotate(lean, fillcolor=248).save(store.scan('p1'))
     for pictures in ('mark', 'none'):
         export_docx(store, target, preset='ben-yehuda', pictures=pictures)
-        assert texts(read(target)) == ['פסקה לפני הטבלה.', 'טבלה 1 קובץ 1']
+        assert texts(read(target)) == ['פסקה לפני הטבלה.', 'טבלה ? קובץ 1']
 
 
 def test_a_page_with_only_text_has_no_pictures(tmp_path):

@@ -31,6 +31,7 @@ from statistics import median
 from xml.sax.saxutils import escape
 
 from heocr_proofreader import marks as typed
+from heocr_proofreader.deciding._margin import folio_value
 from heocr_proofreader.layout_marks import note_key, note_start
 from heocr_proofreader.model import another_block
 from heocr_proofreader.parts import PartError
@@ -40,9 +41,9 @@ from ._notes import paired_notes, part_notes
 
 BEN_YEHUDA = 'ben-yehuda'
 # The mark at the place of a picture (section 10 of the typing guidelines), red in the Word file: the one place to change it.
-# ``file`` is the number of the scan in the book, ``picture`` the number of the picture in that scan.
-PICTURE_MARK, PICTURE_COLOR = 'תמונה {picture} קובץ {file}', 'FF0000'
-TABLE_MARK = 'טבלה {picture} קובץ {file}'  # a ruled table that was not read: the guidelines ask to type it
+# ``page`` is the page number printed in the book (``?`` when it can't be known), ``file`` the number of the scan.
+PICTURE_MARK, PICTURE_COLOR = 'תמונה {page} קובץ {file}', 'FF0000'
+TABLE_MARK = 'טבלה {page} קובץ {file}'  # a ruled table that was not read: the guidelines ask to type it
 
 W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
 R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
@@ -518,10 +519,46 @@ def _page_figures(scan, lines, cut=True) -> list[Blk]:
         return []
 
 
+def _numbers(text) -> list[tuple[str, object]]:
+    """The page numbers printed on a page, as text, with their places."""
+    return [(folio_value(line.text) or line.text.strip(' -‐‑–—−.'), line.box) for line in (text.lines if text else ())
+            if line.kind == 'page_number' and line.text.strip()]
+
+
+def _book_page(store, page: str, figure: Blk) -> str:
+    """The number of the book's page that a picture is on: the one printed there, else by the numbers before and after it. A plate
+    between pages 12 and 13 has no number, and neither has a page whose neighbours do not fit together: ``?``."""
+    pages, read = getattr(store, 'all_pages', store.book().pages), getattr(store, 'any_text', store.text)
+    at = pages.index(page)
+    own = _numbers(store.text(page))
+    if len(own) > 1 and all(box for _, box in own):  # a spread that was not cut
+        middle = sum(figure.x) / 2
+        own.sort(key=lambda number: abs((number[1][0] + number[1][2]) / 2 - middle))
+    if own and (store.page(page).state == 'done' or not own[0][0].isdecimal()):
+        return own[0][0]
+
+    def near(steps):
+        found = []
+        for i in steps:
+            values = {value for value, _ in _numbers(read(pages[i])) if value.isdecimal()}
+            if len(values) == 1:
+                found.append((i, int(values.pop())))
+                if len(found) == 2:
+                    break
+        return found
+
+    before, after = near(range(at - 1, max(-1, at - 11), -1)), near(range(at + 1, min(len(pages), at + 11)))
+    for (i, a), (j, b) in ([(before[0], after[0])] if before and after else [pair for pair in (before, after) if len(pair) == 2]):
+        step, rest = divmod(b - a, j - i)
+        number = a + step * (at - i)
+        if not rest and step in (1, 2) and number > 0:  # 2: only every second page has its number, or a scan has two pages
+            return str(number)
+    return own[0][0] if own else '?'
+
+
 def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str], int, list[str]]:
     """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
     book, undone, strong, pages, notes = store.book(), [], 0, [], []
-    marked: dict[tuple[int, bool], int] = {}  # the pictures and the tables of each scan so far: both pages of a spread are in one
     for page in book.pages:
         if store.page(page).state != 'done':
             undone.append(page)
@@ -533,11 +570,10 @@ def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str],
         blocks = _page(text.lines, notes, figures, _page_boxes(store.scan(page)))
         if pictures == 'none':
             blocks = [block for block in blocks if block.kind != 'figure' or block.table]
-        file = store.page(page).source_index
+        file = store.page(page).source_index + 1
         for block in blocks:
             if block.kind == 'figure':
-                marked[file, block.table] = marked.get((file, block.table), 0) + 1
-                block.text = (TABLE_MARK if block.table else PICTURE_MARK).format(picture=marked[file, block.table], file=file + 1)
+                block.text = (TABLE_MARK if block.table else PICTURE_MARK).format(page=_book_page(store, page, block), file=file)
         if blocks:
             pages.append(blocks)
     if complete := getattr(store, 'complete', None):  # a book that can change while the pictures are looked for

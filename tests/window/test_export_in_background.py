@@ -405,3 +405,17 @@ def test_what_stands_at_the_place_of_a_picture_is_as_chosen(tmp_path, monkeypatc
         assert asked == ["mark", "picture", "none"]
     finally:
         api._stop()
+
+
+def test_a_part_of_the_book_knows_the_page_numbers_beside_it(tmp_path, monkeypatch):
+    """The mark at a picture has the page of the book, which can follow from the numbers before and after it."""
+    from heocr_proofreader.workflow import _ReviewExport
+
+    api, session = opened(tmp_path, monkeypatch, tmp_path / "book.docx")
+    try:
+        pages = session.store.book().pages
+        part = _ReviewExport(session, (2, 2), pictures=True)
+        assert part.book().pages == pages[1:2] and part.all_pages == pages
+        assert part.any_text(pages[0]).lines
+    finally:
+        api._stop()

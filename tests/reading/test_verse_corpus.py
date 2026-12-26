@@ -121,6 +121,54 @@ def test_verse_classification(style, variant):
     assert counts['verse', 'verse'] >= .95 * expected_verse
 
 
+def talk_page(rows, left, right):
+    """A page of a story with much talk: each paragraph of one to four rows begins with an indent and ends with a short row."""
+    rng = Random(7)
+    lines, y = [], .05
+    for count in rows:
+        for i in range(count):
+            begin = left if i < count - 1 else left + rng.uniform(.3, .85) * (right - left)
+            words = rng.choices(WORDS, k=max(2, round((right - begin) * 14)))
+            lines.append(Line([Word(word) for word in words], box=(begin, y, right - (.045 if not i else 0), y + .02)))
+            y += .027
+    return lines
+
+
+def laid_out(lines):
+    with Image.new('L', (650, 900), 248) as scan:
+        draw = ImageDraw.Draw(scan)
+        for line in lines:
+            x0, y0, x1, y1 = line.box
+            draw.rectangle((x0 * 650, y0 * 900 + 4, x1 * 650, y1 * 900 - 4), fill=20)
+        reading.layout(lines, scan)
+    return lines
+
+
+@pytest.mark.parametrize('left, right', [(.06, .73), (.2, .8), (.25, .78)])
+@pytest.mark.parametrize('page', ['straight', 'tilted', 'dirt at the foot'])
+def test_talk_in_short_paragraphs_is_prose(left, right, page):
+    lines = talk_page((1, 3, 1, 2, 4, 2, 2, 2, 3, 1, 3, 2), left, right)
+    if page == 'tilted':
+        for line in lines:
+            x0, y0, x1, y1 = line.box
+            line.box = x0 + .02 * y0, y0, x1 + .02 * y0, y1
+    if page == 'dirt at the foot':  # the edge of the next page, read as rows that go further to the left
+        for y in (.80, .83, .86):
+            lines.append(Line([Word('צל'), Word('רוח')], box=(left - .05, y, right, y + .02)))
+    lines = laid_out(lines)
+    assert 'verse' not in {line.kind for line in lines}
+    assert len({line.paragraph for line in lines}) >= 10
+
+
+def test_a_poem_in_a_story_stays_verse():
+    story = talk_page((3, 4, 3, 4), .2, .8)
+    widths = (.23, .31, .27, .36, .25, .33, .29, .21)
+    poem = [Line([Word(word) for word in ('רוח', 'קטן', 'אור')], box=(.7 - width, .5 + .027 * i, .7, .52 + .027 * i))
+            for i, width in enumerate(widths)]
+    laid_out([*story, *poem])
+    assert {line.kind for line in story} == {'text'} and {line.kind for line in poem} == {'verse'}
+
+
 if __name__ == '__main__':
     for style in LAYOUTS:
         counts = sum((classify_page(style, variant) for variant in range(5)), Counter())

@@ -10,6 +10,7 @@ import re
 import stat
 import statistics
 import threading
+from bisect import bisect_left
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from difflib import SequenceMatcher
@@ -647,6 +648,25 @@ def _ragged(ends, width):
     return all(last - first > tolerance for first, last in zip(ends, ends[majority - 1:]))
 
 
+def _full_rows(lines):
+    """The ids of the rows that fill the whole width, when the page is prose set to both margins; else none.
+
+    Prose has a sharp left edge: many rows end within a hair of each other, and hardly a row goes further. The rows of a poem end
+    anywhere: of 613 pages of poems, by the length of their lines, one had seven such rows."""
+    rows = [line for line in lines if line.kind in ('text', 'verse') and line.box and len(line.words) >= 2]
+    best = []
+    for step in range(-8, 9) if len(rows) >= 7 else ():  # a page can be tilted
+        left, right = ([line.box[edge] - step / 200 * line.box[1] for line in rows] for edge in (0, 2))
+        margin = statistics.quantiles(right, n=10)[-1]
+        ends = sorted(left)
+        for end in ends:
+            if bisect_left(ends, end - .006) > .12 * len(rows):
+                break
+            full = [line for line, a, b in zip(rows, left, right) if abs(a - end) <= .006 and margin - b <= .15 * (margin - end)]
+            best = max(best, full, key=len)
+    return {id(line) for line in best} if len(best) >= max(7, .18 * len(rows)) else set()
+
+
 def _repeated_indent(lines, edge):
     """Two recurring alignments, with the inset lines on a regular cadence."""
     anchors = [(i, line.box[edge]) for i, line in enumerate(lines) if line.kind != 'heading']
@@ -697,7 +717,7 @@ def _verse_stanza(rows):
             or (_repeated_indent(lines, 0) and _ragged(rights, width)))
 
 
-def _verse_runs(lines, spacing):
+def _verse_runs(lines, spacing, full):
     candidates = sorted((line for line in lines if line.kind in ('text', 'heading') and line.box and line.words),
                         key=lambda line: line.box[1])
     rows = []
@@ -722,7 +742,8 @@ def _verse_runs(lines, spacing):
         paired = len(row) == 2 and row[1].box[0] - row[0].box[2] > .045
         if run and (not (single or paired) or len(row) != len(run[-1])
                     or min(line.box[1] for line in row) - min(line.box[1] for line in run[-1]) > 1.65 * spacing):
-            if len(run) >= 3 and _verse_stanza(run):
+            prose = sum(id(line) in full for parts in run for line in parts) >= max(2, .18 * len(run))
+            if len(run) >= 3 and not prose and _verse_stanza(run):
                 for parts in run:
                     for line in parts:
                         line.kind = 'verse'
@@ -959,13 +980,15 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 and note.box[1] <= (line.box[1]+line.box[3])/2 <= note.box[3] for note in notes):
             line.kind = 'footnote'
 
-    _verse_runs(lines, spacing)
+    full = _full_rows(lines)
+    _verse_runs(lines, spacing, full)
     stanzas = poem_groups(lines)
     labels = {id(group[0]) for group in stanzas}
     for group in stanzas:
         for line in group:
             line.kind = 'verse'
-    _verse_page(lines, normal, spacing)
+    if not full:
+        _verse_page(lines, normal, spacing)
     column = order_columns(lines)
     ragged_prose(lines, column)
     paragraph = 0

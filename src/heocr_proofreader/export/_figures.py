@@ -13,8 +13,9 @@ MAX_SIDE = 1600  # the longest side of a picture in the file, in pixels
 _WIDTH = 400  # the page is looked at at this width
 
 
-def find(scan: Path, lines) -> list[tuple[float, float, float, float]]:
-    """The boxes (0 to 1 of the page) of the pictures on the scan, top to bottom."""
+def find(scan: Path, lines, tables=()) -> list[tuple[float, float, float, float]]:
+    """The boxes (0 to 1 of the page) of the pictures on the scan, top to bottom. Among them are the ``tables`` in which most cells
+    were not read (``is_table``): they must not go missing without a word. One that was read is text."""
     import numpy as np
     from PIL import Image, ImageFilter
 
@@ -36,6 +37,11 @@ def find(scan: Path, lines) -> list[tuple[float, float, float, float]]:
             if not is_label(line) or ends_paragraph(line, above):
                 whole[max(0, int(y0 * height) - 2):int(y1 * height) + 3, max(0, int(x0 * width) - 2):int(x1 * width) + 3] = False
                 above = line
+    read = [table for table in tables if table.is_read(lines)]
+    for table in read:
+        x0, y0, x1, y1 = table.box
+        for marked in (ink, whole):
+            marked[max(0, int(y0 * height) - 2):int(y1 * height) + 3, max(0, int(x0 * width) - 2):int(x1 * width) + 3] = False
     joined = _grown(ink)
     boxes = []
     for left, top, right, bottom in _areas(joined):
@@ -51,71 +57,26 @@ def find(scan: Path, lines) -> list[tuple[float, float, float, float]]:
         drawn = whole[top + 4:bottom - 3, left + 4:right - 3]
         open_drawing = drawn.mean() >= .08 and (drawn.mean(axis=1) < .02).mean() <= .05 and (drawn.mean(axis=0) < .02).mean() <= .15
         box = (left + 4) / width, (top + 4) / height, (right - 3) / width, (bottom - 3) / height
-        if rules := _grid(scan, box):  # a ruled table that was read is text; one that was not must not go missing without a word
-            if not _is_read(rules, lines):
-                boxes.append(box)
-        elif area.mean() >= .15 and gaps <= .15 or open_drawing:
+        if area.mean() >= .15 and gaps <= .15 or open_drawing:
             boxes.append(box)
     boxes = [_with_labels(box, lines) for box in _bridged(boxes, lines)]
+    # A table with little print in it is no picture by its ink. Three squares inside a drawing are no table.
+    boxes += [table.box for table in tables if table not in read and _size(table.box) >= .015
+              and not any(_shared(table.box, box) > .5 * _size(table.box) for box in boxes)]
     return sorted(_merged(boxes), key=lambda box: box[1])
 
 
-def _rules(ink) -> list[float]:
-    """Where thin printed rules cross most of the area from side to side, 0 to 1 from the top. They can lean a little."""
-    import numpy as np
-
-    height, width = ink.shape
-    thick = ink.copy()  # a rule is a little bent
-    thick[1:] |= ink[:-1]
-    thick[:-1] |= ink[1:]
-    strips = [(start, thick[:, start:start + 16].sum(axis=1)) for start in range(0, width, 16)]
-    best: list[float] = []
-    most = round(.05 * width)
-    for lean in range(-most, most + 1, 2):
-        across = sum(np.roll(strip, -round(lean * (start + 8) / width)) for start, strip in strips)
-        edges = np.diff((across >= .7 * width).astype(int), prepend=0, append=0)
-        found = [(a + b) / 2 / height for a, b in zip(np.nonzero(edges == 1)[0].tolist(), np.nonzero(edges == -1)[0].tolist())
-                 if b - a <= 12]
-        found = [rule for i, rule in enumerate(found) if not i or rule - found[i - 1] > 10 / height]  # a leaning rule can come in two
-        best = max(best, found, key=len)
-    return best
+def is_table(box, tables) -> bool:
+    """Whether a box that ``find`` gave is one of the ``tables`` and not a picture with a small table in it."""
+    return any(_shared(table.box, box) > .6 * _size(box) for table in tables)
 
 
-def _grid(scan: Path, box):
-    """The rules of a table that is ruled in both directions, across and down, on the page (0 to 1); None when it is no such table."""
-    import numpy as np
-    from PIL import Image, ImageFilter
-
-    left, top, right, bottom = (min(1, max(0, value + by)) for value, by in zip(box, (-.01, -.01, .01, .01)))
-    with Image.open(scan) as opened:  # closer than in ``find``: the rules are thin
-        width, height = opened.size
-        gray = opened.convert('L').crop((int(left * width), int(top * height), round(right * width), round(bottom * height)))
-    if gray.width > 1000:
-        gray = gray.resize((1000, max(1, round(gray.height * 1000 / gray.width))), Image.BILINEAR)
-    with gray.filter(ImageFilter.BoxBlur(16)) as background:
-        ink = np.asarray(background, dtype=np.int16) - np.asarray(gray, dtype=np.int16) > 25
-    across, down = _rules(ink), _rules(ink.T)
-    if len(across) < 3 or len(down) < 3:
-        return None
-    return [top + rule * (bottom - top) for rule in across], [left + rule * (right - left) for rule in down]
+def _size(box) -> float:
+    return max(0, box[2] - box[0]) * max(0, box[3] - box[1])
 
 
-def is_table(scan: Path, box) -> bool:
-    return _grid(scan, box) is not None
-
-
-def _is_read(rules, lines) -> bool:
-    """There is text in most of the cells of a table. Its words are text, not the labels of a drawing."""
-    across, down = rules
-    filled = set()
-    for line in lines:
-        if line.box and line.text.strip():
-            left, top, right, bottom = line.box
-            row = sum(rule < (top + bottom) / 2 for rule in across)
-            if 0 < row < len(across):  # one line can go through all the cells of a row
-                filled.update((row, col) for col, (a, b) in enumerate(zip(down, down[1:]))
-                              if left < (a + b) / 2 < right or a < (left + right) / 2 < b)
-    return len(filled) >= .5 * (len(across) - 1) * (len(down) - 1)
+def _shared(a, b) -> float:
+    return _size((max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3])))
 
 
 def _bridged(boxes, lines):
@@ -142,8 +103,7 @@ def _merged(boxes):
     out = []
     for box in sorted(boxes, key=lambda box: (box[0] - box[2]) * (box[3] - box[1])):  # the largest first
         for i, other in enumerate(out):
-            shared = max(0, min(box[2], other[2]) - max(box[0], other[0])) * max(0, min(box[3], other[3]) - max(box[1], other[1]))
-            if shared > .5 * (box[2] - box[0]) * (box[3] - box[1]):
+            if _shared(box, other) > .5 * _size(box):
                 out[i] = min(box[0], other[0]), min(box[1], other[1]), max(box[2], other[2]), max(box[3], other[3])
                 break
         else:

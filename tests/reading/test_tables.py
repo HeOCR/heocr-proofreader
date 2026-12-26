@@ -1,0 +1,119 @@
+"""The rows of a ruled table: heocr's words, at the places that the rules on the scan give."""
+from types import SimpleNamespace
+
+import pytest
+from PIL import Image, ImageDraw
+
+from heocr_proofreader import tables
+from heocr_proofreader.model import Line, Word
+from heocr_proofreader.reading import _tables, spread_words
+
+ACROSS, DOWN = (300, 360, 420, 540), (100, 300, 600, 900)  # three rows, the last one high; three columns
+
+
+def page(texts, *, lean=0, open_side=False, joined=()):
+    """A page of 1000 by 1400 with a table; ``texts`` by (row, column from the left), a bar for every word."""
+    scan = Image.new('L', (1000, 1400), 245)
+    draw = ImageDraw.Draw(scan)
+    for y in ACROSS:
+        draw.line((DOWN[0], y, DOWN[-1], y), fill=30, width=3)
+    for n, x in enumerate(DOWN):
+        for row, (y0, y1) in enumerate(zip(ACROSS, ACROSS[1:])):
+            if not (open_side and n == 0) and (row, n - 1) not in joined:
+                draw.line((x, y0, x, y1), fill=30, width=3)
+    for (row, col), text in texts.items():
+        for n, printed in enumerate(text.split('\n')):
+            right = DOWN[col + 1] - 30
+            for word in printed.split():
+                draw.rectangle((right - 9 * len(word), ACROSS[row] + 20 + 30 * n, right, ACROSS[row] + 38 + 30 * n), fill=30)
+                right -= 9 * len(word) + 12
+    return scan.rotate(lean, fillcolor=245)
+
+
+def document(rows, box=(100, 300, 900, 540)):
+    cells = [[SimpleNamespace(text=text, colspan=span) for text, span in row] for row in rows]
+    return SimpleNamespace(pages=[SimpleNamespace(index=0, width=1000, height=1400)],
+                           blocks=[SimpleNamespace(kind='table', cells=cells, page=0, bbox=box, direction='rtl')])
+
+
+TEXTS = {(0, 2): 'שם', (0, 1): 'מחיר', (0, 0): 'הערה', (1, 2): 'לחם שחור', (1, 1): '12', (1, 0): 'טרי',
+         (2, 2): 'חלב', (2, 1): '7', (2, 0): 'רק בבוקר\nולא בשבת'}
+ROWS = [[(TEXTS[row, col], 1) for col in (2, 1, 0)] for row in range(3)]
+
+
+def nothing(crops):
+    return [None] * len(crops)
+
+
+@pytest.mark.parametrize('lean', [0, 1.2, -1.2])
+def test_every_word_of_a_table_stands_in_its_cell(lean):
+    found, = _tables.table_rows(document(ROWS), page(TEXTS, lean=lean), spread_words, nothing)
+    assert [line.text for line in found.lines] == ['שם מחיר הערה', 'לחם שחור 12 טרי', 'חלב', '7', 'רק בבוקר', 'ולא בשבת']
+    assert [line.paragraph for line in found.lines] == [0, 1, 2, 3, 4, 4]
+    places = {word.text: found.table.cell((word.box[0] + word.box[2]) / 2, (word.box[1] + word.box[3]) / 2)
+              for line in found.lines for word in line.words}
+    assert places == {word: place for place, text in TEXTS.items() for word in text.split()}
+
+
+def test_cells_that_heocr_does_not_know_are_read():
+    """The left column has no rule at its side, and heocr left one cell empty."""
+    asked = []
+
+    def read(crops):
+        asked.extend(crop.size for crop in crops)
+        return ['נקרא'] * len(crops)
+
+    rows = [[cell for cell in row[:2]] for row in ROWS]
+    rows[1][1] = '', 1
+    found, = _tables.table_rows(document(rows, (300, 300, 900, 540)), page(TEXTS, open_side=True), spread_words, read)
+    assert found.table.cols == 3 and len(asked) == 5  # one cell has two printed lines
+    assert [line.text for line in found.lines] == ['שם מחיר נקרא', 'לחם שחור נקרא נקרא', 'חלב', '7', 'נקרא', 'נקרא']
+
+
+def test_a_cell_over_two_columns():
+    texts = {**TEXTS, (0, 1): 'מחיר והערה'}
+    del texts[0, 0]
+    rows = [[('שם', 1), ('מחיר והערה', 2)], *ROWS[1:]]
+    found, = _tables.table_rows(document(rows), page(texts, joined={(0, 0)}), spread_words, nothing)
+    assert found.table.joined == {(0, 0)} and found.table.pieces(0) == [(0, 1), (2, 2)]
+    assert found.lines[0].text == 'שם מחיר והערה'
+
+
+def test_a_table_that_is_not_on_the_scan_as_heocr_says_keeps_its_words():
+    found, = _tables.table_rows(document(ROWS), Image.new('L', (1000, 1400), 245), spread_words, nothing)
+    assert ' '.join(line.text for line in found.lines).split() == [word for row in ROWS for text, _ in row for word in text.split()]
+
+
+def test_the_page_is_read_when_something_is_wrong_with_its_table(monkeypatch):
+    monkeypatch.setattr(tables, 'find', lambda image: 1 / 0)
+    assert _tables.table_rows(document(ROWS), page(TEXTS), spread_words, nothing) == []
+
+
+def test_a_table_goes_back_between_the_lines_around_it():
+    def line(text, box, paragraph=0):
+        return Line([Word(word) for word in text.split()], box=box, paragraph=paragraph)
+
+    scan = page(TEXTS)
+    found = _tables.table_rows(document(ROWS), scan, spread_words, nothing)
+    lines = [line('לפני הטבלה', (.1, .1, .9, .12)), line('עוד שורה', (.1, .13, .9, .15)), line('שם מחיר', (.5, .229, .87, .241), 1),
+             line('אחרי הטבלה', (.1, .5, .9, .52), 1), line('וסוף', (.1, .53, .9, .55), 1)]
+    lines = _tables.without_doubles(lines, found)
+    assert [line.text for line in lines] == ['לפני הטבלה', 'עוד שורה', 'אחרי הטבלה', 'וסוף']
+    _tables.put_back(lines, found)
+    assert [line.text for line in lines] == ['לפני הטבלה', 'עוד שורה', 'שם מחיר הערה', 'לחם שחור 12 טרי', 'חלב', '7', 'רק בבוקר',
+                                             'ולא בשבת', 'אחרי הטבלה', 'וסוף']
+    assert [line.paragraph for line in lines] == [0, 0, 1, 2, 3, 4, 5, 5, 6, 6]
+    # Nothing of the table is left for the search for print that was not read.
+    assert min(_tables.covered(scan, found).convert('L').getdata()) > 200
+    assert _tables.covered(scan, []) is scan
+
+
+def test_a_page_of_text_and_a_frame_have_no_table():
+    scan = Image.new('L', (1000, 1400), 245)
+    draw = ImageDraw.Draw(scan)
+    for y in range(200, 1200, 40):
+        for x in range(100, 880, 60):
+            draw.rectangle((x, y, x + 45, y + 18), fill=30)
+    draw.rectangle((60, 150, 940, 1250), outline=30, width=3)
+    draw.line((60, 700, 940, 700), fill=30, width=3)
+    assert tables.find(scan) == []

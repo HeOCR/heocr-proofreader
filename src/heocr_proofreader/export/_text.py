@@ -15,11 +15,11 @@ BEN_YEHUDA = 'ben-yehuda'
 SKIP = ('running_head', 'page_number')
 
 
-def export_text(store: Store, target: Path, *, keep_marks: bool = True, preset: str = _ready.LAYOUT) -> dict:
+def export_text(store: Store, target: Path, *, keep_marks: bool = True, preset: str = _ready.LAYOUT, pictures: str = 'mark') -> dict:
     target = Path(target)
     if preset == BEN_YEHUDA:
         from . import _benyehuda
-        return _benyehuda.export_text(store, target, keep_marks=keep_marks)
+        return _benyehuda.export_text(store, target, keep_marks=keep_marks, pictures=pictures)
     if preset not in _ready.PRESETS:
         raise ValueError(preset)
     book, undone, pages = store.book(), [], []

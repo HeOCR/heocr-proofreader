@@ -1009,9 +1009,10 @@ class Session:
         return {"rows": rows, "edits": edits, "pages": compared, "undone": undone}
 
     def export_typed(self, target: str | Path | None, changes: str | Path | None, list_format: str = "word",
-                     labels: dict | None = None, *, rebuilt: bool = False, progress: Callable[[float], None] | None = None) -> dict:
+                     labels: dict | None = None, *, rebuilt: bool = False, pictures: str = 'mark', progress: Callable[[float], None] | None = None) -> dict:
         """The typed Word file with the proofreader's corrections in it (every other byte kept; ``rebuilt``: a new Ben-Yehuda file
-        instead), and/or the list of changes as Word, CSV or text. {"rows", "pages", "undone"}. ``progress`` as in ``export``."""
+        instead), and/or the list of changes as Word, CSV or text. {"rows", "pages", "undone"}. ``pictures`` and ``progress`` as in
+        ``export``."""
         rebuilt = rebuilt and target is not None
         with self._lock:
             if not self.store.has_transcription():
@@ -1023,7 +1024,7 @@ class Session:
         if self.store.transcription_stamp() != laid:
             raise PartError("bad_change")  # another typed text came meanwhile: the list and the places are not this one's
         if rebuilt:
-            self.parts.export.export_docx(source, Path(target), preset="ben-yehuda")
+            self.parts.export.export_docx(source, Path(target), preset="ben-yehuda", pictures=pictures)
         elif target is not None:
             if data is None or found["edits"] is None:
                 raise PartError("no_typed_file")
@@ -1157,17 +1158,23 @@ class Session:
             self._wake.notify_all()
             return pages
 
-    def export(self, target: str | Path, *, preserve_lines: bool = False, preset: str = 'layout',
+    def export(self, target: str | Path, *, preserve_lines: bool = False, preset: str = 'layout', pictures: str = 'mark',
                pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None) -> dict:
+        """``pictures``: at their places in a Ben-Yehuda file a "mark", the "picture" cut from the scan, or "none"."""
         source = self._export_source(pages, progress, preset)
+        if preset == 'ben-yehuda':
+            return self.parts.export.export_docx(source, Path(target), preset=preset, pictures=pictures)
         if preset != 'layout':
             return self.parts.export.export_docx(source, Path(target), preset=preset)
         if preserve_lines:
             return self.parts.export.export_docx(source, Path(target), preserve_lines=True)
         return self.parts.export.export_docx(source, Path(target))
 
-    def export_text(self, target: str | Path, *, keep_marks: bool = True, preset: str = 'layout',
+    def export_text(self, target: str | Path, *, keep_marks: bool = True, preset: str = 'layout', pictures: str = 'mark',
                     pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None) -> dict:
+        if preset == 'ben-yehuda':
+            return self.parts.export.export_text(self._export_source(pages, progress, preset), Path(target), keep_marks=keep_marks,
+                                                 preset=preset, pictures=pictures)
         return self.parts.export.export_text(self._export_source(pages, progress, preset), Path(target), keep_marks=keep_marks, preset=preset)
 
     def _export_source(self, pages: tuple[int, int] | None, progress: Callable[[float], None] | None, preset: str) -> _ReviewExport:

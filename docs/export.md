@@ -84,8 +84,15 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
 - Right to left everywhere; font Narkisim 12 pt; headings use Word's Heading 1.
 
 - Pictures: the reader gives lines of text only, so a picture is found on the scan as a large connected area of ink that no text
-  line covers (a photograph, a drawing, a map; `export/_figures.py`). It is cut from the scan and placed in the file at its place
-  among the paragraphs (by height on the page), with its green caption: a line the proofreader marked as a caption, or a short centred line just under or over the picture. A heuristic: dense areas only, so a faint
-  line drawing may be missed, and a page of text the reader missed is not taken for a picture (it has gaps between its rows).
+  line covers (a photograph, a drawing, a map; `export/_figures.py`). As section 10 of the typing guidelines asks, a mark stands at its
+  place among the paragraphs (by height on the page), red in the Word file: `תמונה 1 קובץ 4` is the first picture on the fourth scan of
+  the book (`PICTURE_MARK` in `export/_benyehuda.py`). Its caption is typed under it, green in the Word file. In the export window the
+  person can choose the pictures themselves instead, cut from the scan (Word only), or no mark, for pictures that may not be published;
+  the captions stay. The app remembers the choice. A caption is a line the proofreader marked as one, or a short centred line just under
+  or over the picture. A heuristic: dense areas only, so a faint line drawing may be missed, and a page of text the reader missed is not
+  taken for a picture (it has gaps between its rows).
+- A ruled table (rules in both directions) is no picture. Its words stay in the text, a cell or a row to a line; it is not made into a
+  Word table yet. When most of its cells were not read, a red mark `טבלה 1 קובץ 4` (`TABLE_MARK`) says that a table is to be typed
+  there, also when pictures are not marked. With the pictures themselves, the table is cut from the scan like a picture.
 
 Look-alike letters of other scripts inside a Hebrew word (an Arabic waw for a vav, a Cyrillic letter) are replaced by the Hebrew letter when the match is unambiguous; any other foreign-script letter stuck to Hebrew, or character outside the usual set, is highlighted yellow for a last check. The result of the export has an `odd` count of such characters.

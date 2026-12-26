@@ -50,10 +50,72 @@ def find(scan: Path, lines) -> list[tuple[float, float, float, float]]:
         gaps = (area.mean(axis=1) < .02).mean()
         drawn = whole[top + 4:bottom - 3, left + 4:right - 3]
         open_drawing = drawn.mean() >= .08 and (drawn.mean(axis=1) < .02).mean() <= .05 and (drawn.mean(axis=0) < .02).mean() <= .15
-        if area.mean() >= .15 and gaps <= .15 or open_drawing:
-            boxes.append(((left + 4) / width, (top + 4) / height, (right - 3) / width, (bottom - 3) / height))
+        box = (left + 4) / width, (top + 4) / height, (right - 3) / width, (bottom - 3) / height
+        if rules := _grid(scan, box):  # a ruled table that was read is text; one that was not must not go missing without a word
+            if not _is_read(rules, lines):
+                boxes.append(box)
+        elif area.mean() >= .15 and gaps <= .15 or open_drawing:
+            boxes.append(box)
     boxes = [_with_labels(box, lines) for box in _bridged(boxes, lines)]
     return sorted(_merged(boxes), key=lambda box: box[1])
+
+
+def _rules(ink) -> list[float]:
+    """Where thin printed rules cross most of the area from side to side, 0 to 1 from the top. They can lean a little."""
+    import numpy as np
+
+    height, width = ink.shape
+    thick = ink.copy()  # a rule is a little bent
+    thick[1:] |= ink[:-1]
+    thick[:-1] |= ink[1:]
+    strips = [(start, thick[:, start:start + 16].sum(axis=1)) for start in range(0, width, 16)]
+    best: list[float] = []
+    most = round(.05 * width)
+    for lean in range(-most, most + 1, 2):
+        across = sum(np.roll(strip, -round(lean * (start + 8) / width)) for start, strip in strips)
+        edges = np.diff((across >= .7 * width).astype(int), prepend=0, append=0)
+        found = [(a + b) / 2 / height for a, b in zip(np.nonzero(edges == 1)[0].tolist(), np.nonzero(edges == -1)[0].tolist())
+                 if b - a <= 12]
+        found = [rule for i, rule in enumerate(found) if not i or rule - found[i - 1] > 10 / height]  # a leaning rule can come in two
+        best = max(best, found, key=len)
+    return best
+
+
+def _grid(scan: Path, box):
+    """The rules of a table that is ruled in both directions, across and down, on the page (0 to 1); None when it is no such table."""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    left, top, right, bottom = (min(1, max(0, value + by)) for value, by in zip(box, (-.01, -.01, .01, .01)))
+    with Image.open(scan) as opened:  # closer than in ``find``: the rules are thin
+        width, height = opened.size
+        gray = opened.convert('L').crop((int(left * width), int(top * height), round(right * width), round(bottom * height)))
+    if gray.width > 1000:
+        gray = gray.resize((1000, max(1, round(gray.height * 1000 / gray.width))), Image.BILINEAR)
+    with gray.filter(ImageFilter.BoxBlur(16)) as background:
+        ink = np.asarray(background, dtype=np.int16) - np.asarray(gray, dtype=np.int16) > 25
+    across, down = _rules(ink), _rules(ink.T)
+    if len(across) < 3 or len(down) < 3:
+        return None
+    return [top + rule * (bottom - top) for rule in across], [left + rule * (right - left) for rule in down]
+
+
+def is_table(scan: Path, box) -> bool:
+    return _grid(scan, box) is not None
+
+
+def _is_read(rules, lines) -> bool:
+    """There is text in most of the cells of a table. Its words are text, not the labels of a drawing."""
+    across, down = rules
+    filled = set()
+    for line in lines:
+        if line.box and line.text.strip():
+            left, top, right, bottom = line.box
+            row = sum(rule < (top + bottom) / 2 for rule in across)
+            if 0 < row < len(across):  # one line can go through all the cells of a row
+                filled.update((row, col) for col, (a, b) in enumerate(zip(down, down[1:]))
+                              if left < (a + b) / 2 < right or a < (left + right) / 2 < b)
+    return len(filled) >= .5 * (len(across) - 1) * (len(down) - 1)
 
 
 def _bridged(boxes, lines):

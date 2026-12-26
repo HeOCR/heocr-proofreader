@@ -33,14 +33,14 @@ from xml.sax.saxutils import escape
 
 from heocr_proofreader import marks as typed
 from heocr_proofreader.deciding._margin import folio_value
-from heocr_proofreader.layout_marks import note_key, note_start
 from heocr_proofreader.model import another_block
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.pictures import found_apart, marked, shown
 
 from . import _ready
-from ._notes import paired_notes, part_notes
+from ._notes import linked, note_text, part_notes, raised
 from ._paragraphs import continues_page, opens_page, printed_body
+from ._structure import structured
 from ._tables import cells_of
 
 BEN_YEHUDA = 'ben-yehuda'
@@ -73,6 +73,7 @@ class Blk:
     starts: bool | None = None  # the line opened a paragraph (printed indent), when the draft knows
     joins: bool | None = None  # a page's first text: it goes on from the page before, or not, when the margins or the person tell
     stanza: int = 0
+    note: bool = False  # a note at the foot of its page that has no place in the text
     last: bool = False  # the last line of a stanza
     y: float | None = None  # where the block opens on its page (0 to 1), when the lines have places
     x: tuple[float, float] | None = None  # the first line's left and right edge (0 to 1)
@@ -238,22 +239,49 @@ def _open(text: str) -> bool:
 
 # -- the pages ---------------------------------------------------------------------------------------------------------------
 
-def _footnote_text(group) -> str:
+def _open_brackets(lines, row: int, col: int, start: int) -> int:
+    """How many brackets of the paragraph are open before a mark in it. The bracket of another mark, as in ¹), is none."""
     text = ''
-    for line in group:
-        text = _ready.join(text, line.text.strip()) if text else line.text.strip()
-    mark = note_start(text)
-    return text[len(mark):].strip() if mark else text
+    for index in range(row, -1, -1):
+        line = lines[index]
+        if index != row and (line.kind != lines[row].kind or line.paragraph != lines[row].paragraph):
+            break
+        words = [token.text for token in line.tokens if token.text.strip()]
+        text = ' '.join(words if index != row else [*words[:col], words[col][:start]]) + ' ' + text
+    depth = 0
+    for match in re.finditer(r'[()]', re.sub(r'\(?(?:[⁰¹²³⁴⁵⁶⁷⁸⁹]+|\[\^[^\[\]\s]+\])\)', '', text)):
+        depth = depth + 1 if match.group() == '(' else max(0, depth - 1)
+    return depth
 
 
-def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]:
-    lines = part_notes([line for line in lines if line.text.strip()])
-    refs: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
-    skip: set[int] = set()
-    for (row, col, start, stop), place, group in paired_notes(lines):
-        notes.append(_footnote_text(group))
-        refs.setdefault((row, col), []).append((start, stop, len(notes)))
-        skip.update(range(place, place + len(group)))
+def _places(lines, notes, page: int = 0) -> dict[tuple[int, int], list[tuple[int, int, int]]]:
+    """The marks of the notes in a page's rows: for every word, the letters each one takes, with the bracket that belongs to it,
+    and the number of its note."""
+    found: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
+    for number, note in notes:
+        for ref in note.refs:
+            if ref.page != page:
+                continue
+            text = [token for token in lines[ref.row].tokens if token.text.strip()][ref.col].text
+            start, stop = ref.start, ref.stop
+            if text[start - 1:start] == '(' and text[stop:stop + 1] in (')', ''):
+                start, stop = start - 1, stop + (text[stop:stop + 1] == ')')
+            elif text[stop:stop + 1] == ')' and not _open_brackets(lines, ref.row, ref.col, start) or text[stop:] == '(':
+                stop += 1
+            found.setdefault((ref.row, ref.col), []).append((start, stop, number))
+    return found
+
+
+def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, skip=()) -> list[Blk]:
+    """The blocks of a page. ``refs`` and ``skip`` (its marks of notes, and the rows of the notes) come from the whole book, whose
+    lines are ready then; a page on its own finds them here."""
+    if refs is None:
+        lines = structured([part_notes([line for line in lines if line.text.strip()])])[0]
+        own = linked([lines])
+        refs = _places(lines, enumerate(own, len(notes) + 1))
+        notes.extend(note_text(note, [lines]) for note in own)
+        skip = {row for note in own for places in note.paragraphs for _, row in places}
+    skip = set(skip)
     in_table = {}  # the first line of each table, with the table and all its lines
     for table in tables:
         if own := cells_of(table, lines, skip):
@@ -274,9 +302,11 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]
         typed = line.kind == 'heading' or '**' in line.text or sum(other.text.count('**') for other in lines[:row]) % 2
         strong = [not typed and any(_inside(token.box, box) for box in boxes) for token in tokens]
         for col, token in enumerate(tokens):
-            value = token.text
-            for start, stop, number in sorted(refs.get((row, col), ()), reverse=True):
-                value = value[:start] + f'{REF_OPEN}{number}{REF_CLOSE}' + value[stop:]
+            value, at = '', 0
+            for start, stop, number in sorted(refs.get((row, col), ())):
+                value += f'{raised(token, at, start)}{REF_OPEN}{number}{REF_CLOSE}'
+                at = stop
+            value += raised(token, at, len(token.text))
             if strong[col]:  # the words of one box are bold together
                 value = '**' * (col == 0 or not strong[col - 1]) + value + '**' * (col + 1 == len(tokens) or not strong[col + 1])
             words.append(value)
@@ -319,6 +349,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]
             blocks.extend([figure, *caption] if under else [*caption, figure])
 
     previous, previous_row = None, -1
+    last_text = max((row for row, line in enumerate(lines) if row not in skip and line.kind not in (*_SKIP, 'footnote')), default=-1)
     for row, line in enumerate(lines):
         if row in in_table:
             place(row)
@@ -333,8 +364,9 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]
                 place(row)  # never inside a stanza
             blocks.append(Blk('verse', text, stanza=line.paragraph, y=line.box[1] if line.box else None))
         else:
+            foot = line.kind == 'footnote' and row > last_text
             same = (previous is not None and kind in ('text',) and previous.kind in ('text', 'footnote') and line.starts is not True
-                    and blocks and blocks[-1].kind == 'text')
+                    and blocks and blocks[-1].kind == 'text' and blocks[-1].note == foot)
             if same and waiting and waiting[0][0] <= row:  # a picture lies between: only an unfinished sentence goes on after it
                 same = line.starts is False or not _other_type(previous, line) and _open(blocks[-1].text) and not _indented(lines, row, skip) and not (
                     previous.box and line.box and another_block(previous.box, line.box))
@@ -351,7 +383,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]
                 blocks[-1].rows += 1
             else:
                 place(row)
-                blocks.append(Blk(kind, text, starts=line.starts, y=line.box[1] if line.box else None,
+                blocks.append(Blk(kind, text, starts=line.starts, note=foot, y=line.box[1] if line.box else None,
                                   x=(line.box[0], line.box[2]) if line.box else None))
         previous, previous_row = line, row
     place(len(lines))
@@ -359,7 +391,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]
         if block.kind == 'verse' and (index + 1 == len(blocks) or blocks[index + 1].kind != 'verse'
                                       or blocks[index + 1].stanza != block.stanza):
             block.last = True
-    return typed_notes(blocks, notes)
+    return blocks
 
 
 def _other_type(a, b) -> bool:
@@ -518,28 +550,6 @@ def _caption_rows(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool
     return [], True
 
 
-def typed_notes(blocks: list[Blk], notes: list[str]) -> list[Blk]:
-    """The proofreader's typed notes (``[^1]`` with a ``[^1]: note`` line) become the same references as printed ones."""
-    found = {}
-    for block in blocks:
-        if match := typed.NOTE_LINE.match(block.text):
-            found.setdefault(match.group(1), match.group(2))
-    used = {m.group(1) for block in blocks if not typed.NOTE_LINE.match(block.text) for m in re.finditer(r'\[\^([^\[\]\s]{1,12})\]', block.text)}
-    numbers = {}
-    for key in found:
-        if key in used:
-            notes.append(found[key])
-            numbers[key] = len(notes)
-    out = []
-    for block in blocks:
-        if typed.NOTE_LINE.match(block.text) and typed.NOTE_LINE.match(block.text).group(1) in numbers:
-            continue
-        block.text = re.sub(r'\[\^([^\[\]\s]{1,12})\]',
-                            lambda m: f'{REF_OPEN}{numbers[m.group(1)]}{REF_CLOSE}' if m.group(1) in numbers else m.group(0), block.text)
-        out.append(block)
-    return out
-
-
 def _inside(word, box) -> bool:
     return bool(word) and box[0] < (word[0] + word[2]) / 2 < box[2] and box[1] < (word[1] + word[3]) / 2 < box[3]
 
@@ -636,28 +646,31 @@ def _book_page(store, page: str, figure: Blk) -> str:
 
 def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str], int, list[str]]:
     """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
-    book, undone, strong, pages, notes = store.book(), [], 0, [], []
+    book, undone, strong, pages = store.book(), [], 0, []
+    texts = [shown(text) if (text := store.text(page)) else None for page in book.pages]
+    rows = structured([part_notes([line for line in text.lines if line.text.strip()]) if text else [] for text in texts])
+    found = linked(rows)
+    notes = [note_text(note, rows) for note in found]
     before: list = []
-    for page in book.pages:
+    for index, (page, text, lines) in enumerate(zip(book.pages, texts, rows)):
         if store.page(page).state != 'done':
             undone.append(page)
-        text = store.text(page)
         if not text:
             continue
-        text = shown(text)
         strong += sum(t.mark == 'strong' for t in text.tokens())
         scan = store.scan(page)
         tables = _page_tables(scan)
         figures = _page_figures(scan, text, tables, cut=pictures == 'picture')
-        blocks = _page(text.lines, notes, figures, _page_boxes(scan), tables)
+        blocks = _page(lines, notes, figures, _page_boxes(scan), tables, _places(lines, enumerate(found, 1), index),
+                       {row for note in found for places in note.paragraphs for at, row in places if at == index})
         if pictures == 'none':
             blocks = [block for block in blocks if block.kind != 'figure' or block.table]
         file = store.page(page).source_index + 1
         for block in blocks:
             if block.kind == 'figure':
                 block.text = (TABLE_MARK if block.table else PICTURE_MARK).format(page=_book_page(store, page, block), file=file)
-        body = [line for line in printed_body(text.lines) if line.kind != 'caption']
-        if first := next((block for block in blocks if block.kind not in ('figure', 'caption')), None):
+        body = [line for line in printed_body(lines) if line.kind != 'caption']
+        if first := next((block for block in blocks if block.kind not in ('figure', 'caption') and not block.note), None):
             first.joins = True if continues_page(before, body) else False if opens_page(before, body) else None
         before = body or before
         if blocks:
@@ -672,8 +685,8 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
     out: list[Blk] = []
     beside = 'figure', 'caption'
     for blocks in pages:
-        before = next((block for block in reversed(out) if block.kind not in beside), None)
-        first = next((block for block in blocks if block.kind not in beside), None)
+        before = next((block for block in reversed(out) if block.kind not in beside and not block.note), None)
+        first = next((block for block in blocks if block.kind not in beside and not block.note), None)
         goes_on = (before and first and before.kind == first.kind == 'text' and first.starts is not True
                    and (first.joins or first.joins is None and _open(before.text)))
         for block in blocks:
@@ -857,11 +870,11 @@ def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | Non
     xml = re.sub(r'<w:footnoteReference w:id="(\d+)"/>', lambda m: f'<w:footnoteReference w:id="{order[int(m.group(1))]}"/>', xml)
     footnotes = []
     for number in dict.fromkeys(used):
-        text = tidy(notes[number - 1])
+        first, *more = [tidy(text) for text in notes[number - 1].split('\n')]
         footnotes.append(f'<w:footnote w:id="{order[number]}">'
                          + _para('<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r>' + _run(' ')
-                                 + _inline(re.sub(f'{REF_OPEN}\\d+{REF_CLOSE}', '', text), []), 'FT')
-                         + '</w:footnote>')
+                                 + _inline(first, []), 'FT')
+                         + ''.join(_para(_inline(text, []), 'FT') for text in more) + '</w:footnote>')
     return xml, footnotes
 
 
@@ -967,7 +980,7 @@ def text_of(blocks: list[Blk], notes: list[str]) -> str:
     if verse:
         body.append('\n'.join(verse))
     for index, number in enumerate(used, 1):
-        body.append(f'[{index}] ' + re.sub(f'{REF_OPEN}\\d+{REF_CLOSE}', '', tidy(notes[number - 1])))
+        body.append(f'[{index}] ' + '\n'.join(tidy(text) for text in notes[number - 1].split('\n')))
     return '\n\n'.join(part for part in body if part.strip()) + '\n'
 
 

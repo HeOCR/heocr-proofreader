@@ -12,14 +12,17 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-from heocr_proofreader import marks as typed
 from heocr_proofreader.pictures import shown
+
+from ._structure import structured
 
 READY = 'proofreading-ready'
 LAYOUT = 'layout'
 PRESETS = (READY, LAYOUT)
+REF_OPEN, REF_CLOSE = '\ue010', '\ue011'  # the place of a note in the text
+_REF = re.compile(f'{REF_OPEN}(\\d+)\\|(\\^?)([^{REF_CLOSE}]*){REF_CLOSE}')
 
 _SKIP = ('running_head', 'page_number')
 _DASHES = r'־‐‑\-'
@@ -98,35 +101,82 @@ def page_blocks(lines) -> list[Block]:
     return blocks
 
 
-def ready_pages(store) -> tuple[list[list[Block]], list[str], int]:
-    book, undone, strong, pages = store.book(), [], 0, []
-    for page in book.pages:
+def ready_pages(store, notes: list[tuple[str, str]] | None = None) -> tuple[list[list[Block]], list[str], int]:
+    """With ``notes``, each note that has a place in the text goes there as its mark and its text, and its number stands at the
+    place. Without, the notes are lines of the text."""
+    book, undone, strong = store.book(), [], 0
+    texts = [shown(text) if (text := store.text(page)) else None for page in book.pages]
+    for page, text in zip(book.pages, texts):
         if store.page(page).state != 'done':
             undone.append(page)
-        text = store.text(page)
-        if not text:
-            continue
-        text = shown(text)
-        strong += sum(t.mark == 'strong' for t in text.tokens())
-        if blocks := page_blocks(text.lines):
-            pages.append(blocks)
-    return pages, undone, strong
+        strong += sum(t.mark == 'strong' for t in text.tokens()) if text else 0
+    rows = [[line for line in text.lines if line.text.strip()] if text else [] for text in texts]
+    if notes is None:
+        rows = structured(rows)
+    else:
+        from ._notes import linked, note_mark, note_text, part_notes
+
+        rows = structured([part_notes(lines) for lines in rows])
+        found = linked(rows)
+        notes.extend((note_mark(note, rows), note_text(note, rows)) for note in found)
+        rows = _with_places(rows, found)
+    return [blocks for lines in rows if (blocks := page_blocks(lines))], undone, strong
 
 
-def ready_paragraphs(pages, footnotes) -> list[tuple[str, str]]:
-    """Word paragraphs (style kind, content xml); typed marks become real bold, superscript and footnotes."""
+def _with_places(pages, notes):
+    """The pages without the rows of the notes, a note's number and its mark in the place of the mark."""
+    from ._notes import raised
+
+    places, gone = {}, set()
+    for number, note in enumerate(notes, 1):
+        gone.update(place for paragraph in note.paragraphs for place in paragraph)
+        for ref in note.refs:
+            places.setdefault((ref.page, ref.row), {}).setdefault(ref.col, []).append((ref.start, ref.stop, number, ref))
+    out = []
+    for page, lines in enumerate(pages):
+        out.append([])
+        for row, line in enumerate(lines):
+            if (page, row) in gone:
+                continue
+            tokens = []
+            for col, token in enumerate(token for token in line.tokens if token.text.strip()):
+                text, at = '', 0
+                for start, stop, number, ref in sorted(places.get((page, row), {}).get(col, ()), key=lambda place: place[0]):
+                    text += f'{raised(token, at, start)}{REF_OPEN}{number}|{"^" if ref.raised else ""}{ref.shown}{REF_CLOSE}'
+                    at = stop
+                tokens.append(replace(token, text=text + raised(token, at, len(token.text)), sup=[]))
+            out[-1].append(replace(line, tokens=tokens))
+    return out
+
+
+def ready_paragraphs(pages, notes) -> tuple[list[tuple[str, str]], list[str]]:
+    """Word paragraphs (style kind, content xml) and the footnotes; typed marks become real bold and superscript."""
     from types import SimpleNamespace
 
-    from . import Marking, run
+    from . import Marking, footnote_reference, paragraph, run
+
+    def marking_of(texts):
+        return Marking([SimpleNamespace(tokens=[SimpleNamespace(text=text) for text in texts])])
 
     out = []
     for blocks in pages:
-        shims = [SimpleNamespace(text=b.text, tokens=[SimpleNamespace(text=b.text)]) for b in blocks]
-        marking = Marking(shims, footnotes)
-        for row, block in enumerate(blocks):
-            if row in marking.skip:
-                continue
-            found = typed.pieces(block.text)[0] if marking.on else [typed.Piece(block.text)]
-            kind = 'heading' if block.kind == 'heading' else 'text'
-            out.append((kind, ''.join(marking.runs(found)) if found else run('')))
-    return out
+        marking = marking_of(block.text for block in blocks)
+        for block in blocks:
+            content, at = [], 0
+            for ref in _REF.finditer(block.text):
+                if ref.start() > at:
+                    content += marking.token(block.text[at:ref.start()])
+                content.append(footnote_reference(int(ref[1]), ref[3], bool(ref[2])))
+                at = ref.end()
+            if at < len(block.text) or not content:
+                content += marking.token(block.text[at:])
+            out.append(('heading' if block.kind == 'heading' else 'text', ''.join(content)))
+    footnotes = []
+    for ident, (mark, text) in enumerate(notes, 1):
+        parts = [tidy(part) for part in text.split('\n')]
+        marking = marking_of(parts)
+        first, *more = [''.join(marking.token(part)) for part in parts]
+        label = (f'<w:bookmarkStart w:id="{2 * ident - 1}" w:name="ProofreaderFootnote_{ident}"/>'
+                 f'<w:bookmarkEnd w:id="{2 * ident - 1}"/>{run(mark)}{run(" ")}')
+        footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(label + first)}{"".join(map(paragraph, more))}</w:footnote>')
+    return out, footnotes

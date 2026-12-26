@@ -26,12 +26,14 @@ from heocr_proofreader.layout_marks import note_start
 from heocr_proofreader.layout_stanzas import poem_groups
 from heocr_proofreader.model import Box, Line, Reading, Word, another_block
 from heocr_proofreader.parts import PageJob, Progress, Reader
+from heocr_proofreader.reading._apart import part_page, pictures, without_pictures
 from heocr_proofreader.reading._coverage import _components, recover
-from heocr_proofreader.reading._flow import order_columns, ragged_prose, split_rows
+from heocr_proofreader.reading._flow import ends_short, order_columns, prose_in_columns, ragged_prose, split_rows
 from heocr_proofreader.reading._folio import _letter_height, find_folios
 from heocr_proofreader.reading._note_marks import add_note_marks
 from heocr_proofreader.reading._shared_calls import share_calls
 from heocr_proofreader.reading._tables import covered, put_back, table_rows, without_doubles
+from heocr_proofreader.reading._type import SQUARE, Print, coloured, differ
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
 os.environ['HEOCR_MODELS'] = str(RESOURCES / 'models')
@@ -669,7 +671,8 @@ def _ink_height(gray, box):
     return rows / gray.height
 
 
-_ITEM_MARK = re.compile(r"^(?:[-–•*]|[0-9]+[.)]|[א-תA-Za-z][.)]|\w{1,12}:)\s")
+_SENTENCE_END = re.compile(r"[.?!:][\"”״'’)]*$")
+_ITEM_MARK = re.compile(r"^(?:[-–•*■]|[0-9]+[.)]|[א-תA-Za-z][.)]|\w{1,12}:)\s")
 
 
 def _ragged(ends, width):
@@ -902,7 +905,7 @@ def _corner_folio(lines, gray, normal, spacing, recognize):
 
 
 def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginText, ...] = (),
-           recognize=None) -> list[Line]:
+           recognize=None, art=None) -> list[Line]:
     """Only call a line a heading or margin role when its geometry supports it."""
     positioned = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])
     if not positioned:
@@ -997,6 +1000,13 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
         if recognize is not None:
             split_rows(lines, gray, lambda boxes: _read_margin_crops(gray, recognize, boxes))
         positioned = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])
+        look, squares = Print(image, normal), set()
+        for line in positioned:
+            if id(line) not in folios | headers and (square := look.square(line, gray)):
+                words = line.words[1:] if len(line.words) > 1 and not any(char.isalnum() for char in line.words[0].text) else line.words
+                line.words = [Word(SQUARE), *words]
+                line.box = min(line.box[0], square[0]), min(line.box[1], square[1]), max(line.box[2], square[2]), max(line.box[3], square[3])
+                squares.add(id(line))
         below_rule = _below_note_rule([line for line in positioned if id(line) not in folios | headers], rules)
         for i, line in enumerate(positioned):
             left, top, right, bottom = box = line.box
@@ -1059,6 +1069,12 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 and note.box[1] <= (line.box[1]+line.box[3])/2 <= note.box[3] for note in notes):
             line.kind = 'footnote'
 
+    if art is not None and art.any():
+        tinted = coloured(lines, look)
+        for line in lines:
+            if id(line) in tinted:
+                line.kind, line.note = 'caption', None
+
     full = _full_rows(lines)
     _verse_runs(lines, spacing, full)
     stanzas = poem_groups(lines)
@@ -1070,6 +1086,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
         _verse_page(lines, normal, spacing)
     column = order_columns(lines)
     ragged_prose(lines, column)
+    prose_in_columns(lines, column, below_rule)
     paragraph = 0
     previous = None
     tilt = _margin_tilt(lines)
@@ -1102,6 +1119,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                     clear = min(previous.box[2], after.box[2]) - line.box[2] > .035 * (right - left)
                     step = min(step, (.035 if clear and column.get(id(after)) == column[id(line)] else .06) * (right - left))
                 shift, before = tilt * line.box[1], tilt * previous.box[1]
+                if line.kind == 'text' and column.get(id(line)):
+                    wide = max(wide, min(1.35 * pitch, 2.6 * normal))
                 if line.kind == 'text' and previous.box[0] - before <= last_left + .06 * (last_right - last_left):
                     wide = max(wide, min(1.35 * pitch, 2.6 * normal))  # Rows set far apart: a full row goes on in the next one.
                 # The row before an indent is full, or it is the short end of a paragraph of one row.
@@ -1111,7 +1130,9 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 stanza_gap = gap > 1.65 * spacing and line.box[1] - previous.box[3] > .65 * spacing
                 if id(line) in labels or stanza_gap and id(previous) not in labels:
                     paragraph += 1
-            elif line.kind != previous.kind or gap > wide or indent or another_block(previous.box, line.box):
+            elif (line.kind != previous.kind or gap > wide or indent or another_block(previous.box, line.box) or id(line) in squares
+                  or line.kind == 'text' and column.get(id(line)) and _SENTENCE_END.search(previous.text)
+                  and (differ(look.weight(previous), look.weight(line)) or ends_short(lines, at, column))):
                 paragraph += 1
         line.paragraph = paragraph
         previous, at = line, index
@@ -1266,9 +1287,9 @@ class Heocr:
         # The workflow creates one set of readers per open book.
         self._page_margins: dict[str, tuple[MarginText, ...]] = {}
 
-    def _layout(self, page: str, lines: list[Line], image: Image.Image, recognize=None) -> None:
+    def _layout(self, page: str, lines: list[Line], image: Image.Image, recognize=None, art=None) -> None:
         others = tuple(margin for name, margins in self._page_margins.items() if name != page for margin in margins)
-        layout(lines, image, others, recognize)
+        layout(lines, image, others, recognize, art)
         positioned = sorted((line for line in lines if line.box), key=lambda line: line.box[1])
         edges = [positioned[0], positioned[-1]] if len(positioned) > 1 else positioned
         self._page_margins[page] = tuple(margin for line in edges if (margin := _margin_text(line)))
@@ -1365,10 +1386,12 @@ class Heocr:
                 lines[:] = _without_rows_across(lines, image.size)
                 rows = table_rows(doc, image, spread_words, recognize)
                 lines[:] = without_doubles(lines, rows)
-                recover(covered(image, rows), lines, recognize, cancel, pointed=job.print == 'pointed')
+                art = pictures(image)
+                lines[:], rows = part_page(lines, rows, image, art, lambda gray, boxes: _read_margin_crops(gray, recognize, boxes))
+                recover(without_pictures(covered(image, rows), art), lines, recognize, cancel, pointed=job.print == 'pointed')
                 if cancel.is_set():
                     return Reading(self.id, self.family, 'failed', reason='cancelled')
-                self._layout(job.page, lines, image, recognize)
+                self._layout(job.page, lines, image, recognize, art)
                 for line, source in scored:
                     _attach_confidence(line, source)
                 if not cancel.is_set() and (digits := _digit_reader()):

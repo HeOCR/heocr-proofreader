@@ -70,20 +70,21 @@ def round_a_picture(indents=()):
 
 
 def test_columns_round_a_picture_are_read_to_their_end():
-    """The narrow rows beside the picture were read as a column of their own, before the rows above them."""
+    """The narrow rows beside the picture were read as a column of their own, before the rows above them. The text goes on from the
+    right column to the left one, so the box of text between them comes after both."""
     right, left, caption, box = round_a_picture()
     page = sorted([*right, *left, *caption, *box], key=lambda line: (line.box[1], -line.box[2]))
     page = laid_out(page)
-    assert order(page) == order([*right, *caption, *box, *left])
+    assert order(page) == order([*right, *left, *caption, *box])
     opened = [line.text.split()[0] for before, line in zip([None, *page], page) if before is None or before.paragraph != line.paragraph]
-    assert opened == ['א0', 'ג0', 'ד0', 'ב0']
+    assert opened == ['א0', 'ג0', 'ד0']
 
 
 def test_an_indent_beside_a_picture_opens_a_paragraph():
     right, left, caption, box = round_a_picture(indents=(14, 21))
     page = laid_out([*right, *left, *caption, *box])
     opened = {line.text.split()[0] for before, line in zip(page, page[1:]) if before.paragraph != line.paragraph}
-    assert {'א14', 'א21', 'ב14', 'ב21'} <= opened and len(opened) == 7
+    assert {'א14', 'א21', 'ב14', 'ב21'} <= opened and len(opened) == 6
 
 
 def test_paragraphs_are_told_apart_in_every_column():

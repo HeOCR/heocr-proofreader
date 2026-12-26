@@ -205,7 +205,7 @@ def _aside(line, own, height):
     if line.kind == 'caption' or not line.words or len(line.words) > 2:
         return line.kind == 'caption'
     apart = 1.5 * (line.box[3] - line.box[1])
-    return any(len(other.words) > len(line.words) and _beside(line, other)
+    return any(other.kind != 'caption' and len(other.words) > len(line.words) and _next_to(line, other, height)
                and max(other.box[0] - line.box[2], line.box[0] - other.box[2]) > apart for other in own)
 
 
@@ -260,6 +260,8 @@ def _arranged(lines, column, columns):
         whole = []
         # The text goes on in the next column. A box of text between the columns would cut a sentence in two, so it comes after them.
         box = [line for line in sides[0] if line.words and _boxed_in(line, lines, height)]
+        if len(box) >= 4:  # it has margins and paragraphs of its own
+            columns.update((id(line), (*column, 0)) for line in box)
         box = box if len(box) >= 4 else [line for line in sides[0] if line.kind == 'caption']
         for side in (1, 0, -1):
             aside = box if side == 0 else [line for line in sides[side] if _aside(line, sides[side], height)]
@@ -336,6 +338,24 @@ def prose_in_columns(lines, columns, below_rule=()):
             elif all(gap is None or gap <= 1.3 * pitch for gap in (over, under)):
                 for line in run:
                     line.kind = 'text'
+
+
+def prose_round_a_picture(lines):
+    """The rows of prose that follow the edge of a drawing get shorter and longer little by little, and look like verse. Each of them is as
+    full as the rows next to it, and few end with a sign of punctuation. For a page with a picture only. Returns the ids of the rows that are prose."""
+    found = set()
+    for verse, group in groupby([line for line in lines if line.box and line.words], key=lambda line: line.kind == 'verse'):
+        group = list(group)
+        if not verse or len(group) < 12:
+            continue
+        lefts = [line.box[0] for line in group]
+        full = sum(_no_room(a, b, min(lefts[max(0, i - 2):i + 3])) for i, (a, b) in enumerate(zip(group, group[1:])))
+        ends = sum(line.text.rstrip('"”״')[-1:] in '.,;:!?' for line in group)
+        if full >= .9 * (len(group) - 1) and ends <= .4 * len(group):
+            for line in group:
+                line.kind = 'text'
+                found.add(id(line))
+    return found
 
 
 def ends_short(lines, index, columns):

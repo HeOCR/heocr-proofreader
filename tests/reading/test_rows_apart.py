@@ -169,3 +169,29 @@ def test_nothing_changes_when_the_parts_cannot_be_read():
     art = pictures(page.scan)
     assert part_rows(lines, page.scan, art, lambda gray, boxes: []) == lines
     assert part_rows(lines, page.scan, art, lambda gray, boxes: [''] * len(boxes)) == lines
+
+
+def test_a_row_read_as_two_that_cover_each_other_is_one_row():
+    page, pairs = round_a_photo()
+    lines = [line for pair in pairs for line in pair]
+    whole = pairs[1][0]
+    left, top, right, bottom = whole.box
+    twice = Line([Word('המזח'), Word('לפני'), Word('הערב')], box=(left, top, left + .6 * (right - left), bottom))
+    lines.insert(3, twice)
+    whole.words, whole.box = [Word(word) for word in 'הסירה חזרה אל המז'.split()], (left + .4 * (right - left), top, right, bottom)
+    out, _ = part_page(lines, [], page.scan, pictures(page.scan), page.read)
+    assert texts(out) == ['הסירה חזרה אל המזח לפני הערב' if line is whole else line.text for line in lines if line is not twice]
+
+
+def test_a_drawing_label_read_with_the_row_beside_it_is_parted_and_a_speaker_stays():
+    for name, label in (('פסימום', True), ('דני', False)):
+        page = Page()
+        page.photo(330, 900, 670, 1100)
+        lines = []
+        for i in range(20):
+            said = page.row('הסירה חזרה אל המזח', 100 + i * STEP, 460)
+            if i == 9 or i in (4, 14) and not label:
+                said = across(page.row(name, 100 + i * STEP, 460 + 18 + 12 * len(name)), said)
+            lines.append(said)
+        out = part_rows(lines, page.scan, pictures(page.scan), page.read)
+        assert len(out) == 20 + label

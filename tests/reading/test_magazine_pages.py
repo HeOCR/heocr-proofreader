@@ -194,7 +194,7 @@ def test_a_coloured_row_is_a_caption_only_on_a_page_with_a_picture():
 def test_the_pieces_of_a_pale_running_head_are_read_again_as_one_row():
     page = Page()
     page.row('מסע אל', 40, 620)
-    page.row('הים', 40, 520)
+    page.row('הים', 40, 535)
     page.book()
     lines = page.laid(lambda crops: ['מסע אל הים'] * len(crops))
     assert [line.text for line in lines if line.box[1] < .07] == ['מסע אל הים']
@@ -238,3 +238,22 @@ def test_a_caption_beside_the_text_of_a_column_stands_after_it():
     places = [next(i for i, line in enumerate(page.lines) if line is row) for row in narrow]
     assert places == list(range(places[0], places[0] + 24))
     assert next(i for i, line in enumerate(page.lines) if line is caption) > places[-1]
+
+
+def test_prose_that_follows_the_edge_of_a_drawing_is_no_verse_and_a_poem_beside_one_is():
+    from heocr_proofreader.reading._flow import prose_round_a_picture
+
+    lefts = [.50, .50, .51, .50, .52, .54, .56, .58, .59, .60, .61, .60, .62, .63, .62, .61]
+    for poem in (False, True):
+        lines = [Line([Word(word) for word in (ROW + (',' if poem and i % 2 else '')).split()], 'verse',
+                      (left if not poem else .50 + .13 * (i % 3), .2 + .02 * i, .93, .212 + .02 * i)) for i, left in enumerate(lefts)]
+        prose_round_a_picture(lines)
+        assert {line.kind for line in lines} == {'verse' if poem else 'text'}
+
+
+def test_the_pieces_of_a_head_that_cannot_be_read_as_one_are_joined():
+    page = Page()
+    page.row('מסע אל', 40, 620)
+    page.row('הים', 40, 535)
+    page.book()
+    assert [line.text for line in page.laid(lambda crops: [''] * len(crops)) if line.box[1] < .07] == ['מסע אל הים']

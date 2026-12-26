@@ -26,9 +26,9 @@ from heocr_proofreader.layout_marks import note_start
 from heocr_proofreader.layout_stanzas import poem_groups
 from heocr_proofreader.model import Box, Line, Reading, Word, another_block
 from heocr_proofreader.parts import PageJob, Progress, Reader
-from heocr_proofreader.reading._apart import part_page, pictures, without_pictures
+from heocr_proofreader.reading._apart import over_each_other, part_page, pictures, without_pictures
 from heocr_proofreader.reading._coverage import _components, recover
-from heocr_proofreader.reading._flow import ends_short, order_columns, prose_in_columns, ragged_prose, split_rows
+from heocr_proofreader.reading._flow import ends_short, order_columns, prose_in_columns, prose_round_a_picture, ragged_prose, split_rows
 from heocr_proofreader.reading._folio import _letter_height, find_folios
 from heocr_proofreader.reading._note_marks import add_note_marks
 from heocr_proofreader.reading._shared_calls import share_calls
@@ -905,20 +905,23 @@ def _corner_folio(lines, gray, normal, spacing, recognize):
 
 
 def _one_row(lines, pieces, gray, recognize):
-    """Read the pieces of one printed row again as a whole. The first of them becomes the row and the others go."""
+    """Read the pieces of one printed row again as a whole. The first of them becomes the row and the others go.
+    When the whole can't be read, the pieces that have words are joined, and the unread ones stay to be seen."""
     box = tuple(pick(piece.box[side] for piece in pieces) for side, pick in enumerate((min, min, max, max)))
     answer = (_read_margin_crops(gray, recognize, [box]) or [''])[0]
     known = sum(char.isalnum() for piece in pieces for char in piece.text)
     if sum(char.isalnum() for char in answer) < .7 * known:
-        return
+        pieces = sorted((piece for piece in pieces if piece.words), key=lambda piece: -piece.box[2])
+        answer = ' '.join(piece.text for piece in pieces)
+        box = tuple(pick(piece.box[side] for piece in pieces) for side, pick in enumerate((min, min, max, max)))
     keep = next(piece for piece in pieces if piece.words)
     keep.words, keep.box = spread_words(answer, box), box
     lines[:] = [line for line in lines if line is keep or not any(line is piece for piece in pieces)]
 
 
-def _whole_rows(lines, rows, gray, recognize, normal):
+def _whole_rows(lines, rows, gray, recognize, normal, apart=1.8):
     """Join the pieces of a caption's rows, or of a running head. Pale print is often read in pieces, some of them not at all."""
-    near = 2.5 * normal * gray.height / gray.width
+    near = apart * normal * gray.height / gray.width
     left = sorted(rows, key=lambda line: line.box[1])
     while left:
         row = [left.pop(0)]
@@ -967,7 +970,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             top = [line for line in lines if line.box and line.box[1] < .07 and not _NUMBER.fullmatch(line.text)]
             under = [line.box[1] for line in positioned if line.box[1] >= .07]
             if len(top) > 1 and under and min(under) - max(line.box[3] for line in top) > 1.5 * normal:
-                _whole_rows(lines, top, gray, recognize, normal)
+                _whole_rows(lines, top, gray, recognize, normal, 2.5)
                 positioned = [line for line in positioned if any(line is other for other in lines)]
                 main = [line for line in main if any(line is other for other in lines)] or positioned
         rules = _printed_rules(gray)
@@ -1133,6 +1136,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     column = order_columns(lines)
     ragged_prose(lines, column)
     prose_in_columns(lines, column, below_rule)
+    beside_art = prose_round_a_picture(lines) if art is not None and art.any() else set()
     paragraph = 0
     previous = None
     tilt = _margin_tilt(lines)
@@ -1165,7 +1169,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                     clear = min(previous.box[2], after.box[2]) - line.box[2] > .035 * (right - left)
                     step = min(step, (.035 if clear and column.get(id(after)) == column[id(line)] else .06) * (right - left))
                 shift, before = tilt * line.box[1], tilt * previous.box[1]
-                if line.kind == 'text' and column.get(id(line)):
+                if line.kind == 'text' and (column.get(id(line)) or id(line) in beside_art):
                     wide = max(wide, min(1.35 * pitch, 2.6 * normal))
                 if line.kind == 'text' and previous.box[0] - before <= last_left + .06 * (last_right - last_left):
                     wide = max(wide, min(1.35 * pitch, 2.6 * normal))  # Rows set far apart: a full row goes on in the next one.
@@ -1433,8 +1437,13 @@ class Heocr:
                 rows = table_rows(doc, image, spread_words, recognize)
                 lines[:] = without_doubles(lines, rows)
                 art = pictures(image)
-                lines[:], rows = part_page(lines, rows, image, art, lambda gray, boxes: _read_margin_crops(gray, recognize, boxes))
+
+                def read(gray, boxes):
+                    return _read_margin_crops(gray, recognize, boxes)
+
+                lines[:], rows = part_page(lines, rows, image, art, read)
                 recover(without_pictures(covered(image, rows), art), lines, recognize, cancel, pointed=job.print == 'pointed')
+                lines[:] = over_each_other(lines, image, read)
                 if cancel.is_set():
                     return Reading(self.id, self.family, 'failed', reason='cancelled')
                 self._layout(job.page, lines, image, recognize, art)

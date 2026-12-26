@@ -72,10 +72,12 @@ def _print_in(gray, box, art, normal):
     rows = art[int(max(0, middle - .3 * size) / height * art.shape[0]):int((middle + .3 * size) / height * art.shape[0]) + 1]
     inside = rows.mean(axis=0) >= .5 if len(rows) else np.zeros(art.shape[1], bool)
     marks = []
+    own_height = (box[3] - box[1]) * height
+    tallest = 1.15 * own_height if own_height > 1.6 * size else 1.9 * size  # a row of large type has tall letters
     with gray.crop((left, top, right, bottom)) as crop:
         for (a, b, c, d), ink in _components(crop):
             a, b, c, d = a + left, b + top, c + left, d + top
-            if d - b > 1.9 * size or ink < 3 or c - a > 6 * size:
+            if d - b > tallest or ink < 3 or c - a > 6 * size:
                 continue  # the lines of a drawing, a rule
             if inside[min(len(inside) - 1, int((a + c) / 2 / width * len(inside)))]:
                 continue
@@ -173,6 +175,13 @@ def part_rows(lines, image, art, read, loose=()):
                     and abs(row.box[1] - line.box[1]) < 9 * normal for other in gaps]
             return sum(b - a > .8 * size for a, b in near) >= 3
 
+        def label(line, gap):
+            """The rows near this one all begin at the left side of the gap, and none where this one begins: a drawing's label stands
+            in front of the row. The number of an item, or the name of a speaker, stands under others like it."""
+            near = [row.box[2] * width for row in placed if row is not line and abs(row.box[1] - line.box[1]) < 7 * normal]
+            return (sum(abs(right - gap[0]) < .5 * size for right in near) >= 5
+                    and not any(abs(row.box[2] - line.box[2]) * width < size for row in placed if row is not line))
+
         cut = column_cut([copy(line) for line in others]) if loose else None
         for key, (line, marks, spans, gaps) in rows.items():
             over = [gap for gap in gaps if any(min(gap[1], b) - max(gap[0], a) > min(3 * size, .5 * (gap[1] - gap[0])) for a, b in spans)]
@@ -190,7 +199,7 @@ def part_rows(lines, image, art, read, loose=()):
                 # A caption right under a picture or beside it, and in the same row the text of the column.
                 sides = _sides(art, (line.box[1] + line.box[3]) / 2 * height, size, gray)
                 if beside := [gap for gap in _gaps(marks, .7 * size) if _two_colours(page, marks, gap)
-                              or any(gap[0] - .6 * size < side < gap[1] + .6 * size for side in sides)]:
+                              or art.any() and label(line, gap) or any(gap[0] - .6 * size < side < gap[1] + .6 * size for side in sides)]:
                     sure[key] = beside
         if not sure and not white:
             return lines
@@ -247,6 +256,34 @@ def _joined_titles(lines):
     return [line for line in lines if id(line) not in gone]
 
 
+def over_each_other(lines, image, read):
+    """A printed row that was read as two rows whose boxes touch or cover a part of each other: its words are there twice or cut in two. It
+    is read again as one."""
+    placed = [line for line in lines if line.box and line.words]
+    normal = median(line.box[3] - line.box[1] for line in placed) if placed else 0
+    pairs, used = [], set()
+    for i, a in enumerate(placed):
+        for b in placed[i + 1:]:
+            (left, top, right, bottom), (c, d, e, f) = a.box, b.box
+            tall, other = bottom - top, f - d
+            over = min(right, e) - max(left, c)
+            if (over > -.25 * tall * image.height / image.width and max(tall, other) < 1.6 * normal
+                    and .7 < tall / other < 1.43 and abs(top + bottom - d - f) < .5 * min(tall, other) and not {id(a), id(b)} & used):
+                used |= {id(a), id(b)}
+                pairs.append((a, b, (min(left, c), min(top, d), max(right, e), max(bottom, f)), max(0, over) / min(right - left, e - c)))
+    if not pairs:
+        return lines
+    with image.convert('L') as gray:
+        answers = read(gray, [box for _, _, box, _ in pairs])
+    gone = set()
+    for (a, b, box, over), text in zip(pairs, answers):
+        letters = [sum(char.isalnum() for char in line.text) for line in (a, b)]
+        if sum(char.isalnum() for char in text) >= max(.85 * (sum(letters) - min(1, over) * min(letters)), .85 * max(letters)):
+            a.words, a.box = _words(text), box
+            gone.add(id(b))
+    return [line for line in lines if id(line) not in gone]
+
+
 def _in_place(lines, old):
     """The lines that are not among the ``old`` ones each go after the row over them, in their own column."""
     known = {id(line) for line in old}
@@ -267,6 +304,7 @@ def _in_place(lines, old):
 def part_page(lines, tables, image, art, read):
     """The lines and the tables of the page, with the rows parted. heocr takes the text at the two sides of a picture for a table of two
     columns. One without rules on the scan, most of whose rows can be parted, is no table: its rows go among the lines."""
+    lines = over_each_other(lines, image, read)
     loose = [rows for rows in tables if not rows.ruled and rows.table.cols == 2]
     while True:
         more = [line for rows in loose for line in rows.lines]

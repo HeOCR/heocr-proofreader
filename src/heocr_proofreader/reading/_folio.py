@@ -23,6 +23,7 @@ class Folio:
     place: Box  # the number with the dashes or ornaments around it
     title: Box | None = None  # the running title in the same row
     framed: bool = False  # between two dashes
+    print: Image.Image | None = None  # the digits in black on white, when they stand on a dark disc
 
 
 def _letter_height(gray: Image.Image, normal: float) -> float:
@@ -109,6 +110,44 @@ def _beside_title(groups, letter, width):
     return None
 
 
+def _on_disc(gray, parts, letter):
+    """A number on a dark or coloured disc, alone in its row. The disc is one piece of ink, and its digits are not seen apart from it."""
+    import numpy as np
+
+    page = np.asarray(gray, dtype=np.int16)
+    paper = np.percentile(page, 75)
+    for left, top, right, bottom in parts:
+        wide, high = right - left, bottom - top
+        if not (2 * letter <= high <= 7 * letter and .85 <= wide / high <= 1.18) or any(
+                min(bottom, b[3]) - max(top, b[1]) > .3 * letter and b[3] - b[1] > .45 * letter
+                and max(left - b[2], b[0] - right) > -.1 * wide and max(left - b[2], b[0] - right) < 4 * letter for b in parts):
+            continue
+        own = page[top:bottom, left:right]
+        down, across = np.ogrid[-1:1:high * 1j, -1:1:wide * 1j]
+        far = np.sqrt(down * down + across * across)
+        rim = own[(far > .75) & (far < .9)]
+        ground = np.median(rim)
+        if ground > paper - 25 or np.mean(abs(rim - ground) < 30) < .8 or np.median(own[far > 1.15]) < (paper + ground) / 2:
+            continue  # no even disc on white paper
+        signs = {}
+        for sign in (1, -1):  # black digits, or white ones
+            ink = (sign * (ground - own) > 40) & (far < .75)
+            if ink.sum() >= .1 * letter * letter:
+                signs[sign] = ink
+        if not signs:
+            continue
+        sign, ink = max(signs.items(), key=lambda item: item[1].sum())
+        rows, cols = np.nonzero(ink.any(axis=1))[0], np.nonzero(ink.any(axis=0))[0]
+        box = left + int(cols[0]), top + int(rows[0]), left + int(cols[-1]) + 1, top + int(rows[-1]) + 1
+        if not _number_like(box, letter):
+            continue
+        deep = max(40, np.percentile(sign * (ground - own)[ink], 80))
+        clear = np.where(far < .75, 255 - np.clip(sign * (ground - own) / deep, 0, 1) * 255, 255).astype(np.uint8)
+        clear = Image.fromarray(clear).crop((box[0] - left - 1, box[1] - top - 2, box[2] - left + 1, box[3] - top + 2))
+        return box, (left, top, right, bottom), clear
+    return None
+
+
 def find_folios(gray: Image.Image, normal: float, spacing: float) -> list[Folio]:
     """Where a page number may stand, the top of the page first. The caller reads the digits."""
     width, height = gray.size
@@ -131,6 +170,11 @@ def find_folios(gray: Image.Image, normal: float, spacing: float) -> list[Folio]
         def on_page(box, start=start):
             return box[0] / width, (start + box[1]) / height, box[2] / width, (start + box[3]) / height
 
+        with gray.crop((0, start, width, end)) as crop:
+            hit = _on_disc(crop, parts, letter)
+        if hit and (start + hit[1][1] > .9 * height if start else hit[1][3] < .1 * height):
+            found.append(Folio(on_page(hit[0]), on_page(hit[1]), print=hit[2]))
+            continue
         for row in rows[:8]:
             groups = _groups(row, letter)
             if hit := _alone(groups, letter, width):

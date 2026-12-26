@@ -73,6 +73,9 @@ add a review mark. Intact print beside a picture or scan edge can still be read
 as a crop. Nearby unread regions share one mark when no readable text separates
 them.
 
+A page number on a dark or coloured disc is looked for inside the disc, in the
+outer tenth of the page, and is read as black on white.
+
 An isolated folio framed by rules is assigned its page-number role before
 heading detection. When a full-width margin reading merges a running title and
 a possible folio, the scan gap guides separate crop reads. A long connected

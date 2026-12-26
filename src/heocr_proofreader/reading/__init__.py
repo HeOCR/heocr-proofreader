@@ -335,13 +335,13 @@ def _ornament_line(line, gray, normal):
             and (bottom - area[1]) * height >= y0 - .45 * letter)
 
 
-def _read_margin_crops(gray, recognize, boxes):
+def _read_margin_crops(gray, recognize, boxes, clear=None):
     with ExitStack() as stack:
         padded = []
         for left, top, right, bottom in boxes:
             w, h = gray.size
-            crop = stack.enter_context(gray.crop((round(left*w)-1, round(top*h)-2,
-                                                  round(right*w)+1, round(bottom*h)+2)))
+            crop = clear or stack.enter_context(gray.crop((round(left*w)-1, round(top*h)-2,
+                                                           round(right*w)+1, round(bottom*h)+2)))
             enlarged = stack.enter_context(crop.resize((round(44*crop.width/crop.height), 44)))
             padded.append(stack.enter_context(ImageOps.expand(enlarged, border=8, fill=255)))
         try:
@@ -567,7 +567,7 @@ def _folio_row(lines, gray, normal, spacing, recognize):
 
     for folio in find_folios(gray, normal, spacing):
         boxes = [folio.digits] + ([folio.title] if folio.title else [])
-        answers = _read_margin_crops(gray, recognize, boxes) if recognize else []
+        answers = _read_margin_crops(gray, recognize, boxes, folio.print) if recognize else []
         answers += [''] * (len(boxes) - len(answers))
         number = answers[0].strip(' .,-–—־')
         if not (re.fullmatch(r'[0-9]{1,4}', number) or folio.framed and _NUMBER.fullmatch(number)):

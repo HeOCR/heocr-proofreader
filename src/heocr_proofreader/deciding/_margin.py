@@ -156,8 +156,22 @@ def local_folios(readings, expected):
                 return replace(line, kind='running_head')
         return line
 
-    return [replace(reading, lines=[classify(line) for line in reading.lines])
-            if reading.family == 'heocr' else reading for reading in readings]
+    return _shared_heads([replace(reading, lines=[classify(line) for line in reading.lines])
+                          if reading.family == 'heocr' else reading for reading in readings])
+
+
+def _shared_heads(readings):
+    """A running title that one local reader knows is one in the other too, when it has the same place and nearly the same words."""
+    heads = [line for reading in readings if reading.family == 'heocr' for line in reading.lines
+             if line.kind == 'running_head' and line.box and line.words]
+
+    def known(line):
+        return line.kind == 'text' and line.words and _at_edge(line) and any(
+            same_margin(line.box, head.box) and line.box[2] - line.box[0] <= 1.15 * (head.box[2] - head.box[0])
+            and SequenceMatcher(None, line.text, head.text).ratio() >= .8 for head in heads)
+
+    return [replace(reading, lines=[replace(line, kind='running_head') if known(line) else line for line in reading.lines])
+            if heads and reading.family == 'heocr' else reading for reading in readings]
 
 
 def _overlap(box, place, axis):

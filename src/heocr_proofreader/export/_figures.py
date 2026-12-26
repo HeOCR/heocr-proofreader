@@ -30,11 +30,12 @@ def find(scan: Path, lines, tables=()) -> list[tuple[float, float, float, float]
     pixels = np.asarray(gray, dtype=np.int16)
     ink = (pixels < 215) & (paper - pixels > 25)
     whole, above = ink.copy(), None  # with the labels of drawings, which are part of them
+    text = in_the_text(lines)
     for line in lines:
         if line.box:
             x0, y0, x1, y1 = line.box
             ink[max(0, int(y0 * height) - 2):int(y1 * height) + 3, max(0, int(x0 * width) - 2):int(x1 * width) + 3] = False
-            if not is_label(line) or ends_paragraph(line, above):
+            if not is_label(line) or id(line) in text or ends_paragraph(line, above):
                 whole[max(0, int(y0 * height) - 2):int(y1 * height) + 3, max(0, int(x0 * width) - 2):int(x1 * width) + 3] = False
                 above = line
     read = [table for table in tables if table.is_read(lines)]
@@ -43,7 +44,7 @@ def find(scan: Path, lines, tables=()) -> list[tuple[float, float, float, float]
         for marked in (ink, whole):
             marked[max(0, int(y0 * height) - 2):int(y1 * height) + 3, max(0, int(x0 * width) - 2):int(x1 * width) + 3] = False
     joined = _grown(ink)
-    boxes = []
+    boxes, drawings, others = [], [], []
     for left, top, right, bottom in _areas(joined):
         w, h = right - left + 1 - 8, bottom - top + 1 - 8  # the growing gave 4 pixels on each side
         if w < .15 * width or h < .08 * height or (w > .95 * width and h > .95 * height):
@@ -59,11 +60,60 @@ def find(scan: Path, lines, tables=()) -> list[tuple[float, float, float, float]
         box = (left + 4) / width, (top + 4) / height, (right - 3) / width, (bottom - 3) / height
         if area.mean() >= .15 and gaps <= .15 or open_drawing:
             boxes.append(box)
+        elif _is_drawing(area) and not is_table(box, tables) and not _at_the_edge(box):
+            drawings.append(box)
+        else:
+            others.append(box)
+    for box in drawings:  # with the parts of it that its labels cut off
+        for other in others:
+            if _shared(box, other):
+                box = _around(box, other)
+        boxes.append(box)
     boxes = [_with_labels(box, lines) for box in _bridged(boxes, lines)]
+    boxes += [box for box in _dark(gray, lines) if not any(_shared(box, other) > .5 * _size(box) for other in boxes)]
     # A table with little print in it is no picture by its ink. Three squares inside a drawing are no table.
     boxes += [table.box for table in tables if table not in read and _size(table.box) >= .015
               and not any(_shared(table.box, box) > .5 * _size(table.box) for box in boxes)]
     return sorted(_merged(boxes), key=lambda box: box[1])
+
+
+def _is_drawing(area) -> bool:
+    """A drawing in thin lines has little ink, but most of it is one mark that goes through its whole inside. A frame is empty there,
+    and rows of missed text are many marks."""
+    marks = _areas(_grown(area, (1,)))
+    if not marks:
+        return False
+    left, top, right, bottom = max(marks, key=lambda mark: (mark[2] - mark[0]) * (mark[3] - mark[1]))
+    wide, high = right - left + 1, bottom - top + 1
+    inside = area[top + high // 8:bottom + 1 - high // 8, left + wide // 8:right + 1 - wide // 8]
+    return bool(wide * high >= .5 * area.size and inside.size and inside.mean() >= .05
+                and (~inside.any(axis=1)).mean() <= .25 and (~inside.any(axis=0)).mean() <= .25)
+
+
+def _dark(page, lines):
+    """The dark areas that the reader kept out of the text: a pale or an even photograph has no ink that stands out from what is around
+    it. A shaded ground with rows of text on it is text."""
+    from heocr_proofreader.reading._apart import pictures
+
+    dark = pictures(page)
+    height, width = dark.shape
+    out = []
+    for left, top, right, bottom in _areas(dark):
+        box = left / width, top / height, (right + 1) / width, (bottom + 1) / height
+        inside = [line for line in lines if line.box and len(line.text.split()) > 2 and _shared(line.box, box) > .7 * _size(line.box)]
+        if (box[2] - box[0] >= .15 and box[3] - box[1] >= .08 and not _at_the_edge(box)
+                and (len(inside) < 3 or sum(_size(line.box) for line in inside) < .1 * _size(box))):
+            out.append(box)
+    return out
+
+
+def _at_the_edge(box) -> bool:
+    """What is dark at the edge of a scan is the table under the page, or the next page."""
+    return min(box[0], box[1], 1 - box[2], 1 - box[3]) < .015
+
+
+def _around(a, b):
+    return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
 
 
 def is_table(box, tables) -> bool:
@@ -82,7 +132,8 @@ def _shared(a, b) -> float:
 def _bridged(boxes, lines):
     """The labels at both sides of a drawing can stand on its lines and cut it in two. Two parts with two labels between them are
     one drawing; two photographs have one caption between them."""
-    labels = [line.box for line in lines if is_label(line)]
+    text = in_the_text(lines)
+    labels = [line.box for line in lines if is_label(line) and id(line) not in text]
 
     def touches(label, box):
         return min(label[2], box[2]) - max(label[0], box[0]) > -.01 and min(label[3], box[3]) - max(label[1], box[1]) > -.015
@@ -116,6 +167,30 @@ def is_label(line) -> bool:
     return bool(line.box and line.kind == 'text' and line.by != 'user' and 1 <= len(line.text.split()) <= 2)
 
 
+def in_the_text(lines) -> set[int]:
+    """The short rows (their ``id``) that are no labels: a row of a paragraph with longer rows, in a narrow column beside a picture,
+    and a title in large type."""
+    rows = [line for line in lines if line.box]
+    if not rows:
+        return set()
+    usual = sorted(line.box[3] - line.box[1] for line in rows)[len(rows) // 2]
+    found = {id(line) for line in rows if line.box[3] - line.box[1] > 1.4 * usual and len(line.text) > 4}
+
+    def joined(a, b):
+        return (a.kind == b.kind == 'text' and a.paragraph == b.paragraph and abs(a.box[1] - b.box[1]) < 3 * usual
+                and min(a.box[2], b.box[2]) > max(a.box[0], b.box[0]))
+
+    for order in (rows, rows[::-1]):  # down the paragraph from a longer row, and up
+        before = None
+        for line in order:
+            if len(line.text.split()) > 2 or before is not None and joined(line, before):
+                before = line
+                found.add(id(line))
+            else:
+                before = None
+    return found
+
+
 def ends_paragraph(line, above) -> bool:
     """A short row under a paragraph's rows, beginning where they do: its last row, not a label."""
     _, top, right, _ = line.box
@@ -125,12 +200,12 @@ def ends_paragraph(line, above) -> bool:
 
 def _with_labels(box, lines):
     """The box of the drawing with the labels that stand partly outside it: their letters were taken away with the text."""
-    above = None
+    above, text = None, in_the_text(lines)
     for line in lines:
         if not line.box:
             continue
         x0, y0, x1, y1 = line.box
-        if (is_label(line) and not ends_paragraph(line, above) and y0 < box[3] and box[1] < y1
+        if (is_label(line) and id(line) not in text and not ends_paragraph(line, above) and y0 < box[3] and box[1] < y1
                 and min(x1, box[2]) - max(x0, box[0]) > -.02):
             box = min(x0, box[0]), min(y0, box[1]), max(x1, box[2]), max(y1, box[3])
         else:
@@ -138,10 +213,10 @@ def _with_labels(box, lines):
     return box
 
 
-def _grown(ink):
-    """The ink with 4 pixels more on every side (what ``MaxFilter(9)`` gives, which took half of the export's time)."""
+def _grown(ink, steps=(1, 2, 1)):
+    """The ink with 4 pixels more on every side, or as many as the ``steps`` make (what ``MaxFilter(9)`` gives, which took half of the export's time)."""
     grown = ink.copy()
-    for by in (1, 2, 1):  # 1, then 3, then 4 pixels
+    for by in steps:  # 1, then 3, then 4 pixels
         before = grown.copy()
         grown[by:] |= before[:-by]
         grown[:-by] |= before[by:]

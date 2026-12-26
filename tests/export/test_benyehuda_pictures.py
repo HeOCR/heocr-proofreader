@@ -275,3 +275,67 @@ def test_two_photographs_with_a_caption_between_them_stay_two(tmp_path):
     page.save(tmp_path / 'scan.png')
     lines = [row('c', 'מפת העיר', 494 / 1400, (.45, .55), tall=12 / 1400)]
     assert len(_benyehuda._page_figures(tmp_path / 'scan.png', PageText('p1', lines))) == 2
+
+
+def page_of(folder, paint, size=(1000, 1400), ground='white'):
+    scan = folder / 'page.png'
+    with Image.new('RGB', size, ground) as image:
+        paint(ImageDraw.Draw(image))
+        image.save(scan)
+    return scan
+
+
+def test_an_open_drawing_in_thin_lines_is_a_picture_and_a_frame_is_none(tmp_path):
+    from heocr_proofreader.export import _figures
+
+    def wheel(draw):
+        draw.ellipse((300, 400, 700, 800), outline='black', width=5)
+        for x, y in ((300, 600), (360, 460), (500, 400), (640, 460), (700, 600), (640, 740), (500, 800), (360, 740)):
+            draw.line((500, 600, x, y), fill='black', width=4)
+
+    found = _figures.find(page_of(tmp_path, wheel), [])
+    assert [tuple(round(value, 1) for value in box) for box in found] == [(.3, .3, .7, .6)]
+    frame = page_of(tmp_path, lambda draw: draw.rectangle((300, 400, 700, 800), outline='black', width=4))
+    assert _figures.find(frame, []) == []
+
+
+def test_an_even_photograph_is_a_picture_but_no_shaded_text_and_no_dark_edge():
+    from heocr_proofreader.export import _figures
+
+    def dark(box, lines=()):
+        with Image.new('L', (400, 560), 'white') as page:
+            ImageDraw.Draw(page).rectangle(box, fill=120)
+            return [tuple(round(value, 1) for value in found) for found in _figures._dark(page, lines)]
+
+    assert dark((120, 168, 320, 336)) == [(.3, .3, .8, .6)]
+    assert dark((120, 168, 320, 336), [row(f'r{i}', WORDS, .31 + .025 * i, RIGHT, x=(.32, .78)) for i in range(11)]) == []
+    assert dark((0, 360, 400, 560)) == []
+
+
+def test_short_rows_of_a_paragraph_and_a_large_title_beside_a_drawing_are_not_lost():
+    beside = [row(f'n{i}', text, .30 + .02 * i, LEFT, x=(.48 - .04 * len(text.split()), .48), paragraph=2)
+              for i, text in enumerate(('הרוח נשבה מן הים', 'אל תוך', 'הרחובות הצרים', 'ולא שבה', 'אל הים עוד לעולם.'))]
+    title = row('t', 'סוף הקיץ', .26, LEFT, x=(.30, .48), tall=.024, paragraph=1)
+    label = row('l', 'גלגל', .50, LEFT, x=(.30, .36), paragraph=3)
+    blocks = _benyehuda._page([title, *beside, label], [], [picture(.25, .55, (.05, .60))])
+    text = ' '.join(block.text for block in blocks)
+    assert 'סוף הקיץ' in text and 'הים אל תוך הרחובות הצרים ולא שבה אל הים' in text
+    assert 'גלגל' not in text
+
+
+def marked_caption():
+    return [row(f'c{i}', text, .57 + .015 * i, LEFT, x=(.20, .48), paragraph=5, kind='caption')
+            for i, text in enumerate(('השוק הישן ביום חמישי', 'לפני רדת הגשם', 'ואחריו'))]
+
+
+def test_a_marked_caption_goes_with_its_picture_when_the_other_columns_text_is_nearer():
+    right = column('א', RIGHT, steps(.10, 26), 1)
+    blocks = _benyehuda._page([*right, *column('ב', LEFT, steps(.10, 6), 2), *marked_caption()], [], [picture(.30, .54, (.15, .80))])
+    at = [block.kind for block in blocks].index('figure')
+    assert (blocks[at + 1].kind, blocks[at + 1].text) == ('caption', 'השוק הישן ביום חמישי לפני רדת הגשם ואחריו')
+    assert sum(block.rows for block in blocks if block.kind == 'text') == 34
+
+
+def test_the_rows_of_a_caption_whose_picture_was_not_found_are_one_paragraph():
+    blocks = _benyehuda._page([*column('א', RIGHT, steps(.1, 4), 1), *marked_caption()], [])
+    assert [(block.kind, block.rows) for block in blocks] == [('text', 5), ('caption', 3)]

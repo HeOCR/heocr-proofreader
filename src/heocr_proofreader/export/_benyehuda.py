@@ -344,6 +344,8 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=()) -> list[Blk]
                     and not another_block(previous.box, line.box)
                 same = previous.paragraph == line.paragraph or next_column and line.starts is None and _open(blocks[-1].text) \
                     and not _indented(lines, row, skip)
+            if kind == 'caption' and previous is not None and previous.kind == 'caption' and blocks and blocks[-1].kind == 'caption':
+                same = previous.paragraph == line.paragraph and line.starts is not True  # the rows of a caption with no picture found
             if same:
                 blocks[-1].text = _ready.join(blocks[-1].text, text)
                 blocks[-1].rows += 1
@@ -371,12 +373,12 @@ def _labels(lines, figure: Blk, skip) -> list[int]:
     Not a word the proofreader typed, and not a short row under a paragraph's rows: the box of a picture with text round it holds both."""
     from . import _figures
 
-    found, above = [], None
+    found, above, text = [], None, _figures.in_the_text(lines)
     for row, line in enumerate(lines):
         if row in skip or not line.box or line.kind in _SKIP:
             continue
         left, top, right, _ = line.box
-        if (_figures.is_label(line) and not _figures.ends_paragraph(line, above)
+        if (_figures.is_label(line) and id(line) not in text and not _figures.ends_paragraph(line, above)
                 and figure.y <= top < figure.end and figure.x[0] <= left and right <= figure.x[1]):
             found.append(row)
         else:
@@ -465,6 +467,10 @@ def _caption_rows(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool
     for under in (True, False):
         rows = sorted((row for row in near if (lines[row].box[1] >= figure.end - .01 if under else lines[row].box[3] <= figure.y + .01)),
                       key=lambda row: lines[row].box[1], reverse=not under)
+        marked = next((row for row in rows if lines[row].kind == 'caption'), None)
+        if marked is not None and not any(min(lines[row].box[2], lines[marked].box[2]) > max(lines[row].box[0], lines[marked].box[0])
+                                          for row in rows[:rows.index(marked)]):
+            rows = [row for row in rows if lines[row].kind == 'caption']  # what stands nearer is the other column's text
         if not rows or (lines[rows[0]].box[1] > figure.end + .09 if under else lines[rows[0]].box[1] < figure.y - .09):
             continue
         group, after = rows[:1], None

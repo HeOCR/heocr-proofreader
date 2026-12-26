@@ -90,8 +90,11 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   before and after it; `?` when they do not say. Its caption is typed under it, green in the Word file. In the export window the
   person can choose the pictures themselves instead, cut from the scan (Word only), or no mark, for pictures that may not be published;
   the captions stay. The app remembers the choice. A caption is a line the proofreader marked as one, or a short centred line just under
-  or over the picture. A heuristic: dense areas only, so a faint line drawing may be missed, and a page of text the reader missed is not
-  taken for a picture (it has gaps between its rows).
+  or over the picture; a line of a marked caption goes before the other column's text that stands nearer. A heuristic: dense areas, the
+  dark areas that the reader kept out of the text (a pale photograph), and a drawing whose lines are one mark that goes through its whole
+  inside. A drawing in several faint pieces may be missed, and a page of text the reader missed is not taken for a picture (it has gaps
+  between its rows). A row of one or two words inside a picture is its label and is left out, but not a row of a paragraph with longer
+  rows and not a title in large type.
 - The proofreader can mark pictures on the scan (the button above it; `window/ui/pictures.js`): draw a box, move it, size it, take it away,
   or say that something the app found is no picture. What they said goes before what is found there (`pictures.py`), and the rows inside
   a marked picture are left out of every kind of export.

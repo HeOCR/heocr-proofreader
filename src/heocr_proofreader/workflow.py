@@ -158,7 +158,7 @@ def _keep_looked(current: PageText, new: PageText) -> PageText:
 def _window_word(token: Token) -> dict:
     # The transcript needs display fields. Its review metadata is sent separately.
     word = {"id": token.id, "text": token.text, "mark": token.mark}
-    for field in ("why", "settled_by", "box", "choices"):
+    for field in ("why", "settled_by", "box", "choices", "sup"):
         if value := getattr(token, field):
             word[field] = dump(value)
     if token.by == "user":
@@ -657,7 +657,8 @@ class Session:
             if word_patch:
                 prior = {token.id: editing.with_repeated_choice(token, before) for token in text.tokens()}
                 reviewed = self._review_text(new, record)
-                updated = [_window_word(token) for token in reviewed.tokens()
+                # The window lays these over the words it has, so letters that are no longer raised must be said too.
+                updated = [{**_window_word(token), "sup": dump(token.sup)} for token in reviewed.tokens()
                            if token.id == change["token"] or (token.text, token.mark) !=
                            (prior[token.id].text, prior[token.id].mark)]
                 patch = {"revision": new.revision, "words": updated}

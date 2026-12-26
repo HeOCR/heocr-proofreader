@@ -1,3 +1,6 @@
+from collections import Counter
+from dataclasses import replace
+
 from heocr_proofreader.deciding import decide
 from heocr_proofreader.editing import required_review
 from heocr_proofreader.model import Line, Reading, Weights, Word
@@ -507,3 +510,24 @@ def test_unread_last_word_of_verse_stays_on_its_line():
     assert token.box == gap.box
     updated = editing.apply(result, {'do': 'type', 'token': token.id, 'text': 'בערב'})
     assert updated.lines[0].text == 'קול עלה לאט בערב'
+
+
+def test_readers_that_order_the_same_rows_differently_neither_cut_nor_repeat_them():
+    right = [printed(text, .56, .90, .20 + i * .03) for i, text in enumerate((
+        'הילדים רצו אל החוף בבוקר', 'והגלים שטפו את החול החם', 'אחר כך ישבו ליד המדורה'))]
+    left = [printed(text, .10, .44, .20 + i * .03) for i, text in enumerate((
+        'הדייג הזקן תיקן את הרשת', 'ושר שיר ישן על הים', 'עד שהשמש ירדה במערב'))]
+    caption = replace(printed('סירה אדומה עוגנת בנמל הקטן', .20, .80, .15), kind='caption')
+    out = draft([*right, *left, caption], [caption, *left, *right])
+    assert sorted(line.text for line in out.lines) == sorted(line.text for line in [caption, *left, *right])
+    assert not any(token.mark for token in out.tokens())
+
+
+def test_a_row_without_a_partner_is_offered_behind_the_row_it_followed():
+    rows = [printed(text, .12, .88, .20 + i * .03) for i, text in enumerate((
+        'רוח קרירה נשבה מעל הים', 'הסירה הקטנה שבה הביתה', 'ילדה אספה צדפים בחוף'))]
+    unplaced = Line([Word(word) for word in 'ואז ירד הגשם'.split()])
+    out = draft([rows[2], unplaced, rows[0], rows[1]], rows)
+    assert [line.text for line in out.lines] == [row.text for row in rows]
+    offered = [choice.text for token in out.lines[2].tokens for choice in token.choices if choice.text]
+    assert offered == [*rows[2].text.split(), 'ואז', 'ירד', 'הגשם']

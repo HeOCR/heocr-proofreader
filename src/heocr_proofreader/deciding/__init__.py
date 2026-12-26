@@ -492,6 +492,37 @@ def _draft_rows(anchor, local):
 _FOLIO = re.compile(r"""(?:\d{1,4}|[א-ת]['׳]|[א-ת]{1,3}["״][א-ת])""")
 
 
+def _in_row_order(reading, rows):
+    """Put a second local reading's rows in the order of the rows it is compared with.
+
+    Words are compared in reading order. On a crowded page the two readers can order the same
+    rows differently, and comparing across that would cut some rows and repeat others.
+    """
+    def shared(a, b):
+        common = max(0, _overlap(a, b, 0)) * max(0, _overlap(a, b, 1))
+        return common / ((a[2]-a[0])*(a[3]-a[1]) + (b[2]-b[0])*(b[3]-b[1]) - common)
+
+    pairs = sorted(((shared(row.box, line.box), i, j) for j, line in enumerate(reading.lines)
+                    if line.box and line.words for i, (row, _, _) in enumerate(rows)
+                    if row.box and _same_place(row.box, line.box)), reverse=True)
+    places, taken = {}, set()
+    for _, i, j in pairs:
+        # The boxes of large print can touch the next row, so the closest pair goes first.
+        if j not in places and i not in taken:
+            places[j] = i
+            taken.add(i)
+    places = dict(sorted(places.items()))
+    order = list(places.values())
+    if order == sorted(order):
+        return reading
+    keys, last = [], -1
+    for j in range(len(reading.lines)):
+        # A row with no single partner stays behind the row it followed.
+        last = places.get(j, last)
+        keys.append(last)
+    return replace(reading, lines=[reading.lines[j] for j in sorted(range(len(keys)), key=keys.__getitem__)])
+
+
 def _line_guards(rows, reading, margins, restored_rows, local, expected_folio):
     """Keep margins and recovered scan rows away from unrelated words."""
     partners = margin_partners(reading, margins, local, expected_folio)
@@ -692,6 +723,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         if reading.family != 'heocr':
             reading = split_cloud_margins(reading, margins, local, _letters, expected_folio)
             reading = reconcile_cloud_rows(reading, rows, _letters)
+        elif anchor in local:
+            reading = _in_row_order(reading, rows)
         guards = _line_guards(rows, reading, margins, restored_rows, local, expected_folio)
         indexed_words = []
         for li, line in enumerate(reading.lines):

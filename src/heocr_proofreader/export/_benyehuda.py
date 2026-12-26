@@ -615,7 +615,7 @@ def _book_page(store, page: str, figure: Blk) -> str:
         number = a + step * (at - i)
         if not rest and step in (1, 2) and number > 0:  # 2: only every second page has its number, or a scan has two pages
             return str(number)
-    return own[0][0] if own else '?'
+    return own[0][0] if own and own[0][0].strip('0') else '?'  # no page has the number 0: it was misread
 
 
 def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str], int, list[str]]:

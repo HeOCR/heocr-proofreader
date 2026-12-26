@@ -219,6 +219,7 @@ def test_a_red_mark_stands_at_the_place_of_a_picture_unless_something_else_is_as
     (['- 11 -', None, '13'], 'ready', '12'),  # the page with the picture has no number
     (['11', None, '12'], 'ready', '?'),  # a plate, not counted in the book
     ([None, None, '13'], 'ready', '?'),  # one number says too little
+    ([None, '0', '13'], 'ready', '?'),  # no page has the number 0
     (['11', '72', '13'], 'ready', '12'),  # misread
     (['11', '72', '13'], 'done', '72'),  # the person has seen it
     (['11', '12', '31'], 'ready', '12'),

@@ -1152,6 +1152,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             if len(own) >= 4:
                 margins[kind, place] = _margins(own, tilt)
     pitch = _pitch(lines, column)
+    quotations = _large_type(lines, normal) if any(column.values()) or art is not None and art.any() else set()
     for index, line in enumerate(lines):
         if not line.words:
             line.paragraph = paragraph
@@ -1181,8 +1182,11 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             pieces = (line.kind == previous.kind == 'text' and column.get(id(line)) == column.get(id(previous))
                       and (column.get(id(line)) or art is not None and art.any()) and line.box[2] <= previous.box[0]
                       and abs(sum(line.box[1::2]) - sum(previous.box[1::2])) < normal and previous.box[0] - line.box[2] < 3 * normal)
-            if pieces:
+            large = id(line) in quotations, id(previous) in quotations
+            if pieces or all(large) and gap < 2 * (line.box[3] - line.box[1]) and not another_block(previous.box, line.box):
                 pass
+            elif line.kind == previous.kind == 'text' and any(large):
+                paragraph += 1  # A quotation in large type, and the text it stands in.
             elif line.kind == previous.kind == 'verse':
                 stanza_gap = gap > 1.65 * spacing and line.box[1] - previous.box[3] > .65 * spacing
                 if id(line) in labels or stanza_gap and id(previous) not in labels:
@@ -1194,6 +1198,16 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
         line.paragraph = paragraph
         previous, at = line, index
     return lines
+
+
+def _large_type(lines, normal) -> set:
+    """The rows of text in large type. A row that is only tall, as with a large first letter, has letters as narrow as the others."""
+    rows = [line for line in lines if line.kind == 'text' and line.box and len(line.text) > 5]
+    if len(rows) < 6:
+        return set()
+    wide = {id(line): (line.box[2] - line.box[0]) / len(line.text) for line in rows}
+    usual = statistics.median(wide.values())
+    return {id(line) for line in rows if line.box[3] - line.box[1] > 1.5 * normal and wide[id(line)] > 1.25 * usual}
 
 
 def _line_reader_options(job) -> dict:

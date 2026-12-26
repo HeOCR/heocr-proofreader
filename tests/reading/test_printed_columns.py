@@ -238,3 +238,19 @@ def test_a_caption_across_the_strip_with_rows_beside_it_does_not_part_the_page()
     lines = [*right[:14], *left[:14], caption, *right[14:], *left[14:]]
     order_columns(lines)
     assert lines == [*right, *left, caption]
+
+
+def test_a_large_quotation_is_one_paragraph_apart_from_the_text_before_and_after_it():
+    right, left = column('ימין', .52, .95, rows=20), column('שמאל', .05, .48)
+    quotation = [printed('הגשם ירד על כל', y, .54, .95, .024) for y in (.51, .54)]
+    lines = laid_out([*right, *quotation, *left])
+    assert lines == [*right, *quotation, *left]
+    assert quotation[0].paragraph == quotation[1].paragraph
+    assert right[-1].paragraph < quotation[0].paragraph < left[0].paragraph
+
+
+def test_a_row_with_a_tall_first_letter_does_not_leave_its_paragraph():
+    right, left = column('ימין', .52, .95), column('שמאל', .05, .48)
+    right[0].box = (*right[0].box[:3], right[0].box[1] + .026)
+    laid_out([*right, *left])
+    assert len({line.paragraph for line in right}) == 1

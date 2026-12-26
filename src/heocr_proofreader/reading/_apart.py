@@ -14,6 +14,7 @@ from PIL import Image, ImageFilter
 from heocr_proofreader.model import Line, Word
 from heocr_proofreader.reading._coverage import _components
 from heocr_proofreader.reading._flow import column_cut, prose_columns
+from heocr_proofreader.reading._type import hue, other_colour
 
 _WIDTH = 400  # pictures are looked for at this width
 
@@ -132,9 +133,21 @@ def _sides(art, middle, size, gray):
     return found
 
 
+def _two_colours(page, marks, gap) -> bool:
+    """The print at the two sides of a gap has not the same colour, as in a caption and the text beside it."""
+    import numpy as np
+
+    sides = [mark for mark in marks if mark[2] <= gap[0] + 1], [mark for mark in marks if mark[0] >= gap[1] - 1]
+    if min(map(len, sides)) < 4:
+        return False
+    return other_colour(*(hue(np.concatenate([page[b:d, a:c].reshape(-1, 3) for a, b, c, d in side])) for side in sides))
+
+
 def part_rows(lines, image, art, read, loose=()):
     """The lines, with the rows parted that hold two or three rows beside each other. ``read`` reads crops of the page. ``loose``: the
     ids of rows that heocr gave in two cells."""
+    import numpy as np
+
     placed = [line for line in lines if line.box and line.words]
     if len(placed) < 5:
         return lines
@@ -145,6 +158,7 @@ def part_rows(lines, image, art, read, loose=()):
         size = normal * height
         if size < 6:
             return lines
+        page = np.asarray(image.convert('RGB'), dtype=np.float32)
         rows, sure, white = {}, {}, {}
         for line in placed:
             if line.box[2] - line.box[0] < .15 or line.box[3] - line.box[1] > 3 * normal:
@@ -173,9 +187,10 @@ def part_rows(lines, image, art, read, loose=()):
             elif strips:
                 white[key] = strips
             else:
-                # A caption right under a picture, and beside it a row of the column.
+                # A caption right under a picture or beside it, and in the same row the text of the column.
                 sides = _sides(art, (line.box[1] + line.box[3]) / 2 * height, size, gray)
-                if beside := [gap for gap in _gaps(marks, .7 * size) if any(gap[0] - .6 * size < side < gap[1] + .6 * size for side in sides)]:
+                if beside := [gap for gap in _gaps(marks, .7 * size) if _two_colours(page, marks, gap)
+                              or any(gap[0] - .6 * size < side < gap[1] + .6 * size for side in sides)]:
                     sure[key] = beside
         if not sure and not white:
             return lines
@@ -189,19 +204,18 @@ def part_rows(lines, image, art, read, loose=()):
                 spans = zip([-1, *(b - 1 for _, b in gaps)], [*(a + 1 for a, _ in gaps), width + 1])
                 boxes = [box for a, b in spans if b > a and (box := _part_box(marks, a, b, gray, size))][::-1]
                 if len(boxes) >= 2 or boxes and any(a < 0 or b > width for a, b in gaps):
-                    pieces[key] = boxes
+                    pieces[key] = len(crops), boxes
                     crops += boxes
             answers = read(gray, crops) if crops else []
             if len(answers) != len(crops):
                 return lines
-            out, at = [], 0
+            out = []
             for line in lines:
                 if id(line) not in pieces:
                     out.append(line)
                     continue
-                boxes = pieces[id(line)]
+                at, boxes = pieces[id(line)]
                 own = list(zip(boxes, answers[at:at + len(boxes)]))
-                at += len(boxes)
                 good = [Line(_words(text), box=box) for box, text in own if any(char.isalnum() for char in text)]
                 same = SequenceMatcher(None, ' '.join(text for _, text in own), line.text, autojunk=False).ratio()
                 # What was read inside a picture is no print, so the row can lose words there.
@@ -213,6 +227,24 @@ def part_rows(lines, image, art, read, loose=()):
         if white and not prose_columns([copy(line) for line in result if line.box and line.words]):
             result = parted(sure) if sure else lines
         return result
+
+
+def _joined_titles(lines):
+    """A row of large type that was read in two pieces is one row."""
+    placed = [line for line in lines if line.box and line.words]
+    normal = median(line.box[3] - line.box[1] for line in placed) if placed else 0
+    large = sorted((line for line in placed if line.box[3] - line.box[1] > 1.5 * normal), key=lambda line: -line.box[2])
+    gone = set()
+    for i, right in enumerate(large):
+        for left in large[i + 1:]:
+            a, b = right.box, left.box
+            tall = b[3] - b[1]
+            if (id(right) not in gone and id(left) not in gone and abs(a[1] + a[3] - b[1] - b[3]) < .4 * tall
+                    and .75 < (a[3] - a[1]) / tall < 1.33 and -.1 * tall < a[0] - b[2] < .8 * tall):
+                left.words = [*right.words, *left.words]
+                left.box = b[0], min(a[1], b[1]), a[2], max(a[3], b[3])
+                gone.add(id(right))
+    return [line for line in lines if id(line) not in gone]
 
 
 def _in_place(lines, old):
@@ -242,5 +274,5 @@ def part_page(lines, tables, image, art, read):
         whole = {id(line) for line in result}
         text = [rows for rows in loose if 2 * sum(id(line) in whole for line in rows.lines) < len(rows.lines)]
         if len(text) == len(loose):
-            return _in_place(result, lines), [rows for rows in tables if not any(rows is other for other in text)]
+            return _joined_titles(_in_place(result, lines)), [rows for rows in tables if not any(rows is other for other in text)]
         loose = text

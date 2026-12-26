@@ -6,6 +6,19 @@ from heocr_proofreader.reading._coverage import _components
 SQUARE = '■'
 
 
+def hue(pixels):
+    """How far the ink is from grey: red against green, and green against blue. The darkest pixels are the ink."""
+    import numpy as np
+
+    light = pixels.sum(axis=1)
+    red, green, blue = pixels[light <= np.percentile(light, 12)].mean(axis=0)
+    return red - green, green - blue
+
+
+def other_colour(a, b) -> bool:
+    return max(abs(x - y) for x, y in zip(a, b)) > 22
+
+
 class Print:
     """The print of one page. ``size`` is the height of a row, as a part of the page."""
 
@@ -36,13 +49,7 @@ class Print:
         return self._weights[line.box]
 
     def colour(self, line):
-        """How far the ink is from grey: red against green, and green against blue."""
-        import numpy as np
-
-        part = self._part(self.page, line.box).reshape(-1, 3)
-        light = part.sum(axis=1)
-        red, green, blue = part[light <= np.percentile(light, 12)].mean(axis=0)
-        return red - green, green - blue
+        return hue(self._part(self.page, line.box).reshape(-1, 3))
 
     def square(self, line, gray):
         """The box of a black square right in front of the row, or at its beginning; else None."""
@@ -76,5 +83,5 @@ def coloured(lines, look) -> set[int]:
     colours = {id(line): look.colour(line) for line in rows}
     usual = [median(colour[i] for colour in colours.values()) for i in (0, 1)]
     weight = median(look.weight(line) for line in rows)
-    found = {id(line) for line in rows if max(abs(a - b) for a, b in zip(colours[id(line)], usual)) > 22 and look.weight(line) < 1.05 * weight}
+    found = {id(line) for line in rows if other_colour(colours[id(line)], usual) and look.weight(line) < 1.05 * weight}
     return found if len(found) < .3 * len(rows) else set()

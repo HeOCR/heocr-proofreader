@@ -904,6 +904,36 @@ def _corner_folio(lines, gray, normal, spacing, recognize):
     return None
 
 
+def _one_row(lines, pieces, gray, recognize):
+    """Read the pieces of one printed row again as a whole. The first of them becomes the row and the others go."""
+    box = tuple(pick(piece.box[side] for piece in pieces) for side, pick in enumerate((min, min, max, max)))
+    answer = (_read_margin_crops(gray, recognize, [box]) or [''])[0]
+    known = sum(char.isalnum() for piece in pieces for char in piece.text)
+    if sum(char.isalnum() for char in answer) < .7 * known:
+        return
+    keep = next(piece for piece in pieces if piece.words)
+    keep.words, keep.box = spread_words(answer, box), box
+    lines[:] = [line for line in lines if line is keep or not any(line is piece for piece in pieces)]
+
+
+def _whole_rows(lines, rows, gray, recognize, normal):
+    """Join the pieces of a caption's rows, or of a running head. Pale print is often read in pieces, some of them not at all."""
+    near = 2.5 * normal * gray.height / gray.width
+    left = sorted(rows, key=lambda line: line.box[1])
+    while left:
+        row = [left.pop(0)]
+        grown = True
+        while grown:
+            box = tuple(pick(piece.box[side] for piece in row) for side, pick in enumerate((min, min, max, max)))
+            more = [line for line in left if abs(line.box[1] + line.box[3] - box[1] - box[3]) < normal
+                    and line.box[0] - box[2] < near and box[0] - line.box[2] < near]
+            left = [line for line in left if not any(line is other for other in more)]
+            row += more
+            grown = bool(more)
+        if len(row) > 1 and any(line.words for line in row):
+            _one_row(lines, row, gray, recognize)
+
+
 def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginText, ...] = (),
            recognize=None, art=None) -> list[Line]:
     """Only call a line a heading or margin role when its geometry supports it."""
@@ -933,7 +963,18 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             lines[:] = [line for line in lines if id(line) not in dirt]
             positioned = [line for line in positioned if id(line) not in dirt]
             main = [line for line in main if id(line) not in dirt] or positioned
+        if recognize is not None:
+            top = [line for line in lines if line.box and line.box[1] < .07 and not _NUMBER.fullmatch(line.text)]
+            under = [line.box[1] for line in positioned if line.box[1] >= .07]
+            if len(top) > 1 and under and min(under) - max(line.box[3] for line in top) > 1.5 * normal:
+                _whole_rows(lines, top, gray, recognize, normal)
+                positioned = [line for line in positioned if any(line is other for other in lines)]
+                main = [line for line in main if any(line is other for other in lines)] or positioned
         rules = _printed_rules(gray)
+        if art is not None:  # the edge of a picture is no printed line
+            down, across = art.shape
+            rules = [rule for rule in rules if art[max(0, int(rule[1] * down) - 2):int(rule[3] * down) + 3,
+                                                   int(rule[0] * across):int(rule[2] * across) + 1].mean() < .3]
         ink_density = statistics.median(_density(gray, line.box) for line in main)
         ink_heights = {id(line): _ink_height(gray, line.box) for line in positioned}
         body_ink = statistics.median(ink_heights[id(line)] for line in main)
@@ -1074,6 +1115,11 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
         for line in lines:
             if id(line) in tinted:
                 line.kind, line.note = 'caption', None
+        if tinted and recognize is not None:
+            with image.convert('L') as gray:
+                captions = [line for line in lines if id(line) in tinted]
+                _whole_rows(lines, captions + [line for line in lines if line.box and not line.words and any(
+                    abs(line.box[1] + line.box[3] - other.box[1] - other.box[3]) < normal for other in captions)], gray, recognize, normal)
 
     full = _full_rows(lines)
     _verse_runs(lines, spacing, full)

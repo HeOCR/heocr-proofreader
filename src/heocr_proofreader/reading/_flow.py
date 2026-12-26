@@ -197,6 +197,18 @@ def _down(lines):
     return down if apart * 20 <= len(lines) else list(lines)
 
 
+def _aside(line, own, height):
+    """A caption, a quotation set upright, or a label of a drawing in the same row as the text of the column but well apart from it.
+    It does not belong in the middle of a sentence."""
+    if line.box[3] - line.box[1] > 6 * height and line.box[2] - line.box[0] < .1:
+        return True
+    if line.kind == 'caption' or not line.words or len(line.words) > 2:
+        return line.kind == 'caption'
+    apart = 1.5 * (line.box[3] - line.box[1])
+    return any(len(other.words) > len(line.words) and _beside(line, other)
+               and max(other.box[0] - line.box[2], line.box[0] - other.box[2]) > apart for other in own)
+
+
 def _arranged(lines, column, columns):
     """The lines of a page, or of one of its columns, in the order they are read. ``columns`` gets the column of each."""
     columns.update((id(line), column) for line in lines)
@@ -217,19 +229,29 @@ def _arranged(lines, column, columns):
                    and any(0 < other.box[1] - line.box[1] < 3 * height for other in own)
                    for side in (1, -1) if (own := [other for other in body if _side(other, cut) == side]))
 
+    def side_of(line):
+        """A quotation in large type can reach a little over the strip, into the room that the rows of the other column leave it."""
+        side = _side(line, cut)
+        if side or not line.words or not line.box[0] < cut < line.box[2]:
+            return side
+        over = min(cut - line.box[0], line.box[2] - cut) / (line.box[2] - line.box[0])
+        own = -1 if cut - line.box[0] > line.box[2] - cut else 1
+        beside = {other.box[0] > line.box[0] for other in body if other is not line and _next_to(line, other, height)}
+        return own if over < .15 and beside == {own < 0} else 0
+
     first, last = min(line.box[1] for line in body), max(line.box[3] for line in body)
     sections = [[]]
     for line in sorted(lines, key=lambda line: (line.box[1] + line.box[3], -line.box[2])):
         y = (line.box[1] + line.box[3]) / 2
         if (line.kind not in ('page_number', 'running_head') and first <= y <= last
-                and (_side(line, cut) or not line.words or inset(line))):
+                and (side_of(line) or not line.words or inset(line))):
             sections[-1].append(line)  # A missing row can straddle the strip. It must stay visible, but it breaks no column.
         else:
             sections += [[line], []]
     place = {id(line): i for i, line in enumerate(lines)}
     result, whole = [], []  # ``whole``: what is not printed in two columns, in the order it was read
     for section in [*sections, None]:
-        sides = {side: sorted((line for line in section or () if _side(line, cut) == side), key=lambda line: place[id(line)])
+        sides = {side: sorted((line for line in section or () if side_of(line) == side), key=lambda line: place[id(line)])
                  for side in (1, 0, -1)}
         if section is not None and not (sides[1] and sides[-1]):
             whole += section
@@ -238,10 +260,14 @@ def _arranged(lines, column, columns):
         whole = []
         # The text goes on in the next column. A box of text between the columns would cut a sentence in two, so it comes after them.
         box = [line for line in sides[0] if line.words and _boxed_in(line, lines, height)]
-        box = box if len(box) >= 4 else []
+        box = box if len(box) >= 4 else [line for line in sides[0] if line.kind == 'caption']
         for side in (1, 0, -1):
-            result += ((_arranged(sides[side], (*column, side), columns) or _down(sides[side])) if side
-                       else [line for line in sides[side] if not any(line is other for other in box)])
+            aside = box if side == 0 else [line for line in sides[side] if _aside(line, sides[side], height)]
+            own = [line for line in sides[side] if not any(line is other for other in aside)]
+            result += (_arranged(own, (*column, side), columns) or _down(own)) if side else own
+            if side:
+                columns.update((id(line), (*column, side)) for line in aside)
+                result += sorted(aside, key=lambda line: line.box[1])
         result += _down(box)
     rows = {id(line) for line in body}
     if _jumps([line for line in result if id(line) in rows], cut) > _jumps([line for line in lines if id(line) in rows], cut):
@@ -301,9 +327,10 @@ def prose_in_columns(lines, columns, below_rule=()):
             over = run[0].box[1] - runs[i-1][-1].box[1] if i else None
             under = runs[i+1][0].box[1] - run[-1].box[1] if i + 1 < len(runs) else None
             if run[0].kind == 'footnote':
-                # Notes are the last rows of a column. These have text under them, or stand no lower than the row over them does.
-                if over is not None and over <= 1.3 * pitch and all(b.box[1] - a.box[1] <= 1.3 * pitch for a, b in zip(run, run[1:])) and (
-                        median(line.box[3] - line.box[1] for line in run) >= .9 * median(line.box[3] - line.box[1] for line in own)):
+                # Notes are set in small type, with their rows closer to each other. These are the rows under a picture.
+                rows = [b.box[1] - a.box[1] for a, b in zip(run, run[1:])]
+                if len(rows) >= 2 and all(abs(row - pitch) <= .06 * pitch for row in rows) and (
+                        median(line.box[3] - line.box[1] for line in run) >= .93 * median(line.box[3] - line.box[1] for line in own)):
                     for line in run:
                         line.kind, line.note = 'text', None
             elif all(gap is None or gap <= 1.3 * pitch for gap in (over, under)):

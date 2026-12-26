@@ -25,7 +25,6 @@ import re
 import tempfile
 import unicodedata
 import zipfile
-from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
@@ -484,7 +483,7 @@ def _page_figures(scan, lines, cut=True) -> list[Blk]:
 def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str], int, list[str]]:
     """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
     book, undone, strong, pages, notes = store.book(), [], 0, [], []
-    marked = Counter()  # the pictures and the tables of each scan so far: both pages of a spread are in one
+    marked: dict[tuple[int, bool], int] = {}  # the pictures and the tables of each scan so far: both pages of a spread are in one
     for page in book.pages:
         if store.page(page).state != 'done':
             undone.append(page)
@@ -499,7 +498,7 @@ def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str],
         file = store.page(page).source_index
         for block in blocks:
             if block.kind == 'figure':
-                marked[file, block.table] += 1
+                marked[file, block.table] = marked.get((file, block.table), 0) + 1
                 block.text = (TABLE_MARK if block.table else PICTURE_MARK).format(picture=marked[file, block.table], file=file + 1)
         if blocks:
             pages.append(blocks)

@@ -968,7 +968,7 @@ class Api:
             or name == "scan_share" and type(value) is int and 25 <= value <= 75
             or name == "updates" and value in ("yes", "no")
             or name == "review_file" and value in ("typed", "ben-yehuda")
-            or name == "by_pictures" and value in ("place", "picture")
+            or name == "by_pictures" and value in ("mark", "picture", "none")
             or name == "review_list" and value in ("word", "csv", "text")
             or name == "review_small" and value in ("after", "show", "hide")
         )
@@ -1147,7 +1147,7 @@ class Api:
         target = Path(chosen if isinstance(chosen, str) else chosen[0])
         if target.suffix.lower() != ".docx":
             return {"error": "docx_extension"}
-        pictures = self._settings.by_pictures == "picture"
+        pictures = self._settings.by_pictures
         return self._write_export(session, target, "export to Word (Ben-Yehuda)" if ben_yehuda else "export to Word", lambda: (
             session.export(target, preset="ben-yehuda", pictures=pictures, pages=pages, progress=self._export_progress) if ben_yehuda
             else session.export(target, preserve_lines=True, pages=pages, progress=self._export_progress) if layout
@@ -1219,7 +1219,7 @@ class Api:
                  "proofreader": "changesByProofreader", "heocr": "changesByHeocr"}
         headers = {key: labels[name] for key, name in names.items()}
         rebuilt = self._settings.review_file == "ben-yehuda"
-        pictures = self._settings.by_pictures == "picture"
+        pictures = self._settings.by_pictures
 
         def write() -> dict:
             changes = self._list_path(target.with_name(
@@ -1259,7 +1259,7 @@ class Api:
         if target.suffix.lower() != ".txt":
             return {"error": "txt_extension"}
         return self._write_export(session, target, "save as text", lambda: session.export_text(
-            target, keep_marks=keep_marks, pages=pages, progress=self._export_progress,
+            target, keep_marks=keep_marks, pictures=self._settings.by_pictures, pages=pages, progress=self._export_progress,
             preset="ben-yehuda" if ben_yehuda else "layout" if layout else "proofreading-ready"))
 
     def credits(self) -> dict:

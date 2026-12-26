@@ -50,10 +50,45 @@ def find(scan: Path, lines) -> list[tuple[float, float, float, float]]:
         gaps = (area.mean(axis=1) < .02).mean()
         drawn = whole[top + 4:bottom - 3, left + 4:right - 3]
         open_drawing = drawn.mean() >= .08 and (drawn.mean(axis=1) < .02).mean() <= .05 and (drawn.mean(axis=0) < .02).mean() <= .15
-        if area.mean() >= .15 and gaps <= .15 or open_drawing:
-            boxes.append(((left + 4) / width, (top + 4) / height, (right - 3) / width, (bottom - 3) / height))
+        box = (left + 4) / width, (top + 4) / height, (right - 3) / width, (bottom - 3) / height
+        if (area.mean() >= .15 and gaps <= .15 or open_drawing) and not _is_table(area, box, lines):
+            boxes.append(box)
     boxes = [_with_labels(box, lines) for box in _bridged(boxes, lines)]
     return sorted(_merged(boxes), key=lambda box: box[1])
+
+
+def _rules(ink) -> list[float]:
+    """Where printed rules cross the whole area from side to side, 0 to 1 from the top. They can lean a little."""
+    import numpy as np
+
+    height, width = ink.shape
+    best: list[float] = []
+    for lean in range(-round(.03 * width), round(.03 * width) + 1):
+        moved = np.zeros(height)
+        for start in range(0, width, 8):
+            shift = round(lean * (start + 4) / width)
+            moved += np.roll(ink[:, start:start + 8].sum(axis=1), -shift)
+        marked = np.concatenate(([False], moved >= .6 * width, [False])).astype(int)
+        starts, ends = np.nonzero(np.diff(marked) == 1)[0], np.nonzero(np.diff(marked) == -1)[0]
+        found = [(a + b) / 2 / height for a, b in zip(starts.tolist(), ends.tolist()) if b - a <= 6]
+        best = max(best, found, key=len)
+    return best
+
+
+def _is_table(ink, box, lines) -> bool:
+    """A ruled table: rules in both directions, and text in most of the cells between them. Its words are text, not the labels
+    of a drawing (section 10 of the Ben-Yehuda guidelines: a table is typed)."""
+    across, down = _rules(ink), _rules(ink.T)
+    if len(across) < 3 or len(down) < 3:
+        return False
+    filled = set()
+    for line in lines:
+        if line.box and line.text.strip():
+            x, y = (((line.box[i] + line.box[i + 2]) / 2 - box[i]) / (box[i + 2] - box[i]) for i in (0, 1))
+            row, col = sum(rule < y for rule in across), sum(rule < x for rule in down)
+            if 0 < row < len(across) and 0 < col < len(down):
+                filled.add((row, col))
+    return len(filled) >= .5 * (len(across) - 1) * (len(down) - 1)
 
 
 def _bridged(boxes, lines):

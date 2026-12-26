@@ -2875,8 +2875,10 @@ function exportRange() {
 function showExportKind() {
   const kind = $("export-kind").value;
   $("layout-option").hidden = kind === "by" || kind === "textby" || kind === "typed";
-  $("pictures-option").hidden = kind !== "by" && !(kind === "typed" && state.reviewFile === "ben-yehuda");
-  $("export-pictures").checked = state.byPictures === "picture";
+  $("pictures-option").hidden = !["by", "textby"].includes(kind) && !(kind === "typed" && state.reviewFile === "ben-yehuda");
+  const cut = $("export-pictures").querySelector("[value=picture]");
+  cut.hidden = cut.disabled = kind === "textby";  // a text file holds no pictures
+  $("export-pictures").value = kind === "textby" && state.byPictures === "picture" ? "mark" : state.byPictures;
   $("marks-option").hidden = !["text", "textby"].includes(kind);
   $("export-range").hidden = kind === "typed";  // the typed file is given back whole
   const hint = {ready: "exportHintReady", by: "exportHintBy", text: "exportHintText", textby: "exportHintText"}[kind];
@@ -2885,7 +2887,7 @@ function showExportKind() {
 }
 $("export-kind").onchange = showExportKind;
 $("export-pictures").onchange = event => act(async () => {
-  state.byPictures = (await request("preference", "by_pictures", event.target.checked ? "picture" : "place")).by_pictures;
+  state.byPictures = (await request("preference", "by_pictures", event.target.value)).by_pictures;
 });
 $("export-first").oninput = $("export-last").oninput = drawUnread;
 $("export-read-all").onclick = () => act(async () => {

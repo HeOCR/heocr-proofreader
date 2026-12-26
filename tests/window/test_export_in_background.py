@@ -379,7 +379,7 @@ def test_the_page_goes_on_working_while_a_file_is_saved():
 
 
 @pytest.mark.parametrize("how", ["word", "typed"])
-def test_the_pictures_themselves_are_put_in_only_when_chosen(tmp_path, monkeypatch, how):
+def test_what_stands_at_the_place_of_a_picture_is_as_chosen(tmp_path, monkeypatch, how):
     from heocr_proofreader import typed_word
     from typed_fixture import typed_file
 
@@ -398,9 +398,10 @@ def test_the_pictures_themselves_are_put_in_only_when_chosen(tmp_path, monkeypat
     save = api.export_typed if how == "typed" else lambda: api.export_word(ben_yehuda=True)
     try:
         assert "error" not in save()
-        assert api.preference("by_pictures", "picture")["by_pictures"] == "picture"
-        assert "error" not in save()
+        for choice in ("picture", "none"):
+            assert api.preference("by_pictures", choice)["by_pictures"] == choice
+            assert "error" not in save()
         assert api.preference("by_pictures", "both") == {"error": "bad_change"}
-        assert asked == [False, True]
+        assert asked == ["mark", "picture", "none"]
     finally:
         api._stop()

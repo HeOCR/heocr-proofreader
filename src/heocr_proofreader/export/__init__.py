@@ -189,7 +189,7 @@ def _check_editor_lock(target: Path) -> None:
         raise PartError("file_open")
 
 
-def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, preset: str = _ready.LAYOUT, pictures: bool = False) -> dict:
+def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, preset: str = _ready.LAYOUT, pictures: str = 'mark') -> dict:
     target = Path(target)
     _check_editor_lock(target)
     if preset == _benyehuda.BEN_YEHUDA:

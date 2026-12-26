@@ -27,6 +27,40 @@ def test_scan_with_blank_half_splits_at_dark_fold(tmp_path, suffix, binding):
     assert abs(store.page("p0001r").crop[0] - .46) < .01
 
 
+def spread_on_a_light_background(bent):
+    """An open book on a light scanner background: a drawing with its caption at the left, print at the right, no page numbers.
+    The fold is faint and stops in places. ``bent``: the left leaf bends into the binding and gets darker towards it."""
+    image = Image.new("RGB", (1100, 860), (218, 218, 218))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 20, 1099, 835), fill=(232,) * 3)
+    for x in range(400, 496):
+        shade = 232 - round(28 * (x - 400) / 95) if bent else 232
+        draw.line((x, 20, x, 835), fill=(shade,) * 3)
+    for y in range(20, 836):
+        if y % 100 < 62:
+            draw.line((492, y, 503, y), fill=(165,) * 3)
+    draw.rectangle((60, 120, 380, 600), outline="black", width=4)
+    draw.ellipse((120, 200, 300, 520), outline="black", width=5)
+    draw.rectangle((130, 640, 330, 646), fill="black")
+    for y in range(60, 740, 24):
+        draw.rectangle((560, y, 930, y + 5), fill="black")
+    return image
+
+
+def test_a_leaf_bent_into_the_binding_is_a_fold_on_a_light_background(tmp_path):
+    path = tmp_path / "spread.png"
+    spread_on_a_light_background(bent=True).save(path)
+    store = intake.create_book([path], tmp_path / "books")
+    assert store.book().pages == ["p0001r", "p0001l"]
+    assert abs(store.page("p0001r").crop[0] - .4525) < .01
+
+
+def test_a_faint_line_on_flat_paper_is_not_a_fold(tmp_path):
+    path = tmp_path / "sheet.png"
+    spread_on_a_light_background(bent=False).save(path)
+    assert intake.create_book([path], tmp_path / "books").book().pages == ["p0001"]
+
+
 def test_intersecting_table_rules_are_not_a_fold(tmp_path):
     with Image.new("RGB", (1000, 700), "white") as image:
         draw = ImageDraw.Draw(image)

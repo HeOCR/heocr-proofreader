@@ -333,13 +333,15 @@ def test_a_real_scan_with_a_picture_and_a_caption(tmp_path):
     assert at > 0 and len(paragraphs) > at + 2  # text before the picture and after its caption
 
 
-def ruled(store, joined=()):
+def ruled(store, joined=(), below=()):
     from PIL import Image, ImageDraw
 
     scan = Image.new('L', (1000, 1400), 248)
     draw = ImageDraw.Draw(scan)
     for y in (500, 560, 620, 680):
-        draw.line((100, y, 900, y), fill=20, width=3)
+        for col, (left, right) in enumerate(((100, 300), (300, 600), (600, 900))):
+            if ((y - 500) // 60 - 1, col) not in below:
+                draw.line((left, y, right, y), fill=20, width=3)
         for col, x in enumerate((100, 300, 600, 900)):
             if y < 680 and ((y - 500) // 60, col - 1) not in joined:
                 draw.line((x, y, x, y + 60), fill=20, width=3)
@@ -371,6 +373,22 @@ def test_a_table_in_a_page_with_a_wide_cell_an_empty_one_and_a_word_the_person_a
              for cell in row.iter(W + 'tc')] for row in table.iter(W + 'tr')] == [
         [('שם', False), ('מחיר והערה', '2')], [('לחם', False), ('12', False), ('טרי מאוד', False)], [('חלב', False), ('7', False), ('', False)]]
     assert [''.join(t.text for t in r.iter(W + 't')) for r in table.iter(W + 'r') if r.find(f'{W}rPr/{W}b') is not None] == ['12']
+
+
+def test_a_table_with_a_cell_over_three_rows(tmp_path):
+    """Its words stand in the middle one of its rows, on a line of their own."""
+    rows = [table_row('g', ['הנמל הצפוני'], .416, paragraph=1), table_row('r0', ['ניסן', '12'], .373, ((.35, .55), (.12, .28)), paragraph=2),
+            table_row('r1', ['אייר', '18'], .416, ((.35, .55), (.12, .28)), paragraph=3),
+            table_row('r2', ['סיוון', '23'], .459, ((.35, .55), (.12, .28)), paragraph=4)]
+    rows[0].box = (.65, .416, .85, .431)
+    store = book(tmp_path, [boxed('a', 'לפני הטבלה .', (.1, .1, .9, .12)), *rows, boxed('b', 'אחרי הטבלה .', (.1, .6, .9, .62), paragraph=5)])
+    ruled(store, below={(0, 2), (1, 2)})
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    table = read(tmp_path / 'out.docx').find(W + 'body').find(W + 'tbl')
+    assert [[(''.join(t.text or '' for t in cell.iter(W + 't')), (over := cell.find(f'{W}tcPr/{W}vMerge')) is not None and over.get(W + 'val'))
+             for cell in row.iter(W + 'tc')] for row in table.iter(W + 'tr')] == [
+        [('הנמל הצפוני', 'restart'), ('ניסן', False), ('12', False)], [('', 'continue'), ('אייר', False), ('18', False)],
+        [('', 'continue'), ('סיוון', False), ('23', False)]]
 
 
 def test_rows_whose_words_have_only_guessed_places_stay_text(tmp_path):

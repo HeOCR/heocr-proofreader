@@ -26,6 +26,7 @@ class Table:
     across: list[Rule]  # from the top
     down: list[Rule]  # from the left
     joined: frozenset = frozenset()  # (row, column) with no rule to the next column on the right: a cell over more than one column
+    below: frozenset = frozenset()  # (row, column) with no rule to the next row: a cell over more than one row
 
     @property
     def rows(self) -> int:
@@ -56,6 +57,20 @@ class Table:
                 out.append((col, col))
         return out
 
+    @cached_property
+    def spans(self) -> dict[tuple[int, int], tuple[int, int]]:
+        """For each cell, by its row and its first column from the left, the first and the last row that it stands in. In all of
+        these rows it has the same columns."""
+        out: dict[tuple[int, int], tuple[int, int]] = {}
+        for row in range(self.rows):
+            before = self.pieces(row - 1) if row else []
+            for first, last in self.pieces(row):
+                on = (first, last) in before and all((row - 1, col) in self.below for col in range(first, last + 1))
+                top = out[row - 1, first][0] if on else row
+                for own in range(top, row + 1):
+                    out[own, first] = top, row
+        return out
+
     def is_read(self, lines) -> bool:
         """There is text in most of the cells: those that a word stands in, or a whole line goes through."""
         filled = set()
@@ -67,6 +82,11 @@ class Table:
                         x0, _, x1, _ = self.cell_box(row[0], col)
                         if left < (x0 + x1) / 2 < right or x0 < (left + right) / 2 < x1:
                             filled.add((row[0], col))
+        for row in range(self.rows):  # the words of a cell over several rows stand in one of them
+            for first, last in self.pieces(row):
+                top, foot = self.spans[row, first]
+                if foot > top and any((own, col) in filled for own in range(top, foot + 1) for col in range(first, last + 1)):
+                    filled.update((row, col) for col in range(first, last + 1))
         return len(filled) >= .5 * self.rows * self.cols
 
     def cell_box(self, row: int, col: int) -> tuple[float, float, float, float]:
@@ -95,8 +115,8 @@ def find(image) -> list[Table]:
         if right - left < .12 * width or bottom - top < .02 * height:
             continue
         part = slice(top, bottom + 1), slice(left, right + 1)
-        across, ends = _rules(level[part], left, top, width, height)
-        down, _ = _rules(upright[part].T, top, left, height, width)
+        across, ends, short_across = _rules(level[part], left, top, width, height)
+        down, _, short_down = _rules(upright[part].T, top, left, height, width)
         if len(across) < _MIN_RULES or not down:
             continue
         # A table can be open at its sides: the rows go on past the last rule, and there is another column.
@@ -105,8 +125,10 @@ def find(image) -> list[Table]:
             if abs(edge - _at(last, middle)) > .035 and (edge < _at(last, middle)) == (last is down[0]):
                 down = sorted([*down, (edge, edge)], key=lambda rule: _at(rule, middle))
         if len(down) >= _MIN_RULES:
+            across = _with_short(across, short_across, down)
+            down = _with_short(down, short_down, across)
             table = Table(across, down)
-            found.append(Table(across, down, _joined(table, upright)))
+            found.append(Table(across, down, _joined(table, upright), _below(table, level)))
     return sorted(found, key=lambda table: table.box[1])
 
 
@@ -127,9 +149,20 @@ def _long_runs(ink, long: int):
     return np.cumsum(marks, axis=1)[:, :-1] > 0
 
 
-def _rules(ink, left: int, top: int, width: int, height: int) -> tuple[list[Rule], tuple[float, float]]:
-    """The lines from side to side in a part of the page, from the top, and where most of them begin and end. ``ink`` has only long
-    runs. Each line is followed by itself, strip by strip."""
+def _with_short(rules: list[Rule], short: list[tuple[Rule, float, float]], others: list[Rule]) -> list[Rule]:
+    """The rules, and with them the short ones that go from one of the ``others`` to another: beside them stands a cell over several
+    rows or columns. A line under a word, or a box in a cell, does not reach the rules at both sides."""
+    out = list(rules)
+    for rule, start, end in short:
+        reached = [min(range(len(others)), key=lambda n: abs(_at(others[n], _at(rule, at)) - at)) for at in (start, end)]
+        if reached[0] != reached[1] and all(abs(_at(others[n], _at(rule, at)) - at) < .02 for n, at in zip(reached, (start, end))):
+            out.append(rule)
+    return sorted(out, key=lambda rule: _at(rule, .5))
+
+
+def _rules(ink, left: int, top: int, width: int, height: int):
+    """The lines from side to side in a part of the page, from the top, where most of them begin and end, and the short lines, each
+    with its two ends. ``ink`` has only long runs. Each line is followed by itself, strip by strip."""
     import numpy as np
 
     size = max(8, ink.shape[1] // 24)
@@ -148,16 +181,30 @@ def _rules(ink, left: int, top: int, width: int, height: int) -> tuple[list[Rule
             else:
                 taken.add(len(tracks))
                 tracks.append([(x, y)])
-    lines = []
+    lines, short = [], []
     for track in tracks:
-        if len(track) >= max(3, .45 * len(starts)):
+        if 3 <= len(track) < .45 * len(starts):
+            short.append(track)
+        elif len(track) >= max(3, .45 * len(starts)):
             slope, base = np.polyfit([x for x, _ in track], [y for _, y in track], 1).tolist()
             lines.append((base + slope * ink.shape[1] / 2, slope, base, track[0][0] - size / 2, track[-1][0] + size / 2))
     lines.sort()
     lines = [line for n, line in enumerate(lines) if not n or line[0] - lines[n - 1][0] >= 8]  # one of a double rule
-    rules = [((top + base - slope * left) / height, (top + base + slope * (width - left)) / height) for _, slope, base, _, _ in lines]
+
+    def rule(slope, base):
+        return (top + base - slope * left) / height, (top + base + slope * (width - left)) / height
+
+    rules = [rule(slope, base) for _, slope, base, _, _ in lines]
     ends = tuple((left + float(np.median([line[at] for line in lines]))) / width for at in (3, 4)) if lines else (0., 1.)
-    return rules, ends
+    parts, taken = [], []
+    for track in short if lines else ():  # too short to tell how it leans: as the long ones do
+        slope = float(np.median([line[1] for line in lines]))
+        base = float(np.mean([y - slope * x for x, y in track]))
+        x = (track[0][0] + track[-1][0]) / 2
+        if all(abs(base + slope * x - other) >= 8 for other in [line[2] + line[1] * x for line in lines] + [b + a * x for a, b in taken]):
+            taken.append((slope, base))
+            parts.append((rule(slope, base), (left + track[0][0] - size / 2) / width, (left + track[-1][0] + size / 2) / width))
+    return rules, ends, parts
 
 
 def _joined(table: Table, upright) -> frozenset:
@@ -173,3 +220,18 @@ def _joined(table: Table, upright) -> frozenset:
             if part.size and part.any(axis=1).mean() < .3:
                 joined.add((row, col))
     return frozenset(joined)
+
+
+def _below(table: Table, level) -> frozenset:
+    """The cells that no rule parts from the one under them."""
+    height, width = level.shape
+    open_ = set()
+    for row in range(table.rows - 1):
+        for col in range(table.cols):
+            left, top, right, y = table.cell_box(row, col)
+            inset, near = .15 * (right - left), min(12, .3 * (y - top) * height)
+            part = level[max(0, round(y * height - near)):round(y * height + near) + 1,
+                         int((left + inset) * width):max(int((left + inset) * width) + 1, int((right - inset) * width))]
+            if part.size and part.any(axis=0).mean() < .15:
+                open_.add((row, col))
+    return frozenset(open_)

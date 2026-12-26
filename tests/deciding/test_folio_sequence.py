@@ -72,3 +72,16 @@ def test_neighbours_four_apart_give_the_number_between_them(tmp_path):
         assert session._folio_hint(store.book().pages[1]) == {'expected_folio': 19}
     finally:
         session.close()
+
+
+def test_a_running_title_that_one_reader_knows_is_one_in_the_other():
+    from heocr_proofreader.deciding._margin import local_folios
+
+    place = (.39, .03, .63, .045)
+    knows = _page(('פתקים מן החוף הדרומי', 'running_head', place))
+    missed = _page(('פתקים מן ה חוף הדרומי', 'text', (.39, .031, .63, .046)))
+    kinds = [[line.kind for line in reading.lines] for reading in local_folios([knows, missed], None)]
+    assert kinds == [['running_head', 'text']] * 2
+    for text, box in (('הסירה חזרה אל הנמל', place), ('פתקים מן החוף הדרומי', (.39, .20, .63, .215))):  # other words, another place
+        other = _page((text, 'text', box))
+        assert [line.kind for line in local_folios([knows, other], None)[1].lines] == ['text', 'text']

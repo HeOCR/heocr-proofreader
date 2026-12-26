@@ -40,6 +40,7 @@ from heocr_proofreader.pictures import found_apart, marked, shown
 
 from . import _ready
 from ._notes import paired_notes, part_notes
+from ._paragraphs import continues_page, opens_page, printed_body
 from ._tables import cells_of
 
 BEN_YEHUDA = 'ben-yehuda'
@@ -70,6 +71,7 @@ class Blk:
     kind: str  # 'text', 'heading', 'verse', 'caption', 'figure' or 'table'
     text: str
     starts: bool | None = None  # the line opened a paragraph (printed indent), when the draft knows
+    joins: bool | None = None  # a page's first text: it goes on from the page before, or not, when the margins or the person tell
     stanza: int = 0
     last: bool = False  # the last line of a stanza
     y: float | None = None  # where the block opens on its page (0 to 1), when the lines have places
@@ -619,6 +621,7 @@ def _book_page(store, page: str, figure: Blk) -> str:
 def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str], int, list[str]]:
     """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
     book, undone, strong, pages, notes = store.book(), [], 0, [], []
+    before: list = []
     for page in book.pages:
         if store.page(page).state != 'done':
             undone.append(page)
@@ -637,6 +640,10 @@ def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str],
         for block in blocks:
             if block.kind == 'figure':
                 block.text = (TABLE_MARK if block.table else PICTURE_MARK).format(page=_book_page(store, page, block), file=file)
+        body = [line for line in printed_body(text.lines) if line.kind != 'caption']
+        if first := next((block for block in blocks if block.kind not in ('figure', 'caption')), None):
+            first.joins = True if continues_page(before, body) else False if opens_page(before, body) else None
+        before = body or before
         if blocks:
             pages.append(blocks)
     if complete := getattr(store, 'complete', None):  # a book that can change while the pictures are looked for
@@ -651,7 +658,8 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
     for blocks in pages:
         before = next((block for block in reversed(out) if block.kind not in beside), None)
         first = next((block for block in blocks if block.kind not in beside), None)
-        goes_on = (before and first and before.kind == first.kind == 'text' and first.starts is not True and _open(before.text))
+        goes_on = (before and first and before.kind == first.kind == 'text' and first.starts is not True
+                   and (first.joins or first.joins is None and _open(before.text)))
         for block in blocks:
             if goes_on and block is first:
                 before.text = _ready.join(before.text, block.text)

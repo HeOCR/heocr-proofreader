@@ -28,7 +28,7 @@ from heocr_proofreader.model import Box, Line, Reading, Word, another_block
 from heocr_proofreader.parts import PageJob, Progress, Reader
 from heocr_proofreader.reading._coverage import _components, recover
 from heocr_proofreader.reading._flow import order_columns, ragged_prose, split_rows
-from heocr_proofreader.reading._folio import find_folios
+from heocr_proofreader.reading._folio import _letter_height, find_folios
 from heocr_proofreader.reading._note_marks import add_note_marks
 from heocr_proofreader.reading._shared_calls import share_calls
 from heocr_proofreader.reading._tables import covered, put_back, table_rows, without_doubles
@@ -257,6 +257,40 @@ def _speck(line, lines, gray, normal):
     if height > 6 * normal and (right - left) * gray.width < .5 * height * gray.height:
         return True  # upright, such as the shadow of a binding
     return signs <= 2 and height > 1.2 * normal and _drawn(gray, line.box)
+
+
+def _dirt(line, gray, letter, ink):
+    """Whether a row of no more than three signs is only dirt: every speck is much lower than a letter, or it is much paler
+    than the print of this page. ``letter`` is a letter's height in pixels, ``ink`` how much darker than its paper the print is.
+    Three stars or dots are all of one size, and stay."""
+    import numpy as np
+
+    if sum(char.isalnum() for char in line.text) > 3 or line.words and not any(char.isalnum() for char in line.text):
+        return False
+    with _gray_crop(gray, line.box) as crop:
+        if min(crop.size) < 3:
+            return False
+        parts = [box for box, count in _components(crop) if count >= 3]
+        page = np.asarray(crop, dtype=np.int16)
+    if not parts:
+        return False  # a shadow or a rule: others decide
+    heights = [box[3] - box[1] for box in parts]
+    if max(heights) < .42 * letter:
+        return not (2 <= len(parts) <= 7 and min(heights) >= .7 * max(heights))
+    tall = [page[top:bottom, left:right] for left, top, right, bottom in parts if bottom - top >= .42 * letter]
+    return max(np.percentile(page, 90) - np.percentile(part, 10) for part in tall) < .4 * ink
+
+
+def _print_ink(gray, lines):
+    """How much darker than its paper the print of these rows is."""
+    import numpy as np
+
+    marks = []
+    for line in lines:
+        with _gray_crop(gray, line.box) as crop:
+            if min(crop.size) >= 3:
+                marks.append(float(np.subtract(*np.percentile(np.asarray(crop), (90, 3)))))
+    return statistics.median(marks) if marks else 0
 
 
 def _ornament_line(line, gray, normal):
@@ -831,6 +865,42 @@ def _beside_picture(lines, index, column, margin, tilt):
     return max(*near, begins(line)) if len(near) >= 2 else margin
 
 
+def _corner_folio(lines, gray, normal, spacing, recognize):
+    """A page number with no title beside it, close to the text: the last row, or at the outer corner the first one.
+
+    A paragraph never ends in a short row at the left, and a number alone in the middle is no part of one. At the right edge a
+    number could be the last word of a paragraph ("in the year / 1948"), so there the row before it has to end the paragraph."""
+    rows = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])
+    body = [line for line in rows if len(line.words) > 2]
+    if len(body) < 5:
+        return None
+    left, right = (statistics.median(line.box[side] for line in body) for side in (0, 2))
+    for line, beside in ((rows[-1], rows[-2]), (rows[0], rows[1])):
+        at_foot = line is rows[-1]
+        a, top, b, bottom = line.box
+        others = [other for other in rows if other is not line]
+        if (b - a >= .10 or len(line.words) > 1 or len(line.text) > 5 or not (bottom > .5 if at_foot else top < .25)
+                or any(other.box[3] - .35 * normal > top if at_foot else other.box[1] + .35 * normal < bottom for other in others)
+                or any(_NUMBER.fullmatch(other.text) and abs(other.box[0] - a) < .05 for other in others)):
+            continue
+        number = line.text.strip('.,-–—־ ') if line.text[-1:] not in '.,:;' else line.text
+        if not re.fullmatch('[0-9]{1,4}', number) and recognize:
+            answer = next(iter(_read_margin_crops(gray, recognize, [line.box])), '')
+            number = answer if re.fullmatch('[0-9]{1,4}', answer) else number
+        digits = re.fullmatch('[0-9]{1,4}', number)
+        if not digits and not _NUMBER.fullmatch(number):
+            continue
+        outer = a < left + .06 and b < left + .5 * (right - left)
+        middle = at_foot and abs((a + b) / 2 - (left + right) / 2) < .06
+        closed = (beside.box[0] > left + .08 * (right - left) or beside.text.rstrip('"״”').endswith(('.', '?', '!'))
+                  or abs(line.box[1] - beside.box[1]) > 1.35 * spacing)
+        if outer or middle or at_foot and digits and len(number) < 4 and b > right - .06 and closed:
+            if number != line.text:
+                line.words = [Word(number)]
+            return line
+    return None
+
+
 def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginText, ...] = (),
            recognize=None) -> list[Line]:
     """Only call a line a heading or margin role when its geometry supports it."""
@@ -854,6 +924,12 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             main = [line for line in main if id(line) not in ornaments] or positioned
             if not positioned:
                 return lines
+        ink, letter = _print_ink(gray, main), _letter_height(gray, normal)
+        dirt = {id(line) for line in lines if line.box and _dirt(line, gray, letter, ink)}
+        if dirt and any(id(line) not in dirt for line in positioned):
+            lines[:] = [line for line in lines if id(line) not in dirt]
+            positioned = [line for line in positioned if id(line) not in dirt]
+            main = [line for line in main if id(line) not in dirt] or positioned
         rules = _printed_rules(gray)
         ink_density = statistics.median(_density(gray, line.box) for line in main)
         ink_heights = {id(line): _ink_height(gray, line.box) for line in positioned}
@@ -869,6 +945,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
         if printed:
             folios.add(id(printed[0]))
             headers.update(id(line) for line in printed[1])
+        elif corner := _corner_folio(lines, gray, normal, spacing, recognize):
+            folios.add(id(corner))
         for edge in positioned if not printed else ():
             y = edge.box[1]
             if id(edge) in seen or not (y < .15 or edge.box[3] > .90):

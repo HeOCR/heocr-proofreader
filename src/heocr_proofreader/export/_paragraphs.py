@@ -123,3 +123,19 @@ def continues_page(previous: list[TextLine], current: list[TextLine]) -> bool:
     before_flush, before_indent = _indent_votes(previous, previous_left, previous_right)
     after_flush, after_indent = _indent_votes(current, current_left, current_right)
     return before_indent + after_indent > before_flush + after_flush
+
+
+def opens_page(previous: list[TextLine], current: list[TextLine]) -> bool:
+    """Whether the margins alone show a new paragraph at the top of the page: the last row stops short, and the first one is
+    indented. Then a comma, or a full stop that was not read, does not join them."""
+    if not previous or not current:
+        return False
+    last, first = previous[-1], current[0]
+    if last.kind != 'text' or first.kind != 'text' or not last.box or not first.box or first.starts is False:
+        return False
+    earlier, later = _column_rows(previous[:-1], last.box), _column_rows(current[1:], first.box)
+    if not earlier or not later:
+        return False
+    (last_left, last_right), (left, right) = _edges(earlier[-8:]), _edges(later[:8])
+    return (last.box[0] > last_left + .08 * (last_right - last_left)
+            and _tolerance(right - left) < right - first.box[2] < .3 * (right - left))

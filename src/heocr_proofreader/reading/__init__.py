@@ -1227,17 +1227,15 @@ def _large_type(lines, normal) -> set:
     return {id(line) for line in rows if line.box[3] - line.box[1] > 1.5 * normal and wide[id(line)] > 1.25 * usual}
 
 
-def _line_reader_options(job) -> dict:
-    """Only modern print may use heocr's line reader for scans (issue #107).
+def _line_reader_options() -> dict:
+    """heocr's own line reader stays off: the ordinary reader reads with Tesseract.
 
-    heocr falls back to the other print models when a bundled one is missing, ``modern-documents`` among them; once pages
-    count as scans the line reader could then read an old, pointed or unknown book. Older heocr versions have no such
-    option, so it is passed only when ``heocr.extract`` takes it.
+    n2 reads whole rows too, and the two make the same mistakes: a maqaf read as a hyphen, for example. A word that both misread
+    has no mark, so the proofreader is not told of it. Tesseract errs in other places. The line reader also makes a page slower, and it
+    could read an old, pointed or unknown book (issue #107). Older heocr versions have no such option.
     """
     import heocr
-    if job.print != 'modern' and 'ocr_line_reader' in signature(heocr.extract).parameters:
-        return {'ocr_line_reader': False}
-    return {}
+    return {'ocr_line_reader': False} if 'ocr_line_reader' in signature(heocr.extract).parameters else {}
 
 
 class _Teller:
@@ -1398,7 +1396,7 @@ class Heocr:
 
         def read(**more):
             return heocr.extract(str(job.scan.resolve()), tesseract=tesseract(), convert=False,
-                                 repairs=False, ocr_model=model, **_line_reader_options(job), **(tell or {}), **more)
+                                 repairs=False, ocr_model=model, **_line_reader_options(), **(tell or {}), **more)
 
         return _in_columns(job, read(**({'ocr_photo_pieces': False} if job.print == 'pointed' else {})), read)
 
@@ -1709,7 +1707,7 @@ class HeocrN2(Heocr):
             options['crnn_word_confidence'] = True
         if job.print == 'pointed':
             options['ocr_photo_pieces'] = False
-        options.update(_line_reader_options(job), **(tell or {}))
+        options.update(_line_reader_options(), **(tell or {}))
         _share_n2_session(digest)
 
         def read(**more):

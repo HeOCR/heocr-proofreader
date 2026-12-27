@@ -245,8 +245,8 @@ def test_a_page_of_plain_prose_is_read_once(monkeypatch, tmp_path):
         assert len(asked) == readings
 
 
-def test_only_modern_print_may_use_the_line_reader(monkeypatch, tmp_path):
-    """Issue #107: old, pointed and unknown books never get heocr's line reader, whatever models are missing."""
+def test_the_ordinary_reader_never_uses_the_line_reader(monkeypatch, tmp_path):
+    """n2 reads whole rows already, and two such readers hide each other's mistakes. Issue #107: nor may it read an old or pointed book."""
     from types import SimpleNamespace as N
     import heocr
 
@@ -263,7 +263,7 @@ def test_only_modern_print_may_use_the_line_reader(monkeypatch, tmp_path):
     for kind in ('modern', 'old', 'pointed', 'unknown'):
         asked.clear()
         reading.Heocr()._extract(PageJob('p', scan, print=kind), reading.PRINT_MODELS[kind])
-        assert asked and all(a == (kind == 'modern') for a in asked), kind
+        assert asked and not any(asked), kind
 
     asked.clear()
     monkeypatch.setattr(heocr, 'extract', lambda path, **k: asked.append(k) or page)  # An older heocr: no such option.

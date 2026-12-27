@@ -89,7 +89,10 @@ Large type on its side, such as a quotation between two columns, is found by its
 strip on the scan (`reading/_sideways.py`), turned upright and read. It becomes a
 paragraph of its own after a finished sentence of the text to its right. When fewer than
 six in ten of its letters are in known words, the page stays as it was read.
-Small type on its side, such as a photographer's name, is not read.
+Small type on its side is read when it stands along the edge of a photograph, as the
+photographer's name does. It is made larger first, and becomes a caption after the
+caption of the picture. Nearly all of it has to be Hebrew letters, and three in ten in
+known words. Other small type on its side is not read.
 
 A page number on a dark or coloured disc is looked for inside the disc, in the
 outer tenth of the page, and is read as black on white.

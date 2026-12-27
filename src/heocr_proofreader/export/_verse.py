@@ -102,6 +102,22 @@ def _halves(rows: list[TextLine]) -> dict[str, int]:
     return out
 
 
+def _even_gaps(rows: list[TextLine]) -> dict[str, int]:
+    """The halves of a poem whose left halves begin where the right ones end: nearly every row has one gap that is much wider than
+    its others, and in all of them it is as wide."""
+    widest = {}
+    for row in rows:
+        gaps = sorted(((right.box[0] - left.box[2], i) for i, (right, left) in enumerate(zip(tokens, tokens[1:]), 1)), reverse=True) if (
+            row.box and len(tokens := [token for token in row.tokens if token.text.strip()]) >= 3 and all(token.box for token in tokens)) else []
+        if gaps and gaps[0][0] >= .6 * (row.box[3] - row.box[1]) and gaps[0][0] >= 1.8 * gaps[1][0]:
+            widest[row.id] = gaps[0]
+    if len(widest) < 4:
+        return {}
+    usual = median(gap for gap, _ in widest.values())
+    even = {ident: index for ident, (gap, index) in widest.items() if abs(gap - usual) <= .01}
+    return even if len(even) >= max(4, .8 * len(rows)) else {}
+
+
 def _marker(line: TextLine, following: TextLine | None) -> bool:
     value = line.text.strip()
     beside_verse = (following and following.kind == 'verse' and line.box and following.box
@@ -167,4 +183,6 @@ def printed_rows(lines: list[TextLine]) -> tuple[list[TextLine], dict[str, int],
         own = list(own)
         if verse and not any(row.id in splits for row in own):
             splits.update(_halves(own))
+        if verse:
+            splits.update({ident: index for ident, index in _even_gaps(own).items() if ident not in splits})
     return rows, splits, markers

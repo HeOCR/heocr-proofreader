@@ -239,3 +239,21 @@ def test_the_rows_of_a_poem_tell_together_where_its_halves_part():
     assert not printed_rows(poem(4, 0))[1]
     assert not printed_rows(poem(2, .08))[1]  # two rows can be chance
     assert not printed_rows(poem(4, .08, exact=False))[1]  # places that nobody measured
+
+
+def test_a_narrow_white_that_is_as_wide_in_every_row_parts_the_halves():
+    """The left half begins where the right one ends, so the white stands elsewhere in every row."""
+    def rows(whites, counts=(2, 4, 3, 2, 4)):
+        out = []
+        for i, (white, count) in enumerate(zip(whites, counts)):
+            tokens, x = [], .85
+            for j in range(6):
+                x -= white if j == count else .008
+                tokens.append(Token(f'{i}-{j}', 'הנמל', box=(x - .07, .1 + .03 * i, x, .12 + .03 * i), exact=True))
+                x -= .07
+            out.append(TextLine(f'v{i}', tokens, kind='verse', box=(x, .1 + .03 * i, .85, .12 + .03 * i)))
+        return out
+
+    assert printed_rows(rows([.04] * 5))[1] == {'v0': 2, 'v1': 4, 'v2': 3, 'v3': 2, 'v4': 4}
+    assert not printed_rows(rows([.014, .04, .014, .03, .02]))[1]  # not as wide in each
+    assert not printed_rows(rows([.04] * 3))[1]

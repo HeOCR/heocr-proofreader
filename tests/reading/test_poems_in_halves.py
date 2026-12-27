@@ -5,7 +5,7 @@ import random
 from PIL import Image, ImageDraw
 
 from heocr_proofreader.model import Line, Word
-from heocr_proofreader.reading._halves import halved, paired, verse_in_halves, without_poems
+from heocr_proofreader.reading._halves import halved, mixed, paired, verse_in_halves, without_poems
 from heocr_proofreader.reading import layout
 
 WIDE, HIGH, ROW, TALL = 1000, 1400, 44, 26
@@ -54,6 +54,30 @@ def test_the_rows_of_a_poem_are_found_between_prose():
     for seed in range(20):
         rng = random.Random(seed)
         assert found(prose(rng, 6) + poem(rng, 8) + prose(rng, 6)) == [list(range(6, 14))]
+
+
+def uneven(rng, count, white=60, at=None):
+    """The left half begins after a white from the end of the right one, or at one place; both halves end anywhere."""
+    def half(right):
+        out = []
+        for _ in range(rng.choice((3, 4, 5))):
+            wide = rng.uniform(45, 80)
+            out.append((right - wide, right))
+            right -= wide + 9
+        return out
+    rows = []
+    for _ in range(count):
+        right = half(900)
+        rows.append(right + half(at or right[-1][0] - white))
+    return rows
+
+
+def test_a_white_that_goes_to_and_fro_but_is_always_as_wide():
+    for seed in range(20):
+        rng = random.Random(seed)
+        assert found(prose(rng, 6) + uneven(rng, 8) + prose(rng, 6)) == [list(range(6, 14))]
+    rng = random.Random(2)
+    assert not found([row for white in (30, 60, 90, 120) * 2 for row in uneven(rng, 1, white)])
 
 
 def test_prose_a_table_and_a_list_of_contents_are_no_poem():
@@ -108,7 +132,37 @@ def test_halves_that_were_read_as_two_columns_are_rows_again():
     assert [line.text for line in lines] == [' '.join(i + half + j for half in 'אב' for j in 'קרש') for i in 'גדהוזח']
     columns = [words(rng, 540, 900, 5) + words(rng, 100, 460, 5) for _ in range(12)]  # prose is set close
     image, lines = apart(columns)
-    assert not paired(lines, image, TALL / HIGH, ROW / HIGH)
+    assert not paired(lines, image, TALL / HIGH, ROW / HIGH) and not mixed(lines, image, TALL / HIGH, ROW / HIGH)
+
+
+def test_some_rows_read_whole_and_some_in_two_halves():
+    rng = random.Random(8)
+    rows = uneven(rng, 10, at=480)
+    image, whole = page(rows)
+    _, halves = apart(rows)
+    lines = [halves[i] if i % 3 == 1 else line for i, line in enumerate(whole)] + [halves[10 + i] for i in range(10) if i % 3 == 1]
+    assert verse_in_halves(lines, image, TALL / HIGH, ROW / HIGH)
+    assert [len(line.words) for line in lines] == [len(row) for row in rows] and {line.kind for line in lines} == {'verse'}
+    assert all(sum(word.box[0] > .48 for word in line.words) == sum(a > 480 for a, _ in row) for line, row in zip(lines, rows))
+
+
+def test_halves_read_apart_whose_white_goes_to_and_fro():
+    """Between two columns the white never does, so the words may stand close."""
+    rows = uneven(random.Random(11), 7)
+    image, lines = page(rows)
+    split = []
+    for line, row in zip(lines, rows):
+        at = next(i for i in range(1, len(row)) if row[i - 1][0] - row[i][1] > 40)
+        for words_of, own in ((line.words[:at], row[:at]), (line.words[at:], row[at:])):
+            split.append(Line(words=words_of, box=(own[-1][0] / WIDE, line.box[1], own[0][1] / WIDE, line.box[3])))
+    split = split[::2] + split[1::2]
+    assert verse_in_halves(split, image, TALL / HIGH, ROW / HIGH) and [len(line.words) for line in split] == [len(row) for row in rows]
+
+
+def test_prose_under_such_a_poem_stays_prose():
+    rng = random.Random(12)
+    image, lines = page(uneven(rng, 12) + prose(rng, 3) + [words(rng, 500, 900, 4)])
+    assert [line.kind for line in layout(lines, image)] == ['verse'] * 12 + ['text'] * 4
 
 
 def test_a_stanza_is_no_table():

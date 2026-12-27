@@ -108,6 +108,23 @@ def test_a_table_goes_back_between_the_lines_around_it():
     assert _tables.covered(scan, []) is scan
 
 
+def test_a_quotation_between_two_columns_that_were_taken_for_a_table_stays():
+    """It lies on the rows of the table, whose cells are read without it. It was gone from the page, without a mark."""
+    def line(text, box):
+        return Line([Word(word) for word in text.split()], box=box)
+
+    def row(top, right, left):
+        words = [*spread_words(right, (.5, top, .9, top + .014)), *spread_words(left, (.1, top, .5, top + .014))]
+        return Line(words, box=(.1, top, .9, top + .014))
+
+    texts = [('הסירה חזרה אל', 'הנמל לפני הערב'), ('והילדים רצו', 'לראות את הדגים'), ('שבתוך הרשת', 'הגדולה והכבדה')]
+    found = [_tables.Rows(None, [row(.66 + .02 * i, *pair) for i, pair in enumerate(texts)])]
+    quotation = line('הערב ירד על הנמל', (.31, .672, .71, .70))
+    again = line('והילדים רצו', (.6, .68, .9, .694))  # with the white beside it
+    other = line('והילדימ רצו', (.74, .68, .9, .694))  # the same print, read in another way
+    assert _tables.without_doubles([quotation, again, other], found) == [quotation]
+
+
 def test_a_page_of_text_and_a_frame_have_no_table():
     scan = Image.new('L', (1000, 1400), 245)
     draw = ImageDraw.Draw(scan)

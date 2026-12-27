@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from difflib import get_close_matches
 
 from .. import tables
 from ..model import Line
@@ -183,13 +184,20 @@ def covered(image, found: list[Rows]):
 
 
 def without_doubles(lines: list[Line], found: list[Rows]) -> list[Line]:
-    """heocr can read the open side of a table as text of its own. What the tables' lines have already is left out."""
+    """heocr can read the open side of a table as text of its own. What the tables' lines have already is left out: a line that lies on
+    their rows and says about the same as they do. Two columns can be taken for a table: what is printed between them, as a large
+    quotation, lies on its rows too, but is read nowhere else. Where in a wide cell its words stand is not known, so the words decide."""
     def shared(a, b):
         return max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
 
-    own = [line.box for rows in found for line in rows.lines]
-    return [line for line in lines if not line.box or not own
-            or sum(shared(line.box, box) for box in own) < .5 * (line.box[2] - line.box[0]) * (line.box[3] - line.box[1])]
+    def double(line):
+        on = [own for rows in found for own in rows.lines if own.box and shared(line.box, own.box)]
+        if sum(shared(line.box, own.box) for own in on) < .5 * (line.box[2] - line.box[0]) * (line.box[3] - line.box[1]):
+            return False
+        words, told = {word for own in on for word in own.text.split()}, line.text.split()
+        return not told or 2 * sum(bool(get_close_matches(word, words, 1, .7)) for word in told) > len(told)
+
+    return [line for line in lines if not line.box or not found or not double(line)]
 
 
 def _around(boxes):

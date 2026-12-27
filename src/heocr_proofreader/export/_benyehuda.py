@@ -82,7 +82,7 @@ class Blk:
     image: bytes = b''  # a 'figure': the picture as JPEG; empty when its place is marked with the text
     table: bool = False  # a 'figure': a ruled table that was not read
     size: tuple[int, int] = (0, 0)  # and its size in pixels
-    cells: list[list[tuple[str, int]]] = field(default_factory=list)  # a 'table': of each row, from the right, the texts and their columns
+    cells: list[list[tuple[str, int, str]]] = field(default_factory=list)  # a 'table': of each row, from the right: text, columns, and '', 'restart' or 'continue' (rows)
     widths: list[float] = field(default_factory=list)  # and how wide the columns are, from the right
 
 
@@ -330,11 +330,12 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
                 text = ''
                 for piece in texts.get((row, first), ()):
                     text = _ready.join(text, piece) if text else piece
-                cells[-1].append((tidy(text), last - first + 1))
+                top, foot = table.spans[row, first]
+                cells[-1].append((tidy(text), last - first + 1, '' if top == foot else 'restart' if row == top else 'continue'))
         x0, y0, x1, y1 = table.box
         middle = table.rows // 2
         widths = [box[2] - box[0] for box in (table.cell_box(middle, col) for col in reversed(range(table.cols)))]
-        return Blk('table', '\n'.join(' | '.join(text for text, _ in row) for row in cells), y=y0, end=y1, x=(x0, x1), cells=cells, widths=widths)
+        return Blk('table', '\n'.join(' | '.join(text for text, *_ in row) for row in cells), y=y0, end=y1, x=(x0, x1), cells=cells, widths=widths)
 
     blocks: list[Blk] = []
 
@@ -821,8 +822,9 @@ def _table(block: Blk, used: list) -> str:
     rows = ''
     for row in block.cells:
         rows, at = rows + '<w:tr>', 0
-        for text, columns in row:
+        for text, columns, rows_on in row:
             span = f'<w:gridSpan w:val="{columns}"/>' if columns > 1 else ''
+            span += f'<w:vMerge w:val="{rows_on}"/>' if rows_on else ''
             rows += (f'<w:tc><w:tcPr><w:tcW w:w="{sum(widths[at:at + columns])}" w:type="dxa"/>{span}</w:tcPr>'
                      + _para(_inline(text, used), after=0) + '</w:tc>')
             at += columns

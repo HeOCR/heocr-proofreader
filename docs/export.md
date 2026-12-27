@@ -111,9 +111,10 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   or say that something the app found is no picture. What they said goes before what is found there (`pictures.py`), and the rows inside
   a marked picture are left out of every kind of export.
 - A ruled table (rules in both directions; the sides can be open) is a Word table, as section 10 asks, its first column on the right. A
-  cell over several columns is one cell; one over several rows is not known. In the text file a row is a line, with ` | ` between the
+  cell over several columns or several rows is one cell: no rule parts it from the next. A rule that goes only from one upright rule to
+  another counts, but a line under a word does not. In the text file a row is a line, with ` | ` between the
   cells. heocr gives the words of the cells; `reading/_tables.py` puts them in the page's text, a row to a line, or a line for every
-  printed line of a cell. Nothing about the table is saved with the page: the export finds the rules on the scan again (`tables.py`) and
+  printed line of a cell. A cell over several rows has a line of its own. Nothing about the table is saved with the page: the export finds the rules on the scan again (`tables.py`) and
   sees which word stands between which (`export/_tables.py`). In a draft made before beta.38 the places of the words are only guessed;
   such a table stays text until its page is read again.
 - When most cells of a table were not read, a red mark `טבלה 12 קובץ 4` (`TABLE_MARK`) says that a table is to be typed there, also when

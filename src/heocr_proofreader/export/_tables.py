@@ -3,12 +3,12 @@ from __future__ import annotations
 
 
 def cells_of(table, lines, skip) -> dict[int, list[tuple[int, int]]]:
-    """For each line of the table the cells of its words (row, and the first column of the cell from the left). Nothing when most
+    """For each line of the table the cells of its words (its first row, and its first column from the left). Nothing when most
     cells are empty, or when the words' places are only estimated and run over the rules: then it is not known what is in which
     cell, and the lines stay text."""
     if not table.is_read(lines):
         return {}
-    first = {(row, col): (row, piece[0]) for row in range(table.rows) for piece in table.pieces(row) for col in range(piece[0], piece[1] + 1)}
+    first = {(row, col): (table.spans[row, piece[0]][0], piece[0]) for row in range(table.rows) for piece in table.pieces(row) for col in range(piece[0], piece[1] + 1)}
     out: dict[int, list[tuple[int, int]]] = {}
     words = across = steps = tight = 0
 

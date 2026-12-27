@@ -16,7 +16,8 @@ class Rows:
 
 def table_rows(document, image, spread, recognize) -> list[Rows]:
     """For each table of the page its lines, from the top down. A table's row is one line, its words in their cells. When a cell of
-    the row has more than one printed line, every cell has lines of its own. ``paragraph`` tells them apart: one for a row or a cell.
+    the row has more than one printed line, every cell has lines of its own, and a cell over several rows always has. ``paragraph``
+    tells them apart: one for a row or a cell.
     ``spread`` puts the words of a text into a box. ``recognize`` reads the cells that heocr left empty though there is print in them,
     and those it does not know, as in a column that is open at the side."""
     blocks = [block for block in document.blocks if getattr(block, 'kind', '') == 'table' and block.cells]
@@ -47,7 +48,7 @@ def _lines(block, box, found, gray, spread, read) -> Rows:
     lines, number = [], 0
     for r in range(table.rows):
         row = block.cells[r - first_row] if 0 <= r - first_row < len(block.cells) else ()
-        cells, known, at = [], set(), 0
+        cells, known, at, tall = [], set(), 0, set()
         for cell in row:
             left = at if block.direction == 'ltr' else width - at - cell.colspan
             at += cell.colspan
@@ -58,18 +59,32 @@ def _lines(block, box, found, gray, spread, read) -> Rows:
                     table.cell_box(r, first_col + left))
                 step = (place[3] - place[1]) / len(texts)
                 cells.append([(text, (place[0], place[1] + n * step, place[2], place[1] + (n + 1) * step)) for n, text in enumerate(texts)])
+                if _over_rows(table, r, first_col + left):
+                    tall.add(id(cells[-1]))
         empty = set(range(table.cols)) - known
         for first, last in table.pieces(r):
-            if empty.issuperset(range(first, last + 1)):
-                box = _around((table.cell_box(r, first), table.cell_box(r, last)))
+            top, foot = table.spans[r, first]
+            if r == top and empty.issuperset(range(first, last + 1)):
+                box = _around((table.cell_box(top, first), table.cell_box(foot, last)))
                 if cell := [(text, place) for place, text in read(_printed_rows(gray, box))]:
                     cells.append(cell)
+                    if foot > top:
+                        tall.add(id(cell))
         cells.sort(key=lambda cell: cell[0][1][0], reverse=block.direction != 'ltr')
-        if all(len(cell) == 1 for cell in cells):
-            words = [word for (text, place), in cells for word in spread(text, place)]
-            if words:
-                lines.append(Line(words, box=_around(word.box for word in words), paragraph=number))
-                number += 1
+        if all(len(cell) == 1 for cell in cells if id(cell) not in tall):
+            groups: list[list] = []  # the cells between two that go over several rows are one line
+            for cell in cells:
+                if groups and id(cell) not in tall and id(groups[-1][-1]) not in tall:
+                    groups[-1].append(cell)
+                else:
+                    groups.append([cell])
+            for group in groups:
+                if id(group[0]) in tall:
+                    lines += [Line(spread(text, place), box=place, paragraph=number) for text, place in group[0]]
+                    number += 1
+                elif words := [word for (text, place), in group for word in spread(text, place)]:
+                    lines.append(Line(words, box=_around(word.box for word in words), paragraph=number))
+                    number += 1
             continue
         for cell in cells:
             lines += [Line(spread(text, place), box=place, paragraph=number) for text, place in cell]
@@ -81,6 +96,9 @@ def _places(box, found, rows: int, cols: int):
     """The rules that heocr's table stands between, and its first row and column there. When they do not agree with heocr's count of
     rows and columns, all rows have the same height and all columns the same width."""
     x0, y0, x1, y1 = box
+    for table in found:  # heocr's box goes round the words, and in a wide column these can stand at one side
+        if (table.rows, table.cols) == (rows, cols) and table.cell((x0 + x1) / 2, (y0 + y1) / 2):
+            return table, 0, 0
     for table in found:
         own_rows = [row for row in range(table.rows) if y0 < _middle(table.cell_box(row, table.cols // 2), 1) < y1]
         own_cols = [col for col in range(table.cols) if x0 < _middle(table.cell_box(table.rows // 2, col), 0) < x1]
@@ -95,13 +113,20 @@ def _middle(box, side: int) -> float:
     return (box[side] + box[side + 2]) / 2
 
 
+def _over_rows(table, row: int, col: int) -> bool:
+    first = next(first for first, last in table.pieces(row) if first <= col <= last)
+    top, foot = table.spans[row, first]
+    return foot > top
+
+
 def _wide_box(table, row: int, first: int, last: int):
     """The box of a cell with the ones it goes on into."""
     while first > 0 and (row, first - 1) in table.joined:
         first -= 1
     while (row, last) in table.joined:
         last += 1
-    return _around((table.cell_box(row, first), table.cell_box(row, last)))
+    top, foot = table.spans.get((row, first), (row, row))
+    return _around((table.cell_box(top, first), table.cell_box(foot, last)))
 
 
 def _within(box):

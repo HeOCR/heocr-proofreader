@@ -64,11 +64,12 @@ def parts(services: bool = True, **replace) -> Parts:
     return Parts(**{**used, **replace})
 
 
-def open_madeup(folder: Path, settings: Settings | None = None, families: tuple[str, ...] = ("heocr",), services: bool = True, **book) -> Session:
-    """The made-up book, opened in ``folder`` with canned readers."""
+def open_madeup(folder: Path, settings: Settings | None = None, families: tuple[str, ...] = ("heocr",), services: bool = True, local: bool = True, **book) -> Session:
+    """The made-up book, opened in ``folder`` with canned readers; with ``local=False``, without heocr's."""
     store = intake.create_book(SCANS, folder, "ספר לדוגמה")
     store.change_book(families=list(families), **book)
-    return Session(store, settings or Settings(), parts=parts(services))
+    used = {} if local else {"reading": SimpleNamespace(local_readers=lambda: [])}
+    return Session(store, settings or Settings(), parts=parts(services, **used))
 
 
 def wait_for(what, seconds: float = 20.0) -> None:

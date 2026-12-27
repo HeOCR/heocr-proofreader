@@ -263,7 +263,7 @@ def test_lines_are_put_in_split_and_joined_with_undo(tmp_path):
 
 
 def test_a_page_that_nobody_could_read_is_typed_by_hand(tmp_path):
-    session = open_madeup(tmp_path, services=False)
+    session = open_madeup(tmp_path, services=False, local=False)  # a reading that comes in between would add its lines
     try:
         session.store.change_page(PAGES[2], state="open")
         assert session.page_view(PAGES[2])["text"] is None

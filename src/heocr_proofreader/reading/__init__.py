@@ -36,6 +36,7 @@ from heocr_proofreader.reading._shared_calls import share_calls
 from heocr_proofreader.reading._sideways import put_beside, sideways
 from heocr_proofreader.reading._tables import covered, put_back, table_rows, without_doubles
 from heocr_proofreader.reading._type import SQUARE, Print, coloured, differ
+from heocr_proofreader.reading._under import under_pictures
 
 RESOURCES = Path(__file__).resolve().parent.parent / 'resources'
 os.environ['HEOCR_MODELS'] = str(RESOURCES / 'models')
@@ -1484,6 +1485,7 @@ class Heocr:
                 recover(without_pictures(covered(image, rows), art), lines, recognize, cancel, pointed=job.print == 'pointed')
                 lines[:] = over_each_other(lines, image, read)
                 strips = sideways(lines, image, recognize)
+                lines[:] = under_pictures(lines, image, art, read)
                 if cancel.is_set():
                     return Reading(self.id, self.family, 'failed', reason='cancelled')
                 self._layout(job.page, lines, image, recognize, art)

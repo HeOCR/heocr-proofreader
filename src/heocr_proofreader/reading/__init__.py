@@ -1139,6 +1139,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 _whole_rows(lines, captions + [line for line in lines if line.box and not line.words and any(
                     abs(line.box[1] + line.box[3] - other.box[1] - other.box[3]) < normal for other in captions)], gray, recognize, normal)
 
+    with image.convert('L') as gray:
+        halves = verse_in_halves(lines, gray, normal, spacing)
     full = _full_rows(lines)
     _verse_runs(lines, spacing, full)
     stanzas = poem_groups(lines)
@@ -1146,10 +1148,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     for group in stanzas:
         for line in group:
             line.kind = 'verse'
-    if not full:
+    if not full and not halves:  # the other rows of a page with such a poem can well be prose
         _verse_page(lines, normal, spacing)
-    with image.convert('L') as gray:
-        verse_in_halves(lines, gray, normal, spacing)
     column = order_columns(lines)
     ragged_prose(lines, column)
     prose_in_columns(lines, column, below_rule)

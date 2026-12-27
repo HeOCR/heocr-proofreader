@@ -64,12 +64,16 @@ need a stable interior gap and uneven outer ends on both sides. Prose columns
 with a few short paragraph endings stay as text. A poem whose halves fill
 the width of the page is known by its white (`reading/_halves.py`): in four or
 more rows the left half begins at one place near the middle, with white before
-it as wide as a letter is high, and no other white of the rows does so. When
-such halves were read as two columns, they are joined to rows again only if
-most of their words stand far apart. When heocr took them for tables without
-rules, they become rows of the page again. Rows of which many have digits or
-Latin letters are a form or a table, not verse. A poem in two halves with an
-uneven left edge that was read as two columns stays as it was read.
+it as wide as a letter is high, and no other white of the rows does so. In
+other books the left half begins where the right one ends: then the white
+stands elsewhere in every row, but it is as wide in all of them and much wider
+than the others of its row. When such halves were read as two columns, they
+are joined to rows again only if most of their words stand far apart, if the
+white goes to and fro, or if as many rows of the poem were read whole. When
+heocr took them for tables without rules, they become rows of the page again.
+Rows of which many have digits or Latin letters are a form or a table, not
+verse. This is looked for before the shape of the rows is judged, and on a
+page with such a poem only runs of uneven rows are verse besides it.
 A folio and running title can share a row when the scan shows a clear gap
 between the page edge and the title. A small note block can
 start well above the bottom margin when a printed rule or a marked line after

@@ -126,6 +126,8 @@ crops; when they cannot be read, the row stays as it was. heocr can give the tex
 Without printed rules that is no table, and its rows go back to their columns.
 Beside a quotation in large type the white strip is looked for in the rows over and under it. A small row that lies inside a row of
 large type is dropped: it is the feet or the heads of its letters, read once more.
+A photo of a page can have a shadow on it as dark as a picture. A picture has an edge, and into a shadow the paper darkens little by
+little: what can be reached from the light paper without a step is paper.
 
 `reading/_flow.py` puts the columns in order. Captions, labels of a drawing and quotations set upright stand after the text of their
 column, not inside a sentence. In a column a new paragraph also begins at a black square (`■`, kept in the text), and after the end of a

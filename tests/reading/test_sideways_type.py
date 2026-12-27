@@ -4,7 +4,8 @@ import pytest
 from PIL import Image, ImageDraw
 
 from heocr_proofreader.model import Line, Word
-from heocr_proofreader.reading._sideways import put_beside, sideways
+from heocr_proofreader.reading._apart import pictures
+from heocr_proofreader.reading._sideways import credits_beside, put_beside, sideways
 
 WIDE, HIGH = 1000, 1400
 
@@ -100,3 +101,54 @@ def test_it_stands_after_the_end_of_a_sentence():
     strips = sideways(lines, image, reader)
     put_beside(lines, strips)
     assert lines[10] is strips[0][0]
+
+
+def with_a_photograph(up=True):
+    """A dark picture in the left column with a caption under it, and small letters on their side along its right edge."""
+    image, lines = page(strip=False)
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((60, 110, 460, 700), fill='white')
+    draw.rectangle((80, 120, 400, 520), fill=(60, 50, 40))
+    lines[:] = [line for line in lines if not (line.box[0] < .3 and line.box[1] < .5)]
+    with Image.new('RGB', (200, 10), 'white') as row:
+        ImageDraw.Draw(row).rectangle((0, 0, 2, 2), fill=(20, 60, 90))  # the end of the row, at its left
+        for at in range(5, 195, 10):
+            ImageDraw.Draw(row).rectangle((at, 0, at + 6, 9), fill=(20, 60, 90))
+        with row.rotate(90 if up else -90, expand=True) as turned:
+            image.paste(turned, (410, 130))
+    return image, lines
+
+
+def credit(crops):
+    """Reads a crop that is upright and large enough: the small mark stands at the top left of the row."""
+    out = []
+    for crop in crops:
+        gray = crop.convert('L')
+        box = gray.point([255 if value < 128 else 0 for value in range(256)]).getbbox()
+        mark = gray.crop((box[0], box[1], box[0] + 6, box[3]))
+        upright = mark.getpixel((3, 3)) < 128 and mark.getpixel((3, mark.height - 4)) > 128
+        out.append('צילום: דנה הלוי' if gray.width > gray.height and box[3] - box[1] >= 24 and upright else '5 0 8 טס x 0')
+    return out
+
+
+@pytest.mark.parametrize('up', [True, False])
+def test_the_name_of_a_photographer_is_a_caption_after_the_caption_of_the_picture(up):
+    image, lines = with_a_photograph(up)
+    art = pictures(image)
+    strips = credits_beside(lines, image, credit, art)
+    (strip,), = strips
+    assert (strip.text, strip.kind) == ('צילום: דנה הלוי', 'caption') and .4 < strip.box[0] < strip.box[2] < .43
+    under = Line([Word('הנמל'), Word('בערב')], box=(.1, .385, .4, .4), kind='caption', paragraph=9)
+    lines.insert(12, under)  # as the layout leaves it, inside the text
+    put_beside(lines, strips, art)
+    assert lines[13] is strip and strip.paragraph not in (under.paragraph, lines[14].paragraph)
+
+
+def test_a_picture_without_a_name_beside_it_stays_as_it_is():
+    image, lines = with_a_photograph()
+    before = list(lines)
+    art = pictures(image)
+    assert credits_beside(lines, image, lambda crops: ['5 0 8 טס x 0'] * len(crops), art) == [] and lines == before
+    assert credits_beside(lines, image, None, art) == [] == credits_beside(lines, image, credit, None)
+    ImageDraw.Draw(image).rectangle((405, 120, 425, 340), fill='white')
+    assert credits_beside(lines, image, credit, art) == []

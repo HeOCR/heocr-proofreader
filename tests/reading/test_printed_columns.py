@@ -6,7 +6,7 @@ from PIL import Image
 
 from heocr_proofreader import reading
 from heocr_proofreader.model import Line, Word
-from heocr_proofreader.reading._flow import order_columns, ragged_prose
+from heocr_proofreader.reading._flow import order_columns, ragged_prose, wide_prose
 
 TEXT = 'הגשם ירד על הבתים בכפר הקטן'
 
@@ -113,6 +113,33 @@ def test_verse_in_a_column_stays_verse():
         left[i].kind = 'verse'
     ragged_prose([*right, *left], {id(line): (side,) for side, rows in ((1, right), (-1, left)) for line in rows})
     assert [line.kind for line in left[10:16]] == ['verse'] * 6
+
+
+def wide(lefts, ends=(), gaps=(), centred=False):
+    """Rows of verse as wide as a page: their left ends, the rows that end a sentence, and the rows with white over them."""
+    y, rows = .1, []
+    for i, left in enumerate(lefts):
+        y += .032 if i in gaps else .02
+        rows.append(printed('אבגד הוזח טיכל מנסע פצקר' + '.' * (i in ends), y, left, 1 - left if centred else .82))
+        rows[-1].kind = 'verse'
+    return rows
+
+
+def test_a_report_with_uneven_left_ends_is_no_verse():
+    """Titles, full rows and the short ends of paragraphs. The rows of an office page came out as a poem."""
+    rows = wide([.6, .2, .23, .5, .65, .21, .2, .24, .4, .2, .22, .6], ends=(3, 8, 11), gaps=(4, 9))
+    wide_prose(rows)
+    assert {line.kind for line in rows} == {'text'}
+
+
+@pytest.mark.parametrize('rows', [
+    wide([.2, .4, .22, .38, .25, .41, .21, .37], ends=(3, 7), gaps=(4,)),  # rows that end where the poet ended them
+    wide([.4, .42, .41, .43, .4, .42, .41, .43], ends=(3, 7), gaps=(4,)),  # narrow, and of one length
+    wide([.2, .23, .21, .26, .2, .24, .19, .25], centred=True),
+])
+def test_wide_or_even_verse_stays_verse(rows):
+    wide_prose(rows)
+    assert {line.kind for line in rows} == {'verse'}
 
 
 def test_verse_in_two_short_halves_is_read_row_by_row():

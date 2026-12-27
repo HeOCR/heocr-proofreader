@@ -329,6 +329,35 @@ def ragged_prose(lines, columns):
                     line.kind = 'text'
 
 
+def wide_prose(lines) -> None:
+    """The same for prose over the width of the page, as in a letter or a report: its rows are wider than most verse, and nearly every
+    row is full, ends a paragraph or is the title of one. Of 3000 pages of poems, by the lengths of their lines, 3 were so in ordinary
+    type and 7 in large."""
+    rows = [line for line in lines if line.box and line.words]
+    runs = [list(group) for verse, group in groupby(rows, key=lambda line: line.kind == 'verse') if verse]
+    runs = [run for run in runs if max(line.box[2] - line.box[0] for line in run) >= .55]
+    pairs = [pair for run in runs for pair in zip(run, run[1:]) if pair[1].box[1] > pair[0].box[1]]
+    if len(pairs) < 4:
+        return
+    edge = quantiles((line.box[0] for run in runs for line in run), n=10)[0]
+    step = 1.25 * median(after.box[1] - line.box[1] for line, after in pairs)
+    widest = max(line.box[2] - line.box[0] for run in runs for line in run)
+    above = {id(after): after.box[1] - line.box[1] for line, after in zip(rows, rows[1:])}
+    full = early = titles = 0
+    for line, after in pairs:
+        if _no_room(line, after, edge):
+            full += 1
+        elif not 0 < above.get(id(line), 0) <= step and line.box[2] - line.box[0] < .55 * widest:
+            titles += 1  # over a paragraph, after white
+        elif after.box[1] - line.box[1] <= step and not line.text.rstrip('"”\'’״) ').endswith(('.', '?', '!', ':', ';')):
+            early += 1
+    below = sum(abs(line.box[2] - after.box[2]) <= .02 for line, after in pairs)  # not rows set in the middle
+    if full >= .5 * (len(pairs) - titles) and early <= .1 * len(pairs) and below >= .6 * len(pairs):
+        for run in runs:
+            for line in run:
+                line.kind = 'text'
+
+
 def prose_in_columns(lines, columns, below_rule=()):
     """Beside a picture the rows of a column are short, like verse, and can look like notes under it. Verse has white over it or under
     it. Rows that go on from the text of their column, at the same distance, are text; the ids in ``below_rule`` are notes for sure."""

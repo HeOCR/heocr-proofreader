@@ -61,7 +61,11 @@ scratch folder without treating those pages as ground truth.
 Heading recognition requires an isolated line and larger or visibly heavier
 type. Verse needs several uneven line ends across a stanza. Paired half-lines
 need a stable interior gap and uneven outer ends on both sides. Prose columns
-with a few short paragraph endings stay as text. A poem whose halves fill
+with a few short paragraph endings stay as text. Prose with an
+uneven left edge is told from verse by its rows: the next word had no room left
+in them. Over the width of the page this holds when hardly a row ends early
+other than at the end of a paragraph or as its title, and some rows are wider
+than most verse. A poem whose halves fill
 the width of the page is known by its white (`reading/_halves.py`): in four or
 more rows the left half begins at one place near the middle, with white before
 it as wide as a letter is high, and no other white of the rows does so. In

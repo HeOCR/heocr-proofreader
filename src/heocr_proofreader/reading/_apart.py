@@ -30,6 +30,8 @@ def pictures(image):
         with Image.fromarray(np.uint8(page < min(205, paper - 35)) * 255) as dark, dark.filter(ImageFilter.MedianFilter(3)) as clean, \
                 clean.filter(ImageFilter.MinFilter(9)) as core, core.filter(ImageFilter.MaxFilter(11)) as whole:
             marked = np.asarray(whole) > 0
+        if marked.any():
+            marked = _without_shadow(marked, small, min(205, paper - 35))
     height, width = marked.shape
     found = np.zeros_like(marked)
     from heocr_proofreader.export._figures import _areas, _grown  # noqa: PLC0415  (the export looks for pictures in its own way)
@@ -44,6 +46,38 @@ def pictures(image):
             at = np.flatnonzero(part[y])
             found[top + y, left + at[0]:left + at[-1] + 1] = True
     return found
+
+
+def _without_shadow(marked, small, light):
+    """A photo of a page can have a shadow on it as dark as a picture. A picture has an edge; into a shadow the paper darkens little by
+    little. So what can be reached from the light paper without a step is paper too."""
+    import numpy as np
+
+    def spread(seen, within):
+        while True:
+            more = seen.copy()
+            more[1:] |= seen[:-1]
+            more[:-1] |= seen[1:]
+            more[:, 1:] |= seen[:, :-1]
+            more[:, :-1] |= seen[:, 1:]
+            more &= within
+            if (more == seen).all():
+                return seen
+            seen = more
+
+    with small.filter(ImageFilter.MaxFilter(9)) as clear, clear.filter(ImageFilter.BoxBlur(1)) as ground, \
+            ground.filter(ImageFilter.MaxFilter(3)) as high, ground.filter(ImageFilter.MinFilter(3)) as low:  # the paper without its print
+        paper = np.asarray(ground, dtype=np.int16) >= light
+        even = np.asarray(high, dtype=np.int16) - np.asarray(low, dtype=np.int16) <= 9
+    sheet, rest = np.zeros_like(marked), paper & even
+    while rest.sum() > sheet.sum():  # the largest light place: a light place inside a picture is no way into it
+        seed = np.zeros_like(rest)
+        seed.flat[np.flatnonzero(rest)[0]] = True
+        place = spread(seed, paper & even)
+        sheet, rest = max(sheet, place, key=np.sum), rest & ~place
+    left = marked & ~spread(sheet, even)
+    with Image.fromarray(np.uint8(left) * 255) as core, core.filter(ImageFilter.MaxFilter(11)) as whole:
+        return marked & (np.asarray(whole) > 0)  # white goes a little way into every edge
 
 
 def without_pictures(image, found):

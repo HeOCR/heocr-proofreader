@@ -1100,15 +1100,19 @@ class Api:
             return {"error": "unreadable"} if self._session is session else None
         return report if self._session is session else None  # else the person left the book; what is left is laid when it opens again
 
-    def match_typed(self, do: str = "", page: str = "") -> dict | None:
-        """How the typed file was cut to the images, with a row for each; with ``do``, after it was changed (``Session.match_typed``).
+    def match_typed(self, do: str = "", page: str = "", at: int = -1) -> dict | None:
+        """How the typed file was cut to the images, with a row for each; with ``do``, after it was changed (``Session.match_typed``);
+        "around" gives the words to choose an image's first one from (``Session.typed_around``).
         Not under the lock: laying the text again takes a while in a long book."""
         with self._lock:
             session = self._session
-        if session is None or not isinstance(do, str) or not isinstance(page, str):
+        if session is None or not isinstance(do, str) or not isinstance(page, str) or type(at) is not int:
             return {"error": "bad_change"}
         try:
-            found = session.match_typed(do, page) if do else session.typed_table()
+            if do == "around":
+                around = session.typed_around(page, at)
+                return around if self._session is session else None
+            found = session.match_typed(do, page, at) if do else session.typed_table()
         except PartError as error:
             return {"error": error.code} if self._session is session else None
         except (OSError, ValueError):

@@ -764,6 +764,10 @@ function typedMatchText(match) {
   if (match.how === "text") {
     if (match.few) say.push(t("typedFewParts", {parts: match.few, images: match.images}));
     say.push(t("typedHowText"));
+    const unsure = match.unsure ?? [];
+    if (unsure.length === 1) say.push(t("typedUnsureOne", {image: unsure[0]}));
+    else if (unsure.length) say.push(t(unsure.length > 8 ? "typedUnsureMany" : "typedUnsure",
+                                       {images: unsure.slice(0, 8).join(", "), more: unsure.length - 8}));
   } else if (match.parts !== match.images) {
     say.push(t(match.how === "marks" ? "typedMarksDiffer" : "typedBreaksDiffer", {parts: match.parts, images: match.images}));
   } else {
@@ -3066,7 +3070,8 @@ async function showTypedPages() {
 function drawTypedPages(table) {
   $("typed-pages-say").textContent = typedMatchText(table);
   const byParts = table.how !== "text";
-  $("typed-pages-help").hidden = !byParts;
+  $("typed-pages-help").textContent = t(byParts ? "typedPagesHelp" : "typedPagesHelpText");
+  $("typed-pages-help").hidden = !byParts && !table.rows.some(row => row.pick);
   showMessage($("typed-pages-status"));
   $("typed-pages-ways").replaceChildren(...[...table.ways, "text"].filter(way => way !== table.how).map(way => {
     const button = el("button", t({breaks: "typedUseBreaks", marks: "typedUseMarks", text: "typedUseText"}[way]));
@@ -3075,7 +3080,7 @@ function drawTypedPages(table) {
     return button;
   }));
   $("typed-pages-rows").replaceChildren(...table.rows.map((row, index) => {
-    const line = el("tr", "", row.typed ? "" : "no-text");
+    const line = el("tr", "", !row.typed ? "no-text" : row.unsure ? "unsure" : "");
     const image = el("td"), go = el("button", String(index + 1), "quiet-button"), move = el("td", "", "typed-move");
     go.type = "button";
     go.title = t("typedPagesGo", {page: index + 1});
@@ -3084,6 +3089,16 @@ function drawTypedPages(table) {
     image.append(go);
     const typed = el("td", row.typed || t("typedNoText")), read = el("td", row.read || t("typedNotRead"), row.read ? "" : "quiet");
     typed.dir = read.dir = "auto";
+    if (row.unsure) typed.append(el("span", t("typedUnsureRow"), "typed-unsure"));
+    if (row.pick) {
+      const pick = el("button", t("typedPick"));
+      pick.type = "button";
+      pick.title = t("typedPickTitle", {page: index + 1});
+      pick.setAttribute("aria-label", pick.title);
+      pick.setAttribute("aria-expanded", "false");
+      pick.onclick = () => pickTypedStart(row, index, line, pick);
+      move.append(pick);
+    }
     if (byParts) for (const [way, label, sign] of [["later", "typedLater", "+1"], ["earlier", "typedEarlier", "−1"]]) {
       const button = el("button", sign);
       button.type = "button";
@@ -3106,14 +3121,59 @@ function drawTypedPages(table) {
   }
 }
 
-async function matchTyped(way, page = "", index = null) {
+// Under the image's row: the typed words around its start, and a click on one says that the image's text starts there.
+async function pickTypedStart(row, index, line, pick, at = -1) {
+  const open = $("typed-pages-rows").querySelector(".typed-pick"), same = open?.previousElementSibling === line;
+  if (open && same && at < 0) {
+    open.remove();
+    pick.setAttribute("aria-expanded", "false");
+    return;
+  }
+  const id = state.book.id;
+  let around;
+  try {
+    around = await request("match_typed", "around", row.page, at);
+  } catch (error) {
+    if (state.book?.id === id) showMessage($("typed-pages-status"), error.message, {}, "warning");
+    return;
+  }
+  if (!around || state.book?.id !== id || !line.isConnected) return;
+  $("typed-pages-rows").querySelector(".typed-pick")?.remove();
+  for (const other of $("typed-pages-rows").querySelectorAll("[aria-expanded]")) other.setAttribute("aria-expanded", String(other === pick));
+  const panel = el("tr", "", "typed-pick"), cell = el("td"), words = el("p", "", "typed-words");
+  cell.colSpan = 4;
+  words.dir = "auto";
+  const action = (label, run) => {
+    const button = el("button", t(label));
+    button.type = "button";
+    button.onclick = run;
+    return button;
+  };
+  for (const [place, word] of around.words) {
+    const button = el("button", word, "typed-word");
+    button.type = "button";
+    if (place === around.start) button.setAttribute("aria-current", "true");
+    button.onclick = () => matchTyped("start", row.page, index, place);
+    words.append(button, " ");
+  }
+  const actions = el("div", "", "reader-actions"), all = around.words;
+  if (around.before) actions.append(action("typedWordsBefore", () => pickTypedStart(row, index, line, pick, all[0][0])));
+  if (around.after) actions.append(action("typedWordsAfter", () => pickTypedStart(row, index, line, pick, all.at(-1)[0])));
+  if (around.start !== null) actions.append(action("typedNoTextHere", () => matchTyped("none", row.page, index)));
+  cell.append(el("p", t("typedPickHelp", {page: index + 1}), "quiet"), words, actions);
+  panel.append(cell);
+  line.after(panel);
+  (words.querySelector("[aria-current]") ?? words.querySelector("button"))?.focus();
+}
+
+async function matchTyped(way, page = "", index = null, at = -1) {
   if (state.busy || state.laying) return;
   const id = state.book.id, buttons = [...$("typed-pages-dialog").querySelectorAll("button:not(#close-typed-pages)")];
   closeEditor(false);
   for (const button of buttons) button.disabled = true;
   showMessage($("typed-pages-status"), "typedMoving");
   try {
-    const table = await request("match_typed", way, page);
+    const table = await request("match_typed", way, page, at);
     if (state.book?.id !== id || !table) return;
     const view = await call("book_view");
     if (state.book?.id !== id) return;
@@ -3121,7 +3181,7 @@ async function matchTyped(way, page = "", index = null) {
     state.refresh = true;  // poll() draws the page again
     drawReviewBanner();
     drawTypedPages(table);
-    if (index !== null) $("typed-pages-rows").rows[index]?.querySelector(way === "later" ? ".typed-move button" : ".typed-move button:last-child")?.focus();
+    if (index !== null) $("typed-pages-rows").rows[index]?.querySelector(way === "earlier" ? ".typed-move button:last-child" : ".typed-move button")?.focus();
     if (way === "right") $("typed-pages-dialog").close();
   } catch (error) {
     if (state.book?.id === id) showMessage($("typed-pages-status"), error.message, {}, "warning");

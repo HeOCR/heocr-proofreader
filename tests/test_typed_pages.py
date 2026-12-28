@@ -252,10 +252,94 @@ def test_a_file_without_breaks_or_marks_is_cut_by_the_words(review):
     assert (match["how"], match["look"]) == ("text", False) and shown(api) == TEXT
 
 
-def test_an_image_without_text_is_told_also_when_the_words_were_used(review):
+def test_an_image_nobody_could_read_gets_the_text_between_its_neighbours_and_is_named(review):
     api = review([TEXT[0], None, TEXT[2]], docx(TEXT, "none"))
     match = api.call("book_view")["typed_match"]
-    assert (match["how"], match["look"], match["empty"]) == ("text", True, 1)
+    assert (match["how"], match["look"], match["empty"], match["unsure"]) == ("text", True, 0, [2, 3])
+    assert shown(api) == TEXT
+
+
+def test_an_image_with_text_that_nobody_typed_is_told_and_a_blank_one_is_not(review):
+    extra = ["הקדמה שלא הוקלדה כי היא איננה חלק מן הסיפור", "ועוד שורה שלמה שאין לה זכר בקובץ"]
+    api = review([TEXT[0], extra, TEXT[1], TEXT[2]], docx(TEXT, "none"))
+    match = api.call("book_view")["typed_match"]
+    assert (match["look"], match["empty"], match["unsure"]) == (True, 1, [])
+    assert shown(api) == [TEXT[0], extra, TEXT[1], TEXT[2]]
+
+
+def test_a_blank_image_in_a_continuous_text_asks_for_nothing(review):
+    api = review([TEXT[0], None, TEXT[1], TEXT[2]], docx(TEXT, "none"))
+    match = api.call("book_view")["typed_match"]
+    assert (match["look"], match["empty"], match["unsure"]) == (False, 1, [])
+    assert [shown(api)[k] for k in (0, 2, 3)] == TEXT
+
+
+def test_the_proofreader_says_with_which_word_an_image_starts(review):
+    api = review([TEXT[0], [TEXT[1][0]], TEXT[2]], docx(TEXT, "none"))  # the second half of image 2 was not read
+    session = api._session
+    pages = session.store.book().pages
+    table = api.match_typed()
+    assert table["look"] and table["unsure"] == [3] and [row["unsure"] for row in table["rows"]] == [False, False, True]
+    assert [row["pick"] for row in table["rows"]] == [False, True, True]
+    around = api.match_typed("around", pages[2])
+    assert not around["before"] and not around["after"]
+    at = next(place for place, word in around["words"] if word == "בערב")
+    table = api.match_typed("start", pages[2], at)
+    assert (table["unsure"], table["look"]) == ([], False)
+    assert shown(api)[2] == TEXT[2]
+    assert session.store.transcription(pages[1])[0].split() == " ".join(TEXT[1]).split()
+    assert api.match_typed("start", pages[2], at + 1) == {"error": "bad_change"}  # in the middle of a word
+    assert api.match_typed("start", pages[1], at) == {"error": "bad_change"}  # the next image starts there
+    assert api.match_typed("around", "p9999") == {"error": "bad_change"}
+
+
+def test_the_proofreader_says_that_an_image_has_no_typed_text_and_takes_it_back(review):
+    api = review(TEXT, docx(TEXT, "none"))
+    session = api._session
+    pages = session.store.book().pages
+    at = api.match_typed("around", pages[1])["start"]
+    table = api.match_typed("none", pages[1])
+    assert table["rows"][1]["typed"] == "" and session.store.transcription(pages[1]) is None
+    assert session.store.transcription(pages[0])[0].split() == " ".join(TEXT[0] + TEXT[1]).split()
+    api.match_typed("start", pages[1], at)
+    assert [session.store.transcription(p)[0].split() for p in pages] == [" ".join(page).split() for page in TEXT]
+    api.match_typed("none", pages[0])  # the text has to start somewhere: on the next image
+    assert session.store.transcription(pages[1])[0].startswith(TEXT[0][0])
+    api.match_typed("start", pages[1], at)
+    assert [session.store.transcription(p)[0].split() for p in pages] == [" ".join(page).split() for page in TEXT]
+
+
+def test_a_start_is_not_moved_on_a_finished_page(review):
+    api = review(TEXT, docx(TEXT, "none"))
+    session = api._session
+    pages = session.store.book().pages
+    session.store.change_page(pages[1], state="done")
+    assert api.match_typed("none", pages[2]) == {"error": "typed_finished"}
+    assert [session.store.transcription(p)[0].split() for p in pages] == [" ".join(page).split() for page in TEXT]
+
+
+def test_endnotes_are_on_the_image_that_prints_them_and_a_correction_there_goes_into_the_note(review, tmp_path):
+    import io
+    import zipfile
+
+    notes = ["ראו בספר המפות הישן של הנמל", "כך נהגו הדייגים בכל ערב חג"]
+    refer = "".join(f'<w:p><w:pPr><w:bidi/></w:pPr>{"".join(run(line + " ") for line in page)}'
+                    + (f'<w:r><w:footnoteReference w:id="{n}"/></w:r>' if n < 3 else "") + "</w:p>" for n, page in enumerate(TEXT, 1))
+    foot = "".join(f'<w:footnote w:id="{n}"><w:p>{run(note)}</w:p></w:footnote>' for n, note in enumerate(notes, 1))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("word/document.xml", XML + f"<w:document {NS}><w:body>{refer}<w:sectPr/></w:body></w:document>")
+        archive.writestr("word/footnotes.xml", XML + f"<w:footnotes {NS}>{foot}</w:footnotes>")
+    api = review([*TEXT, notes], out.getvalue())
+    session = api._session
+    pages = session.store.book().pages
+    assert shown(api) == [*TEXT, notes] and marks(api) == [0, 0, 0, 0]
+    assert not api.call("book_view")["typed_match"]["look"]
+    token = next(t for t in session.store.text(pages[3]).tokens() if t.text == "הדייגים")
+    api.call("edit", pages[3], {"do": "type", "token": token.id, "text": "המלחים"})
+    session.export_typed(tmp_path / "out.docx", None)
+    given = typed_word.read((tmp_path / "out.docx").read_bytes())
+    assert [note.text.strip() for note in given.notes] == [notes[0], notes[1].replace("הדייגים", "המלחים")]
 
 
 def test_an_image_read_after_the_text_was_laid_is_compared_then(review):

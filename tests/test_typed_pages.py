@@ -417,3 +417,16 @@ def test_nothing_is_moved_in_a_book_without_a_typed_file(tmp_path):
             session.match_typed("text")
     finally:
         session.close()
+
+
+def test_an_image_that_was_read_and_is_empty_is_not_waited_for(review):
+    """A blank cover has nothing to match: loading the file again would not help. One that no reader has answered may still match."""
+    api = review([None, *TEXT], docx(TEXT, "none"))
+    session, pages = api._session, api._session.store.book().pages
+    report = session._without_reading(pages, set(pages[1:]))
+    assert report == {"unread": [], "blank": [pages[0]]}
+    readings, session.store.readings = session.store.readings, lambda page: {} if page == pages[0] else readings(page)
+    try:
+        assert session._without_reading(pages, set(pages[1:])) == {"unread": [pages[0]], "blank": []}
+    finally:
+        session.store.readings = readings

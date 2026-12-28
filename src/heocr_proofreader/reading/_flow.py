@@ -172,7 +172,9 @@ def column_cut(lines):
             continue
         # Beside a picture the columns are narrower, and a strip there has no line across it. But the full rows above and below the
         # picture do cross it, so all rows of the page are counted: the strip between the columns runs on through them.
-        rank = sum(each for side, each in zip(sides, weight) if not side), -len(pairs), abs(cut - .5)
+        # Of the cuts that are as good, the one in the clear of the strip: a short last row that reaches over the cut has no side.
+        over = sum(min(line.box[2] - cut, cut - line.box[0]) for line in support if line.box[0] < cut < line.box[2])
+        rank = sum(each for side, each in zip(sides, weight) if not side), -len(pairs), round(over, 3), abs(cut - .5)
         if best is None or rank < best[0]:
             best = rank, cut, pairs, near_left, near_right
     if best is None:

@@ -125,6 +125,18 @@ def wide(lefts, ends=(), gaps=(), centred=False):
     return rows
 
 
+def test_the_short_end_of_a_paragraph_stays_in_its_column_on_a_tilted_page():
+    """The columns lean to the left on their way down. The short row reached over the cut, had no side, and came before its column."""
+    def leaning(name, left, right):
+        return [printed(f'{name}{i} {TEXT}', .10 + i * .02, left - .001 * i, right - .001 * i) for i in range(32)]
+    right, left = leaning('א', .62, .97), leaning('ב', .22, .578)
+    left[12] = printed('סוף.', .34, .53, .566)
+    left[24] = printed('הערב.', .58, .50, .554)
+    out = [*right, *left]
+    order_columns(out)
+    assert order(out) == order([*right, *left])
+
+
 def test_a_report_with_uneven_left_ends_is_no_verse():
     """Titles, full rows and the short ends of paragraphs. The rows of an office page came out as a poem."""
     rows = wide([.6, .2, .23, .5, .65, .21, .2, .24, .4, .2, .22, .6], ends=(3, 8, 11), gaps=(4, 9))

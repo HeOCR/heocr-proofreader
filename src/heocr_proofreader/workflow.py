@@ -391,6 +391,16 @@ class Session:
                 and all(result.status == "empty" for result in results.values())
                 and all(reader.id in results or self._not_ready(reader) for reader in self._local))
 
+    def _without_reading(self, pages: list[str], read: set[str]) -> dict[str, list[str]]:
+        """The pages that gave no words to match a file by: still to be read, or read by every local reader and empty."""
+        blank = []
+        for page in pages:
+            results = {} if page in read else {r.reader: r for r in self.store.readings(page).values() if r.family == "heocr"}
+            if (results and all(result.status == "empty" for result in results.values())
+                    and all(reader.id in results or self._not_ready(reader) for reader in self._local)):
+                blank.append(page)
+        return {"unread": [p for p in pages if p not in read and p not in blank], "blank": blank}
+
     def _continuation(self, page: str, text: PageText | None) -> dict | None:
         current, _, _ = printed_rows(printed_body(pictures.shown(text).lines if text else []))
         if not current or current[0].kind not in BODY_KINDS:
@@ -798,7 +808,7 @@ class Session:
 
     def import_reference(self, text: str) -> dict:
         """A reference text for the whole book (e.g. from Project Ben-Yehuda), matched to the pages heocr has read, like a
-        whole-book paste. Only compared, never a reading: {"pages", "left", "unsure", "unread"}. The book is free meanwhile."""
+        whole-book paste. Only compared, never a reading: {"pages", "left", "unsure", "unread", "blank"}. The book is free meanwhile."""
         while True:
             book = self.store.book()
             pages = [(p, r) for p in book.pages for r in self._heocr(p)]
@@ -813,12 +823,12 @@ class Session:
                 self.store.save_reference(text, cut.pages)
             read = {p for p, _ in pages}
             return {"pages": list(cut.pages), "left": cut.left, "unsure": cut.unsure,
-                    "unread": [p for p in book.pages if p not in read]}
+                    **self._without_reading(book.pages, read)}
 
     def import_transcription(self, text: str, integrity: bool = False, *,
                              typed: typed_word.Typed | None = None, typed_file: bytes | None = None) -> dict:
         """An existing transcription of the whole book, laid over the pages heocr has read: the transcription's words are
-        the draft, and only where it differs from the OCR is a place marked. {"pages", "left", "unsure", "unread", "suspects",
+        the draft, and only where it differs from the OCR is a place marked. {"pages", "left", "unsure", "unread", "blank", "suspects",
         "match": how the text was cut to the images (``typed_match``)}.
 
         With ``typed`` (a Word file read by ``typed_word``, and ``typed_file`` its bytes) the text is the file's body, each page
@@ -832,7 +842,7 @@ class Session:
             suspects = sum(1 for p in order if (t := self.store.text(p)) is not None
                            for tok in t.tokens() if tok.mark == "strong" and tok.why.startswith("transcription"))
         return {"pages": list(cut.found), "left": cut.left, "unsure": cut.unsure, "suspects": suspects,
-                "unread": [p for p in order if p not in read], "match": self.typed_match()}
+                **self._without_reading(order, read), "match": self.typed_match()}
 
     def _keep_transcription(self, text, integrity, typed, typed_file, *, how="", match=None, starts=None, unsure=(), again=False):
         """Cut the typed text to the pages and keep it. Nothing is laid over a page yet. ``how``, ``match`` and ``starts`` (with

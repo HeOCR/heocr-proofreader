@@ -545,7 +545,18 @@ function paintWordsOnScan() {
   frame.style.width = `${width * state.zoom}px`;
   $("image-tail").src = image.src;
   drawScanBand();
+  const fitted = `${state.page} ${Math.round(width)}`;
+  if (fitted !== paintWordsOnScan.fitted || state.zoom === 1) showLineStarts(box[1]);
+  paintWordsOnScan.fitted = fitted;
   if (bandOffset === null) markScan(true);
+}
+
+// An image wider than its pane keeps the place of the page before. The lines begin at the right: that side has to show.
+function showLineStarts(right) {
+  const scan = $("scan"), frame = $("image-frame").getBoundingClientRect(), pane = scan.getBoundingClientRect();
+  if (frame.width <= scan.clientWidth) return;
+  const edge = Math.min(frame.right, frame.left + right * frame.width + 8);
+  scan.scrollLeft += edge - (pane.left + scan.clientLeft + scan.clientWidth);
 }
 
 function markScan(scroll = false) {
@@ -3196,6 +3207,20 @@ $("menu-typed-pages").onclick = () => {
   act(showTypedPages);
 };
 
+// A page still to be read can be matched later. One that was read and is empty, such as a cover, has nothing to wait for.
+function pagesWithoutText(report) {
+  const notes = [];
+  if (report.unread?.length) notes.push(t("referenceUnread", {count: report.unread.length}));
+  if (report.blank?.length) {
+    notes.push(t("referenceBlank", {pages: report.blank.map(id => state.book.pages.findIndex(page => page.id === id) + 1).join(", ")}));
+  }
+  return notes.map(note => {
+    const line = el("p");
+    line.append(icon("info"), document.createTextNode(note));
+    return line;
+  });
+}
+
 async function laidOver(report) {
   const book = state.book.id;
   const view = await call("book_view");
@@ -3207,11 +3232,7 @@ async function laidOver(report) {
   const line = el("p");
   line.append(icon("info"), document.createTextNode(t("transcriptionSuspects", {count: report.suspects})));
   box.append(line);
-  if (report.unread?.length) {
-    const more = el("p");
-    more.append(icon("info"), document.createTextNode(t("referenceUnread", {count: report.unread.length})));
-    box.append(more);
-  }
+  box.append(...pagesWithoutText(report));
   if (!$("transcription-dialog").open) status("transcriptionSuspects", {count: report.suspects});
   state.refresh = true;  // poll() draws the page again
 }
@@ -3235,11 +3256,7 @@ async function compared(report) {
   state.book = await call("book_view");
   compareLabel();
   pasteReport(report, $("reference-report"));
-  if (report.unread?.length) {
-    const line = el("p");
-    line.append(icon("info"), document.createTextNode(t("referenceUnread", {count: report.unread.length})));
-    $("reference-report").append(line);
-  }
+  $("reference-report").append(...pagesWithoutText(report));
   await drawReferenceDiff();
 }
 $("close-paste").onclick = () => $("paste-dialog").close();

@@ -1041,7 +1041,7 @@ class Api:
         strings = _strings()
         labels = strings.get(self._settings.language, strings["he"])
         chosen = self._window.create_file_dialog(webview.FileDialog.OPEN,
-                                                 file_types=(f"{labels['textFile']} (*.txt)", f"{labels['wordFile']} (*.docx)"))
+                                                 file_types=(f"{labels['typedFile']} (*.docx;*.txt)",))
         if not chosen:
             return None
         return Path(chosen if isinstance(chosen, str) else chosen[0])

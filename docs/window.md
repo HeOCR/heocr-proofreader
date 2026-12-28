@@ -18,7 +18,7 @@ The scan is on the left and the transcription is on the right. Select a word in 
 | Ctrl+Z / Cmd+Z | Undo the most recent change on this page. In a text field, undo typing. |
 | Ctrl+Y, Ctrl+Shift+Z / Cmd+Y, Cmd+Shift+Z | Redo: put back what undo took back. A new change on the page ends it. Also the button beside Undo. |
 
-The word and line editors open under the line at work. The line band's readings and structure tools expand separately. Line numbers open the line’s readings, kind and paragraph options. On the first line, the paragraph option becomes **Continue from the previous page**.
+The word and line editors open under the line at work. The line band's readings and structure tools expand separately. Line numbers open the line’s readings, kind and paragraph options. On the first line, the paragraph option becomes **Continue from the previous page**. The line is indented as the beginning of a paragraph unless that is ticked.
 A dash shows that Word export will use the print and punctuation to decide.
 Use the page or word note button for an annotation. The Page done button saves the page and opens the next. It asks for confirmation when strong marks remain.
 

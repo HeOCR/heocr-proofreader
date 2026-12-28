@@ -1196,6 +1196,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                 margins[kind, place] = _margins(own, tilt)
     pitch = _pitch(lines, column)
     unindented = _without_indents(lines, full, margins, tilt) if full and not any(column.values()) else False
+    hanging = _hanging_numbers(lines, column)
     quotations = _large_type(lines, normal) if any(column.values()) or art is not None and art.any() else set()
     for index, line in enumerate(lines):
         if not line.words:
@@ -1227,7 +1228,12 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                       and (column.get(id(line)) or art is not None and art.any()) and line.box[2] <= previous.box[0]
                       and abs(sum(line.box[1::2]) - sum(previous.box[1::2])) < normal and previous.box[0] - line.box[2] < 3 * normal)
             large = id(line) in quotations, id(previous) in quotations
-            if pieces or all(large) and gap < 2 * (line.box[3] - line.box[1]) and not another_block(previous.box, line.box):
+            if id(line) in hanging:
+                paragraph += 1
+            elif id(previous) in hanging and line.kind == 'text' and gap < 1.8 * normal and (
+                    len(previous.words) == 1 or not ends_short(lines, at, column)):
+                pass  # the note goes on: next to its number it only looks indented
+            elif pieces or all(large) and gap < 2 * (line.box[3] - line.box[1]) and not another_block(previous.box, line.box):
                 pass
             elif line.kind == previous.kind == 'text' and any(large):
                 paragraph += 1  # A quotation in large type, and the text it stands in.
@@ -1244,6 +1250,23 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
         line.paragraph = paragraph
         previous, at = line, index
     return lines
+
+
+def _hanging_numbers(lines, column) -> set:
+    """The first rows of notes or items whose numbers stand in the margin, outside the text: 14, 15, 16. A number can be missing."""
+    rows = [line for line in lines if line.kind == 'text' and line.box and line.words]
+    numbered = [(line, int(line.words[0].text)) for line in rows if re.fullmatch('[0-9]{1,3}', line.words[0].text)]
+    out = []
+    for line, value in numbered:
+        near = [other for other in rows if other is not line and column.get(id(other)) == column.get(id(line))
+                and not re.fullmatch('[0-9]{1,3}', other.words[0].text)]
+        if near and .015 <= line.box[2] - min(near, key=lambda other: abs(other.box[1] - line.box[1])).box[2] <= .08:
+            out.append((line, value))
+    best = run = []
+    for line, value in out:
+        run = [*run, (line, value)] if run and 0 < value - run[-1][1] <= 2 else [(line, value)]
+        best = max(best, run, key=len)
+    return {id(line) for line, _ in best} if len(best) >= 4 else set()
 
 
 def _without_indents(lines, full, margins, tilt) -> bool:

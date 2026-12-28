@@ -51,6 +51,8 @@ def test_a_head_in_three_parts_is_not_text_however_it_was_joined(heads):
     (('6', 'הכוכב', 'גליון 11'), ('page_number', 'running_head', 'running_head')),
     (('גליון 11', 'הכוכב', '7'), ('running_head', 'running_head', 'page_number')),
     (('עמוד 6', 'הכוכב', '11'), ('page_number', 'running_head', 'running_head')),  # the page says which number is its own
+    (('עמוד 6', 'הכוכב', 'גליון י״א'), ('page_number', 'running_head', 'running_head')),
+    (('שנה ג׳', 'הכוכב', 'עמוד ל"ד'), ('running_head', 'running_head', 'page_number')),
 ])
 @pytest.mark.parametrize('joined', [False, True])
 def test_the_parts_of_a_head_are_known_apart_and_joined(page, kinds, joined):
@@ -90,6 +92,7 @@ def test_a_joined_head_is_cut_also_when_its_box_is_taller_than_its_letters():
 @pytest.mark.parametrize('row', [
     ('1874', 'ארגזי תפוחים', '36'),  # a row of a table: no part says what its number is
     ('פרק שלישי', 'הסירה בנמל', '12'),
+    ('בית ראשון', 'הסירה בנמל', 'של חב״ל'),  # an abbreviation can look like a number in letters
 ])
 def test_three_parts_without_a_labelled_number_are_not_a_labelled_head(row):
     read = lines(*zip(row, (PAGE[0], TITLE[0], ISSUE[0]), (PAGE[1], TITLE[1], ISSUE[1])))

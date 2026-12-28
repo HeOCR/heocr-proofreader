@@ -446,11 +446,16 @@ def _split_folio(line, gray, recognize=None):
 
 _LABEL = re.compile(r"[א-ת]{2,}[׳':.]?")
 _PAGE_LABELS = ('עמוד', "עמ'", 'עמ׳')
+_NUMBERED = {*_PAGE_LABELS, 'דף', 'גליון', 'גיליון', 'חוברת', 'כרך', 'שנה', 'מספר', "מס'", 'מס׳', 'נומר', 'נומער'}
+_IN_LETTERS = re.compile(r"""(?:[א-ת][׳']|[א-ת]{1,3}(?:[״"]|[׳']{2})[א-ת])[.,]?""")
 
 
 def _labelled(words) -> bool:
-    """A name and its number: עמוד 6, גליון 11."""
-    return bool(len(words) == 2 and _LABEL.fullmatch(words[0].text) and re.fullmatch(r'[0-9]{1,4}[.,]?', words[1].text))
+    """A name and its number: עמוד 6, גליון 11. A number in letters, as in גליון י״א, only after a word that has numbers."""
+    if len(words) != 2 or not _LABEL.fullmatch(words[0].text):
+        return False
+    return bool(re.fullmatch(r'[0-9]{1,4}[.,]?', words[1].text)
+                or words[0].text.rstrip(':.') in _NUMBERED and _IN_LETTERS.fullmatch(words[1].text))
 
 
 def _head_cells(line, gray, normal, isolated=False):

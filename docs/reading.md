@@ -80,7 +80,9 @@ Rows of which many have digits or Latin letters are a form or a table, not
 verse. This is looked for before the shape of the rows is judged, and on a
 page with such a poem only runs of uneven rows are verse besides it.
 A folio and running title can share a row when the scan shows a clear gap
-between the page edge and the title. A small note block can
+between the page edge and the title. The head of a periodical has three parts:
+the page's number, the title and the issue's number. A number in letters counts
+there only after a word that has numbers, as in גליון י״א. A small note block can
 start well above the bottom margin when a printed rule or a marked line after
 a gap separates it from the body.
 

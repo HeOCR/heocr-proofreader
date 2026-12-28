@@ -26,6 +26,10 @@ For a page with n2 as its only reader, words with a letter margin use the
 n2 review queue. The score is the lowest letter margin, minus 10 for an unknown
 word. Within each page the lowest 6% of scored words are marked, rounded down,
 with reading order breaking ties. Unscored words keep the ordinary checks.
+Before the vote, slanted quotation marks that a local reader gives as two marks (`'"`) become one (`deciding/_quotes.py`): where the other
+reader has one mark in the same word, and, on a page with three such words, also where it has less than that. A row with one quotation inside
+another is left alone.
+
 Obvious sign faults get strong marks outside the confidence budget.
 An alternative from n2 can be offered as a suggestion with no vote and does not
 influence the draft or the learned weights.

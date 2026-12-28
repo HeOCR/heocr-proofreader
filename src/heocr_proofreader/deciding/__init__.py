@@ -19,6 +19,7 @@ from heocr_proofreader.deciding._margin import (
     folio_value, local_folios, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins,
 )
 from heocr_proofreader.deciding._niqqud import BIDI_CONTROLS, checked_point_counts, vote_niqqud
+from heocr_proofreader.deciding._quotes import single_quotes
 from heocr_proofreader.deciding._review import format_cause, set_review_priorities
 from heocr_proofreader.deciding._refresh import _covered, matched_slots, merge_current, refresh_weights
 from heocr_proofreader.deciding._unread import (
@@ -679,7 +680,7 @@ def _without_metre(reading):
 
 def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weights,
            current: PageText | None = None, *, expected_folio: int | None = None) -> PageText:
-    readings = {key: _without_metre(reading) for key, reading in readings.items()}
+    readings = single_quotes({key: _without_metre(reading) for key, reading in readings.items()})
     ordered = _lead({k: r for k, r in readings.items() if r.status == 'ok' and any(l.words or (r.family == 'heocr' and l.box) for l in r.lines)})
     if not ordered:
         return merge_current(PageText(page), current) if current is not None else PageText(page)

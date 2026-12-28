@@ -61,7 +61,7 @@ A Word file is cut into pages by the first of these that it has (`typed_pages.py
 1. **Page breaks**: a hard page break, a section that starts on a new page, or "page break before". Page N goes on image N, also when
    the image can't be read. Where Word itself turned the page while typing (`lastRenderedPageBreak`) is not a page break.
 2. **Light-blue marks** on the first words of each page.
-3. **The words** read from each image.
+3. **The words** read from each image. This is the usual case: Project Ben-Yehuda's typed files are one continuous text.
 
 When there are more or fewer pages in the file than images, the words propose the match, and a banner says how many there are of
 each. "Check the match" shows, for each image, how its typed text starts and how the text read from it starts. +1 and −1 in a row
@@ -71,6 +71,17 @@ shown when the numbers are the same but the words of several images fit another 
 When the file has pages for fewer than half of the images, its breaks are taken as those of chapters, and the words are used. The
 banner says so, and the proofreader can still choose the breaks. The same happens when the numbers differ and the words cut the
 file clearly better, because a break or a mark was left out and one part holds the text of two images.
+
+**A continuous text** (`typed_words.py`) is cut between the last word found of one image and the first word found of the next. Where
+an image was read only in part, or not at all, nobody can tell which words are on which side. The cut is then a guess: images
+that could not be read get the text between their neighbours, and otherwise the two images are made about as long as each other.
+The banner names every image whose start is a guess, and the table marks it. "Choose the start" shows the typed words around the
+start, and a click on the first word printed on the image moves it there. The proofreader can also say that an image has no typed
+text. An image with more than ten words that nobody typed is told; a blank one is not.
+
+**Notes** in the Word file go after the text that refers to them, or on a later image when their words were read there: endnotes
+printed together, or a footnote that goes on at the foot of the next page. A note too short to be found goes with the notes
+around it.
 
 An image that can't be read shows its typed text with one mark, which asks to compare the whole page by eye. A move never
 replaces the text of a page that is finished, or that the proofreader corrected on an image that can't be read: it is refused.

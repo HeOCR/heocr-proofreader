@@ -18,6 +18,7 @@ from copy import deepcopy
 from dataclasses import replace
 from typing import Callable, Container
 
+from heocr_proofreader import typed_words
 from heocr_proofreader.model import Choice, PageText, TextLine, Token, renumber
 
 SKIP_KINDS = ("running_head", "page_number")
@@ -119,43 +120,33 @@ def _aligned(mine: list[str], theirs: list[str]) -> dict[int, int]:
     return where
 
 
-def split_global(text: str, pages: list[list[str]]) -> dict[int, str] | None:
-    """The transcription cut at the page boundaries of one alignment of the whole book's OCR words (``pages``: each page's words in
-    order, running heads left out) against the whole text. Where the page-by-page word matching drifts, this keeps the boundaries
-    in step. None when too little of the OCR matches (the caller then matches page by page)."""
+def cut_by_words(text: str, pages: list[list[str]]) -> tuple[list[int | None], list[int]] | None:
+    """Where each image's text starts in the typed text, by one alignment of the whole book's OCR words (``pages``: each page's words
+    in order, running heads left out) against it: ([its first letter, or None], [the images whose start is a guess]). None when too
+    little of the OCR matches (the caller then matches page by page)."""
     words = list(re.finditer(r"\S+", text))
-    theirs = [loose(m.group()) for m in words]
-    mine, owner = [], []
-    for index, page in enumerate(pages):
-        for word in page:
-            mine.append(loose(word))
-            owner.append(index)
-    if not mine or not theirs:
+    found = typed_words.cut([loose(m.group()) for m in words], [[loose(word) for word in page] for page in pages], _aligned)
+    if found is None:
         return None
-    where = _aligned(mine, theirs)  # OCR word -> transcription word
-    if len(where) < 0.5 * min(len(mine), len(theirs)):
-        return None
-    first: dict[int, int] = {}
-    last: dict[int, int] = {}
-    for i in sorted(where):
-        first.setdefault(owner[i], i)
-        last[owner[i]] = i
-    counts = [len(page) for page in pages]
-    active = sorted(first)
-    cuts = [0]
-    for before, after in zip(active, active[1:]):
-        end_before = where[last[before]] + 1
-        start_after = where[first[after]]
-        gap = start_after - end_before
-        trail = sum(counts[:before + 1]) - 1 - last[before]  # unmatched OCR words after the last match of ``before``
-        cuts.append(end_before + max(0, min(trail, gap)) if gap > 0 else end_before)
-    cuts.append(len(words))
-    out = {}
-    for n, page in enumerate(active):
-        a, b = cuts[n], cuts[n + 1]
-        if b > a:
-            out[page] = text[words[a].start():words[b - 1].end()]
-    return out or None
+    return [None if at is None else words[at].start() for at in found.starts], found.unsure
+
+
+def parts_from(text: str, starts: list[int | None]) -> dict[int, str]:
+    """Each image's part of the text, from its start to the next one's."""
+    at = [(n, start) for n, start in enumerate(starts) if start is not None]
+    ends = [start for _, start in at[1:]] + [len(text)]
+    return {n: part for (n, start), end in zip(at, ends) if (part := text[start:end].rstrip())}
+
+
+def note_homes(notes: list[str], on: list[int], parts: list[str], pages: list[list[str]]) -> list[list[tuple[int, int]]]:
+    """The images each typed note is printed on (``typed_words.homes``). ``parts``: the body text on each image, ``pages``: the
+    words read from it."""
+    rest = []
+    for part, page in zip(parts, pages):
+        read = [loose(word) for word in page]
+        body = _aligned(read, [loose(word) for word in part.split()])
+        rest.append([word for i, word in enumerate(read) if i not in body])
+    return typed_words.homes([[loose(word) for word in note.split()] for note in notes], on, rest, _aligned)
 
 
 def _is_laid(token: Token) -> bool:

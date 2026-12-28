@@ -80,10 +80,15 @@ def test_clean_drops_quote_marks():
     assert imported.clean("התחלה וסוף") == "התחלה וסוף"
 
 
-def test_split_global_keeps_boundaries_in_step():
+def split(text, pages):
+    starts, unsure = imported.cut_by_words(text, pages)
+    return imported.parts_from(text, starts)
+
+
+def test_the_cut_keeps_boundaries_in_step():
     pages = [["אחד", "שניים", "שלושה", "ארבעה"], ["חמישה", "ששה", "שבעה", "שמונה"], ["תשעה", "עשרה", "אחת", "שתים"]]
     text = "אחד שניים שלושה ארבעה חמישה ששה נוסף שבעה שמונה תשעה עשרה אחת שתים"
-    cut = imported.split_global(text, pages)
+    cut = split(text, pages)
     assert cut == {0: "אחד שניים שלושה ארבעה", 1: "חמישה ששה נוסף שבעה שמונה", 2: "תשעה עשרה אחת שתים"}
 
 
@@ -102,7 +107,7 @@ def test_a_long_book_is_split_without_comparing_all_of_it_with_all_of_the_file(m
         return whole(junk, a, b, autojunk)
 
     monkeypatch.setattr(imported.difflib, "SequenceMatcher", spy)
-    cut = imported.split_global("\n".join(" ".join(page) for page in typed), read)
+    cut = split("\n".join(" ".join(page) for page in typed), read)
     assert [cut[n].split() for n in range(60)] == typed
     assert sum(compared) < 60 * 60 * 60  # no more than each page with itself, where the whole book is 3,600 times one page
 
@@ -110,12 +115,12 @@ def test_a_long_book_is_split_without_comparing_all_of_it_with_all_of_the_file(m
 def test_a_passage_typed_in_another_place_does_not_pull_the_pages_apart():
     pages = [f"דף{n} מילה{n} שורה{n} סוף{n} עוד{n}".split() for n in range(6)]
     moved = pages[4] + pages[0] + pages[1] + pages[2] + pages[3] + pages[5]
-    cut = imported.split_global(" ".join(moved), pages)
+    cut = split(" ".join(moved), pages)
     assert {n: cut[n].split() for n in (1, 2, 3)} == {n: pages[n] for n in (1, 2, 3)}
 
 
-def test_split_global_none_when_nothing_matches():
-    assert imported.split_global("אלף בית גימל דלת", [["זזזז", "חחחח"], ["טטטט", "יייי"]]) is None
+def test_there_is_no_cut_when_nothing_matches():
+    assert imported.cut_by_words("אלף בית גימל דלת", [["זזזז", "חחחח"], ["טטטט", "יייי"]]) is None
 
 
 def test_unmatched_first_line_becomes_running_head():

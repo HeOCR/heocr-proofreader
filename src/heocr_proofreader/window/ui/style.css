@@ -447,6 +447,11 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 .typed-pages-table table { width: 100%; border-collapse: collapse; }
 .typed-pages-table th, .typed-pages-table td { padding: 4px 8px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); }
 .typed-pages-table thead th { position: sticky; top: 0; background: var(--surface); font-size: 12.5px; }
-.typed-pages-table tr.no-text td { background: var(--bad-soft); }
+.typed-pages-table tr.no-text td, .typed-pages-table tr.unsure td { background: var(--bad-soft); }
+.typed-unsure { display: block; font-size: 12.5px; font-weight: 600; }
+.typed-words { max-height: 11em; overflow: auto; line-height: 2; }
+.typed-word { padding: 1px 4px; border-color: transparent; background: none; font: inherit; }
+.typed-word:hover, .typed-word:focus-visible { border-color: var(--line); }
+.typed-word[aria-current] { border-color: currentColor; font-weight: 700; }
 .typed-move { white-space: nowrap; }
 .typed-move button { padding: 2px 8px; margin-inline-end: 4px; }

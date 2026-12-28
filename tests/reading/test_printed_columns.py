@@ -132,10 +132,19 @@ def test_a_report_with_uneven_left_ends_is_no_verse():
     assert {line.kind for line in rows} == {'text'}
 
 
+def test_a_few_rows_of_prose_under_a_title_are_no_verse():
+    """Too few for the rule above: a title, three rows that end at the margin, and a last short one."""
+    rows = wide([.57, .13, .132, .134, .45], ends=(0, 4))
+    wide_prose(rows)
+    assert {line.kind for line in rows} == {'text'}
+
+
 @pytest.mark.parametrize('rows', [
     wide([.2, .4, .22, .38, .25, .41, .21, .37], ends=(3, 7), gaps=(4,)),  # rows that end where the poet ended them
     wide([.4, .42, .41, .43, .4, .42, .41, .43], ends=(3, 7), gaps=(4,)),  # narrow, and of one length
     wide([.2, .23, .21, .26, .2, .24, .19, .25], centred=True),
+    wide([.13, .30, .131, .27, .22, .35]),  # two rows can end together by chance
+    wide([.45, .451, .452, .5, .47]),  # three that end together in a narrow poem
 ])
 def test_wide_or_even_verse_stays_verse(rows):
     wide_prose(rows)

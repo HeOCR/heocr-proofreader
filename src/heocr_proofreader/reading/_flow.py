@@ -329,13 +329,25 @@ def ragged_prose(lines, columns):
                     line.kind = 'text'
 
 
+def _to_the_margin(run) -> bool:
+    """A few rows of prose over the width of the page: some of them end at the same place at the left, and none goes further. Of 6000
+    runs of 5 to 12 rows of poems, by the lengths of their lines, 4 were so in ordinary type and 9 in very large."""
+    ends = [line.box[0] for line in run]
+    full = [line for line in run if line.box[0] - min(ends) <= .006]
+    return len(full) >= max(3, .3 * len(run)) and max(line.box[2] - line.box[0] for line in full) >= .6
+
+
 def wide_prose(lines) -> None:
     """The same for prose over the width of the page, as in a letter or a report: its rows are wider than most verse, and nearly every
     row is full, ends a paragraph or is the title of one. Of 3000 pages of poems, by the lengths of their lines, 3 were so in ordinary
     type and 7 in large."""
     rows = [line for line in lines if line.box and line.words]
     runs = [list(group) for verse, group in groupby(rows, key=lambda line: line.kind == 'verse') if verse]
-    runs = [run for run in runs if max(line.box[2] - line.box[0] for line in run) >= .55]
+    for run in runs:
+        if _to_the_margin(run):
+            for line in run:
+                line.kind = 'text'
+    runs = [run for run in runs if run[0].kind == 'verse' and max(line.box[2] - line.box[0] for line in run) >= .55]
     pairs = [pair for run in runs for pair in zip(run, run[1:]) if pair[1].box[1] > pair[0].box[1]]
     if len(pairs) < 4:
         return

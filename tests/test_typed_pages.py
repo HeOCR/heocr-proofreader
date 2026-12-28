@@ -232,6 +232,15 @@ def test_a_few_breaks_are_of_chapters_and_the_window_says_that_the_words_were_us
     assert api.match_typed("text")["how"] == "text" and shown(api) == six
 
 
+@pytest.mark.parametrize("how", ["break", "blue"])
+def test_a_break_that_was_left_out_does_not_put_two_pages_on_one_image(review, how):
+    five = [[f"{line} {w}" for line in page] for w in ("אחת", "שתיים") for page in TEXT][:5]
+    api = review(five, docx([five[0], five[1] + five[2], *five[3:]], how))
+    match = api.call("book_view")["typed_match"]
+    assert (match["how"], match["few"], match["look"]) == ("text", 4, True)
+    assert shown(api) == five
+
+
 def test_a_file_without_breaks_is_cut_by_the_marks_and_then_by_the_words(review):
     api = review(TEXT, docx(TEXT, "blue"))
     assert api.call("book_view")["typed_match"]["how"] == "marks" and shown(api) == TEXT

@@ -69,7 +69,8 @@ move the text from that image on by one image. The banner stays until the proofr
 shown when the numbers are the same but the words of several images fit another match much better.
 
 When the file has pages for fewer than half of the images, its breaks are taken as those of chapters, and the words are used. The
-banner says so, and the proofreader can still choose the breaks.
+banner says so, and the proofreader can still choose the breaks. The same happens when the numbers differ and the words cut the
+file clearly better, because a break or a mark was left out and one part holds the text of two images.
 
 An image that can't be read shows its typed text with one mark, which asks to compare the whole page by eye. A move never
 replaces the text of a page that is finished, or that the proofreader corrected on an image that can't be read: it is refused.

@@ -885,7 +885,9 @@ class Session:
         breaks = typed_pages.cut(text, None, len(pages)) if "\f" in text else []
         blue = typed_pages.cut(text, marks, len(pages)) if marks else []
         ways = {name: parts for name, parts in (("breaks", breaks), ("marks", blue)) if len(parts) > 1}
-        few = 0  # so many pages are marked in the file that they can't be the scan's
+        few = 0  # so many pages are marked in the file, and they were not used
+        read = self._ocr_words(pages)
+        whole = None
         if how != "text":
             chosen = how if how in ways else next(iter(ways), "")
             parts = ways.get(chosen, [])
@@ -893,7 +895,7 @@ class Session:
                 few, parts = len(parts), []
             if parts:
                 ours = [[imported.loose(w) for w in text[a:b].split()] for a, b in parts]
-                theirs = [[imported.loose(w) for w in words] for words in self._ocr_words(pages)]
+                theirs = [[imported.loose(w) for w in words] for words in read]
                 doubt = False
                 if match is None:
                     if len(parts) == len(pages):
@@ -901,12 +903,19 @@ class Session:
                         doubt = typed_pages.doubtful(match, ours, theirs)
                     else:
                         match = typed_pages.best(ours, theirs)
+                        whole = imported.split_global(text, read) if not how else None
+                        if whole is not None and typed_pages.fits(
+                                [[imported.loose(w) for w in whole.get(k, "").split()] for k in range(len(pages))], theirs,
+                                list(range(len(pages)))) - typed_pages.fits(ours, theirs, match) > typed_pages.CLEARLY:
+                            few, parts = len(parts), []  # a break was left out somewhere: one part has the text of two images
+            if parts:
                 on = {page: parts[part] for page, part in zip(pages, match) if part is not None and parts[part][1] > parts[part][0]}
                 return _Cut({page: text[a:b] for page, (a, b) in on.items()}, {page: a for page, (a, _) in on.items()},
                             [text[parts[k][0]:parts[k][1]] for k in typed_pages.left(match, len(parts))], [],
                             {"how": chosen, "few": 0, "ways": list(ways), "parts": [list(part) for part in parts], "match": match,
                              "doubt": doubt, "look": doubt or len(parts) != len(pages)})
-        whole = imported.split_global(text, self._ocr_words(pages))
+        if whole is None:
+            whole = imported.split_global(text, read)
         if whole is not None:
             found, left, unsure = {pages[k]: part for k, part in whole.items()}, [], []
         else:

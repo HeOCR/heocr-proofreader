@@ -16,6 +16,7 @@ Part = tuple[int, int]  # from letter, to letter of the typed text, without the 
 Match = list[int | None]
 
 FEW = .5  # with fewer parts than this for each image, the breaks are of chapters, not of pages
+CLEARLY = .5  # so much better must another way of cutting fit, to be taken: one image out of place is about .7
 _CHANCE = .3  # two pages of one book have this much in common by chance
 _PLACE = .02  # what a part on an image is worth when the words say nothing (an image that can't be read)
 
@@ -89,12 +90,13 @@ def best(parts: list[list[str]], images: list[list[str]]) -> Match:
 def doubtful(match: Match, parts: list[list[str]], images: list[list[str]]) -> bool:
     """Whether the words say that another match is right on more than one image: then the proofreader is asked, although there are
     as many parts as images (a cover in the scan, and a page break too many in the file)."""
+    return fits(parts, images, best(parts, images)) - fits(parts, images, match) > 1
+
+
+def fits(parts: list[list[str]], images: list[list[str]], match: Match) -> float:
+    """How well the parts fit their images: up to about .7 for each."""
     like = _likeness(parts, images)
-
-    def worth(one: Match) -> float:
-        return sum(like(image, part) for image, part in enumerate(one) if part is not None)
-
-    return worth(best(parts, images)) - worth(match) > 1
+    return sum(like(image, part) for image, part in enumerate(match) if part is not None)
 
 
 def left(match: Match, parts: int) -> list[int]:

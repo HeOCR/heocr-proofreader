@@ -338,6 +338,13 @@ function compareLabel() {
   button.querySelector("span").textContent = t(state.book?.reference ? "compareReference" : "compareLoad");
 }
 
+// The first body line of a page has the page before to go on from, whatever stands over it here.
+function opensParagraph(view, list, index) {
+  const line = list[index];
+  if (view.continuation?.line === line.id) return !view.continuation.joins;
+  return index ? line.paragraph !== list[index - 1].paragraph : ["text", "verse"].includes(line.kind);
+}
+
 function drawPage(view) {
   compareLabel();
   const active = document.activeElement;
@@ -357,7 +364,7 @@ function drawPage(view) {
     row.dataset.row = line.id;
     if (columns.has(line.id)) row.append(el("p", t(columns.get(line.id)), "column-label"));
     if (line.by === "user" && line.tokens.every(token => token.by === "user")) row.classList.add("added-line");
-    if (index && line.paragraph !== list[index - 1].paragraph) row.classList.add("paragraph");
+    row.classList.toggle("paragraph", opensParagraph(view, list, index));
     const inPicture = view.in_picture?.includes(line.id);
     if (inPicture) {
       row.classList.add("in-picture");
@@ -1837,6 +1844,7 @@ function drawConfirmation(result) {
   if (paragraph && view.continuation) {
     paragraph.checked = view.continuation.joins;
     paragraph.disabled = !view.continuation.enabled;
+    paragraph.closest(".line").classList.toggle("paragraph", !view.continuation.joins);
   }
   drawReaderStatus();
   drawReaderButton();

@@ -6,6 +6,7 @@ import gzip
 import re
 import unicodedata
 
+from heocr_proofreader.deciding._english import is_english
 from heocr_proofreader.model import Word
 
 _SIGNS = str.maketrans({'׳': "'", '״': '"'})
@@ -23,6 +24,8 @@ _PREFIXES = {
 } - {''}
 
 _BEFORE_NUMBER = re.compile(r'^([\'"(\[]*)(?:' + '|'.join(sorted(_PREFIXES, key=len, reverse=True)) + r')[-־–](?=[0-9])')
+
+_PAGE = re.compile(r'(?<![A-Za-z])pp?(?=\.)')  # p. 20, pp. 20-25
 
 # Minimum confidence of an emitted letter, on a 0–1 scale.
 SOFT_CONFIDENCE = .85
@@ -49,12 +52,16 @@ def _known(word: str) -> bool:
     )
 
 
-def word_evidence(text: str, *, label: bool = False) -> str:
-    """Return 'signs', 'unknown', or no evidence. The original text stays intact."""
+def word_evidence(text: str, *, label: bool = False, english: bool = False) -> str:
+    """Return 'signs', 'unknown', or no evidence. The original text stays intact. ``english``: the word stands in a row of English."""
     unknown = False
     text = _BEFORE_NUMBER.sub(r'\1', unpointed(text))  # the letter of "in 1948" is no malformed word
+    if english:
+        text = _PAGE.sub('', text)
     for part in _COMPONENT.findall(text):
         hebrew = _HEBREW.findall(part)
+        if english and is_english(part.strip('"\'')):
+            continue
         if _LATIN.search(part) or (hebrew and any(c.isdecimal() for c in part)):
             return 'signs'
         if not hebrew:
@@ -89,8 +96,8 @@ def weakest(words: list[Word]) -> float | None:
                 if score is not None and 0 <= score <= 1), default=None)
 
 
-def doubt(text: str, confidence: float | None, *, label: bool = False) -> str:
-    evidence = word_evidence(text, label=label)
+def doubt(text: str, confidence: float | None, *, label: bool = False, english: bool = False) -> str:
+    evidence = word_evidence(text, label=label, english=english)
     if evidence == 'signs' or (confidence is not None and confidence < STRONG_CONFIDENCE):
         return 'strong'
     if evidence or (confidence is not None and confidence < SOFT_CONFIDENCE):

@@ -10,3 +10,10 @@ Download `data/pby_lines_il_plain_v3.txt` at the linked revision, then run
 `python src/heocr_proofreader/deciding/build_lexicon.py /path/to/pby_lines_il_plain_v3.txt`.
 The script checks the source SHA-256 and caps the vocabulary at 2,950,000 uncompressed bytes.
 The vocabulary offers evidence for review. A word absent from it may still be printed correctly.
+
+# English vocabulary
+
+`english_words.txt.gz` holds the lower-case words of `web2` and the first names of `propernames`, the lists that come with BSD systems and
+macOS. The words are the headwords of Webster's New International Dictionary, Second Edition (1934), whose copyright has lapsed according
+to the lists' own README. Rebuild it with `python src/heocr_proofreader/deciding/build_english.py /usr/share/dict`.
+It only tells which English words in a quotation need no mark for review. It never changes a word.

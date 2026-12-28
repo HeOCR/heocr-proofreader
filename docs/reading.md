@@ -141,7 +141,9 @@ sentence where bold print changes to regular or the row before stops short. `rea
 colour, and the square. On a page with a picture, a few rows in another colour that are no heavier than the text are captions.
 
 A page number close to the text, with no title beside it, counts when it stands alone at the outer corner or in the middle, or at the
-right edge under a paragraph that has ended. Specks and pale marks of the other side above the text are dropped; three stars stay.
+right edge under a paragraph that has ended. The foot of a magazine's page (`reading/_foot.py`) has the number at the outer edge, a title
+at the other, and often two short rows over the number, outside the text (גיליון 8, קיץ 1874). These are taken out of the rows they were
+joined to, the number as the page number and the rest as running heads. A list with numbers at its edge is left alone. Specks and pale marks of the other side above the text are dropped; three stars stay.
 
 The print right under a picture is often small, slanted and coloured, and heocr can give scraps of it. When a piece of it has no words,
 `reading/_under.py` finds its rows by their ink and reads each one whole. The scraps stay when that does not find more known words.

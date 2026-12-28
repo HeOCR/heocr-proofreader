@@ -29,6 +29,7 @@ from heocr_proofreader.parts import PageJob, Progress, Reader
 from heocr_proofreader.reading._apart import over_each_other, part_page, pictures, without_pictures
 from heocr_proofreader.reading._coverage import _components, recover
 from heocr_proofreader.reading._flow import ends_short, order_columns, prose_in_columns, prose_round_a_picture, ragged_prose, split_rows, wide_prose
+from heocr_proofreader.reading._foot import foot_row
 from heocr_proofreader.reading._halves import verse_in_halves, without_poems
 from heocr_proofreader.reading._folio import _letter_height, find_folios
 from heocr_proofreader.reading._note_marks import add_note_marks
@@ -1024,7 +1025,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
 
         folios, headers = set(), set()
         seen = set()
-        printed = _folio_row(lines, gray, normal, spacing, recognize)
+        printed = foot_row(lines, gray, normal, spacing, _labelled) or _folio_row(lines, gray, normal, spacing, recognize)
         if printed:
             folios.add(id(printed[0]))
             headers.update(id(line) for line in printed[1])

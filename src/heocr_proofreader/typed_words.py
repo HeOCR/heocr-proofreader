@@ -54,7 +54,7 @@ def _reach(typed: list[str], read: list[str]) -> int:
 
 def _above(edge: list[str], lead: list[str]) -> list[str]:
     """What is above an image's first found word, from there upwards: its first words, then its running head."""
-    return lead[::-1][:_NEAR - len(edge)] + edge[::-1]
+    return lead[::-1][:max(0, _NEAR - len(edge))] + edge[::-1]
 
 
 def _together(found: list[int]) -> tuple[int, int]:
@@ -117,7 +117,7 @@ def cut(typed: list[str], pages: list[list[str]], aligned: Aligned, edges: list[
         trail, lead = read[ends[before][1] + 1:edge[before + 1]], read[edge[after]:ends[after][0]]
         between = list(range(before + 1, after))
         here = typed[a:b]
-        tail = _reach(here, trail[:_NEAR - len(edges[before][1])] + edges[before][1])
+        tail = _reach(here, trail[:max(0, _NEAR - len(edges[before][1]))] + edges[before][1])
         top = _reach(here[tail:][::-1], _above(edges[after][0], lead))
         rest = here[tail:len(here) - top]
         if rest and all(word.isdecimal() for word in rest) and len(rest) <= 2:  # page numbers that were typed and not read
@@ -146,7 +146,7 @@ def cut(typed: list[str], pages: list[list[str]], aligned: Aligned, edges: list[
     after = list(range(final + 1, len(pages)))
     a = where[ends[final][1]] + 1
     trail = read[ends[final][1] + 1:edge[final + 1]]
-    a += _reach(typed[a:], trail[:_NEAR - len(edges[final][1])] + edges[final][1])
+    a += _reach(typed[a:], trail[:max(0, _NEAR - len(edges[final][1]))] + edges[final][1])
     if after and len(typed) - a > SLACK:
         give(after, a, len(typed))
 

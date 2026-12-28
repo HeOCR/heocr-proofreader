@@ -68,6 +68,12 @@ def test_typed_page_numbers_and_running_heads_stay_on_their_own_image(head, numb
     assert (found.starts, found.unsure) == (starts, [])
 
 
+def test_a_head_longer_than_the_search_that_was_not_typed_changes_nothing():
+    long = [f"ראש{chr(1488 + n % 22)}{chr(1488 + n // 22)}" for n in range(60)]
+    found = typed_words.cut(TYPED, BOOK, imported._aligned, [(long, long)] * 8)
+    assert (found.starts, found.unsure) == (STARTS, [])
+
+
 def test_heads_and_numbers_that_were_not_typed_change_nothing():
     found = typed_words.cut(TYPED, BOOK, imported._aligned, [(HEAD, [str(470 + n)]) for n in range(8)])
     assert (found.starts, found.unsure) == (STARTS, [])

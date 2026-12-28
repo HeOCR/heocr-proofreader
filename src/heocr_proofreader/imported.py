@@ -6,7 +6,7 @@ proofreader steps through the suspects only. A difference only in niqqud, punctu
 a small one (why "transcription_small"): by the person's setting it is marked softly, to look at after the others ("after"),
 strongly ("show"), or not at all ("hide"). A word the proofreader already settled is never touched.
 
-Nothing here reads a file: ``clean`` and ``anchors_in`` work on text, ``apply`` on a page's draft.
+Nothing here reads a file: ``clean`` works on text, ``apply`` on a page's draft.
 """
 
 from __future__ import annotations
@@ -22,13 +22,13 @@ from heocr_proofreader.model import Choice, PageText, TextLine, Token, renumber
 
 SKIP_KINDS = ("running_head", "page_number")
 READER = "transcript"
-WHY = ("transcription", "transcription_missing", "transcription_extra", "transcription_small", "unclosed")
+WHY = ("transcription", "transcription_missing", "transcription_extra", "transcription_small", "transcription_unread", "unclosed")
 SMALL = {"after": "soft", "show": "strong", "hide": ""}  # the mark of a small difference, by the setting
 
-_WORK_MARK = re.compile(r"&{3}\s*")
-_QUOTE_MARK = re.compile(r"(?<![\w\u0590-\u05ff])(?:התחלהה|סוףף)(?![\w\u0590-\u05ff])\s*")
-_TITLE = re.compile(r"\[[^\]\n]*\]\s*(?:/\s*)?")
-_HEADING = re.compile(r"^\s*#{1,6}\s*", re.M)
+_WORK_MARK = re.compile(r"&{3}[^\S\f]*")  # a form feed is a page break, and stays
+_QUOTE_MARK = re.compile(r"(?<![\w\u0590-\u05ff])(?:התחלהה|סוףף)(?![\w\u0590-\u05ff])[^\S\f]*")
+_TITLE = re.compile(r"\[[^\]\n\f]*\][^\S\f]*(?:/[^\S\f]*)?")
+_HEADING = re.compile(r"^[^\S\f]*#{1,6}[^\S\f]*", re.M)
 OPENERS = {"(": ")", "[": "]", "{": "}", "«": "»", "“": "”", "‘": "’"}
 CLOSERS = {v: k for k, v in OPENERS.items()}
 STRAIGHT = ('"', "״", "'")
@@ -71,50 +71,9 @@ def _key(word: str) -> str:
     return "".join(c for c in _letters(word) if c.isalnum())
 
 
-def _loose(word: str) -> str:
+def loose(word: str) -> str:
     key = _key(word)
     return key.replace("ו", "").replace("י", "") or key
-
-
-def anchors_in(runs: list[tuple[str, bool]]) -> list[str]:
-    """The first words of each page, from a Word file's runs ``(text, highlighted)``: consecutive highlighted runs are one anchor."""
-    found, current = [], []
-    for text, marked in runs:
-        if marked:
-            current.append(text)
-        elif current and text.strip():
-            found.append("".join(current).strip())
-            current = []
-    if current:
-        found.append("".join(current).strip())
-    return [a for a in found if a]
-
-
-def split(text: str, anchors: list[str], pages: int) -> dict[int, str] | None:
-    """The transcription cut into ``pages`` parts, by page-start anchors; None when the anchors do not fit the pages
-    (the caller then matches the words to the OCR instead)."""
-    words = list(re.finditer(r"\S+", text))
-    keys = [_loose(m.group()) for m in words]
-    cursor, starts = 0, []
-    for anchor in anchors:
-        want = [_loose(w) for w in anchor.split()][:3]
-        if not want or not all(want):
-            return None
-        for i in range(cursor, len(keys) - len(want) + 1):
-            if keys[i:i + len(want)] == want:
-                starts.append(i)
-                cursor = i + 1
-                break
-        else:
-            return None
-    if not starts:
-        return None
-    if starts[0] > 3:  # the first page has no anchor: it starts with the text
-        starts.insert(0, 0)
-    if len(starts) != pages:
-        return None
-    ends = starts[1:] + [len(words)]
-    return {k: text[words[a].start():words[b - 1].end()] for k, (a, b) in enumerate(zip(starts, ends)) if b > a}
 
 
 RUN = 3  # words in a row that, found once in each text, tie the two together
@@ -165,11 +124,11 @@ def split_global(text: str, pages: list[list[str]]) -> dict[int, str] | None:
     order, running heads left out) against the whole text. Where the page-by-page word matching drifts, this keeps the boundaries
     in step. None when too little of the OCR matches (the caller then matches page by page)."""
     words = list(re.finditer(r"\S+", text))
-    theirs = [_loose(m.group()) for m in words]
+    theirs = [loose(m.group()) for m in words]
     mine, owner = [], []
     for index, page in enumerate(pages):
         for word in page:
-            mine.append(_loose(word))
+            mine.append(loose(word))
             owner.append(index)
     if not mine or not theirs:
         return None
@@ -248,7 +207,7 @@ def remark(text: PageText, small: str, *, integrity: bool = False) -> PageText:
         if token.by == "user" or not _is_laid(token) or token.why not in ("", "transcription_small", "unclosed"):
             continue
         token.mark = token.why = ""
-        if len(token.choices) > 1 and _loose(token.choices[1].text) == _loose(token.text):
+        if len(token.choices) > 1 and loose(token.choices[1].text) == loose(token.text):
             _small(token, small)
     if integrity:
         _unclosed(text)
@@ -277,7 +236,7 @@ def _lay_word(token: Token, typed: str, ocr: str, small: str) -> None:
         _put(token, "", ocr, "transcription_missing")
     elif not ocr:
         _put(token, typed, "", "transcription_extra")
-    elif _loose(typed) == _loose(ocr):
+    elif loose(typed) == loose(ocr):
         _put(token, typed, ocr, "")
         _small(token, small)
     else:
@@ -354,7 +313,7 @@ def _read_at_last(before: PageText, fresh: dict[str, Token], new: list[Token], d
     lone = [t for t in before.tokens() if t.by != "user" and t.text and _is_laid(t)
             and (t.id not in fresh or t.why == "transcription_extra" and not fresh[t.id].choices)]
     found: dict[str, Token] = {}
-    for a, b, size in difflib.SequenceMatcher(None, [_loose(t.text) for t in lone], [_loose(t.text) for t in new],
+    for a, b, size in difflib.SequenceMatcher(None, [loose(t.text) for t in lone], [loose(t.text) for t in new],
                                               autojunk=False).get_matching_blocks():
         found.update((lone[a + k].id, new[b + k]) for k in range(size))
     order = {token.id: n for n, token in enumerate(draft.tokens())}
@@ -412,10 +371,15 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
         return text
     slots = _slots(text)
     theirs = re.findall(r"\S+", clean(transcription))
+    if not slots and theirs:
+        if before is not None and any(_is_laid(token) for token in before.tokens()):
+            text.lines = deepcopy(before.lines)  # laid already, and the proofreader may have changed it since
+        else:
+            text.lines += _unread(clean(transcription), text)
     if not slots or not theirs:
         return text
     mine = [text.lines[li].tokens[ti] for li, ti, _ in slots]
-    matcher = difflib.SequenceMatcher(None, [_loose(word) for _, _, word in slots], [_loose(w) for w in theirs], autojunk=False)
+    matcher = difflib.SequenceMatcher(None, [loose(word) for _, _, word in slots], [loose(w) for w in theirs], autojunk=False)
     inserts: dict[int, list[str]] = {}
     existing = {t.id for t in text.tokens()}
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
@@ -462,6 +426,23 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
     if integrity:
         _unclosed(text)
     return text
+
+
+def _unread(transcription: str, text: PageText) -> list[TextLine]:
+    """The typed text by itself, a line for each of its paragraphs, for an image on which nothing could be read. Nothing was
+    compared, so its first word asks the proofreader to look at the whole page."""
+    lines: list[TextLine] = []
+    number, after = 0, max((line.paragraph for line in text.lines), default=-1) + 1
+    for paragraph in re.split(r"[\n\f]+", transcription):
+        tokens = []
+        for word in paragraph.split():
+            token = Token(id=f"tx-start-{number}", text=word)
+            _put(token, word, word, "transcription_unread" if not number else "")
+            tokens.append(token)
+            number += 1
+        if tokens:
+            lines.append(TextLine(id=f"tx-line-{len(lines)}", tokens=tokens, paragraph=after + len(lines)))
+    return lines
 
 
 def _heads(text: PageText, lines: list[int], old: Container[str] = ()) -> None:

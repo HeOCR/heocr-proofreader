@@ -12,13 +12,14 @@ import re
 import threading
 import time
 import traceback
+from bisect import bisect_left
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
-from heocr_proofreader import editing, imported, pictures, typed_word
+from heocr_proofreader import editing, imported, pictures, typed_pages, typed_word
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
@@ -265,7 +266,7 @@ class Session:
         # Reuse the authoritative states we just read. Listing a library never migrates a book.
         self.store.sync_progress()
         return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
-                "typed_file": self.store.has_typed_file(), "review": self.review_view(),
+                "typed_file": self.store.has_typed_file(), "typed_match": self.typed_match(), "review": self.review_view(),
                 "reference": self.store.has_reference(), "other_texts": self._other_texts() if count else self._other_pages or [],
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
 
@@ -814,10 +815,11 @@ class Session:
             return {"pages": list(cut.pages), "left": cut.left, "unsure": cut.unsure,
                     "unread": [p for p in book.pages if p not in read]}
 
-    def import_transcription(self, text: str, anchors: list[str] | None = None, integrity: bool = False, *,
+    def import_transcription(self, text: str, integrity: bool = False, *,
                              typed: typed_word.Typed | None = None, typed_file: bytes | None = None) -> dict:
         """An existing transcription of the whole book, laid over the pages heocr has read: the transcription's words are
-        the draft, and only where it differs from the OCR is a place marked. {"pages", "left", "unsure", "unread", "suspects"}.
+        the draft, and only where it differs from the OCR is a place marked. {"pages", "left", "unsure", "unread", "suspects",
+        "match": how the text was cut to the images (``typed_match``)}.
 
         With ``typed`` (a Word file read by ``typed_word``, and ``typed_file`` its bytes) the text is the file's body, each page
         keeps where its words are in the file so the file can be given back corrected, and each footnote goes after the part
@@ -825,46 +827,156 @@ class Session:
 
         The window goes on working meanwhile: the lock is held for a page at a time, and "laying" tells how far it is."""
         with self._laying_over():
-            found, left, unsure, anchored, read, order = self._keep_transcription(text, anchors, integrity, typed, typed_file)
-            self._redraw([p for p in order if p in read], imported_now=True)
+            cut, order, lay, read = self._keep_transcription(text, integrity, typed, typed_file)
+            self._redraw(lay, imported_now=True)
             suspects = sum(1 for p in order if (t := self.store.text(p)) is not None
                            for tok in t.tokens() if tok.mark == "strong" and tok.why.startswith("transcription"))
-        return {"pages": list(found), "left": left, "unsure": unsure, "suspects": suspects,
-                "unread": [p for p in order if p not in read], "anchored": anchored}
+        return {"pages": list(cut.found), "left": cut.left, "unsure": cut.unsure, "suspects": suspects,
+                "unread": [p for p in order if p not in read], "match": self.typed_match()}
 
-    def _keep_transcription(self, text, anchors, integrity, typed, typed_file):
-        """Cut the typed text to the pages and keep it. Nothing is laid over a page yet."""
+    def _keep_transcription(self, text, integrity, typed, typed_file, *, how="", match=None, seen=False, again=False):
+        """Cut the typed text to the pages and keep it. Nothing is laid over a page yet. ``how`` and ``match``: as the proofreader
+        asked. ``again``: the same text is cut in another way; only pages that get another part are laid, and one that the
+        proofreader finished is not taken from them."""
         while True:
             book = self.store.book()
             pages = [(p, r) for p in book.pages for r in self._heocr(p)]
-            if not pages:
+            tried = pages or any(r.family == "heocr" for p in book.pages for r in self.store.readings(p).values())
+            if not tried and not again:
                 raise PartError("read_first")
             self._notify("laying", {"read": 0, "pages": 0})
             if typed is not None:
                 text = typed.text
-            text, kept = imported.clean_kept(text)
-            cut = imported.split(text, anchors or [], len(book.pages)) if anchors and len(pages) == len(book.pages) else None
-            if cut is not None:
-                found = {book.pages[k]: part for k, part in cut.items()}
-                left, unsure = [], []
-            elif (whole := imported.split_global(text, self._ocr_words(book.pages))) is not None:
-                found = {book.pages[k]: part for k, part in whole.items()}
-                left, unsure = [], []
-            else:
-                matched = self.parts.deciding.split_pasted(text, pages)
-                found, left, unsure = matched.pages, matched.left, matched.unsure
-            places = None
+            clean, kept = imported.clean_kept(text)
+            cut = self._cut_typed(clean, [bisect_left(kept, at) for at in typed.marks] if typed is not None else [],
+                                  book.pages, pages, how, match)
+            if not pages and not again and cut.record["how"] == "text":
+                raise PartError("read_first")  # nothing to find the words by
+            found, places = cut.found, None
             if typed is not None and typed_file is not None:
-                found, places = _typed_places(text, kept, found, typed)
+                found, places = _typed_places(clean, kept, found, typed, cut.starts)
             with self._lock:
                 if self._closing.is_set():
                     raise PartError("bad_change")
                 if self.store.book().pages != book.pages:
                     continue  # a spread was cut meanwhile: the pages are others now
-                self.store.save_transcription(text, found, integrity, places=places,
-                                              typed=typed_file if typed is not None else None)
-                self._leave_to_lay([p for p, _ in pages], True)
-                return found, left, unsure, cut is not None, {p for p, _ in pages}, book.pages
+                read = {p for p, _ in pages}
+                lay = [p for p in book.pages if p in read or p in found]
+                if again:
+                    lay = [p for p in book.pages if (found.get(p), (places or {}).get(p)) != (
+                        (self.store.transcription(p) or (None,))[0], self.store.transcription_places(p))]
+                    if any(self._not_to_move(p) for p in lay):
+                        raise PartError("typed_finished")
+                self.store.save_transcription(clean, found, integrity, places=places,
+                                              typed=typed_file if typed is not None else None,
+                                              match={**cut.record, "seen": seen})
+                self._leave_to_lay(lay, True)
+                return cut, book.pages, lay, read
+
+    def _not_to_move(self, page: str) -> bool:
+        """The proofreader finished the page, or corrected typed text on an image that nobody could read: these are their words."""
+        text = self.store.text(page)
+        return self.store.page(page).state == "done" or (
+            text is not None and not self._good(page) and any(token.by == "user" for token in text.tokens()))
+
+    def _cut_typed(self, text, marks, pages, readings, how, match) -> _Cut:
+        """The typed text cut to the images: at the pages the typist started; without any, at the light-blue marks; without
+        these, by the words that were read. ``record`` says which it was, and whether the proofreader should look at it."""
+        breaks = typed_pages.cut(text, None, len(pages)) if "\f" in text else []
+        blue = typed_pages.cut(text, marks, len(pages)) if marks else []
+        ways = {name: parts for name, parts in (("breaks", breaks), ("marks", blue)) if len(parts) > 1}
+        few = 0  # so many pages are marked in the file, and they were not used
+        read = self._ocr_words(pages)
+        whole = None
+        if how != "text":
+            chosen = how if how in ways else next(iter(ways), "")
+            parts = ways.get(chosen, [])
+            if parts and not how and len(parts) < typed_pages.FEW * len(pages):
+                few, parts = len(parts), []
+            if parts:
+                ours = [[imported.loose(w) for w in text[a:b].split()] for a, b in parts]
+                theirs = [[imported.loose(w) for w in words] for words in read]
+                doubt = False
+                if match is None:
+                    if len(parts) == len(pages):
+                        match = list(range(len(pages)))
+                        doubt = typed_pages.doubtful(match, ours, theirs)
+                    else:
+                        match = typed_pages.best(ours, theirs)
+                        whole = imported.split_global(text, read) if not how else None
+                        if whole is not None and typed_pages.fits(
+                                [[imported.loose(w) for w in whole.get(k, "").split()] for k in range(len(pages))], theirs,
+                                list(range(len(pages)))) - typed_pages.fits(ours, theirs, match) > typed_pages.CLEARLY:
+                            few, parts = len(parts), []  # a break was left out somewhere: one part has the text of two images
+            if parts:
+                on = {page: parts[part] for page, part in zip(pages, match) if part is not None and parts[part][1] > parts[part][0]}
+                return _Cut({page: text[a:b] for page, (a, b) in on.items()}, {page: a for page, (a, _) in on.items()},
+                            [text[parts[k][0]:parts[k][1]] for k in typed_pages.left(match, len(parts))], [],
+                            {"how": chosen, "few": 0, "ways": list(ways), "parts": [list(part) for part in parts], "match": match,
+                             "doubt": doubt, "look": doubt or len(parts) != len(pages)})
+        if whole is None:
+            whole = imported.split_global(text, read)
+        if whole is not None:
+            found, left, unsure = {pages[k]: part for k, part in whole.items()}, [], []
+        else:
+            matched = self.parts.deciding.split_pasted(text, readings)
+            found, left, unsure = matched.pages, matched.left, matched.unsure
+        return _Cut(found, {}, left, unsure, {"how": "text", "few": few, "ways": list(ways), "parts": [], "match": [], "doubt": False,
+                                              "look": bool(few or left or unsure or len(found) < len(pages))})
+
+    def typed_match(self) -> dict | None:
+        """How the typed text was cut to the images: {"how": "breaks" | "marks" | "text", "few", "ways", "parts", "images", "empty":
+        images with no typed text, "left": parts on no image, "look": the proofreader should look at it}. None without one, or
+        when it was laid by a version that did not keep it."""
+        match = self.store.typed_match()
+        if match is None or not self.store.has_transcription():
+            return None
+        pages = self.store.book().pages
+        return {"how": match["how"], "few": match["few"], "ways": match["ways"], "parts": len(match["parts"]), "images": len(pages),
+                "empty": sum(self.store.transcription(page) is None for page in pages),
+                "left": len(typed_pages.left(match["match"], len(match["parts"]))),
+                "look": bool(match["look"] and not match["seen"])}
+
+    def typed_table(self) -> dict | None:
+        """``typed_match`` with a row for each image: {"rows": [{"page", "typed": the first words of its part, "read": the first
+        words read from it}], "left": [the first words of each part that is on no image]}."""
+        with self._lock:
+            about, match = self.typed_match(), self.store.typed_match()
+            if about is None:
+                return None
+            text = self.store.typed_text()
+            pages = self.store.book().pages
+            rows = [{"page": page, "typed": _opening((self.store.transcription(page) or ("",))[0].split()), "read": _opening(words)}
+                    for page, words in zip(pages, self._ocr_words(pages))]
+            out = typed_pages.left(match["match"], len(match["parts"]))
+            return {**about, "rows": rows, "left_out": [_opening(text[a:b].split()) for a, b in (match["parts"][k] for k in out)]}
+
+    def match_typed(self, do: str, page: str = "") -> dict | None:
+        """The proofreader on the match: "later" and "earlier" move the text from ``page`` on by one image, "breaks", "marks" and
+        "text" cut it that way, "right" says that it is as it should be. Returns ``typed_table``."""
+        self._laid()
+        with self._lock:
+            match, book = self.store.typed_match(), self.store.book()
+            if match is None:
+                raise PartError("no_transcription")
+            if do == "right":
+                self.store.keep_typed_match({**match, "seen": True})
+                return self.typed_table()
+            how, moved = do, None
+            if do in ("later", "earlier"):
+                how = match["how"]
+                if page not in book.pages or len(match["match"]) != len(book.pages):
+                    raise PartError("bad_change")
+                moved = typed_pages.shift(match["match"], book.pages.index(page), 1 if do == "later" else -1, len(match["parts"]))
+            elif do not in ("text", *match["ways"]):
+                raise PartError("bad_change")
+            data = self.store.typed_file()
+            typed = typed_word.read(data) if data is not None else None
+            text, integrity = self.store.typed_text(), self.store.typed_integrity()
+        with self._laying_over():
+            _, _, lay, _ = self._keep_transcription(text, integrity, typed, data, how=how, match=moved, again=True)
+            self._redraw(lay, imported_now=True)
+        return self.typed_table()
 
     def _redraw(self, pages: list[str], *, imported_now: bool = False) -> list[str]:
         """Make the drafts of these pages again with the typed text over them, from the page on the screen on. Each page is one
@@ -1051,9 +1163,13 @@ class Session:
     def _ocr_words(self, pages: list[str]) -> list[list[str]]:
         """Each page's words as heocr read them, running heads and page numbers left out; [] for a page not read."""
         out = []
+        laid = self.store.has_transcription()  # then the page's text is the typed one
         for page in pages:
             readings = self._heocr(page)
-            text = self.store.text(page)
+            text = self.store.text(page) if not laid else None
+            if laid and readings:
+                out.append([word.text for line in readings[0].lines if line.kind not in imported.SKIP_KINDS for word in line.words])
+                continue
             out.append([t.text for line in text.lines if line.kind not in imported.SKIP_KINDS for t in line.tokens if t.text]
                        if readings and text is not None else [])
         return out
@@ -1511,19 +1627,28 @@ class Session:
     def _draft(self, page: str, *, imported_now: bool = False) -> bool:
         good = self._good(page)
         state = self.store.page(page).state
-        if not good or state == "done":
+        if state == "done" or not good and not imported_now:
             return False
         stamp = self.store.text_stamp(page)
         current = self.store.text(page)
         weights = self._visible_weights if page == self._visible else self.store.weights().for_vote()
         transcription = self.store.transcription(page)
-        known = imported.held(current) if current and transcription is not None and not imported_now else current
-        draft = self.parts.deciding.decide(page, good, self._print(page), weights, known, **self._folio_hint(page))
+        if not good and transcription is None and current is None:
+            return False
+        if current and not current.readings and not any(token.by == "user" for token in current.tokens()):
+            current_words = None  # typed text on an image that nobody had read: nothing of it was decided
+        else:
+            current_words = current
+        known = imported.held(current_words) if current_words and transcription is not None and not imported_now else current_words
+        draft = (self.parts.deciding.decide(page, good, self._print(page), weights, known, **self._folio_hint(page)) if good
+                 else PageText(page))
+        if current:
+            draft.revision = current.revision
         draft.readings = sorted(good)
         if transcription is not None:
             draft = imported.apply(draft, transcription[0], integrity=transcription[1],
                                    small=getattr(self.settings, "review_small", "hide"),
-                                   before=None if imported_now else current)
+                                   before=None if imported_now else current_words)
         if page != self._visible:
             self._revotes.pop(page, None)
         if self.store.text_stamp(page) != stamp:
@@ -1605,9 +1730,9 @@ class Session:
         try:
             if data is not None:
                 typed = typed_word.read(data)
-                self.import_transcription(typed.text, review.get("anchors") or [], typed=typed, typed_file=data)
+                self.import_transcription(typed.text, typed=typed, typed_file=data)
             else:
-                self.import_transcription(text or "", [])
+                self.import_transcription(text or "")
         except PartError as error:
             if not self._closing.is_set():
                 self.store.finish_review(error.code)
@@ -1633,11 +1758,24 @@ class Session:
                 self._wake.wait(60)
 
 
-def _typed_places(text: str, kept: list[int], found: dict[str, str], typed: typed_word.Typed) -> tuple[dict[str, str], dict[str, list]]:
+@dataclass
+class _Cut:
+    """The typed text cut to the images."""
+
+    found: dict[str, str]  # page -> its part
+    starts: dict[str, int]  # page -> where its part starts in the text, when that is known
+    left: list[str]
+    unsure: list[str]
+    record: dict  # what ``Store.typed_match`` keeps
+
+
+def _opening(words: list[str]) -> str:
+    return " ".join(words[:7])
+
+
+def _typed_places(text: str, kept: list[int], found: dict[str, str], typed: typed_word.Typed, starts: dict[str, int]) -> tuple[dict[str, str], dict[str, list]]:
     """Each page's part with its footnotes after it, and where each of its words is in the typed Word file: for each word,
     its letters' places (``typed_word.pack``) and the place of the space before it, or None."""
-    from bisect import bisect_left
-
     places = [typed.places[k] for k in kept]
     notes = [(bisect_left(kept, note.at), note) for note in typed.notes]
     used: set[int] = set()
@@ -1645,7 +1783,7 @@ def _typed_places(text: str, kept: list[int], found: dict[str, str], typed: type
     maps: dict[str, list] = {}
     cursor = 0
     for page, part in found.items():
-        start = text.find(part, cursor)
+        start = starts[page] if page in starts else text.find(part, cursor)
         if start < 0:
             start = text.find(part)
         if start < 0:

@@ -56,3 +56,19 @@ def test_the_rows_of_a_quotation_are_no_indents(quoted):
     page = rows(full(), full(), ('איש לא דיבר עד הערב.', .60, 0), full(), full(), *[full(.07)] * quoted, full(), full(),
                 ('אז כבה הפנס.', .72, 0), *[full()] * 8)
     assert {3, 8 + quoted} <= set(starts(page))
+
+
+TALK = [('איש לא דיבר עד הערב.', .60, 0), ('לאן אתה הולך?', .70, 0), ('הביתה, אמר הנער.', .66, 0), full(), ('אז כבה הפנס.', .72, 0),
+        ('למה?', .82, 0), full(), full(), ('הרוח עברה בסמטה.', .64, 0), ('ומה אמר הדייג?', .69, 0), full(), ('הוא שתק.', .77, 0),
+        ('גם אתה?', .78, 0), ('כן, גם אני.', .73, 0), full(), ('כך היה.', .79, 0), ('והסירה?', .80, 0), ('עגנה ליד המזח.', .67, 0)]
+
+
+def test_a_page_of_dialogue_is_prose_with_a_paragraph_for_each_speaker():
+    out = reading.layout(rows(*TALK), Image.new('L', (1000, 1400), 246))
+    assert {row.kind for row in out} == {'text'}
+    assert starts(rows(*TALK)) == [1, 2, 3, 5, 6, 9, 10, 12, 13, 14, 16, 17]
+
+
+def test_a_poem_whose_rows_end_without_a_full_stop_is_verse():
+    poem = [(text.rstrip('.?'), left, inset) for text, left, inset in TALK]
+    assert 'verse' in {row.kind for row in reading.layout(rows(*poem), Image.new('L', (1000, 1400), 246))}

@@ -58,6 +58,29 @@ def test_the_foot_is_not_text_however_it_was_joined(right_side, joined):
         ('page_number', '106'), ('running_head', 'גיליון 8'), ('running_head', 'קיץ 1874'), ('running_head', 'שני מכתבים')]
 
 
+def test_the_number_and_the_title_can_be_read_as_two_lines():
+    rows, scan = magazine(True, False)
+    foot = rows.pop()
+    rows += [line('שני מכתבים', .10, .22, .905), line('106', .88, .90, .905)]
+    assert foot.words[0].text == '106'
+    assert [(row.kind, row.text) for row in reading.layout(rows, scan)[-2:]] == [('page_number', '106'), ('running_head', 'שני מכתבים')]
+
+
+@pytest.mark.parametrize('issue', [True, False])
+def test_with_white_under_the_page_on_the_scan_the_issue_tells_the_foot(issue):
+    """Without the issue beside the text, such a row in the middle of the scan can as well be a row of a list."""
+    rows, scan = magazine(True, True)
+    if not issue:
+        rows = rows[:-3] + [line(BODY[-1], .60, .80, rows[-3].box[1]), rows[-1]]
+    taller = Image.new('L', (1000, 2000), 246)
+    taller.paste(scan)
+    for row in rows:
+        left, top, right, bottom = row.box
+        row.box = left, top * .75, right, bottom * .75
+    kinds = {row.kind for row in reading.layout(rows, taller)}
+    assert ('page_number' in kinds) == issue
+
+
 def contents(gap):
     """Titles at the right, numbers of pages at the left."""
     parts = [(row, .55, .90, .62 + i * .03) for i, row in enumerate(BODY)]

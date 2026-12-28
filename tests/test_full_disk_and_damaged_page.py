@@ -135,8 +135,9 @@ def test_a_text_that_is_still_being_copied_is_not_damaged(arriving, monkeypatch,
 @pytest.mark.parametrize("cut", [0, 700])
 def test_a_text_put_aside_too_early_is_told_of_once_it_is_whole(arriving, cut):
     session, path, corrected = arriving
-    path.write_bytes(corrected[:cut])
-    aside = path.rename(path.with_name("text.json.damaged-lost"))
+    aside = path.with_name("text.json.damaged-lost")  # not cut in its place first: a thread of the session could put it aside itself
+    aside.write_bytes(corrected[:cut])
+    path.unlink()
     assert not session.page_view(PAGE)["other_text"] and "מתוקן" not in words(session)  # drafted again
     assert not aside.exists() and not session.store.has_other_text(PAGE)
     with open(path.with_name("text.json.damaged"), "ab") as f:  # a slow copy goes on in the same file

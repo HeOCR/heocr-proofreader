@@ -120,12 +120,14 @@ def _aligned(mine: list[str], theirs: list[str]) -> dict[int, int]:
     return where
 
 
-def cut_by_words(text: str, pages: list[list[str]]) -> tuple[list[int | None], list[int]] | None:
+def cut_by_words(text: str, pages: list[list[str]],
+                 edges: list[tuple[list[str], list[str]]] | None = None) -> tuple[list[int | None], list[int]] | None:
     """Where each image's text starts in the typed text, by one alignment of the whole book's OCR words (``pages``: each page's words
-    in order, running heads left out) against it: ([its first letter, or None], [the images whose start is a guess]). None when too
+    in order, running heads left out; ``edges``: these, above and below each page) against it: ([its first letter, or None], [the images whose start is a guess]). None when too
     little of the OCR matches (the caller then matches page by page)."""
     words = list(re.finditer(r"\S+", text))
-    found = typed_words.cut([loose(m.group()) for m in words], [[loose(word) for word in page] for page in pages], _aligned)
+    found = typed_words.cut([loose(m.group()) for m in words], [[loose(word) for word in page] for page in pages], _aligned,
+                            [tuple([loose(word) for word in side] for side in edge) for edge in edges] if edges else None)
     if found is None:
         return None
     return [None if at is None else words[at].start() for at in found.starts], found.unsure

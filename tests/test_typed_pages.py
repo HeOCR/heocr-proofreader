@@ -33,7 +33,7 @@ def docx(pages, how="break", empty_after=()):
             first = i and not j
             before = "<w:pageBreakBefore/>" if first and how == "before" else ""
             lead = '<w:r><w:br w:type="page"/></w:r>' * (1 + (i - 1 in empty_after)) if first and how == "break" else ""
-            words = text.split(" ", 2)
+            words = (text.split(" ", 2) + ["", ""])[:3]  # a page number is one word
             blue = f'<w:r><w:rPr><w:highlight w:val="cyan"/></w:rPr><w:t xml:space="preserve">{words[0]} {words[1]} </w:t></w:r>'
             inside = blue + run(words[2]) if how == "blue" and not j and len(words) > 2 else run(text)
             body += f"<w:p><w:pPr>{before}<w:bidi/></w:pPr>{lead}{inside}</w:p>"
@@ -340,6 +340,21 @@ def test_endnotes_are_on_the_image_that_prints_them_and_a_correction_there_goes_
     session.export_typed(tmp_path / "out.docx", None)
     given = typed_word.read((tmp_path / "out.docx").read_bytes())
     assert [note.text.strip() for note in given.notes] == [notes[0], notes[1].replace("הדייגים", "המלחים")]
+
+
+def test_a_typed_page_number_stays_on_the_image_that_has_it(review, monkeypatch):
+    read = ByImage.read
+
+    def with_number(self, job, cancel):
+        found = read(self, job, cancel)
+        found.lines[-1].kind = "page_number"
+        return found
+
+    monkeypatch.setattr(ByImage, "read", with_number)
+    numbered = [[*page, str(470 + n)] for n, page in enumerate(TEXT)]
+    api = review(numbered, docx(numbered, "none"))
+    store = api._session.store
+    assert [store.transcription(p)[0].split() for p in store.book().pages] == [" ".join(page).split() for page in numbered]
 
 
 def test_an_image_read_after_the_text_was_laid_is_compared_then(review):

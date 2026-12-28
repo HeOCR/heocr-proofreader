@@ -78,6 +78,7 @@ that could not be read get the text between their neighbours, and otherwise the 
 The banner names every image whose start is a guess, and the table marks it. "Choose the start" shows the typed words around the
 start, and a click on the first word printed on the image moves it there. The proofreader can also say that an image has no typed
 text. An image with more than ten words that nobody typed is told; a blank one is not.
+Page numbers and running heads that were typed too stay on their own image, by those that were read at its top and foot.
 
 **Notes** in the Word file go after the text that refers to them, or on a later image when their words were read there: endnotes
 printed together, or a footnote that goes on at the foot of the next page. A note too short to be found goes with the notes

@@ -50,6 +50,29 @@ def test_a_cover_and_a_blank_image_take_no_text():
     assert found.starts == [None, None, *STARTS[:4], None, *STARTS[4:], None] and found.unsure == []
 
 
+HEAD = "סיפורי הים הגדול והנמל הישן".split()
+
+
+@pytest.mark.parametrize("head, number, read", [
+    ([], "foot", "all"), ([], "top", "all"), (HEAD, "top", "all"), (HEAD, "foot", "all"),
+    ([], "foot", "none"), ([], "foot", "some"), ([], "top", "some")])
+def test_typed_page_numbers_and_running_heads_stay_on_their_own_image(head, number, read):
+    typed, starts, edges = [], [], []
+    for n, page in enumerate(BOOK):
+        figure = [str(470 + n)]
+        above, below = head + (figure if number == "top" else []), figure if number == "foot" else []
+        starts.append(len(typed))
+        typed += above + page + below
+        edges.append((above, below) if read == "all" or read == "some" and n != 3 else ([], []))
+    found = typed_words.cut(typed, BOOK, imported._aligned, edges)
+    assert (found.starts, found.unsure) == (starts, [])
+
+
+def test_heads_and_numbers_that_were_not_typed_change_nothing():
+    found = typed_words.cut(TYPED, BOOK, imported._aligned, [(HEAD, [str(470 + n)]) for n in range(8)])
+    assert (found.starts, found.unsure) == (STARTS, [])
+
+
 NOTES = [["הערה", "ראשונה", "ארוכה", "למדי"], ["שם"], ["הערה", "אחרונה", "על", "הנהר", "הגדול", "שבדרך"]]
 
 

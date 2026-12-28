@@ -909,7 +909,7 @@ class Session:
                         doubt = typed_pages.doubtful(match, ours, theirs)
                     else:
                         match = typed_pages.best(ours, theirs)
-                        whole = imported.cut_by_words(text, read) if not how else None
+                        whole = imported.cut_by_words(text, read, self._page_edges(pages)) if not how else None
                         by_words = imported.parts_from(text, whole[0]) if whole is not None else {}
                         if whole is not None and typed_pages.fits(
                                 [[imported.loose(w) for w in by_words.get(k, "").split()] for k in range(len(pages))], theirs,
@@ -922,7 +922,7 @@ class Session:
                             {"how": chosen, "few": 0, "ways": list(ways), "parts": [list(part) for part in parts], "match": match,
                              "doubt": doubt, "look": doubt or len(parts) != len(pages)})
         if whole is None:
-            whole = imported.cut_by_words(text, read)
+            whole = imported.cut_by_words(text, read, self._page_edges(pages))
         if whole is not None:
             return _by_starts(text, pages, *whole, list(ways), few)
         matched = self.parts.deciding.split_pasted(text, readings)
@@ -1218,6 +1218,19 @@ class Session:
                 continue
             out.append([t.text for line in text.lines if line.kind not in imported.SKIP_KINDS for t in line.tokens if t.text]
                        if readings and text is not None else [])
+        return out
+
+    def _page_edges(self, pages: list[str]) -> list[tuple[list[str], list[str]]]:
+        """The running heads and page numbers read on each page: (those above its first line of text, those below it)."""
+        out = []
+        for page in pages:
+            top, foot, begun = [], [], False
+            for line in (self._heocr(page) or [Reading("", "", "empty")])[0].lines:
+                if line.kind in imported.SKIP_KINDS:
+                    (foot if begun else top).extend(word.text for word in line.words)
+                else:
+                    begun = True
+            out.append((top, foot))
         return out
 
     def reference_diff(self, page: str) -> dict:

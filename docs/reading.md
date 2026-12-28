@@ -142,7 +142,8 @@ colour, and the square. On a page with a picture, a few rows in another colour t
 
 Prose set to both margins can begin its paragraphs at the margin, without an indent. On such a page, where hardly a row is inset alone, a
 paragraph ends with a row that ends a sentence and had room left for the first word of the next one. A section number alone in its row
-stands apart too.
+stands apart too. A page of dialogue has few full rows and could pass for a poem. It is prose when hardly a row stops early without the end of
+a sentence, and it gets its paragraphs in the same way.
 
 Notes at the end of an essay can have their numbers in the margin, outside the text. Four or more such numbers that count up each begin a
 paragraph, also when a number was read as a row of its own. One number in between can be missing.
@@ -150,7 +151,9 @@ paragraph, also when a number was read as a row of its own. One number in betwee
 A page number close to the text, with no title beside it, counts when it stands alone at the outer corner or in the middle, or at the
 right edge under a paragraph that has ended. The foot of a magazine's page (`reading/_foot.py`) has the number at the outer edge, a title
 at the other, and often two short rows over the number, outside the text (גיליון 8, קיץ 1874). These are taken out of the rows they were
-joined to, the number as the page number and the rest as running heads. A list with numbers at its edge is left alone. Specks and pale marks of the other side above the text are dropped; three stars stay.
+joined to, the number as the page number and the rest as running heads. The number and the title can also be read as two
+lines. When the scan has white under the page, only the issue beside the text shows that such a row is the foot. A list with numbers at its
+edge is left alone. Specks and pale marks of the other side above the text are dropped; three stars stay.
 
 The print right under a picture is often small, slanted and coloured, and heocr can give scraps of it. When a piece of it has no words,
 `reading/_under.py` finds its rows by their ink and reads each one whole. The scraps stay when that does not find more known words.

@@ -339,10 +339,10 @@ def _to_the_margin(run) -> bool:
     return len(full) >= max(3, .3 * len(run)) and max(line.box[2] - line.box[0] for line in full) >= .6
 
 
-def wide_prose(lines) -> None:
+def wide_prose(lines) -> bool:
     """The same for prose over the width of the page, as in a letter or a report: its rows are wider than most verse, and nearly every
     row is full, ends a paragraph or is the title of one. Of 3000 pages of poems, by the lengths of their lines, 3 were so in ordinary
-    type and 7 in large."""
+    type and 7 in large. True for dialogue: there only the short rows tell where a paragraph ends."""
     rows = [line for line in lines if line.box and line.words]
     runs = [list(group) for verse, group in groupby(rows, key=lambda line: line.kind == 'verse') if verse]
     for run in runs:
@@ -352,7 +352,7 @@ def wide_prose(lines) -> None:
     runs = [run for run in runs if run[0].kind == 'verse' and max(line.box[2] - line.box[0] for line in run) >= .55]
     pairs = [pair for run in runs for pair in zip(run, run[1:]) if pair[1].box[1] > pair[0].box[1]]
     if len(pairs) < 4:
-        return
+        return False
     edge = quantiles((line.box[0] for run in runs for line in run), n=10)[0]
     step = 1.25 * median(after.box[1] - line.box[1] for line, after in pairs)
     widest = max(line.box[2] - line.box[0] for run in runs for line in run)
@@ -366,10 +366,14 @@ def wide_prose(lines) -> None:
         elif after.box[1] - line.box[1] <= step and not line.text.rstrip('"”\'’״) ').endswith(('.', '?', '!', ':', ';')):
             early += 1
     below = sum(abs(line.box[2] - after.box[2]) <= .02 for line, after in pairs)  # not rows set in the middle
-    if full >= .5 * (len(pairs) - titles) and early <= .1 * len(pairs) and below >= .6 * len(pairs):
+    # Dialogue has few full rows, but there every row that stops early ends a sentence. Hardly a poem is so.
+    talk = len(pairs) >= 12 and full >= max(4, .15 * len(pairs)) and early <= .03 * len(pairs)
+    if (talk or full >= .5 * (len(pairs) - titles) and early <= .1 * len(pairs)) and below >= .6 * len(pairs):
         for run in runs:
             for line in run:
                 line.kind = 'text'
+        return talk
+    return False
 
 
 def prose_in_columns(lines, columns, below_rule=()):

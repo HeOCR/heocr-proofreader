@@ -144,6 +144,9 @@ Prose set to both margins can begin its paragraphs at the margin, without an ind
 paragraph ends with a row that ends a sentence and had room left for the first word of the next one. A section number alone in its row
 stands apart too.
 
+Notes at the end of an essay can have their numbers in the margin, outside the text. Four or more such numbers that count up each begin a
+paragraph, also when a number was read as a row of its own. One number in between can be missing.
+
 A page number close to the text, with no title beside it, counts when it stands alone at the outer corner or in the middle, or at the
 right edge under a paragraph that has ended. The foot of a magazine's page (`reading/_foot.py`) has the number at the outer edge, a title
 at the other, and often two short rows over the number, outside the text (גיליון 8, קיץ 1874). These are taken out of the rows they were

@@ -7,6 +7,9 @@ bidi runs, footnotes, comments, fields, namespaces) stays byte for byte, and onl
 
 A place is ``(part, node, letter)``: the part (0 the body, 1 the footnotes), the ``<w:t>`` element counted from 0 in that
 part, and the letter in its text. A letter that is not in a ``<w:t>`` (a paragraph break, a tab, a no-break hyphen) has no place.
+
+A page that the typist started (a page break, a section that starts on a new page, "page break before") is a form feed in the text.
+Where Word itself happened to turn the page (``w:lastRenderedPageBreak``) says nothing about the scan, and is not read.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ Place = tuple[int, int, int]
 Edit = tuple[int, int, int, int, str]  # part, node, from letter, to letter, new text
 
 _TAG = re.compile(r"<(/?)(w:p|w:t|w:r|w:tab|w:br|w:cr|w:noBreakHyphen|w:softHyphen|w:footnoteReference|w:footnote|w:highlight"
-                  r"|mc:Fallback)(?=[\s/>])([^>]*?)(/?)>")
+                  r"|w:pageBreakBefore|w:sectPr|w:type|mc:Fallback)(?=[\s/>])([^>]*?)(/?)>")
 _ATTR = re.compile(r'([\w:]+)="([^"]*)"')
 _NOTE_KINDS = ("separator", "continuationSeparator", "continuationNotice")
 _SIMPLE = {"w:tab": "\t", "w:cr": "\n", "w:noBreakHyphen": "\u2011", "w:softHyphen": "\u00ad"}
@@ -44,6 +47,7 @@ class Typed:
     text: str
     places: list[Place | None]
     notes: list[Note] = field(default_factory=list)
+    marks: list[int] = field(default_factory=list)  # where each run of light-blue words starts: a page's first words
 
 
 @dataclass
@@ -100,6 +104,11 @@ class _Reader:
         self.places: list[Place | None] = []
         self.first = self.last = None  # the yellow mark of the paragraph's first and last run with text
         self.yellow = False
+        self.blue = self.in_mark = False
+        self.marks: list[tuple[int, int]] = []  # paragraph, letter in it: where light-blue words start
+        self.new_page: set[int] = set()  # the paragraphs that start a page
+        self.sections: list[list] = []  # [the paragraph a section ends with, how the section starts]
+        self.in_section = 0
         self.open = False
 
     def start(self) -> None:
@@ -124,6 +133,10 @@ class _Reader:
             if self.first is None:
                 self.first = self.yellow
             self.last = self.yellow
+            if self.blue and not self.in_mark:
+                lead = len(node.text) - len(node.text.lstrip())
+                self.marks.append((len(self.paragraphs), len(self.letters) - len(node.text) + lead))
+            self.in_mark = self.blue
 
     def tag(self, name: str, closing: str, raw: str, empty: bool) -> None:
         if name == "w:p":
@@ -134,9 +147,21 @@ class _Reader:
                 if empty:
                     self.end()
         elif name == "w:r" and not closing:
-            self.yellow = False
+            self.yellow = self.blue = False
         elif name == "w:highlight":
-            self.yellow = _attrs(raw).get("w:val") == "yellow"
+            colour = _attrs(raw).get("w:val")
+            self.yellow, self.blue = colour == "yellow", colour == "cyan"
+        elif name == "w:sectPr":
+            if not empty:
+                self.in_section += -1 if closing else 1
+            if not closing and self.in_section == (0 if empty else 1):  # not the older one kept in a tracked change
+                self.sections.append([len(self.paragraphs), "nextPage"])
+        elif name == "w:type":
+            if self.in_section == 1:
+                self.sections[-1][1] = _attrs(raw).get("w:val", "nextPage")
+        elif name == "w:pageBreakBefore":
+            if self.open and _attrs(raw).get("w:val", "1") not in ("0", "false", "off"):
+                self.new_page.add(len(self.paragraphs))
         elif name == "w:br":
             self.add("\f" if _attrs(raw).get("w:type") == "page" else "\n", None)
         elif name in _SIMPLE and not ("w:val" in _attrs(raw) or "w:pos" in _attrs(raw)):  # not a tab stop
@@ -146,12 +171,15 @@ class _Reader:
         """The text, its places and where each paragraph starts in it. With ``glue``, a paragraph whose last run and the next
         one's first run are highlighted yellow are one paragraph (the typist's mark of a wrong break), as in ``read_word``."""
         self.end()
+        pages = self.new_page | {before[0] + 1 for before, (_, how) in zip(self.sections, self.sections[1:])
+                                 if how not in ("continuous", "nextColumn")}
         letters: list[str] = []
         places: list[Place | None] = []
         starts: list[int] = []
         for k, (text, where, first, _) in enumerate(self.paragraphs):
             if k:
                 gap = " " if glue and self.paragraphs[k - 1][3] and first else apart
+                gap += "\f" if k in pages else ""
                 letters += gap
                 places += [None] * len(gap)
             starts.append(len(letters))
@@ -208,7 +236,7 @@ def read(data: bytes) -> Typed:
         _scan(xml[1], 1, note_text, note_tag)
     notes = [Note(starts[paragraph] + letter, *found[ident]) for paragraph, letter, ident in references
              if ident in found and paragraph < len(starts)]
-    return Typed(text, places, notes)
+    return Typed(text, places, notes, [starts[paragraph] + letter for paragraph, letter in body.marks])
 
 
 def pack(places: list[Place | None]) -> list[list[int]]:

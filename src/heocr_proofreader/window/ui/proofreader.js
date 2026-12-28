@@ -15,7 +15,7 @@ const state = {
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
-  "bad_change", "bad_key", "bug", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "file_missing", "file_open", "no_pages", "no_such_place",
+  "bad_change", "bad_key", "bug", "typed_finished", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "file_missing", "file_open", "no_pages", "no_such_place",
   "not_read_yet", "not_supported", "page_open", "read_first", "rights_question", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
@@ -725,16 +725,47 @@ function drawReviewBanner() {
   const review = state.book?.review;
   const banner = $("review-banner");
   $("transcription-file").disabled = Boolean(state.laying);
-  banner.hidden = !review && !state.laying;
+  const match = state.book?.typed_match;
+  $("menu-typed-pages").hidden = !match;
+  banner.hidden = !review && !state.laying && !match?.look;
   if (state.laying) {
     for (const place of [banner, $("transcription-progress")])
       showMessage(place, state.laying.pages ? "typedLaying" : "typedMatching", state.laying);
+    return;
+  }
+  if (match?.look && (!review || review.state === "laid")) {
+    showMessage(banner, null, {}, "warning");
+    banner.append(el("span", typedMatchText(match)));
+    const look = el("button", t("typedPagesLook"), "quiet-button");
+    look.type = "button";
+    look.onclick = () => act(showTypedPages);
+    banner.append(look);
     return;
   }
   if (!review) return;
   const key = {reading: "reviewReading", laid: "reviewLaid", failed: "reviewFailed"}[review.state] ?? "reviewLaid";
   showMessage(banner, key, {read: review.read, pages: review.pages, error: review.error ? t(review.error) : ""},
               review.state === "failed" ? "warning" : "info");
+  if (match && review.state === "laid") banner.append(el("span", t(TYPED_HOW[match.how])));
+}
+
+const TYPED_HOW = {breaks: "typedHowBreaks", marks: "typedHowMarks", text: "typedHowText"};
+
+// How the typed file was cut to the images, in a sentence or two: what was used, and what does not fit.
+function typedMatchText(match) {
+  const say = [];
+  if (match.how === "text") {
+    if (match.few) say.push(t("typedFewParts", {parts: match.few, images: match.images}));
+    say.push(t("typedHowText"));
+  } else if (match.parts !== match.images) {
+    say.push(t(match.how === "marks" ? "typedMarksDiffer" : "typedBreaksDiffer", {parts: match.parts, images: match.images}));
+  } else {
+    say.push(t(TYPED_HOW[match.how]));
+    if (match.look) say.push(t("typedDoubt"));
+  }
+  if (match.empty) say.push(t("typedEmptyImages", {count: match.empty}));
+  if (match.left) say.push(t("typedLeftParts", {count: match.left}));
+  return say.join(" ");
 }
 
 // Not in act(): a long PDF takes a while, and the library and its books work meanwhile. Whoever opened another book by then
@@ -745,12 +776,13 @@ async function chooseFile(source = "files", fresh = true) {
   state.importing = true;
   status();
   $("import-problem").hidden = true;
-  const progress = $("opening-book"), adding = ["welcome-open", "open-folder", "open-review"];
+  const progress = $("opening-book"), adding = ["welcome-open", "open-folder", "open-review", "open-review-folder"];
   $("library-opening").hidden = false;
   for (const id of adding) $(id).disabled = true;
-  progress.textContent = t(source === "review" ? "reviewChooseBoth" : "openingBook");
+  const review = {review: "files", "review-folder": "folder"}[source];
+  progress.textContent = t(review ? "reviewChooseBoth" : "openingBook");
   try {
-    const book = source === "review" ? await request("new_review") : await request("new_book", source);
+    const book = review ? await request("new_review", review) : await request("new_book", source);
     while (state.busy) await new Promise(resolve => setTimeout(resolve, 50));
     if (book?.added) {
       status("bookAdded", {title: book.added});
@@ -2858,6 +2890,7 @@ $("library-retry").onclick = () => loadLibrary();
 $("welcome-open").onclick = () => chooseFile();
 $("open-folder").onclick = () => chooseFile("folder");
 $("open-review").onclick = () => chooseFile("review");
+$("open-review-folder").onclick = () => chooseFile("review-folder");
 $("library").onclick = () => act(showLibrary);
 $("book-details").onclick = () => showBookDetails();
 $("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
@@ -3015,6 +3048,86 @@ $("transcription-file").onclick = async () => {
   if (report) showMessage($("transcription-progress"));
   if (report && state.book?.id === id) await laidOver(report).catch(error => status(error.message));
 };
+async function showTypedPages() {
+  const table = await request("match_typed", "", "");
+  if (!table) return;
+  drawTypedPages(table);
+  if (!$("typed-pages-dialog").open) $("typed-pages-dialog").showModal();
+}
+
+function drawTypedPages(table) {
+  $("typed-pages-say").textContent = typedMatchText(table);
+  const byParts = table.how !== "text";
+  $("typed-pages-help").hidden = !byParts;
+  showMessage($("typed-pages-status"));
+  $("typed-pages-ways").replaceChildren(...[...table.ways, "text"].filter(way => way !== table.how).map(way => {
+    const button = el("button", t({breaks: "typedUseBreaks", marks: "typedUseMarks", text: "typedUseText"}[way]));
+    button.type = "button";
+    button.onclick = () => matchTyped(way);
+    return button;
+  }));
+  $("typed-pages-rows").replaceChildren(...table.rows.map((row, index) => {
+    const line = el("tr", "", row.typed ? "" : "no-text");
+    const image = el("td"), go = el("button", String(index + 1), "quiet-button"), move = el("td", "", "typed-move");
+    go.type = "button";
+    go.title = t("typedPagesGo", {page: index + 1});
+    go.setAttribute("aria-label", go.title);
+    go.onclick = () => { $("typed-pages-dialog").close(); act(() => showPage(row.page)); };
+    image.append(go);
+    const typed = el("td", row.typed || t("typedNoText")), read = el("td", row.read || t("typedNotRead"), row.read ? "" : "quiet");
+    typed.dir = read.dir = "auto";
+    if (byParts) for (const [way, label, sign] of [["later", "typedLater", "+1"], ["earlier", "typedEarlier", "−1"]]) {
+      const button = el("button", sign);
+      button.type = "button";
+      button.dir = "ltr";
+      button.title = t(label, {page: index + 1});
+      button.setAttribute("aria-label", button.title);
+      button.onclick = () => matchTyped(way, row.page, index);
+      move.append(button);
+    }
+    line.append(image, typed, read, move);
+    return line;
+  }));
+  const left = $("typed-pages-left");
+  left.hidden = !table.left_out.length;
+  left.replaceChildren(el("p", t("typedLeftList")), el("ul"));
+  for (const words of table.left_out) {
+    const item = el("li", words + "…");
+    item.dir = "auto";
+    left.lastChild.append(item);
+  }
+}
+
+async function matchTyped(way, page = "", index = null) {
+  if (state.busy || state.laying) return;
+  const id = state.book.id, buttons = [...$("typed-pages-dialog").querySelectorAll("button:not(#close-typed-pages)")];
+  closeEditor(false);
+  for (const button of buttons) button.disabled = true;
+  showMessage($("typed-pages-status"), "typedMoving");
+  try {
+    const table = await request("match_typed", way, page);
+    if (state.book?.id !== id || !table) return;
+    const view = await call("book_view");
+    if (state.book?.id !== id) return;
+    state.book = view;
+    state.refresh = true;  // poll() draws the page again
+    drawReviewBanner();
+    drawTypedPages(table);
+    if (index !== null) $("typed-pages-rows").rows[index]?.querySelector(way === "later" ? ".typed-move button" : ".typed-move button:last-child")?.focus();
+    if (way === "right") $("typed-pages-dialog").close();
+  } catch (error) {
+    if (state.book?.id === id) showMessage($("typed-pages-status"), error.message, {}, "warning");
+  } finally {
+    for (const button of buttons) button.disabled = false;
+  }
+}
+$("close-typed-pages").onclick = () => $("typed-pages-dialog").close();
+$("typed-pages-right").onclick = () => matchTyped("right");
+$("menu-typed-pages").onclick = () => {
+  $("book-menu").open = false;
+  act(showTypedPages);
+};
+
 async function laidOver(report) {
   const book = state.book.id;
   const view = await call("book_view");
@@ -3434,6 +3547,10 @@ async function poll() {
           }
           if (event.name === "review") {
             state.book.review = event;
+            if (event.state === "laid") {  // now it is known how the file was cut to the images
+              const view = await call("book_view");
+              if (state.book?.id === view.id) state.book = view;
+            }
             drawReviewBanner();
           }
           if (event.name === "over_cap") {

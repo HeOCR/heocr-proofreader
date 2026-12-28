@@ -27,7 +27,7 @@ from heocr_proofreader.workflow import UNDO, Session, set_consent
 from .credits import catalog
 from .failure import describe
 from .search import BookSearch
-from .word import read_word, read_word_anchors
+from .word import read_word
 
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
@@ -549,12 +549,15 @@ class Api:
             return self._add_book([Path(p) for p in ((chosen,) if isinstance(chosen, str) else chosen)])
         return None
 
-    def new_review(self) -> dict | None:
-        """Open a book for review: its scan, then the typed file made from it (.docx or .txt). The book is read whole and the
+    def new_review(self, source: str = "files") -> dict | None:
+        """Open a book for review: its scan (files, or a "folder" of pictures), then the typed file made from it (.docx or .txt). The book is read whole and the
         typed file is laid over it as soon as every page has a reading; then only where the typing and the print differ is marked."""
         import webview
 
-        chosen = self._window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=True)
+        if source not in ("files", "folder"):
+            return {"error": "bad_change"}
+        mode = webview.FileDialog.FOLDER if source == "folder" else webview.FileDialog.OPEN
+        chosen = self._window.create_file_dialog(mode, allow_multiple=source == "files")
         if not chosen:
             return None
         chosen = (chosen,) if isinstance(chosen, str) else chosen
@@ -567,7 +570,7 @@ class Api:
                 typed = typed_word.read(data)  # read now, so a file that can't be laid over is told before the book is made
                 if not typed.text.strip() or len(typed.text.encode("utf-8")) > REFERENCE_MAX_BYTES:
                     raise ValueError("reference text too large or empty")
-                pending = {"data": data, "anchors": read_word_anchors(path)}
+                pending = {"data": data}
             else:
                 pending = {"text": read_reference(path)}
         except (OSError, ValueError):
@@ -1081,21 +1084,38 @@ class Api:
                 typed = typed_word.read(data)
                 if len(typed.text.encode("utf-8")) > REFERENCE_MAX_BYTES or not typed.text.strip():
                     raise ValueError("reference text too large or empty")
-                text, anchors = typed.text, read_word_anchors(path)
+                text = typed.text
             else:
-                text, anchors = read_reference(path), []
+                text = read_reference(path)
         except (OSError, ValueError):
             return {"error": "unreadable"}
         with self._lock:
             if self._session is not session or self._closing.is_set():
                 return {"error": "bad_change"}
         try:  # not under the lock: over a long book this takes a while, and the window goes on meanwhile
-            report = session.import_transcription(text, anchors, bool(integrity), typed=typed, typed_file=data)
+            report = session.import_transcription(text, bool(integrity), typed=typed, typed_file=data)
         except PartError as error:
             return {"error": error.code} if self._session is session else None
         except (OSError, ValueError):
             return {"error": "unreadable"} if self._session is session else None
         return report if self._session is session else None  # else the person left the book; what is left is laid when it opens again
+
+    def match_typed(self, do: str = "", page: str = "") -> dict | None:
+        """How the typed file was cut to the images, with a row for each; with ``do``, after it was changed (``Session.match_typed``).
+        Not under the lock: laying the text again takes a while in a long book."""
+        with self._lock:
+            session = self._session
+        if session is None or not isinstance(do, str) or not isinstance(page, str):
+            return {"error": "bad_change"}
+        try:
+            found = session.match_typed(do, page) if do else session.typed_table()
+        except PartError as error:
+            return {"error": error.code} if self._session is session else None
+        except (OSError, ValueError):
+            return {"error": "unreadable"} if self._session is session else None
+        if do:
+            self._search = BookSearch()
+        return found if self._session is session else None
 
     def paste_word(self, page: str | None = None) -> dict | None:
         """Open a native picker and give the selected document's text to Session."""

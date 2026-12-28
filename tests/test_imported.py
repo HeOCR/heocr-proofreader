@@ -68,20 +68,6 @@ def test_marks_that_are_not_in_the_print_are_cleaned():
     assert imported.clean('&&& שם היצירה / מחבר\n[כותרת שהוספה] / השיר') == 'שם היצירה / מחבר\nהשיר'
 
 
-def test_split_by_page_start_anchors():
-    text = 'א ב ג ד ה ו ז ח ט י כ ל'
-    cut = imported.split(text, ['ה ו', 'ט י'], 3)
-    assert cut == {0: 'א ב ג ד', 1: 'ה ו ז ח', 2: 'ט י כ ל'}
-    assert imported.split(text, ['א ב', 'ט י'], 2) == {0: 'א ב ג ד ה ו ז ח', 1: 'ט י כ ל'}
-    assert imported.split(text, ['ה ו'], 3) is None  # the anchors do not fit the pages
-    assert imported.split(text, ['שלא קיים'], 2) is None
-
-
-def test_anchors_from_highlighted_runs():
-    runs = [('קדימה ', False), ('המילים ', True), ('הראשונות', True), (' ועוד', False), ('עמוד שני', True)]
-    assert imported.anchors_in(runs) == ['המילים הראשונות', 'עמוד שני']
-
-
 def test_unclosed_brackets_and_quotes_are_soft_marked_when_asked():
     out = imported.apply(page('הוא אמר (שלום וחזר "הביתה ובא'), 'הוא אמר (שלום וחזר "הביתה ובא', integrity=True)
     assert {t.text for t in out.tokens() if t.why == 'unclosed'} == {'(שלום', '"הביתה'}

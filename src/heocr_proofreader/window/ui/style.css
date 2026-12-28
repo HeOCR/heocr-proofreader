@@ -440,3 +440,13 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 .review-banner { margin: 0; padding: 4px 14px; font-size: 12.5px; background: var(--accent-soft); color: var(--text);
   display: flex; align-items: center; gap: 6px; }
 .review-banner.problem { background: var(--bad-soft); }
+.review-banner button { flex: none; }
+
+#typed-pages-dialog { width: min(860px, 94vw); }
+.typed-pages-table { max-height: 46vh; overflow: auto; margin-top: .6rem; }
+.typed-pages-table table { width: 100%; border-collapse: collapse; }
+.typed-pages-table th, .typed-pages-table td { padding: 4px 8px; text-align: start; vertical-align: top; border-bottom: 1px solid var(--line); }
+.typed-pages-table thead th { position: sticky; top: 0; background: var(--surface); font-size: 12.5px; }
+.typed-pages-table tr.no-text td { background: var(--bad-soft); }
+.typed-move { white-space: nowrap; }
+.typed-move button { padding: 2px 8px; margin-inline-end: 4px; }

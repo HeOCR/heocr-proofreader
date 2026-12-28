@@ -876,9 +876,11 @@ class Store:
     # -- an existing transcription, laid over the draft of each page -----------------------------------
 
     def save_transcription(self, text: str, pages: dict[str, str], integrity: bool = False, *,
-                           places: dict[str, list] | None = None, typed: bytes | None = None) -> None:
+                           places: dict[str, list] | None = None, typed: bytes | None = None,
+                           match: dict | None = None) -> None:
         """Keep the transcription as it came, its part for each page, and the option; a new one replaces the old. For a typed
-        Word file, also the file itself and, for each page, where each word of its part is in the file (``typed_word``)."""
+        Word file, also the file itself and, for each page, where each word of its part is in the file (``typed_word``).
+        ``match``: how it was cut to the images (``typed_match``)."""
         with self._lock:
             for page in {*pages, *(places or {})}:
                 self.page_folder(page)  # checks the id
@@ -892,6 +894,8 @@ class Store:
                     self._write_bytes(folder / "typed.docx", typed)
                 self._write_bytes(folder / "book.txt", text.encode("utf-8"))
                 self._write(folder / "options.json", {"integrity": bool(integrity)})
+                if match is not None:
+                    self._write(folder / "match.json", match, indent=None)
                 for name in ("review.json", "pending.docx", "pending.txt"):  # the review it came with goes on
                     if (old / name).is_file():
                         self._write_bytes(folder / name, (old / name).read_bytes())
@@ -906,6 +910,24 @@ class Store:
             return None
         options = self._read(folder / "options.json") if (folder / "options.json").is_file() else {}
         return part, bool((options or {}).get("integrity"))
+
+    def typed_match(self) -> dict | None:
+        """How the typed text was cut to the images: {"how", "few", "ways", "parts": [[from, to] in ``typed_text``], "match": the part on
+        each image, "doubt", "look", "seen"}; None for a text laid by a version that did not keep it."""
+        found = self._if_there(self._laid / "match.json")
+        return found if isinstance(found, dict) and {"how", "few", "ways", "parts", "match", "look", "seen"} <= found.keys() else None
+
+    def keep_typed_match(self, match: dict) -> None:
+        with self._lock:
+            self._write(self._laid / "match.json", match, indent=None)
+
+    def typed_text(self) -> str:
+        """The whole typed text that is laid over the pages."""
+        return (self._laid / "book.txt").read_bytes().decode("utf-8")
+
+    def typed_integrity(self) -> bool:
+        options = self._if_there(self._laid / "options.json")
+        return bool(isinstance(options, dict) and options.get("integrity"))
 
     def transcription_places(self, page: str) -> list | None:
         """Where each word of this page's part is in the typed Word file; None when there is no such file or map."""
@@ -922,7 +944,7 @@ class Store:
 
     # -- review: a typed file opened with its scan, laid over the pages once they are read ------------------
 
-    def start_review(self, *, data: bytes | None = None, text: str | None = None, anchors: list[str] | None = None) -> None:
+    def start_review(self, *, data: bytes | None = None, text: str | None = None) -> None:
         """Keep the typed file (a Word file's bytes or a text) until the pages are read and it can be laid over them."""
         with self._lock:
             folder = self._laid
@@ -931,10 +953,10 @@ class Store:
                 self._write_bytes(folder / "pending.docx", data)
             else:
                 self._write_bytes(folder / "pending.txt", (text or "").encode("utf-8"))
-            self._write(folder / "review.json", {"anchors": list(anchors or []), "laid": False, "error": ""})
+            self._write(folder / "review.json", {"laid": False, "error": ""})
 
     def review(self) -> dict | None:
-        """{"anchors", "laid", "error"} for a book opened for review; None for any other."""
+        """{"laid", "error"} for a book opened for review; None for any other."""
         path = self._laid / "review.json"
         found = self._if_there(path)
         return found if isinstance(found, dict) else None

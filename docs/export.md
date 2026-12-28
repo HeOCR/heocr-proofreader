@@ -49,8 +49,9 @@ punctuation or full or defective spelling is not a suspect: by Settings → "Rev
 at after the others (default), a strong mark like any difference, or none. A change of that setting marks the open book again.
 Words the proofreader already settled are never touched. The export is the proofreading-ready export.
 
-The file is cut into pages by the words that match each page's OCR; in a Word file, words highlighted light blue are read as
-the first words of each page and cut the book exactly when their count fits the pages. `&&&` (start of a work) and
+A Word file is cut into pages at its page breaks, or without any at the words highlighted light blue (the first words of each
+page), or without these by the words that match each page's OCR; the window says which, and shows it when the numbers of pages
+and images differ ("Which text is on which image" in `docs/review-mode.md`). `&&&` (start of a work) and
 `[a title added by the typist]` are editing marks and are dropped. The optional integrity check marks quotation marks and
 brackets that were opened and not closed (soft). Code: `imported.py`.
 

@@ -54,6 +54,7 @@ INLINE_ICONS
         <button id="menu-readers"><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span data-t="readers"></span></button>
         <button id="menu-paste"><svg class="ico" aria-hidden="true"><use href="#icon-paste"/></svg><span data-t="pasteTitle"></span></button>
         <button id="menu-transcription"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="transcriptionTitle"></span></button>
+        <button id="menu-typed-pages" hidden><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="typedPagesMenu"></span></button>
         <button id="menu-reference"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="referenceTitle"></span></button>
         <button id="export"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportDocument"></span></button>
         <button id="key-help"><svg class="ico" aria-hidden="true"><use href="#icon-keyboard"/></svg><span data-t="keyHelp"></span></button>
@@ -98,6 +99,7 @@ INLINE_ICONS
         <button id="welcome-open" class="primary" aria-describedby="book-file-types"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="open"></span></button>
         <button id="open-folder"><svg class="ico" aria-hidden="true"><use href="#icon-image-file"/></svg><span data-t="openFolder"></span></button>
         <button id="open-review" aria-describedby="review-hint"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="reviewTyped"></span></button>
+        <button id="open-review-folder" aria-describedby="review-hint"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="reviewTypedFolder"></span></button>
       </div>
       <p id="review-hint" class="quiet" data-t="reviewTypedHint"></p>
       <p id="book-file-types" class="quiet" data-t="bookFileTypes"></p>
@@ -417,6 +419,22 @@ INLINE_ICONS
   </div>
   <p id="transcription-progress" class="dialog-status quiet" role="status"></p>
   <div id="transcription-report" aria-live="polite" hidden></div>
+</dialog>
+<dialog id="typed-pages-dialog" aria-labelledby="typed-pages-title">
+  <div class="dialog-heading">
+    <h2 id="typed-pages-title" data-t="typedPagesTitle"></h2>
+    <button id="close-typed-pages" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
+  </div>
+  <p id="typed-pages-say"></p>
+  <p id="typed-pages-help" class="quiet" data-t="typedPagesHelp"></p>
+  <div id="typed-pages-ways" class="reader-actions" role="group" data-aria="typedPagesWays"></div>
+  <p id="typed-pages-status" class="dialog-status quiet" role="status"></p>
+  <div class="typed-pages-table"><table>
+    <thead><tr><th data-t="typedPagesImage"></th><th data-t="typedPagesTyped"></th><th data-t="typedPagesRead"></th><th data-t="typedPagesMove"></th></tr></thead>
+    <tbody id="typed-pages-rows"></tbody>
+  </table></div>
+  <div id="typed-pages-left" hidden></div>
+  <div class="dialog-actions"><button id="typed-pages-right" class="primary" data-t="typedPagesRight"></button></div>
 </dialog>
 <dialog id="reference-dialog" aria-labelledby="reference-title">
   <div class="dialog-heading">

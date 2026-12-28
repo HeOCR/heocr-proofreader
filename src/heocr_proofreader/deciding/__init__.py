@@ -13,6 +13,7 @@ from statistics import median
 
 from heocr_proofreader.deciding._cloud_rows import reconcile_cloud_rows
 from heocr_proofreader.deciding._doubt import SOFT_CONFIDENCE, doubt, n2_margin, prefer_known, weakest, word_evidence
+from heocr_proofreader.deciding._english import english_row
 from heocr_proofreader.deciding._footnotes import keep_note_references
 from heocr_proofreader.deciding._margin import (
     folio_value, local_folios, margin_partners, protected_margin_rows, restore_local_margins, split_cloud_margins,
@@ -657,6 +658,12 @@ def _corroborated(readings, read, key):
     return shared[0] if len(shared) == 1 else None
 
 
+def _english_rows(lines) -> set[int]:
+    """The rows with a run of English. The first and the last words of a quotation can stand in the row before and after it."""
+    found = {i for i, line in enumerate(lines) if english_row(word.text for word in line.words)}
+    return found | {i + step for i in found for step in (-1, 1)}
+
+
 def _without_metre(reading):
     if reading.family == 'heocr':
         return reading
@@ -783,6 +790,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
     peer_rows = _local_peer_rows(rows, slots, representatives['heocr']) if two_local and len(ordered) == 2 else set()
     n2_only = len(ordered) == 1 and ordered[0].reader == 'heocr-n2'
     unread_boxes = {r.reader: [line.box for line in r.lines if not line.words and line.box] for r in local}
+    english = _english_rows([row for row, _, _ in rows])
     review = []
     for index, slot in enumerate(slots):
         vals = slot['values']
@@ -898,8 +906,8 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
                 if n2_only and len(displayed) == 1:
                     rank = n2_margin(displayed[0])
                 label = line.kind == 'page_number' or (line.kind == 'footnote' and winner == line.note)
-                warning = doubt(winner, confidence, label=label)
-                evidence = word_evidence(winner, label=label) if warning else ''
+                warning = doubt(winner, confidence, label=label, english=slot['line'] in english)
+                evidence = word_evidence(winner, label=label, english=slot['line'] in english) if warning else ''
                 missing_points = (print == 'pointed' and not label and len(_letters(winner)) > 1
                                   and any('א' <= letter <= 'ת' for letter in winner) and not _has_niqqud(winner))
                 if missing_points and not warning:
@@ -917,7 +925,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             signs = {re.sub(r"""[^־–—׳״'"-]""", '', choice.text) for choice in choices if choice.readers}
             if len(signs) > 1:
                 mark, why, cause = 'soft', 'checkSigns', 'punctuation'
-            elif two_local and len(families) == 1 and word_evidence(winner) == 'signs':
+            elif two_local and len(families) == 1 and word_evidence(winner, english=slot['line'] in english) == 'signs':
                 mark, why, cause = 'strong', 'one_family', 'signs'
             elif print == 'pointed' and families == {'heocr'} and len(re.findall('[א-ת]', winner)) >= 2 and not _has_niqqud(winner):
                 mark, why, cause = 'soft', 'checkPoints', 'points'

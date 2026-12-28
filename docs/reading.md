@@ -116,6 +116,8 @@ keeps its printed words and the part of the box that covers the letters.
 A rule can establish the start of a small-type commentary block even when
 the first OCR box overlaps the rule. Note continuation follows the same
 column. This keeps the first lines of the commentary with its footnotes.
+Small rows without a mark and without a rule over them, that begin well inside the right margin of the text
+above, are no notes. They are the labels of a drawing, and stay text.
 
 ### Magazine pages
 

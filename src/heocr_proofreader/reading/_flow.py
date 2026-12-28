@@ -418,12 +418,15 @@ def prose_round_a_picture(lines):
     return found
 
 
-def ends_short(lines, index, columns):
-    """The row ends a sentence, and the first word of the next row had room left in it: the last row of a paragraph."""
+def ends_short(lines, index, columns, edge=None):
+    """The row ends a sentence, and the first word of the next row had room left in it: the last row of a paragraph. ``edge`` is
+    where full rows end; without it, the rows near this one tell."""
     line = lines[index]
     after = next((other for other in lines[index + 1:] if other.box and other.words), None)
     if after is None or not line.text.rstrip('"”״\'’)').endswith(('.', '?', '!', ':')):
         return False
+    if edge is not None:
+        return not _no_room(line, after, edge + .02)
     near = [other.box[0] for other in lines[max(0, index - 3):index + 4] if other.box and other.words and other.kind == line.kind
             and columns.get(id(other)) == columns.get(id(line)) and abs(other.box[1] - line.box[1]) < 5 * (line.box[3] - line.box[1])]
     return not _no_room(line, after, min(near) + .02)

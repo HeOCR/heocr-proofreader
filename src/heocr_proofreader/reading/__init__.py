@@ -1195,6 +1195,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             if len(own) >= 4:
                 margins[kind, place] = _margins(own, tilt)
     pitch = _pitch(lines, column)
+    unindented = _without_indents(lines, full, margins, tilt) if full and not any(column.values()) else False
     quotations = _large_type(lines, normal) if any(column.values()) or art is not None and art.any() else set()
     for index, line in enumerate(lines):
         if not line.words:
@@ -1236,11 +1237,22 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                     paragraph += 1
             elif (line.kind != previous.kind or gap > wide or indent or another_block(previous.box, line.box) or id(line) in squares
                   or line.kind == 'text' and column.get(id(line)) and _SENTENCE_END.search(previous.text)
-                  and (differ(look.weight(previous), look.weight(line)) or ends_short(lines, at, column))):
+                  and (differ(look.weight(previous), look.weight(line)) or ends_short(lines, at, column))
+                  or unindented and line.kind == previous.kind == 'text' and (
+                      _NUMBER.fullmatch(previous.text) or ends_short(lines, at, column, margins['text'][0] + tilt * previous.box[1]))):
                 paragraph += 1
         line.paragraph = paragraph
         previous, at = line, index
     return lines
+
+
+def _without_indents(lines, full, margins, tilt) -> bool:
+    """Whether the page's prose, set to both margins, begins its paragraphs at the margin: only the short row before tells of them."""
+    rows = [line for line in lines if line.kind == 'text' and line.box and len(line.words) > 1]
+    left, right = margins['text']
+    inset = [.02 < right - (line.box[2] - tilt * line.box[1]) < .12 for line in rows]
+    alone = sum(here and not after for here, after in zip(inset, [*inset[1:], False]))  # the rows of a quotation are inset together
+    return sum(id(line) in full for line in rows) >= .3 * len(rows) and alone <= max(1, .05 * len(rows))
 
 
 def _large_type(lines, normal) -> set:

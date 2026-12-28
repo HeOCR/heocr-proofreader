@@ -140,6 +140,10 @@ tilted page a short last row does not reach over it and lose its column. In a co
 sentence where bold print changes to regular or the row before stops short. `reading/_type.py` measures how thick the strokes are, the
 colour, and the square. On a page with a picture, a few rows in another colour that are no heavier than the text are captions.
 
+Prose set to both margins can begin its paragraphs at the margin, without an indent. On such a page, where hardly a row is inset alone, a
+paragraph ends with a row that ends a sentence and had room left for the first word of the next one. A section number alone in its row
+stands apart too.
+
 A page number close to the text, with no title beside it, counts when it stands alone at the outer corner or in the middle, or at the
 right edge under a paragraph that has ended. The foot of a magazine's page (`reading/_foot.py`) has the number at the outer edge, a title
 at the other, and often two short rows over the number, outside the text (גיליון 8, קיץ 1874). These are taken out of the rows they were

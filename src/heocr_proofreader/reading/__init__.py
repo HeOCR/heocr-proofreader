@@ -627,6 +627,22 @@ def _printed_rules(gray):
             if right - left >= .08 * width and ink >= .6 * (right - left)]
 
 
+def _labels(positioned, below_rule, ruled):
+    """Small rows low on a page that were taken for notes and are none, as the labels of a drawing: no mark, no rule over them, and
+    they do not begin at the margin of the text above. The rows under a note's first one can begin anywhere."""
+    found = []
+    for i, line in enumerate(positioned):
+        if line.kind != 'footnote' or line.note or id(line) in below_rule or not re.search('[א-ת]', line.text) or ruled(line.box):
+            continue
+        above = [prior for prior in positioned[:i] if _same_column(line.box, prior.box)]
+        if above and above[-1].kind == 'footnote' and not any(above[-1] is other for other in found):
+            continue
+        margin = [prior.box[2] for prior in above if prior.kind in ('text', 'verse') and len(prior.words) > 3][-8:]
+        if len(margin) > 2 and line.box[2] < statistics.median(margin) - .05:
+            found.append(line)
+    return found
+
+
 def _rule_above(rules, box, normal):
     left, top, right, _ = box
     # A short line in the middle of a column closes a heading or a part, and the notes don't begin there.
@@ -1120,6 +1136,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                     after.kind == 'text' and len(after.words) > 2 and not small(after) and _same_column(line.box, after.box)
                     for after in positioned[i+1:]):
                 line.kind, line.note = 'text', None
+        for line in _labels(positioned, below_rule, lambda box: _rule_above(rules, box, normal)):
+            line.kind = 'text'
 
     notes = [line for line in lines if line.kind == 'footnote' and line.box and line.words]
     for line in lines:

@@ -135,7 +135,8 @@ A photo of a page can have a shadow on it as dark as a picture. A picture has an
 little: what can be reached from the light paper without a step is paper.
 
 `reading/_flow.py` puts the columns in order. Captions, labels of a drawing and quotations set upright stand after the text of their
-column, not inside a sentence. In a column a new paragraph also begins at a black square (`■`, kept in the text), and after the end of a
+column, not inside a sentence. Where several cuts divide the columns as well, the one in the clear of the white strip is taken, so that on a
+tilted page a short last row does not reach over it and lose its column. In a column a new paragraph also begins at a black square (`■`, kept in the text), and after the end of a
 sentence where bold print changes to regular or the row before stops short. `reading/_type.py` measures how thick the strokes are, the
 colour, and the square. On a page with a picture, a few rows in another colour that are no heavier than the text are captions.
 

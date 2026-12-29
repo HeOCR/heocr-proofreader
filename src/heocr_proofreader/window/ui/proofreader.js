@@ -3488,8 +3488,81 @@ $("settings-updates").onchange = event => act(() => setUpdates(event.target.chec
 $("update-open").onclick = () => act(() => request("open_updates", "release"));
 $("update-dismiss").onclick = () => { $("update-banner").hidden = true; state.updateClosed = state.updateShown; };
 $("releases-page").onclick = () => act(() => request("open_updates", "releases"));
-$("report-mail").onclick = () => act(() => request("report_problem", "mail"));
-$("report-page").onclick = () => act(() => request("report_problem", "page"));
+const reportForm = $("report-form"), reportText = $("report-message"), reportEmail = $("report-email");
+const reportSend = $("report-send"), reportAlternative = $("report-alternative"), reportResult = $("report-result");
+let reportPending = false;
+
+function updateReport() {
+  reportSend.disabled = reportPending || !reportText.value.trim();
+  $("report-copy-body").textContent = (reportText.value.trim() || t("reportWhat")) + "\n" + $("report-details").textContent;
+}
+
+$("report-open").onclick = () => {
+  if (reportForm.hidden && !reportResult.dataset.unseen) {
+    reportForm.hidden = reportAlternative.hidden = false;
+    reportResult.textContent = "";
+  }
+  delete reportResult.dataset.unseen;
+  $("report-address").textContent = REPORT_INFO.address;
+  $("report-details").textContent = t("reportDetails", REPORT_INFO);
+  $("report-feedback").textContent = "";
+  updateReport();
+  $("report-dialog").showModal();
+};
+$("report-close").onclick = () => $("report-dialog").close();
+reportText.oninput = updateReport;
+reportForm.onsubmit = async event => {
+  event.preventDefault();
+  if (reportPending || reportForm.hidden || !reportText.value.trim()) return;
+  reportPending = reportSend.disabled = reportText.readOnly = reportEmail.readOnly = true;
+  reportSend.textContent = t("reportSending");
+  reportResult.textContent = "";
+  let number;
+  try {
+    number = await request("send_report", reportText.value, reportEmail.value);
+  } catch {
+    // A lost response does not mean the report was lost. Never retry automatically.
+  } finally {
+    reportPending = reportSend.disabled = reportText.readOnly = reportEmail.readOnly = false;
+    reportSend.textContent = t("reportSend");
+  }
+  if (number) {
+    reportForm.reset();
+    updateReport();
+    reportForm.hidden = reportAlternative.hidden = true;
+    reportAlternative.open = false;
+    reportResult.textContent = t("reportSent", {number: "\u2066" + number + "\u2069"});
+    if ($("report-dialog").open) $("report-close").focus();
+    else reportResult.dataset.unseen = "1";
+  } else {
+    reportResult.textContent = t("reportFailed");
+    reportAlternative.open = true;
+    if ($("report-dialog").open) reportResult.scrollIntoView({block: "nearest"});
+  }
+};
+for (const how of ["mail", "gmail", "page", "privacy"]) {
+  $("report-" + how).onclick = async () => {
+    const status = $("report-feedback");
+    status.textContent = how === "mail" ? t("reportHint") : "";
+    try { await request("report_problem", how); }
+    catch { if (how !== "mail") status.textContent = t("creditLinkFailed"); }
+  };
+}
+for (const field of ["address", "text"]) {
+  $("report-copy-" + field).onclick = async () => {
+    const node = $(field === "address" ? "report-address" : "report-copy-body");
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(node.textContent);
+      copied = true;
+    } catch {
+      window.getSelection().selectAllChildren(node);
+      try { copied = document.execCommand?.("copy") === true; }
+      catch { /* The text stays selected for manual copy. */ }
+    }
+    $("report-feedback").textContent = t(copied ? "detailsCopied" : "reportManual");
+  };
+}
 $("word-note").onclick = () => openNote(state.editor.id);
 $("word-sup").onclick = async () => {
   const editor = state.editor;

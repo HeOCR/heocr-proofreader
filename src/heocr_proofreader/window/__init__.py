@@ -75,7 +75,8 @@ def page_html(bridge: str = "") -> str:
         return (UI / name).read_text(encoding="utf-8")
 
     strings = json.dumps(_strings(), ensure_ascii=True).replace("<", "\\u003c")
-    script = f"{bridge}\nconst STRINGS = {strings};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('pictures.js')}\n{read('proofreader.js')}\n{read('credits.js')}"
+    info = json.dumps(dict(report.details(), address=report.EMAIL)).replace("<", "\\u003c")
+    script = f"{bridge}\nconst REPORT_INFO = {info};\nconst STRINGS = {strings};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('pictures.js')}\n{read('proofreader.js')}\n{read('credits.js')}"
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
 
     def font_url(match: re.Match[str]) -> str:
@@ -135,6 +136,7 @@ class Api:
         self._lock = Lock()
         self._event_lock = Lock()
         self._drop_setup = Lock()
+        self._reporting = Lock()
         self._adding = Lock()  # one new book is made at a time
         self._exporting = Lock()  # one file is written at a time, and nothing else waits for it
         self._export_cancelled = Event()
@@ -1330,10 +1332,21 @@ class Api:
             pass
         return {"error": "creditLinkFailed"}
 
+    def send_report(self, message: str, email: str) -> str | None:
+        """Run on pywebview's bridge thread without blocking book work or allowing a double send."""
+        if not self._reporting.acquire(blocking=False):
+            return None
+        try:
+            return report.send(message, email)
+        finally:
+            self._reporting.release()
+
     def report_problem(self, how: str) -> None | dict:
         """Open a letter to us in the person's mail program ("mail"), or our page about it ("page"). Nothing is sent here."""
         language = "en" if self._settings.language == "en" else "he"
-        url = {"mail": report.letter(language), "page": report.PAGE[language]}.get(how) if isinstance(how, str) else None
+        urls = {"mail": report.letter(language), "page": report.PAGE[language], "gmail": report.gmail(language),
+                "privacy": "https://heocr.org/" + ("en/" if language == "en" else "") + "privacy"}
+        url = urls.get(how) if isinstance(how, str) else None
         if url is None:
             return {"error": "bad_change"}
         try:

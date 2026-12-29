@@ -456,3 +456,23 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 .typed-word[aria-current] { border-color: currentColor; font-weight: 700; }
 .typed-move { white-space: nowrap; }
 .typed-move button { padding: 2px 8px; margin-inline-end: 4px; }
+
+#report-dialog { width: min(560px, calc(100vw - 32px)); overflow: auto; }
+#report-form { gap: 8px; margin-block: 14px; }
+#report-form label { font-weight: 500; }
+#report-form textarea { resize: vertical; min-height: 70px; }
+#report-form input, #report-form textarea { background: var(--surface); padding: 8px 10px; }
+#report-send { min-width: 96px; justify-self: start; }
+#report-result:not(:empty) { margin-block: 10px; background: var(--accent-soft); padding: 12px; }
+#report-alternative summary { margin-block: 12px; color: var(--accent); cursor: pointer; }
+#report-alternative > div { display: flex; flex-wrap: wrap; gap: 8px; }
+#report-copy-body { margin-block: 8px; white-space: pre-wrap; max-height: 8em; overflow: auto; overflow-wrap: anywhere; }
+#report-feedback { margin-top: 8px; }
+#report-privacy { color: var(--accent); text-decoration: underline; padding-inline: 3px; }
+@media (prefers-color-scheme: dark) {
+  #report-dialog::backdrop { background: rgb(12 18 34 / 82%); }
+  #report-dialog {
+    color-scheme: dark; --text: #ecebe8; --muted: #bbb9b4; --line: #4a4844; --bg: #141414;
+    --surface: #1c1c1c; --accent: #8fa3ff; --accent-press: #a6b5ff; --accent-soft: #1b2040; --on-accent: #101226;
+  }
+}

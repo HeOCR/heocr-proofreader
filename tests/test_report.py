@@ -40,3 +40,64 @@ def test_no_mail_program_is_said(tmp_path, monkeypatch):
     api = Api(Settings(), position_file=tmp_path / "where.json")
     monkeypatch.setattr("webbrowser.open", lambda url, new=0: False)
     assert api.report_problem("mail") == {"error": "reportMailFailed"}
+
+
+def test_send_only_typed_text_and_shown_details_over_one_connection(monkeypatch, tmp_path):
+    import json
+    from types import SimpleNamespace
+
+    calls = []
+
+    class Connection:
+        def __init__(self, host, port, timeout, context):
+            assert (host, port, timeout) == ("donate.heocr.org", 443, 10)
+
+        def request(self, method, path, body, headers):
+            assert (method, path) == ("POST", "/v1/report")
+            assert headers["Content-Type"] == "application/json"
+            calls.append(json.loads(body))
+
+        def getresponse(self):
+            return SimpleNamespace(status=201, read=lambda n: b'{"number":"ABC123ABC123"}')
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(report.http.client, "HTTPSConnection", Connection)
+    api = Api(Settings(library=str(tmp_path / "invented-book")), position_file=tmp_path / "position.json")
+    assert api.send_report(" דוגמה ", "reader@example.org") == "ABC123ABC123"
+    assert calls == [dict(report.details(), message="דוגמה", email="reader@example.org")]
+    assert api.send_report("  ", "") is None
+    assert api.send_report("x" * 4001, "") is None
+    assert len(calls) == 1
+    with api._reporting:
+        assert api.send_report("example", "") is None
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("failure", [OSError(), TimeoutError(), 429, 302, 503])
+def test_problem_failure_no_retry(monkeypatch, failure):
+    from types import SimpleNamespace
+
+    calls = []
+
+    def post(method, path, body, headers):
+        calls.append(1)
+        assert b'"email"' not in body
+        if isinstance(failure, Exception):
+            raise failure
+
+    connection = SimpleNamespace(request=post, getresponse=lambda: SimpleNamespace(status=failure), close=lambda: None)
+    monkeypatch.setattr(report.http.client, "HTTPSConnection", lambda *a, **kw: connection)
+    assert report.send("counter missing", "") is None
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("language", ["he", "en"])
+def test_report_gmail_opens_same_short_template(language):
+    mail = parse_qs(urlsplit(report.letter(language)).query)
+    url = report.gmail(language)
+    assert url.startswith("https://mail.google.com/mail/?") and len(url) < 2000
+    assert parse_qs(urlsplit(url).query) == {
+        "view": ["cm"], "fs": ["1"], "to": [report.EMAIL], "su": mail["subject"], "body": mail["body"],
+    }

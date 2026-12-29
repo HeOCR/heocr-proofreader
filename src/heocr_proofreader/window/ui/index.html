@@ -609,9 +609,7 @@ INLINE_ICONS
     <p class="quiet"><span data-t="emailSoon"></span> <button id="releases-page" type="button" class="quiet-button" data-t="releasesPage"></button></p>
   </section>
   <section class="settings-section">
-    <h3 data-t="reportTitle"></h3>
-    <p class="quiet" data-t="reportWhat"></p>
-    <p><button id="report-mail" type="button" data-t="reportMail"></button> <button id="report-page" type="button" class="quiet-button" data-t="reportPage"></button></p>
+    <button id="report-open" type="button" aria-haspopup="dialog" data-t="reportTitle"></button>
   </section>
   <section class="settings-section">
     <button id="credits-entry" type="button" aria-haspopup="dialog">
@@ -623,6 +621,33 @@ INLINE_ICONS
   </section>
   <p class="dialog-status quiet" role="status"></p>
   <div class="dialog-actions"><button id="close-settings-footer" data-t="close"></button></div>
+</dialog>
+<dialog id="report-dialog" aria-labelledby="report-title">
+  <h2 id="report-title" data-t="reportTitle"></h2>
+  <form id="report-form" class="fields" autocomplete="off">
+    <label for="report-message" data-t="reportWhat"></label>
+    <textarea id="report-message" dir="auto" rows="4" required maxlength="4000" autofocus></textarea>
+    <label for="report-email" data-t="reportEmail"></label>
+    <input id="report-email" type="email" maxlength="254" pattern=".+@.+[.].+" dir="ltr">
+    <p id="report-details" class="quiet"></p>
+    <button type="submit" class="primary" id="report-send" data-t="reportSend"></button>
+  </form>
+  <p id="report-result" role="status"></p>
+  <p class="quiet"><span data-t="reportWho"></span> <button id="report-privacy" class="quiet-button" type="button" data-t="reportPrivacy"></button></p>
+  <details id="report-alternative">
+    <summary data-t="reportAlternative"></summary>
+    <bdi dir="ltr" id="report-address"></bdi>
+    <p id="report-copy-body" dir="auto"></p>
+    <div>
+      <button type="button" id="report-copy-address" data-t="reportCopyAddress"></button>
+      <button type="button" id="report-copy-text" data-t="reportCopyText"></button>
+      <button type="button" id="report-mail" data-t="reportMail"></button>
+      <button type="button" id="report-gmail" data-t="reportGmail"></button>
+      <button type="button" id="report-page" data-t="reportPage"></button>
+    </div>
+    <p class="quiet" id="report-feedback" role="status"></p>
+  </details>
+  <div class="dialog-actions"><button id="report-close" data-t="close"></button></div>
 </dialog>
 <dialog id="credits-dialog" aria-labelledby="credits-title">
   <div class="dialog-heading">

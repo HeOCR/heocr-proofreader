@@ -247,3 +247,81 @@ test('v4 requires a recognized source for each action and stores it', async () =
   assert.equal((await send()).status, 201);
   assert.deepEqual(JSON.parse(new TextDecoder().decode(env.written.get(`v4/${id}/page.json`).content)), data);
 });
+
+const reportUrl = 'https://donate.heocr.org/v1/report';
+const site = 'https://heocr.org';
+const example = {product: 'desktop', version: '1.2.3', system: 'Example OS 12', processor: 'arm64',
+  message: 'המונה נשאר באפס', email: 'reader@example.org'};
+
+function submit(data, env, extra = {}, url = reportUrl) {
+  const body = typeof data === 'string' || data instanceof Uint8Array ? data : JSON.stringify(data);
+  return worker.fetch(new Request(url, {method: 'POST', body, headers: {
+    'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(body)),
+    'CF-Connecting-IP': '192.0.2.5', ...extra,
+  }}), env);
+}
+
+test('reports are separate, private and create-only, with only the receipt returned', async () => {
+  for (const data of [example, {...example, product: 'proofreader', version: '0.1.0-beta.50'},
+    {product: 'site', message: 'An invented example'}]) {
+    const env = environment();
+    const res = await submit(data, env);
+    assert.equal(res.status, 201);
+    const {number} = await res.json();
+    assert.match(number, /^[A-F0-9]{12}$/);
+    assert.deepEqual(env.keys, ['report:192.0.2.5']);
+    assert.equal(env.written.size, 1);
+    const obj = env.written.get('reports/v1/' + number + '.json');
+    assert.deepEqual(obj.onlyIf, {etagDoesNotMatch: '*'});
+    const saved = JSON.parse(new TextDecoder().decode(obj.content));
+    assert.equal(new Date(saved.received).toISOString(), saved.received);
+    assert.deepEqual(saved, {...data, number, received: saved.received});
+    assert.equal((await worker.fetch(new Request(reportUrl + '/' + number), env)).status, 404);
+  }
+});
+
+test('only the project site can call the route from a browser, including on errors', async () => {
+  const env = environment();
+  const req = new Request(reportUrl, {method: 'OPTIONS', headers: {Origin: site, 'Access-Control-Request-Method': 'POST'}});
+  const preflight = await worker.fetch(req, env);
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), site);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Headers'), 'Content-Type');
+  assert.equal((await submit(example, env, {Origin: 'https://example.org'})).status, 403);
+  assert.equal((await submit(example, env, {}, reportUrl + '?extra=1')).status, 404);
+  assert.equal((await worker.fetch(new Request(reportUrl), env)).status, 404);
+  assert.equal(env.written.size, 0);
+  for (const data of [example, {}]) {
+    const res = await submit(data, env, {Origin: site});
+    assert.equal(res.headers.get('Access-Control-Allow-Origin'), site);
+    assert.equal(res.headers.get('Cache-Control'), 'no-store');
+  }
+});
+
+test('rejects unknown fields, invalid JSON, size and type mismatches before storage', async () => {
+  const env = environment();
+  for (const data of [null, 'bad', [], Uint8Array.of(255, 254), {...example, message: '  '},
+    {...example, file: 'invented'}, {...example, message: 'x'.repeat(4001)}, {...example, email: 'x\n@example.org'},
+    {...example, product: 'site'}, {...example, version: 12}, {...example, system: 'folder/name'},
+    {...example, product: 'other'}, {...example, processor: ''}, {product: 'desktop', message: 'a'}]) {
+    assert.equal((await submit(data, env)).status, 400);
+  }
+  for (const headers of [{'Content-Type': 'text/plain'}, {'Content-Encoding': 'gzip'}]) {
+    assert.equal((await submit(example, env, headers)).status, 415);
+  }
+  for (const length of ['3', '3000', 'bad']) {
+    assert.equal((await submit(example, env, {'Content-Length': length})).status, 400);
+  }
+  assert.equal((await submit('x'.repeat(16385), env)).status, 413);
+  assert.equal(env.written.size, 0);
+});
+
+test('reports fail closed when throttled, the limiter fails or storage refuses a write', async () => {
+  const env = environment(false);
+  assert.equal((await submit(example, env)).status, 429);
+  assert.equal((await submit(example, environment(), {'CF-Connecting-IP': ''})).status, 429);
+  assert.equal((await submit(example, {})).status, 503);
+  for (const put of [async () => null, async () => { throw Error('storage unavailable'); }]) {
+    assert.equal((await submit(example, {...environment(), PAGES: {put}})).status, 503);
+  }
+});

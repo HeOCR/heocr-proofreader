@@ -106,6 +106,10 @@ a title, its rows, then the next column. The titles are headings, and the number
 where the piece begins. A large first letter (`reading/_initials.py`) joins the word beside it. In wide prose with an uneven left edge,
 a row much shorter than the two at each side of it ends a paragraph when it ends a sentence.
 
+In old type a row with few words has wide spaces, and the readers can take it for two rows or more. On a page with two columns of prose set
+to both margins, pieces that together fill their column are one row again. Such columns are not taken for a poem in two halves: their rows
+have more letters than half a row of verse.
+
 A page number on a dark or coloured disc is looked for inside the disc, in the
 outer tenth of the page, and is read as black on white.
 

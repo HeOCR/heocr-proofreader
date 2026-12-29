@@ -28,7 +28,7 @@ from heocr_proofreader.model import Box, Line, Reading, Word, another_block
 from heocr_proofreader.parts import PageJob, Progress, Reader
 from heocr_proofreader.reading._apart import over_each_other, part_page, pictures, without_pictures
 from heocr_proofreader.reading._coverage import _components, recover
-from heocr_proofreader.reading._flow import ends_short, order_columns, prose_in_columns, prose_round_a_picture, ragged_prose, split_rows, wide_prose
+from heocr_proofreader.reading._flow import ends_short, join_pieces, order_columns, prose_in_columns, prose_round_a_picture, ragged_prose, split_rows, wide_prose
 from heocr_proofreader.reading._foot import foot_row
 from heocr_proofreader.reading._halves import verse_in_halves, without_poems
 from heocr_proofreader.reading._folio import _letter_height, find_folios
@@ -1082,6 +1082,7 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                     lines.insert(0 if at_top else len(lines), folio)
                     folios.add(id(folio))
 
+        join_pieces(lines)
         if recognize is not None:
             split_rows(lines, gray, lambda boxes: _read_margin_crops(gray, recognize, boxes))
         positioned = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])

@@ -103,6 +103,42 @@ def split_rows(lines, gray, read):
                         Line([Word(word) for word in words[at:]], box=(x0, y0, start + .002, y1))]
 
 
+def join_pieces(lines):
+    """Join the pieces of a row in one of two columns of prose set to both margins. In a row with few words the spaces are wide, and the
+    reader took it for two rows or more. Together the pieces have to fill the column from edge to edge, as most of its rows do; the first row of a
+    paragraph can begin a little further in."""
+    if not (found := _gutter(lines)):
+        return
+    _, left, right = found
+    for column in (left, right):
+        height = median(box[3] - box[1] for box in column)
+        start, end = median(box[0] for box in column), median(box[2] for box in column)
+        full = [box for box in column if abs(box[0] - start) <= .012 and abs(box[2] - end) <= .012]
+        if len(full) < max(8, .6 * len(column)):
+            continue
+        pieces = sorted((line for line in lines if line.box and line.words and line.kind == 'text' and line.box[0] >= start - .012
+                         and line.box[2] <= end + .012 and line.box[2] - line.box[0] < .85 * (end - start)
+                         and line.box[3] - line.box[1] < 1.5 * height),  # not a large first letter
+                        key=lambda line: -line.box[2])
+        rows = []
+        for line in pieces:
+            row = next((row for row in rows if abs(sum(line.box[1::2]) - sum(row[0].box[1::2])) < height), None)
+            if row is None:
+                rows.append([line])
+            else:
+                row.append(line)
+        joined = [row for row in rows if 2 <= len(row) <= 6 and -.012 <= end - row[0].box[2] <= .12 * (end - start) and abs(row[-1].box[0] - start) <= .012
+                  and all(-.002 <= a.box[0] - b.box[2] <= .15 * (end - start) for a, b in zip(row, row[1:]))]
+        if len(joined) > len(full):
+            continue  # a list or a table in the column
+        for row in joined:
+            boxes = [line.box for line in row]
+            whole = Line([word for line in row for word in line.words],
+                         box=(boxes[-1][0], min(box[1] for box in boxes), boxes[0][2], max(box[3] for box in boxes)))
+            at = min(i for i, line in enumerate(lines) if any(line is part for part in row))
+            lines[:] = [*(line for line in lines[:at]), whole, *(line for line in lines[at:] if not any(line is part for part in row))]
+
+
 def _body(lines):
     """Rows that can be a column's prose. Shorter ones can be verse in two halves, word lists or notes in the margin."""
     return [line for line in lines if line.kind in ('text', 'verse', 'footnote') and line.box[2] - line.box[0] >= .12 and len(line.words) >= 4]

@@ -6,7 +6,7 @@ from PIL import Image
 
 from heocr_proofreader import reading
 from heocr_proofreader.model import Line, Word
-from heocr_proofreader.reading._flow import order_columns, ragged_prose, wide_prose
+from heocr_proofreader.reading._flow import join_pieces, order_columns, ragged_prose, wide_prose
 
 TEXT = 'הגשם ירד על הבתים בכפר הקטן'
 
@@ -254,8 +254,58 @@ def test_a_row_read_in_two_pieces_and_one_out_of_its_place_go_back_into_their_co
     left[7].box = (.23, *left[7].box[1:])
     lines = [*right, left[-1], *left[:-1], ends]
     lines = laid_out(lines)
-    assert lines == [*right, *left[:8], ends, *left[8:]]
+    assert [line.text for line in lines] == [line.text for line in [*right, *left[:7]]] + [f'{left[7].text} {ends.text}'] + [line.text for line in left[8:]]
     assert len({line.paragraph for line in lines}) == 1
+
+
+def in_pieces(line, *cuts):
+    """The row as two or more, with wide white between them: ``cuts`` are the places where a piece ends, from the right."""
+    left, top, right, bottom = line.box
+    edges = [right, *cuts, left]
+    return [printed(f'{line.text} {i}', top, b + (.01 if b != left else 0), a - (.01 if i else 0), bottom - top)
+            for i, (a, b) in enumerate(zip(edges, edges[1:]))]
+
+
+def test_rows_with_wide_spaces_that_were_read_in_pieces_are_whole_again():
+    right, left = column('ימין', .52, .95, rows=24), column('שמאל', .05, .48, rows=24)
+    parted = {5: (.80,), 9: (.85, .70), 12: (.88, .80, .70, .60)}
+    pieces = [piece for i, cuts in parted.items() for piece in in_pieces(right[i], *cuts)]
+    expected = [' '.join(f'{line.text} {n}' for n in range(len(parted[i]) + 1)) if i in parted else line.text for i, line in enumerate(right)]
+    lines = laid_out([*(line for i, line in enumerate(right) if i not in parted), *left, *pieces])
+    assert [line.text for line in lines] == expected + [line.text for line in left]
+    assert len({line.paragraph for line in lines}) == 1
+
+
+@pytest.mark.parametrize('high', (2, 3))
+def test_a_large_first_letter_and_rows_in_pieces_in_one_column(high):
+    """The letter's middle can stand at a row beside it, but it is no piece of that row."""
+    right, left = column('ימין', .52, .95, rows=24), column('שמאל', .05, .48, rows=24)
+    for line in right[:high]:
+        line.box = (.52, line.box[1], .865, line.box[3])
+    letter = printed('ב', .10, .87, .95, (high - 1) * .02 + .012)
+    pieces = in_pieces(right[8], .85, .70)
+    texts = [line.text for line in right]
+    texts[0], texts[8] = 'ב' + texts[0], ' '.join(piece.text for piece in pieces)
+    lines = laid_out([letter, *right[:8], *pieces, *right[9:], *left])
+    assert [line.text for line in lines] == texts + [line.text for line in left]
+    assert len({line.paragraph for line in lines[:24]}) == 1
+
+
+def test_pieces_that_do_not_fill_the_column_stay_apart():
+    right, left = column('ימין', .52, .95, rows=24), column('שמאל', .05, .48, rows=24)
+    far = [printed('ראשון', .10 + 24 * .02, .88, .95), printed('אחרון', .10 + 24 * .02, .52, .60)]  # as in a list: far from each other
+    short = [printed('ראשון', .10 + 25 * .02, .88, .95), printed('שני', .10 + 25 * .02, .80, .86)]  # and a row that ends early
+    lines = [*right, *far, *short, *left]
+    join_pieces(lines)
+    assert len(lines) == 52
+
+
+def test_a_list_in_two_columns_under_prose_stays_a_list():
+    right, left = column('ימין', .52, .95, rows=12), column('שמאל', .05, .48, rows=40)
+    items = [printed(text, .40 + .02 * i, *at) for i in range(20) for text, at in (('סירה', (.75, .95)), ('מפרש', (.52, .72)))]
+    lines = [*right, *items, *left]
+    join_pieces(lines)
+    assert len(lines) == 92
 
 
 def test_a_large_quotation_that_stands_out_of_its_column_does_not_move_the_margin():

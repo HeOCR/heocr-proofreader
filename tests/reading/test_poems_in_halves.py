@@ -135,6 +135,16 @@ def test_halves_that_were_read_as_two_columns_are_rows_again():
     assert not paired(lines, image, TALL / HIGH, ROW / HIGH) and not mixed(lines, image, TALL / HIGH, ROW / HIGH)
 
 
+def test_two_columns_of_prose_in_old_type_with_wide_spaces_are_no_poem():
+    """Their words stand as far from each other as those of a poem do. The rows have more letters."""
+    rows = [[(860, 900), (740, 790), (600, 660), (380, 440), (250, 300), (100, 160)] for _ in range(6)]
+    for text, count in (('הסירות', 6), ('הסירותהקטנות', 0)):
+        image, lines = apart(rows)
+        for line in lines:
+            line.words = [Word(text, word.box) for word in line.words]
+        assert sum(map(len, paired(lines, image, TALL / HIGH, ROW / HIGH))) == count
+
+
 def test_some_rows_read_whole_and_some_in_two_halves():
     rng = random.Random(8)
     rows = uneven(rng, 10, at=480)

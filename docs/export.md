@@ -85,7 +85,9 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   text; the proofreader's typed `[^1]` notes work the same), and numbered by Word. The bracket of a mark, as in `¹)`, goes with it. A note that cannot be paired stays in the text, after the paragraph that goes on over the page.
 - Poetry: every line is a paragraph, stanzas are set apart; a printed line number typed as `{5} text` stays as the number in the
   margin with a hanging indent.
-- A word split at the end of a line is joined (lexicon, as in the proofreading-ready export).
+- A word split at the end of a line is joined when the whole is in the lexicon, also when each half could be a word ("הרא־שונה"). The
+  first half keeps its maqaf when it ends in a final letter, or is one of the short words that take one (על, אי, בין;
+  `_BEFORE_MAQAF` in `export/_ready.py`). The proofreading-ready export joins only when a half is no word.
 - One kind of quotation marks (`"` and `'`), gershayim, maqaf (`־` inside a word) and dash (`–` with a space each side, none between
   numbers); no space before `, . ; : ! ?`; Hebrew letter ligatures and doubled niqqud marks are normalised.
 - `**bold**` is bold, `^{12}` and the letters that the proofreader raised are superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
@@ -93,6 +95,7 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   proofreader typed bold marks in the line, those count instead.
 - Letter-spaced emphasis (four or more single letters with a space between, such as מ ו ד ג ש) is one bold word (`**מודגש**`): the
   Ben-Yehuda way to give printed letter-spacing. Shorter runs are left alone.
+- A picture, or the mark at its place, and its caption are one unit: two empty lines before it and two after it, and none between them.
 - A caption (text beside a picture) has a green background. Latin text is a left-to-right run inside the right-to-left paragraph.
 - Right to left everywhere; font Narkisim 12 pt; headings use Word's Heading 1.
 

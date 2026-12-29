@@ -347,3 +347,44 @@ def test_a_large_quotation_does_not_run_into_the_text_when_a_picture_stands_ther
     below = column('ב', RIGHT, steps(.28, 5), 3)
     blocks = _benyehuda._page([*above, *quotation, *below], [], [picture(.20, .27, (.30, .95))])
     assert [block.rows for block in blocks if block.kind == 'text'] == [5, 2, 6]
+
+
+def unit(picture_first=True, text='תמונה 1 קובץ 1', caption='השוק הישן'):
+    pair = [_benyehuda.Blk('figure', text), _benyehuda.Blk('caption', caption)]
+    pair = pair if picture_first else pair[::-1]
+    pair[1].beside = True
+    return pair
+
+
+def say(*texts):
+    return [_benyehuda.Blk('text', text) for text in texts]
+
+
+@pytest.mark.parametrize('picture_first', (True, False))
+@pytest.mark.parametrize('image', (b'', b'jpeg'))
+def test_a_picture_and_its_caption_have_two_empty_lines_on_each_side(picture_first, image):
+    import re
+
+    blocks = [*say('לפני כן ירד גשם.'), *unit(picture_first), *say('אחר כך יצאה השמש.', 'ושוב ירד גשם.')]
+    next(block for block in blocks if block.kind == 'figure').image, size = image, (30, 20)
+    next(block for block in blocks if block.kind == 'figure').size = size
+    first, second = ('תמונה 1 קובץ 1', 'השוק הישן') if picture_first else ('השוק הישן', 'תמונה 1 קובץ 1')
+    assert _benyehuda.text_of(blocks, []) == (f'לפני כן ירד גשם.\n\n\n{first}\n{second}\n\n\nאחר כך יצאה השמש.\n\nושוב ירד גשם.\n')
+    body, _ = _benyehuda.document_parts(blocks, [], [])
+    paras = re.findall(r'<w:p>.*?</w:p>', body)
+    empty = [not re.search(r'<w:t[^>]*>[^<]|<w:drawing', para) for para in paras]
+    assert empty == [False, True, True, False, False, True, True, False, False]
+    assert 'w:spacing w:after="0"' in paras[3]  # nothing between the picture and its caption
+
+
+def test_two_pictures_in_a_row_a_page_that_opens_with_one_and_a_caption_without_its_picture():
+    assert _benyehuda.text_of([*unit(), *unit(text='תמונה 2 קובץ 1', caption='הנמל'), *say('סוף.')], []) == (
+        'תמונה 1 קובץ 1\nהשוק הישן\n\n\nתמונה 2 קובץ 1\nהנמל\n\n\nסוף.\n')
+    assert _benyehuda.text_of([*say('ראש.'), _benyehuda.Blk('caption', 'השוק הישן'), *say('סוף.')], []) == 'ראש.\n\nהשוק הישן\n\nסוף.\n'
+
+
+def test_the_page_says_which_caption_belongs_to_which_picture():
+    blocks = _benyehuda._page([*column('א', RIGHT, steps(.10, 26), 1), *column('ב', LEFT, steps(.10, 6), 2), *marked_caption()], [],
+                              [picture(.30, .54, (.15, .80))])
+    at = [block.kind for block in blocks].index('figure')
+    assert [block.beside for block in blocks[at:at + 3]] == [False, True, False]

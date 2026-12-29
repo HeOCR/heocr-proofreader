@@ -28,7 +28,8 @@ SMALL = {"after": "soft", "show": "strong", "hide": ""}  # the mark of a small d
 
 _WORK_MARK = re.compile(r"&{3}[^\S\f]*")  # a form feed is a page break, and stays
 _QUOTE_MARK = re.compile(r"(?<![\w\u0590-\u05ff])(?:התחלהה|סוףף)(?![\w\u0590-\u05ff])[^\S\f]*")
-_TITLE = re.compile(r"\[[^\]\n\f]*\][^\S\f]*(?:/[^\S\f]*)?")
+# A title that the typist added has a line to itself, or stands before "/". Other brackets, "[...]" above all, are in the print.
+_TITLE = re.compile(r"^[^\S\n\f]*\[(?=[^\]\n\f]*[^\W\d_])[^\]\n\f]*\][^\S\n\f]*(?:/[^\S\n\f]*|(?:\n|(?=\f)|\Z))", re.M)
 _HEADING = re.compile(r"^[^\S\f]*#{1,6}[^\S\f]*", re.M)
 OPENERS = {"(": ")", "[": "]", "{": "}", "«": "»", "“": "”", "‘": "’"}
 CLOSERS = {v: k for k, v in OPENERS.items()}
@@ -75,6 +76,44 @@ def _key(word: str) -> str:
 def loose(word: str) -> str:
     key = _key(word)
     return key.replace("ו", "").replace("י", "") or key
+
+
+_DASHES = dict.fromkeys(map(ord, "־‐‑‒–—―−"), "-")
+_CONVENTION = {**_DASHES, **dict.fromkeys(map(ord, "״“”„‟″"), '"'), **dict.fromkeys(map(ord, "׳’‘‚‛′"), "'"), ord("…"): "...",
+               **dict.fromkeys(map(ord, "\u00ad\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"))}
+_TOGETHER = 4  # so many words at most are one word, or a few others, in the other text
+
+
+def _house(words: str) -> str:
+    """The words as any publisher would set them: which maqaf, dash, quotation mark or dots were chosen, and whether there are
+    spaces around a dash, is a convention of the typist or the printer and no mistake."""
+    return re.sub(r"\s*-\s*", "-", re.sub("-+", "-", words.translate(_CONVENTION)).replace("\'\'", '"')).strip()
+
+
+def _divided(mine: list[str], theirs: list[str], ends: list[bool]) -> list[tuple[int, int, int, int, bool]]:
+    """Where the same letters are divided into words in another way around a hyphen or a dash: (from, to in ``mine``, from, to in
+    ``theirs``, whether that is only a convention). ``ends``: the words of ``mine`` that end a printed line."""
+    found = []
+    keys, other = [loose(w) for w in mine], [loose(w) for w in theirs]
+    ways = sorted(((a, b) for a in range(1, _TOGETHER + 1) for b in range(1, _TOGETHER + 1) if a != b), key=sum)
+    i = j = 0
+    while i < len(mine):
+        hit = next(((n, a, b) for n in range(j, len(theirs)) for a, b in ways
+                    if i + a <= len(mine) and n + b <= len(theirs)
+                    and keys[i] and other[n] and keys[i + a - 1] and other[n + b - 1]
+                    and "".join(keys[i:i + a]) == "".join(other[n:n + b])), None)
+        if hit:
+            n, a, b = hit
+            print_, typed = " ".join(mine[i:i + a]), " ".join(theirs[n:n + b])
+            # a word that the printed line broke, typed whole
+            whole = "".join(re.sub("-$", "", w.translate(_CONVENTION)) if ends[i + k] and k < a - 1 else w + " "
+                            for k, w in enumerate(mine[i:i + a]))
+            if "-" in (print_ + typed).translate(_CONVENTION):
+                found.append((i, i + a, n, n + b, _house(typed) in (_house(print_), _house(whole))))
+                i, j = i + a, n + b
+                continue
+        i += 1
+    return found
 
 
 RUN = 3  # words in a row that, found once in each text, tie the two together
@@ -182,12 +221,34 @@ def _put(token: Token, text: str, ocr: str, why: str) -> None:
     token.review_cause = ""
 
 
+def _same_convention(text: PageText) -> None:
+    """Take the small marks off neighbouring words that are the same but for a convention: a dash that stands alone in the print
+    and is typed at the end of the word before it."""
+    row = [t for line in text.lines if line.kind not in SKIP_KINDS for t in line.tokens]
+    for at, token in enumerate(row):
+        if token.why != "transcription_small":
+            continue
+        for size in range(2, _TOGETHER + 2):
+            for start in range(max(0, at - size + 1), at + 1):
+                near = row[start:start + size]
+                if (all(t.by != "user" and _is_laid(t) and t.why in ("", "transcription_small") for t in near)
+                        and _house(" ".join(t.text for t in near)) == _house(" ".join(_read_there(t) for t in near))):
+                    for t in near:
+                        t.mark = t.why = ""
+
+
+def _read_there(token: Token) -> str:
+    """What was read at a place that the transcription lies over."""
+    return token.choices[1].text if len(token.choices) > 1 else token.text
+
+
 def _small(token: Token, small: str) -> None:
     """Mark the transcription's word by how it differs from the OCR's in niqqud, punctuation or ו/י only."""
     if token.why not in ("", "transcription_small"):
         return  # a mark of another kind (an unclosed bracket) stays
-    ocr = token.choices[1].text if len(token.choices) > 1 else token.text
-    token.why = "transcription_small" if ocr != token.text else ""
+    ocr = _read_there(token)
+    if loose(ocr) == loose(token.text):  # else the same letters, divided into words in another way: judged when they were laid
+        token.why = "transcription_small" if _house(ocr) != _house(token.text) else ""
     token.mark = SMALL.get(small, "") if token.why else ""
 
 
@@ -199,9 +260,10 @@ def remark(text: PageText, small: str, *, integrity: bool = False) -> PageText:
     for token in text.tokens():
         if token.by == "user" or not _is_laid(token) or token.why not in ("", "transcription_small", "unclosed"):
             continue
-        token.mark = token.why = ""
-        if len(token.choices) > 1 and loose(token.choices[1].text) == loose(token.text):
-            _small(token, small)
+        token.mark = ""
+        token.why = "" if token.why == "unclosed" else token.why
+        _small(token, small)
+    _same_convention(text)
     if integrity:
         _unclosed(text)
     for token in text.tokens():
@@ -216,7 +278,7 @@ def held(current: PageText) -> PageText:
     for token in text.tokens():
         if not _is_laid(token):
             continue
-        if token.why == "transcription_extra" and token.by != "user":
+        if token.text and not _read_there(token) and token.by != "user":
             token.by, token.choices = "user", []
         else:
             token.choices = token.choices[1:] or token.choices
@@ -225,7 +287,10 @@ def held(current: PageText) -> PageText:
 
 def _lay_word(token: Token, typed: str, ocr: str, small: str) -> None:
     """The typed word at the place where ``ocr`` is read now. "" is a word that the typist does not have, or none reads."""
-    if not typed:
+    if not loose(typed or ocr):  # a dash or dots that only one of the two has
+        _put(token, typed, ocr, "")
+        _small(token, small)
+    elif not typed:
         _put(token, "", ocr, "transcription_missing")
     elif not ocr:
         _put(token, typed, "", "transcription_extra")
@@ -275,7 +340,10 @@ def _over_again(draft: PageText, before: PageText, small: str) -> PageText:
                 ocr = "" if found is None else found.text if found.by != "user" else found.choices[0].text if found.choices else ""
                 if not typed and not ocr and prior.id not in noted:
                     continue  # nobody has a word here any more
-                _lay_word(token, typed, ocr, small)
+                if prior.why in ("", "transcription_small") and ocr == _read_there(prior):
+                    _small(token, small)  # nothing new was read: also words divided in another way stay as they were judged
+                else:
+                    _lay_word(token, typed, ocr, small)
                 token.looked = prior.looked and (prior.text, prior.why) == (token.text, token.why)
             elif found is not None:
                 token = replace(deepcopy(found), text=found.text or prior.text)
@@ -359,6 +427,7 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
     text = deepcopy(draft)
     if before is not None and text.lines and any(_is_laid(token) for token in before.tokens()):
         text = _over_again(text, before, small)
+        _same_convention(text)
         if integrity:
             _unclosed(text)
         return text
@@ -373,8 +442,27 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
         return text
     mine = [text.lines[li].tokens[ti] for li, ti, _ in slots]
     matcher = difflib.SequenceMatcher(None, [loose(word) for _, _, word in slots], [loose(w) for w in theirs], autojunk=False)
-    inserts: dict[int, list[str]] = {}
+    inserts: dict[int, list[tuple[str, str]]] = {}  # after which place, the typed words and why they are marked
+    ends = [ti == len(text.lines[li].tokens) - 1 for li, ti, _ in slots]
     existing = {t.id for t in text.tokens()}
+
+    def differ(i1: int, i2: int, j1: int, j2: int) -> None:
+        """The places and the typed words between two that agree."""
+        places = list(range(i1, i2))
+        if j2 > j1:  # with places to spare, a word that only the proofreader wrote takes no typed word from a read one
+            spare = len(places) - (j2 - j1)
+            written = [i for i in places if mine[i].by == "user" and not mine[i].choices][:max(0, spare)]
+            places = [i for i in places if i not in written]
+        paired = min(len(places), j2 - j1)
+        for k in range(paired):
+            if mine[places[k]].by != "user":
+                _put(mine[places[k]], theirs[j1 + k], mine[places[k]].text, "transcription")
+        for i in places[paired:]:  # OCR words the transcription does not have
+            if mine[i].by != "user":
+                _lay_word(mine[i], "", mine[i].text, small)
+        if j1 + paired < j2:  # transcription words the OCR does not have: after the OCR word before them
+            inserts.setdefault(i2 - 1, []).extend((word, "transcription_extra") for word in theirs[j1 + paired:j2])
+
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag == "equal":
             for i, j in zip(range(i1, i2), range(j1, j2)):
@@ -387,35 +475,41 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
                     _put(mine[i], theirs[j], mine[i].text, "")
                 _small(mine[i], small)
             continue
-        places = list(range(i1, i2))
-        if tag == "replace":  # with places to spare, a word that only the proofreader wrote takes no typed word from a read one
-            spare = len(places) - (j2 - j1)
-            written = [i for i in places if mine[i].by == "user" and not mine[i].choices][:max(0, spare)]
-            places = [i for i in places if i not in written]
-        paired = min(len(places), j2 - j1) if tag == "replace" else 0
-        for k in range(paired):
-            if mine[places[k]].by != "user":
-                _put(mine[places[k]], theirs[j1 + k], mine[places[k]].text, "transcription")
-        for i in places[paired:]:  # OCR words the transcription does not have
-            if mine[i].by != "user":
-                _put(mine[i], "", mine[i].text, "transcription_missing")
-        if j1 + paired < j2:  # transcription words the OCR does not have: after the OCR word before them
-            inserts.setdefault(i2 - 1, []).extend(theirs[j1 + paired:j2])
+        if tag == "replace":
+            first, second = i1, j1
+            for a1, a2, b1, b2, convention in _divided([word for _, _, word in slots[i1:i2]], theirs[j1:j2], ends[i1:i2]):
+                a1, a2, b1, b2 = first + a1, first + a2, second + b1, second + b2
+                if any(mine[i].by == "user" or not mine[i].text for i in range(a1, a2)):
+                    continue
+                differ(i1, a1, j1, b1)
+                for k in range(max(a2 - a1, b2 - b1)):
+                    typed = theirs[b1 + k] if b1 + k < b2 else ""
+                    if a1 + k < a2:
+                        _put(mine[a1 + k], typed, mine[a1 + k].text, "")
+                    else:
+                        inserts.setdefault(a2 - 1, []).append((typed, ""))
+                if not convention:
+                    mine[a1].mark, mine[a1].why = SMALL.get(small, ""), "transcription_small"
+                i1, j1 = a2, b2
+        differ(i1, i2, j1, j2)
     for at in sorted(inserts, reverse=True):
         li, ti = slots[at][:2] if at >= 0 else (slots[0][0], -1)
         line = text.lines[li]
         beside = line.tokens[ti] if ti >= 0 else None
         box = beside.box if beside else None
         n = 0
-        for word in inserts[at]:
+        for word, why in inserts[at]:
             while (ident := f"tx-{beside.id if beside else 'start'}-{n}") in existing:
                 n += 1  # settled by the proofreader before: another word
             existing.add(ident)
             token = Token(id=ident, text=word, box=box)
-            _put(token, word, "", "transcription_extra")
+            _put(token, word, "", why if loose(word) else "")
+            if why and not loose(word):
+                _small(token, small)
             ti += 1
             line.tokens.insert(ti, token)
     _heads(text, [li for li, _, _ in slots])
+    _same_convention(text)
     if integrity:
         _unclosed(text)
     return text
@@ -446,8 +540,8 @@ def _heads(text: PageText, lines: list[int], old: Container[str] = ()) -> None:
         line = text.lines[li]
         if line.id in old:
             continue
-        words = [t for t in line.tokens if t.text or t.why == "transcription_missing"]
-        if not words or any(t.why != "transcription_missing" or t.by == "user" for t in words):
+        words = [t for t in line.tokens if t.text or t.why in ("transcription_missing", "transcription_small")]
+        if not any(t.why == "transcription_missing" for t in words) or any(t.text or t.by == "user" for t in words):
             continue
         for token in words:
             token.text = token.choices[1].text

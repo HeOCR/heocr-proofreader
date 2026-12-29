@@ -897,7 +897,8 @@ def _corner_folio(lines, gray, normal, spacing, recognize):
     """A page number with no title beside it, close to the text: the last row, or at the outer corner the first one.
 
     A paragraph never ends in a short row at the left, and a number alone in the middle is no part of one. At the right edge a
-    number could be the last word of a paragraph ("in the year / 1948"), so there the row before it has to end the paragraph."""
+    number could be the last word of a paragraph ("in the year / 1948"), so there the row before it has to end the paragraph, or to
+    break off in a word that goes on overleaf."""
     rows = sorted((line for line in lines if line.box and line.words), key=lambda line: line.box[1])
     body = [line for line in rows if len(line.words) > 2]
     if len(body) < 5:
@@ -921,6 +922,7 @@ def _corner_folio(lines, gray, normal, spacing, recognize):
         outer = a < left + .06 and b < left + .5 * (right - left)
         middle = at_foot and abs((a + b) / 2 - (left + right) / 2) < .06
         closed = (beside.box[0] > left + .08 * (right - left) or beside.text.rstrip('"״”').endswith(('.', '?', '!'))
+                  or re.search(r'[א-ת]{3}[-־‐‑]$', beside.text) is not None
                   or abs(line.box[1] - beside.box[1]) > 1.35 * spacing)
         if outer or middle or at_foot and digits and len(number) < 4 and b > right - .06 and closed:
             if number != line.text:

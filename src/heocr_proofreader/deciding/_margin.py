@@ -33,7 +33,12 @@ def _label_number(text, labels):
 
 
 def _at_edge(line):
-    return line.box and (line.box[1] < .15 or line.box[3] > .90)
+    """In the page's margin. A number that a reader's layout already took for the page's may stand higher, right under the text."""
+    return line.box and (line.kind == 'page_number' or line.box[1] < .15 or line.box[3] > .90)
+
+
+def _last_row(line, lines):
+    return line.box[1] > .5 and all(other is line or not other.box or not other.words or other.box[1] < line.box[1] for other in lines)
 
 
 def _same_baseline(a, b):
@@ -46,8 +51,9 @@ def _masthead(line):
             and abs((left + right) / 2 - .5) <= .18)
 
 
-def _folio_candidate(line, lines):
-    if (not _at_edge(line) or (value := folio_value(line.text)) is None
+def _folio_candidate(line, lines, expected=None):
+    if (not line.box or (value := folio_value(line.text)) is None
+            or not (_at_edge(line) or int(value) == expected and _last_row(line, lines))
             or line.box[2] - line.box[0] > .24):
         return None
     a = line.box
@@ -67,10 +73,10 @@ def _issue_labels(readings):
             if _at_edge(line) and _label_number(line.text, _ISSUE_WORDS)]
 
 
-def _folio_observations(readings):
+def _folio_observations(readings, expected=None):
     issues = _issue_labels(readings)
     return [(line, value) for reading in readings if reading.family == 'heocr' and reading.status == 'ok'
-            for line in reading.lines if (value := _folio_candidate(line, reading.lines))
+            for line in reading.lines if (value := _folio_candidate(line, reading.lines, expected))
             and not any(same_margin(line.box, issue.box) for issue in issues)]
 
 
@@ -120,7 +126,7 @@ def local_folios(readings, expected):
         readings = [replace(reading, lines=[part for line in reading.lines
                                            for part in _separate_expected_folio(line, expected)])
                     if reading.family == 'heocr' else reading for reading in readings]
-    observations = _folio_observations(readings)
+    observations = _folio_observations(readings, expected)
     explicit = [line for line, _ in observations if _label_number(line.text, _PAGE_WORDS)]
     in_sequence = [line for line, value in observations if expected is not None and int(value) == expected]
     selected = ([line for line in explicit if line in in_sequence] or explicit or in_sequence
@@ -136,7 +142,7 @@ def local_folios(readings, expected):
                    for candidate in candidates)
 
     def classify(line):
-        if not _at_edge(line) or not line.words:
+        if not line.box or not line.words or not (_at_edge(line) or place(line, selected)):
             return line
         value = folio_value(line.text)
         if place(line, issue_labels) and (value or _label_number(line.text, _ISSUE_WORDS)):
@@ -145,6 +151,9 @@ def local_folios(readings, expected):
             label = _label_number(line.text, _PAGE_WORDS)
             words = [word for word in line.words if word.text.rstrip(':') not in _PAGE_WORDS] if label else line.words
             return replace(line, words=words, kind='page_number')
+        if (not value and len(line.words) == 1 and len(line.text.strip()) <= 2 and line.kind != 'running_head'
+                and place(line, [folio for folio in selected if folio.kind == 'page_number'])):
+            return replace(line, kind='page_number')  # the same sign, misread: a 5 as a letter
         if _masthead(line) and any(_label_number(candidate.text, _PAGE_WORDS)
                                   and _same_baseline(line.box, candidate.box)
                                   and _overlap(line.box, candidate.box, 0) <= 0 for candidate in selected):

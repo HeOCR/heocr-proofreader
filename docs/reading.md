@@ -154,6 +154,8 @@ at the other, and often two short rows over the number, outside the text (גיל
 joined to, the number as the page number and the rest as running heads. The number and the title can also be read as two
 lines. When the scan has white under the page, only the issue beside the text shows that such a row is the foot. A list with numbers at its
 edge is left alone. Specks and pale marks of the other side above the text are dropped; three stars stay.
+When only one of the two local readers knows a page number close to the text, the other one's sign in the same place, also a misread one, is the page number too.
+A number at the right edge counts after a row that breaks off in a word with a hyphen, or when the pages beside it say that it is this page's number.
 
 The print right under a picture is often small, slanted and coloured, and heocr can give scraps of it. When a piece of it has no words,
 `reading/_under.py` finds its rows by their ink and reads each one whole. The scraps stay when that does not find more known words.

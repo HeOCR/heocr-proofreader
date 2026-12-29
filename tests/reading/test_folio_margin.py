@@ -66,3 +66,51 @@ def test_a_disc_without_a_number_is_none():
         assert all(line.kind != 'page_number' for line in reading.layout(_body(), scan, recognize=lambda crops: ['17'] * len(crops)))
     with _page_with_disc((110, 120, 170), (25, 25, 30)) as scan:  # a sign that is not a number
         assert all(line.kind != 'page_number' for line in reading.layout(_body(), scan, recognize=lambda crops: [''] * len(crops)))
+
+
+def _row(text, y, left=.19, right=.84, kind='text'):
+    return Line([Word(word) for word in text.split()], kind, (left, y, right, y + .022))
+
+
+def _foot(last, number, left, right):
+    """A page whose text ends in the middle of the scan, with a number right under the last row."""
+    rows = [_row('הרוח נשבה בסמטה ליד השער', .40 + .025 * i) for i in range(6)]
+    return [*rows, _row(last, .55), _row(number, .575, left, right)]
+
+
+@pytest.mark.parametrize('last, number, left, right, found', [
+    ('הסירה חזרה אל המזח ובלתי-', '8', .81, .84, True),  # the word goes on overleaf, not in a number
+    ('הסירה חזרה אל המזח ובלתי־', '18', .80, .84, True),
+    ('הסירה חזרה אל המזח לפני', '8', .19, .22, True),  # no paragraph ends at the left
+    ('הסירה חזרה אל המזח ב-', '8', .81, .84, False),  # "ב-8"
+    ('הסירה חזרה אל המזח בשנת', '1948', .78, .84, False),
+    ('הסירה חזרה אל המזח בשעה', '8', .81, .84, False),
+])
+def test_a_number_right_under_the_last_row(last, number, left, right, found):
+    with Image.new('L', (900, 1300), 246) as scan:
+        lines = reading.layout(_foot(last, number, left, right), scan)
+    assert (lines[-1].kind == 'page_number') is found
+    assert [line.text for line in lines] == [line.text for line in _foot(last, number, left, right)]
+
+
+def _decided(first, second, expected=None):
+    return deciding.decide('p', {name: Reading(name, 'heocr', lines=lines) for name, lines in (('heocr', first), ('heocr-n2', second))},
+                           'modern', Weights(), expected_folio=expected).lines
+
+
+@pytest.mark.parametrize('misread', ['ל', '5', "ל'"])
+def test_a_number_that_one_reader_knows_high_on_the_page_is_no_text(misread):
+    last = 'הסירה חזרה אל המזח לפני'
+    known, other = _foot(last, '5', .19, .22), _foot('הסירה חזרה אל המזה לפני', misread, .19, .22)  # they differ in the row above it too
+    for line in known + other:
+        line.words = reading.spread_words(line.text, line.box)
+    known[-1].kind = 'page_number'
+    out = _decided(other, known)
+    assert [line.kind for line in out] == ['text'] * 7 + ['page_number'] and len(out[-2].tokens) == len(known[-2].words)
+
+
+def test_the_pages_beside_it_tell_a_page_number_from_the_last_word():
+    rows = lambda: _foot('הסירה חזרה אל המזח בשעה', '8', .81, .84)
+    assert _decided(rows(), rows(), 8)[-1].kind == 'page_number'
+    for expected in (None, 9):
+        assert all(line.kind == 'text' for line in _decided(rows(), rows(), expected))

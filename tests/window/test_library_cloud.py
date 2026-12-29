@@ -68,7 +68,10 @@ def test_a_book_in_icloud_is_downloaded_off_the_bridge_and_everything_else_keeps
         assert quick(lambda: api.preference("updates", "no"))["updates"] == "no"
         assert quick(lambda: api.new_book("files")) is None
         assert quick(lambda: api.library())  # the library can be read again
-        assert quick(lambda: api.open_book(near.folder.name))["title"] == "קרוב"  # another book opens meanwhile
+        for _ in range(20):  # on a slow computer looking at its files takes longer than one wait: the window asks again
+            if not (opened := quick(lambda: api.open_book(near.folder.name))).get("loading"):
+                break
+        assert opened["title"] == "קרוב"  # another book opens meanwhile
     finally:
         release.set()
     for _ in range(50):

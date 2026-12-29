@@ -169,6 +169,91 @@ export async function removeIncomplete(bucket, now = Date.now()) {
   return stale.length;
 }
 
+const REPORT_ORIGIN = 'https://heocr.org';
+const REPORT_LIMIT = 16 * 1024;
+
+async function readJson(request, length) {
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      if (offset + value.byteLength > length) {
+        await reader.cancel();
+        return null;
+      }
+      bytes.set(value, offset);
+      offset += value.byteLength;
+    }
+    if (offset !== length) return null;
+    return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
+function validReport(data) {
+  if (!plainObject(data)) return false;
+  if (typeof data.id !== 'string' || !HEX32.test(data.id)) return false;
+  const fields = ['id', 'product', 'message'];
+  if (Object.hasOwn(data, 'email')) {
+    fields.push('email');
+    if (!str(data.email, 254) || !/^[^\s@\x00-\x1f]+@[^\s@\x00-\x1f]+\.[^\s@\x00-\x1f]+$/.test(data.email)) return false;
+  }
+  if (data.product !== 'site') {
+    fields.push('version', 'system', 'processor');
+    if (!['desktop', 'proofreader'].includes(data.product) ||
+        !str(data.version, 40) || !/^\d[\w.+-]*$/.test(data.version) ||
+        !str(data.system, 64) || !/^[a-zA-Z0-9][a-zA-Z0-9 ._()+-]*$/.test(data.system) ||
+        !str(data.processor, 32) || !/^[a-zA-Z0-9_-]+$/.test(data.processor)) return false;
+  }
+  return keys(data, fields) && str(data.message, 4000) && data.message.trim().length > 0 &&
+    !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(data.message);
+}
+
+async function reportNumber({id, product, version, system, processor, email, message}) {
+  // Array positions are fixed. JSON encodes absent optional values as null.
+  const fields = JSON.stringify([id, product, version, system, processor, email, message]);
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fields));
+  return Array.from(new Uint8Array(hash, 0, 6), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
+async function report(request, env) {
+  const origin = request.headers.get('Origin');
+  if (origin !== null && origin !== REPORT_ORIGIN) return new Response(null, {status: 403});
+  const headers = {'Cache-Control': 'no-store', Vary: 'Origin'};
+  if (origin) headers['Access-Control-Allow-Origin'] = origin;
+  const reject = status => new Response(null, {status, headers});
+  if (request.method === 'OPTIONS' && origin && request.headers.get('Access-Control-Request-Method') === 'POST') {
+    return new Response(null, {status: 204, headers: {...headers,
+      'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type'}});
+  }
+  if (request.method !== 'POST') return reject(404);
+  if (!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers.get('Content-Type') ?? '') ||
+      request.headers.has('Content-Encoding')) return reject(415);
+  const length = request.headers.get('Content-Length');
+  if (!request.body || !/^\d+$/.test(length) || Number(length) < 2) return reject(400);
+  if (Number(length) > REPORT_LIMIT) return reject(413);
+  try {
+    const ip = request.headers.get('CF-Connecting-IP');
+    if (!ip || !(await env.RATE_LIMITER.limit({key: 'report:' + ip})).success) return reject(429);
+    const data = await readJson(request, Number(length));
+    if (!validReport(data)) return reject(400);
+    const number = await reportNumber(data);
+    const {id, ...fields} = data;
+    const record = {...fields, number, received: new Date().toISOString()};
+    // R2 returns null when the create-only condition fails on a retry. Storage errors throw.
+    await env.REPORTS.put('v1/' + number + '.json', JSON.stringify(record), {
+      onlyIf: new Headers({'If-None-Match': '*'}), httpMetadata: {contentType: 'application/json'},
+    });
+    return Response.json({number}, {status: 201, headers});
+  } catch {
+    return reject(503);
+  }
+}
+
 export default {
   async scheduled(_event, env) {
     await removeIncomplete(env.PAGES);
@@ -176,6 +261,9 @@ export default {
 
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.origin === 'https://' + HOST && url.pathname === '/v1/report' && !url.search) {
+      return report(request, env);
+    }
     const route = /^\/v([234])\/page\/([a-f0-9]{32})\/(scan|text)$/.exec(url.pathname);
     if (url.hostname !== HOST || !route || url.search || request.method !== 'POST') {
       return new Response('Not found', {status: 404});

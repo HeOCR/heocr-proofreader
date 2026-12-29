@@ -28,3 +28,7 @@ namespace_id = "1001"
 [ratelimits.simple]
 limit = 10
 period = 60
+
+[[r2_buckets]]
+binding = "REPORTS"
+bucket_name = "heocr-reports"

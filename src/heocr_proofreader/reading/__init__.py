@@ -270,7 +270,7 @@ def _speck(line, lines, gray, normal):
 def _dirt(line, gray, letter, ink):
     """Whether a row of no more than three signs is only dirt: every speck is much lower than a letter, or it is much paler
     than the print of this page. ``letter`` is a letter's height in pixels, ``ink`` how much darker than its paper the print is.
-    Three stars or dots are all of one size, and stay."""
+    Three stars or dots are all of one size and as dark as the print, and stay."""
     import numpy as np
 
     if sum(char.isalnum() for char in line.text) > 3 or line.words and not any(char.isalnum() for char in line.text):
@@ -280,11 +280,12 @@ def _dirt(line, gray, letter, ink):
             return False
         parts = [box for box, count in _components(crop) if count >= 3]
         page = np.asarray(crop, dtype=np.int16)
-    if not parts:
-        return False  # a shadow or a rule: others decide
+    if not parts:  # a shadow or a rule: others decide. But where signs were read, a mark too pale to be seen as one is a stain
+        return bool(line.words) and float(np.percentile(page, 90) - np.percentile(page, 3)) < .4 * ink
     heights = [box[3] - box[1] for box in parts]
     if max(heights) < .42 * letter:
-        return not (2 <= len(parts) <= 7 and min(heights) >= .7 * max(heights))
+        darkest = min(page[top:bottom, left:right].min() for left, top, right, bottom in parts)
+        return not (2 <= len(parts) <= 7 and min(heights) >= .7 * max(heights)) or np.percentile(page, 90) - darkest < .4 * ink
     tall = [page[top:bottom, left:right] for left, top, right, bottom in parts if bottom - top >= .42 * letter]
     return max(np.percentile(page, 90) - np.percentile(part, 10) for part in tall) < .4 * ink
 

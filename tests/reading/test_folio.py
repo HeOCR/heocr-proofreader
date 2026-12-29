@@ -57,6 +57,28 @@ def test_a_number_between_dashes_is_read_again_from_its_own_digits():
     assert len(out) == len(lines) + 1 and all(line.kind == 'text' for line in out[1:])
 
 
+@pytest.mark.parametrize('ink, stays', ((198, False), (20, True)))
+def test_two_specks_of_one_size_stay_only_when_they_are_dark(ink, stays):
+    scan, draw, lines = page(first=.08, rows=25)
+    for x, y in ((118, 1426), (110, 1434)):
+        draw.rectangle((x, y, x + 3, y + 3), fill=ink)
+    speck = row('4', 1420 / H, .105, .127, 22 / H)
+    out = reading.layout([*lines, speck], scan)
+    assert any(line is speck for line in out) == stays
+
+
+@pytest.mark.parametrize('ink, want', ((205, '8'), (20, '4')))
+def test_a_pale_stain_below_the_text_is_no_page_number(ink, want):
+    """The printed number stands right under a row that breaks off in a word. Lower down at the left a stain was read as a 4."""
+    scan, draw, lines = page(first=.08, rows=25)
+    lines[-1].words[-1] = Word('ובלתי-')
+    number(draw, '8', .885, .888)
+    draw.text((.12 * W, .945 * H), '4', font=FONT, fill=ink, anchor='mt')
+    out = reading.layout([*lines, row('8', .885, .87, .90, .024), row('4', .943, .108, .132, .018)], scan)
+    assert found(out) == [(want, 'page_number')]
+    assert ('4' in [line.text for line in out]) == (want == '4')
+
+
 def test_a_number_between_two_ornaments():
     scan, draw, lines = page(first=.10)
     number(draw, '29', .5, .035)

@@ -5,12 +5,10 @@ and no path. The separate form sends only what the user types and the displayed 
 """
 from __future__ import annotations
 
-import hashlib
 import http.client
 import json
 import platform
 import re
-import secrets
 import ssl
 from urllib.parse import quote, urlencode
 
@@ -64,39 +62,21 @@ def gmail(language: str) -> str:
         {"view": "cm", "fs": "1", "to": EMAIL, "su": subject, "body": body}, quote_via=quote)
 
 
-class Sender:
-    """Keep only a fingerprint and random ID for the current unconfirmed draft, in memory."""
-
-    def __init__(self):
-        self._pending = None
-
-    def send(self, message: str, email: str) -> str | None:
-        if not isinstance(message, str) or not isinstance(email, str):
-            return None
-        message, email = message.strip(), email.strip()
-        if not message or len(message) > 4000 or len(email) > 254:
-            return None
-        payload = dict(details(), message=message)
-        if email:
-            payload["email"] = email
-        fingerprint = hashlib.sha256(json.dumps(payload).encode()).digest()
-        if not self._pending or self._pending[0] != fingerprint:
-            self._pending = (fingerprint, secrets.token_hex(16))
-        payload["id"] = self._pending[1]
+def send(message: str, email: str, report_id: str) -> str | None:
+    """One bounded POST. No book, donation settings, automatic retry or redirects."""
+    if not isinstance(message, str) or not isinstance(email, str):
+        return None
+    message, email = message.strip(), email.strip()
+    if not message or len(message) > 4000 or len(email) > 254:
+        return None
+    payload = dict(details(), id=report_id, message=message)
+    if email:
+        payload["email"] = email
+    connection = None
+    try:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         if len(body) > 16384:
             return None
-        number = _post(body)
-        if number == payload["id"][:12].upper():
-            self._pending = None
-            return number
-        return None
-
-
-def _post(body: bytes) -> str | None:
-    """One bounded HTTPS POST. Never redirect or automatically retry."""
-    connection = None
-    try:
         with net.allowed(HOST):
             context = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
             connection = http.client.HTTPSConnection(HOST, 443, timeout=10, context=context)

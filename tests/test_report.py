@@ -65,11 +65,11 @@ def test_send_only_typed_text_and_shown_details_over_one_connection(monkeypatch,
         def close(self):
             pass
 
-    monkeypatch.setattr(report.secrets, "token_hex", lambda n: "abc123abc123" + "0" * 20)
     monkeypatch.setattr(report.http.client, "HTTPSConnection", Connection)
     api = Api(Settings(library=str(tmp_path / "invented-book")), position_file=tmp_path / "position.json")
+    report_id = api._report_id
     assert api.send_report(" דוגמה ", "reader@example.org") == "ABC123ABC123"
-    assert calls == [dict(report.details(), id="abc123abc123" + "0" * 20, message="דוגמה", email="reader@example.org")]
+    assert calls == [dict(report.details(), id=report_id, message="דוגמה", email="reader@example.org")]
     assert api.send_report("  ", "") is None
     assert api.send_report("x" * 4001, "") is None
     assert len(calls) == 1
@@ -92,7 +92,7 @@ def test_problem_failure_no_retry(monkeypatch, failure):
 
     connection = SimpleNamespace(request=post, getresponse=lambda: SimpleNamespace(status=failure), close=lambda: None)
     monkeypatch.setattr(report.http.client, "HTTPSConnection", lambda *a, **kw: connection)
-    assert report.Sender().send("counter missing", "") is None
+    assert report.send("counter missing", "", "a" * 32) is None
     assert len(calls) == 1
 
 
@@ -106,28 +106,30 @@ def test_report_gmail_opens_same_short_template(language):
     }
 
 
-def test_retry_keeps_the_id_until_the_draft_changes_or_the_receipt_arrives(monkeypatch):
+def test_report_id_survives_failures_and_edits_until_a_valid_receipt(monkeypatch, tmp_path):
     import json
-    import re
+    from types import SimpleNamespace
+    from uuid import UUID
 
-    requests = []
+    sent = []
 
-    def post(body):
-        data = json.loads(body)
-        requests.append(data)
-        assert re.fullmatch("[a-f0-9]{32}", data["id"])
-        if len(requests) == 1:
-            return "INVALID"
-        if len(requests) >= 4:
-            return data["id"][:12].upper()
-        return None
+    def post(method, path, body, headers):
+        sent.append(json.loads(body))
+        if len(sent) == 1:
+            raise TimeoutError()
 
-    monkeypatch.setattr(report, "_post", post)
-    sender = report.Sender()
-    assert sender.send("First", "") is None
-    assert sender.send(" First ", "") is None
-    assert requests[0] == requests[1]
-    assert sender.send("Second", "") is None
-    assert sender.send("Second", "reader@example.org")
-    assert sender.send("Second", "reader@example.org")
-    assert len({r["id"] for r in requests}) == 4
+    def response():
+        raw = b'{"number":"bad"}' if len(sent) == 2 else b'{"number":"123456789ABC"}'
+        return SimpleNamespace(status=201, read=lambda n: raw)
+
+    connection = SimpleNamespace(request=post, getresponse=response, close=lambda: None)
+    monkeypatch.setattr(report.http.client, "HTTPSConnection", lambda *a, **kw: connection)
+    api = Api(Settings(), position_file=tmp_path / "position.json")
+    assert api.send_report("First", "") is None
+    assert api.send_report("First", "") is None
+    assert api.send_report("Edited", "reader@example.org") == "123456789ABC"
+    assert api.send_report("Edited", "reader@example.org") == "123456789ABC"
+    assert len(sent) == 4
+    first, retry, edit, fresh = (data["id"] for data in sent)
+    assert UUID(first).version == 4 and UUID(first).hex == first
+    assert first == retry == edit and fresh != first

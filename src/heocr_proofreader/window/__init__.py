@@ -17,6 +17,7 @@ from dataclasses import replace
 from pathlib import Path
 from threading import Event, Lock, Thread
 from typing import Callable
+from uuid import uuid4
 
 from heocr_proofreader import __version__, intake, report, services, typed_word, updates
 from heocr_proofreader.parts import Notify, PartError
@@ -137,7 +138,7 @@ class Api:
         self._event_lock = Lock()
         self._drop_setup = Lock()
         self._reporting = Lock()
-        self._report_sender = report.Sender()
+        self._report_id = uuid4().hex
         self._adding = Lock()  # one new book is made at a time
         self._exporting = Lock()  # one file is written at a time, and nothing else waits for it
         self._export_cancelled = Event()
@@ -1338,7 +1339,10 @@ class Api:
         if not self._reporting.acquire(blocking=False):
             return None
         try:
-            return self._report_sender.send(message, email)
+            number = report.send(message, email, self._report_id)
+            if number is not None:
+                self._report_id = uuid4().hex
+            return number
         finally:
             self._reporting.release()
 

@@ -101,30 +101,27 @@ async function saveScan(body, length, bucket, key) {
   }
 }
 
-async function readJson(request, length) {
+async function saveText(request, length, bucket, prefix, page, version) {
   const reader = request.body.getReader();
   const bytes = new Uint8Array(length);
   let offset = 0;
+  let data;
   try {
     for (;;) {
       const {done, value} = await reader.read();
       if (done) break;
       if (offset + value.byteLength > length) {
         await reader.cancel();
-        return null;
+        return badRequest();
       }
       bytes.set(value, offset);
       offset += value.byteLength;
     }
-    if (offset !== length) return null;
-    return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+    if (offset !== length) return badRequest();
+    data = JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
   } catch {
-    return null;
+    return badRequest();
   }
-}
-
-async function saveText(request, length, bucket, prefix, page, version) {
-  const data = await readJson(request, length);
   if (!validText(data, page, version)) return badRequest();
   try {
     const scan = await bucket.head(prefix + 'scan.jpg');
@@ -175,9 +172,32 @@ export async function removeIncomplete(bucket, now = Date.now()) {
 const REPORT_ORIGIN = 'https://heocr.org';
 const REPORT_LIMIT = 16 * 1024;
 
+async function readJson(request, length) {
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  try {
+    for (;;) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      if (offset + value.byteLength > length) {
+        await reader.cancel();
+        return null;
+      }
+      bytes.set(value, offset);
+      offset += value.byteLength;
+    }
+    if (offset !== length) return null;
+    return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes));
+  } catch {
+    return null;
+  }
+}
+
 function validReport(data) {
   if (!plainObject(data)) return false;
-  const fields = ['product', 'message'];
+  if (typeof data.id !== 'string' || !HEX32.test(data.id)) return false;
+  const fields = ['id', 'product', 'message'];
   if (Object.hasOwn(data, 'email')) {
     fields.push('email');
     if (!str(data.email, 254) || !/^[^\s@\x00-\x1f]+@[^\s@\x00-\x1f]+\.[^\s@\x00-\x1f]+$/.test(data.email)) return false;
@@ -211,15 +231,24 @@ async function report(request, env) {
   if (Number(length) > REPORT_LIMIT) return reject(413);
   try {
     const ip = request.headers.get('CF-Connecting-IP');
-    if (!ip || !(await env.RATE_LIMITER.limit({key: 'report:' + ip})).success) return reject(429);
+    if (!ip || !(await env.REPORT_RATE_LIMITER.limit({key: ip})).success) return reject(429);
     const data = await readJson(request, Number(length));
     if (!validReport(data)) return reject(400);
-    const number = crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase();
+    // Use the same short number after a lost response. The full random ID distinguishes collisions.
+    const number = data.id.slice(0, 12).toUpperCase();
+    const key = 'reports/v1/' + number + '.json';
     const record = {...data, number, received: new Date().toISOString()};
-    const stored = await env.PAGES.put('reports/v1/' + number + '.json', JSON.stringify(record), {
-      onlyIf: {etagDoesNotMatch: '*'}, httpMetadata: {contentType: 'application/json'},
+    const stored = await env.REPORTS.put(key, JSON.stringify(record), {
+      onlyIf: new Headers({'If-None-Match': '*'}), httpMetadata: {contentType: 'application/json'},
     });
-    if (!stored) return reject(503);
+    if (!stored) {
+      // A concurrent submit may already have won. Never replace it or acknowledge different data.
+      const existing = await env.REPORTS.get(key);
+      if (!existing) return reject(503);
+      const saved = await existing.json();
+      if (saved.number !== number || !keys(saved, Object.keys(record)) ||
+          !Object.keys(data).every(field => saved[field] === data[field])) return reject(409);
+    }
     return Response.json({number}, {status: 201, headers});
   } catch {
     return reject(503);

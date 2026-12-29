@@ -20,14 +20,22 @@ To reproduce, generate 3170 × 3170 RGB noise with Python's `random.Random(17).r
 ## Problem reports
 
 `POST /v1/report` accepts at most 16 KiB of UTF-8 JSON. All values are strings.
-Use `product` (desktop, proofreader or site), `message` (1–4,000 UTF-16 code units,
+Use `id` (16 random bytes as 32 lowercase hex digits), `product` (desktop, proofreader or site), `message` (1–4,000 UTF-16 code units,
 nonblank) and optionally `email` (up to 254). Only the two apps include the required
 `version`, `system` and `processor`. Omit an empty email. Unknown fields are refused.
 
 A 201 returns only `{"number":"012345ABCDEF"}` after a private, create-only write
 to `reports/v1/<number>.json`. The record includes UTC `received` and `number`.
-There is no report read route. The project website can preflight a POST. Native
-clients omit Origin. The address is used only for rate limiting, independently of
-donations. Keep donation ingestion restricted to the versioned page prefixes.
-A missing response does not establish delivery, so clients should keep the text
-and offer mail without automatically resending.
+There is no report read route. Only https://heocr.org may preflight a POST. Native
+clients omit Origin. The address is used only by the separate reports limiter.
+
+Keep the same ID in memory when resending an unchanged draft after a timeout or
+lost response. Editing the message or reply address starts a new report. The first
+12 digits in uppercase are the receipt. A repeated write returns the same 201
+and number only if the full ID and all fields match. Conflicts return 409 without
+revealing the stored contents. Never automatically resend.
+
+Before deploying, provision a **separate private reports bucket**, replace the
+placeholder locally and check that the new limiter namespace is unused. Never
+bind report storage to donated pages. Verify preflight and a repeated invented
+submission before publishing the site and privacy pages, then release the apps.

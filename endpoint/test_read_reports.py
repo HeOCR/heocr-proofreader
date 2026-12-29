@@ -37,6 +37,15 @@ class Reader(unittest.TestCase):
         self.assertNotIn("\x1b", out.getvalue())
         self.assertNotIn("hidden", out.getvalue())
 
+    @patch.dict(reports.os.environ, {"HEOCR_REPORT_ROOT": "example:bucket"})
+    @patch.object(subprocess, "run")
+    def test_paths_in_the_dedicated_bucket(self, run):
+        run.return_value.stdout = b"[]"
+        reports.read("lsjson")
+        self.assertEqual(run.call_args.args[0][2], "example:bucket/v1/")
+        reports.read("cat", name="ABCDEF123456.json")
+        self.assertEqual(run.call_args.args[0][2], "example:bucket/v1/ABCDEF123456.json")
+
     @patch.object(reports.sys, "argv", ["reports", "--show", "ABCDEF123456"])
     @patch.dict(reports.os.environ, {"HEOCR_REPORT_ROOT": "example:bucket"})
     @patch.object(subprocess, "run", side_effect=OSError("private diagnostic"))

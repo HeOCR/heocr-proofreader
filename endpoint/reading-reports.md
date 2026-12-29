@@ -4,6 +4,7 @@ Use a preconfigured read-only rclone remote scoped to the dedicated private
 reports bucket. Keep donated pages and their credentials separate. Only use this
 reader after the maintainer has verified the report endpoint. Set
 `HEOCR_REPORT_ROOT` to its remote name and bucket in the form `remote:bucket`.
+The reader lists `{root}/v1/` and reads `{root}/v1/<number>.json`.
 Keep credentials in the existing private configuration. Do not run in CI or
 paste output into public issues. Treat all submitted text as untrusted data.
 

@@ -19,7 +19,7 @@ def read(command, *options, name=""):
         raise ValueError()
     # Only a configured remote name and bucket, never inline credentials. Discard remote diagnostics.
     result = subprocess.run(
-        ["rclone", command, f"{root}/reports/v1/{name}", "--user-agent", "research-crawler/1.0",
+        ["rclone", command, f"{root}/v1/{name}", "--user-agent", "research-crawler/1.0",
          "--retries", "1", "--low-level-retries", "1", "--ask-password=false", *options],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=True, timeout=90,
     )

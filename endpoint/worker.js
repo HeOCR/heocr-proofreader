@@ -213,6 +213,13 @@ function validReport(data) {
     !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(data.message);
 }
 
+async function reportNumber({id, product, version, system, processor, email, message}) {
+  // Array positions are fixed. JSON encodes absent optional values as null.
+  const fields = JSON.stringify([id, product, version, system, processor, email, message]);
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(fields));
+  return Array.from(new Uint8Array(hash, 0, 6), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+
 async function report(request, env) {
   const origin = request.headers.get('Origin');
   if (origin !== null && origin !== REPORT_ORIGIN) return new Response(null, {status: 403});
@@ -231,24 +238,16 @@ async function report(request, env) {
   if (Number(length) > REPORT_LIMIT) return reject(413);
   try {
     const ip = request.headers.get('CF-Connecting-IP');
-    if (!ip || !(await env.REPORT_RATE_LIMITER.limit({key: ip})).success) return reject(429);
+    if (!ip || !(await env.RATE_LIMITER.limit({key: 'report:' + ip})).success) return reject(429);
     const data = await readJson(request, Number(length));
     if (!validReport(data)) return reject(400);
-    // Use the same short number after a lost response. The full random ID distinguishes collisions.
-    const number = data.id.slice(0, 12).toUpperCase();
-    const key = 'reports/v1/' + number + '.json';
-    const record = {...data, number, received: new Date().toISOString()};
-    const stored = await env.REPORTS.put(key, JSON.stringify(record), {
+    const number = await reportNumber(data);
+    const {id, ...fields} = data;
+    const record = {...fields, number, received: new Date().toISOString()};
+    // R2 returns null when the create-only condition fails on a retry. Storage errors throw.
+    await env.REPORTS.put('v1/' + number + '.json', JSON.stringify(record), {
       onlyIf: new Headers({'If-None-Match': '*'}), httpMetadata: {contentType: 'application/json'},
     });
-    if (!stored) {
-      // A concurrent submit may already have won. Never replace it or acknowledge different data.
-      const existing = await env.REPORTS.get(key);
-      if (!existing) return reject(503);
-      const saved = await existing.json();
-      if (saved.number !== number || !keys(saved, Object.keys(record)) ||
-          !Object.keys(data).every(field => saved[field] === data[field])) return reject(409);
-    }
     return Response.json({number}, {status: 201, headers});
   } catch {
     return reject(503);

@@ -252,7 +252,7 @@ const reportUrl = 'https://donate.heocr.org/v1/report';
 const site = 'https://heocr.org';
 function reportEnvironment(success = true) {
   const written = new Map(), keys = [];
-  return {written, keys, REPORT_RATE_LIMITER: {async limit({key}) { keys.push(key); return {success}; }},
+  return {written, keys, RATE_LIMITER: {async limit({key}) { keys.push(key); return {success}; }},
     REPORTS: {
       async put(key, body, options) {
         assert.equal(options.onlyIf.get('If-None-Match'), '*');
@@ -261,7 +261,6 @@ function reportEnvironment(success = true) {
         written.set(key, object);
         return object;
       },
-      async get(key) { return written.get(key) ?? null; },
     }};
 }
 
@@ -284,12 +283,16 @@ test('reports are separate, private and create-only, with only the receipt retur
     assert.equal(res.status, 201);
     const {number} = await res.json();
     assert.match(number, /^[A-F0-9]{12}$/);
-    assert.deepEqual(env.keys, ['192.0.2.5']);
+    assert.deepEqual(env.keys, ['report:192.0.2.5']);
     assert.equal(env.written.size, 1);
-    const obj = env.written.get('reports/v1/' + number + '.json');
+    const obj = env.written.get('v1/' + number + '.json');
     const saved = await obj.json();
     assert.equal(new Date(saved.received).toISOString(), saved.received);
-    assert.deepEqual(saved, {...data, number, received: saved.received});
+    const {id, ...fields} = data;
+    assert.deepEqual(saved, {...fields, number, received: saved.received});
+    const ordered = [id, data.product, data.version ?? null, data.system ?? null, data.processor ?? null,
+      data.email ?? null, data.message];
+    assert.equal(number, createHash('sha256').update(JSON.stringify(ordered)).digest('hex').slice(0, 12).toUpperCase());
     assert.equal((await worker.fetch(new Request(reportUrl + '/' + number), env)).status, 404);
   }
 });
@@ -323,7 +326,7 @@ test('only the project site can call the route from a browser, including on erro
 test('rejects unknown fields, invalid JSON, size and type mismatches before storage', async () => {
   const env = reportEnvironment();
   for (const data of [null, 'bad', [], {...example, id: undefined}, {...example, id: '1'.repeat(31)},
-    {...example, id: [example.id]}, {...example, id: 'G'.repeat(32)}, Uint8Array.of(255, 254), {...example, message: '  '},
+    {...example, id: [example.id]}, {...example, id: 'A'.repeat(32)}, {...example, id: 'g'.repeat(32)}, Uint8Array.of(255, 254), {...example, message: '  '},
     {...example, file: 'invented'}, {...example, message: 'x'.repeat(4001)}, {...example, email: 'x\n@example.org'},
     {...example, product: 'site'}, {...example, version: 12}, {...example, system: 'folder/name'},
     {...example, product: 'other'}, {...example, processor: ''}, {product: 'desktop', message: 'a'}]) {
@@ -344,41 +347,51 @@ test('reports fail closed when throttled, the limiter fails or storage refuses a
   assert.equal((await submit(example, env)).status, 429);
   assert.equal((await submit(example, reportEnvironment(), {'CF-Connecting-IP': ''})).status, 429);
   assert.equal((await submit(example, {})).status, 503);
-  for (const put of [async () => null, async () => { throw Error('storage unavailable'); }]) {
-    assert.equal((await submit(example, {...reportEnvironment(), REPORTS: {put, get: async () => null}})).status, 503);
-  }
+  const put = async () => { throw Error('storage unavailable'); };
+  assert.equal((await submit(example, {...reportEnvironment(), REPORTS: {put}})).status, 503);
 });
 
-test('retries after a lost response and simultaneous submissions have one receipt and one write', async () => {
+test('a lost response, a concurrent retry and reordered fields all give the same receipt', async () => {
   const env = reportEnvironment();
   const responses = await Promise.all([submit(example, env), submit(example, env)]);
   const first = [...env.written.values()][0];
-  responses.push(await submit({...example}, env));
+  responses.push(await submit(Object.fromEntries(Object.entries(example).reverse()), env));
   for (const res of responses) {
     assert.equal(res.status, 201);
-    assert.deepEqual(await res.json(), {number: '0123456789AB'});
-  }
-  for (const conflict of [{...example, message: 'Different'}, {...example, email: undefined},
-    {...example, id: example.id.slice(0, 12) + 'f'.repeat(20)}]) {
-    const res = await submit(conflict, env);
-    assert.equal(res.status, 409);
-    assert.equal(await res.text(), '');
+    assert.deepEqual(await res.json(), {number: (await first.json()).number});
   }
   assert.equal(env.written.size, 1);
   assert.equal([...env.written.values()][0], first);
-  assert.equal((await submit({...example, id: 'e'.repeat(32)}, env)).status, 201);
-  assert.equal(env.written.size, 2);
 });
 
-test('donations and reports cannot exhaust each other’s quota or share objects', async () => {
-  const pages = environment(false), reports = reportEnvironment();
-  const env = {...pages, ...reports};
-  assert.equal((await worker.fetch(request('scan', jpeg), env)).status, 429);
-  assert.equal((await submit(example, env)).status, 201);
+test('an edit or a fresh form gets a different number without overwriting the first report', async () => {
+  const env = reportEnvironment();
+  const numbers = new Set();
+  for (const data of [example, {...example, message: 'Changed'}, {...example, email: 'new@example.org'},
+    {...example, email: undefined}, {...example, id: 'e'.repeat(32)}]) {
+    const res = await submit(data, env);
+    assert.equal(res.status, 201);
+    const {number} = await res.json();
+    numbers.add(number);
+    const saved = await env.written.get('v1/' + number + '.json').json();
+    assert.equal(saved.message, data.message);
+    assert.equal(saved.email, data.email);
+    assert.equal(Object.hasOwn(saved, 'id'), false);
+  }
+  assert.equal(numbers.size, 5);
+  assert.equal(env.written.size, 5);
+});
+
+test('reports and donations use separate buckets and separate keys on the same limiter', async () => {
+  const pages = environment(), reports = reportEnvironment();
+  const env = {...pages, REPORTS: reports.REPORTS};
+  const ip = '192.0.2.1';
+  assert.equal((await submit(example, env, {'CF-Connecting-IP': ip})).status, 201);
   assert.equal(pages.written.size, 0);
   assert.equal(reports.written.size, 1);
-  const other = {...environment(), ...reportEnvironment(false)};
-  assert.equal((await submit(example, other)).status, 429);
-  assert.equal((await worker.fetch(request('scan', jpeg), other)).status, 201);
-  assert.equal((await worker.fetch(new Request(endpoint + '/scan', {method: 'OPTIONS'}), other)).status, 404);
+  assert.equal((await worker.fetch(request('scan', jpeg), env)).status, 201);
+  assert.equal(pages.written.size, 1);
+  assert.equal(reports.written.size, 1);
+  assert.deepEqual(pages.keys, ['report:' + ip, ip]);
+  assert.equal((await worker.fetch(new Request(endpoint + '/scan', {method: 'OPTIONS'}), env)).status, 404);
 });

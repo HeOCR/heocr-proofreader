@@ -24,18 +24,18 @@ Use `id` (16 random bytes as 32 lowercase hex digits), `product` (desktop, proof
 nonblank) and optionally `email` (up to 254). Only the two apps include the required
 `version`, `system` and `processor`. Omit an empty email. Unknown fields are refused.
 
-A 201 returns only `{"number":"012345ABCDEF"}` after a private, create-only write
-to `reports/v1/<number>.json`. The record includes UTC `received` and `number`.
-There is no report read route. Only https://heocr.org may preflight a POST. Native
-clients omit Origin. The address is used only by the separate reports limiter.
+Keep the same ID through failures and edits. Generate a new one only after a
+confirmed success. The number is the first 12 uppercase hex digits of SHA-256
+over the UTF-8 JSON array `[id,product,version,system,processor,email,message]`
+without extra whitespace, with absent values encoded as `null`. The ID is never
+stored. Identical retries return the same 201 and number. An edit to the message
+or reply address creates a distinct record.
 
-Keep the same ID in memory when resending an unchanged draft after a timeout or
-lost response. Editing the message or reply address starts a new report. The first
-12 digits in uppercase are the receipt. A repeated write returns the same 201
-and number only if the full ID and all fields match. Conflicts return 409 without
-revealing the stored contents. Never automatically resend.
+The private `heocr-reports` bucket holds `v1/<number>.json` with the submitted
+fields except the ID, the number and the UTC arrival time. Writes are create-only.
+Both the reports and donation buckets must remain private, with no public access
+and no r2.dev endpoint. There is no report read route.
 
-Before deploying, provision a **separate private reports bucket**, replace the
-placeholder locally and check that the new limiter namespace is unused. Never
-bind report storage to donated pages. Verify preflight and a repeated invented
-submission before publishing the site and privacy pages, then release the apps.
+A 201 returns only `{"number":"012345ABCDEF"}`. Only https://heocr.org may
+preflight a POST. Native clients omit Origin. The shared limiter uses a separate
+`report:<address>` key. The address is never stored with a report.

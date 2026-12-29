@@ -149,6 +149,23 @@ def test_the_bracket_of_a_mark_goes_with_it_and_one_of_the_text_stays(tmp_path, 
     assert written(tmp_path, 'ben-yehuda', [line('a', text), foot('n', '¹) שם .')])[0] == [out]
 
 
+@pytest.mark.parametrize('end', ['', '.', ',', ':', ';'])
+@pytest.mark.parametrize(('mark', 'note'), [('א)', 'א)'), ('(א)', 'א)'), ('1)', '1)'), ('*', '*')])
+def test_a_mark_that_stands_before_the_end_of_the_sentence_leads_to_its_note(tmp_path, mark, note, end):
+    body, notes = written(tmp_path, 'ben-yehuda', [
+        line('a', f'הסירה עגנה שם עשרה ימים {mark}{end} אחר כך חזרה'), foot('n', f'{note} לפי יומן המסע'),
+    ])
+    assert body == [f'הסירה עגנה שם עשרה ימים [1]{end} אחר כך חזרה']
+    assert ending(notes).endswith('לפי יומן המסע')
+
+
+def test_a_letter_before_a_full_stop_without_a_note_stays_in_the_text(tmp_path):
+    body, notes = written(tmp_path, 'ben-yehuda', [
+        line('a', 'ראו בסעיף קטן (ב). אחר כך חזרה'), foot('n', 'א) לפי יומן המסע'),
+    ])
+    assert 'ראו בסעיף קטן (ב). אחר כך חזרה' in body and not notes
+
+
 def test_letters_that_the_person_raised_are_raised_in_every_word_file(tmp_path):
     for preset in PRESETS:
         written(tmp_path, preset, [line('a', 'מטר2 רבוע', sup=(0, 3, 4))])

@@ -50,10 +50,12 @@ def test_send_only_typed_text_and_shown_details_over_one_connection(monkeypatch,
 
     class Connection:
         def __init__(self, host, port, timeout, context):
+            assert isinstance(context, report.truststore.SSLContext)
             assert (host, port, timeout) == ("donate.heocr.org", 443, 10)
 
         def request(self, method, path, body, headers):
             assert (method, path) == ("POST", "/v1/report")
+            assert headers["User-Agent"] == "HeOCR-Proofreader"
             assert headers["Content-Type"] == "application/json"
             calls.append(json.loads(body))
 
@@ -63,10 +65,11 @@ def test_send_only_typed_text_and_shown_details_over_one_connection(monkeypatch,
         def close(self):
             pass
 
+    monkeypatch.setattr(report.secrets, "token_hex", lambda n: "abc123abc123" + "0" * 20)
     monkeypatch.setattr(report.http.client, "HTTPSConnection", Connection)
     api = Api(Settings(library=str(tmp_path / "invented-book")), position_file=tmp_path / "position.json")
     assert api.send_report(" דוגמה ", "reader@example.org") == "ABC123ABC123"
-    assert calls == [dict(report.details(), message="דוגמה", email="reader@example.org")]
+    assert calls == [dict(report.details(), id="abc123abc123" + "0" * 20, message="דוגמה", email="reader@example.org")]
     assert api.send_report("  ", "") is None
     assert api.send_report("x" * 4001, "") is None
     assert len(calls) == 1
@@ -89,7 +92,7 @@ def test_problem_failure_no_retry(monkeypatch, failure):
 
     connection = SimpleNamespace(request=post, getresponse=lambda: SimpleNamespace(status=failure), close=lambda: None)
     monkeypatch.setattr(report.http.client, "HTTPSConnection", lambda *a, **kw: connection)
-    assert report.send("counter missing", "") is None
+    assert report.Sender().send("counter missing", "") is None
     assert len(calls) == 1
 
 
@@ -101,3 +104,30 @@ def test_report_gmail_opens_same_short_template(language):
     assert parse_qs(urlsplit(url).query) == {
         "view": ["cm"], "fs": ["1"], "to": [report.EMAIL], "su": mail["subject"], "body": mail["body"],
     }
+
+
+def test_retry_keeps_the_id_until_the_draft_changes_or_the_receipt_arrives(monkeypatch):
+    import json
+    import re
+
+    requests = []
+
+    def post(body):
+        data = json.loads(body)
+        requests.append(data)
+        assert re.fullmatch("[a-f0-9]{32}", data["id"])
+        if len(requests) == 1:
+            return "INVALID"
+        if len(requests) >= 4:
+            return data["id"][:12].upper()
+        return None
+
+    monkeypatch.setattr(report, "_post", post)
+    sender = report.Sender()
+    assert sender.send("First", "") is None
+    assert sender.send(" First ", "") is None
+    assert requests[0] == requests[1]
+    assert sender.send("Second", "") is None
+    assert sender.send("Second", "reader@example.org")
+    assert sender.send("Second", "reader@example.org")
+    assert len({r["id"] for r in requests}) == 4

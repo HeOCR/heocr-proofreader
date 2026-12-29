@@ -137,6 +137,7 @@ class Api:
         self._event_lock = Lock()
         self._drop_setup = Lock()
         self._reporting = Lock()
+        self._report_sender = report.Sender()
         self._adding = Lock()  # one new book is made at a time
         self._exporting = Lock()  # one file is written at a time, and nothing else waits for it
         self._export_cancelled = Event()
@@ -1337,7 +1338,7 @@ class Api:
         if not self._reporting.acquire(blocking=False):
             return None
         try:
-            return report.send(message, email)
+            return self._report_sender.send(message, email)
         finally:
             self._reporting.release()
 

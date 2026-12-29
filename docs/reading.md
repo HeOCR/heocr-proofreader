@@ -101,6 +101,11 @@ photographer's name does. It is made larger first, and becomes a caption after t
 caption of the picture. Nearly all of it has to be Hebrew letters, and three in ten in
 known words. Other small type on its side is not read.
 
+Three or more columns with a title over each, as on the contents page of a magazine (`reading/_titled.py`), are read one after the other:
+a title, its rows, then the next column. The titles are headings, and the number under a column stays in the text, because it is the page
+where the piece begins. A large first letter (`reading/_initials.py`) joins the word beside it. In wide prose with an uneven left edge,
+a row much shorter than the two at each side of it ends a paragraph when it ends a sentence.
+
 A page number on a dark or coloured disc is looked for inside the disc, in the
 outer tenth of the page, and is read as black on white.
 

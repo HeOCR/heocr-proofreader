@@ -6,6 +6,8 @@ from statistics import median, quantiles
 
 from heocr_proofreader.model import Line, Word
 
+from ._titled import order_titled
+
 
 def _side(line, cut):
     left, _, right, _ = line.box
@@ -300,6 +302,8 @@ def order_columns(lines):
     """Put a page of printed columns in the order it is read: down the right column, then the one to its left. The words do not
     change, and pages without columns stay as they are. Returns the column of each line, by its ``id``."""
     columns, after, last = {}, {}, None
+    if order_titled(lines, columns):
+        return columns
     for line in lines:  # A line without a place goes where the line before it goes.
         if line.box:
             last = id(line)

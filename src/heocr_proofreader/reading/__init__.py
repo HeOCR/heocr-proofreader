@@ -32,10 +32,12 @@ from heocr_proofreader.reading._flow import ends_short, order_columns, prose_in_
 from heocr_proofreader.reading._foot import foot_row
 from heocr_proofreader.reading._halves import verse_in_halves, without_poems
 from heocr_proofreader.reading._folio import _letter_height, find_folios
+from heocr_proofreader.reading._initials import join_first, join_initials
 from heocr_proofreader.reading._note_marks import add_note_marks
 from heocr_proofreader.reading._shared_calls import share_calls
 from heocr_proofreader.reading._sideways import credits_beside, put_beside, sideways
 from heocr_proofreader.reading._tables import covered, put_back, table_rows, without_doubles
+from heocr_proofreader.reading._titled import first_rows, second_rows
 from heocr_proofreader.reading._type import SQUARE, Print, coloured, differ
 from heocr_proofreader.reading._under import under_pictures
 
@@ -1132,6 +1134,12 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
             elif (centered and len(positioned) > 1 and before_gap > 1.4 * spacing and after_gap > 1.4 * spacing
                   and (height > normal * 1.18 or (ink_density > 0 and _density(gray, box) > 1.45 * ink_density))):
                 line.kind = 'heading'
+            elif (len(main) >= 8 and height > 2.5 * normal and ink_heights[id(line)] > 2 * body_ink and len(line.words) <= 4
+                  and re.search('[א-ת]{3}', line.text) and (line.box[2] - line.box[0]) * image.width > height * image.height
+                  and not any(other.box[1] < line.box[1] and len(other.words) >= 6 for other in positioned) and not any(
+                      other is not line and other.box[0] < line.box[2] and other.box[2] > line.box[0]
+                      and other.box[1] < line.box[3] - .2 * height and other.box[3] > line.box[1] + .2 * height for other in positioned)):
+                line.kind = 'heading'  # a title in very large type over the text, also at the side; lower down it is a quotation
             elif edge and height <= normal * 1.1 and len(positioned) > 1:
                 candidate = _margin_text(line)
                 if candidate and (edge_gap > 1.55 * spacing
@@ -1177,7 +1185,10 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     if not full and not halves:  # the other rows of a page with such a poem can well be prose
         _verse_page(lines, normal, spacing)
     talk = not halves and wide_prose(lines)
+    beside_letter = join_initials(lines, normal)
     column = order_columns(lines)
+    for line in first_rows(lines, column):
+        join_first(line, normal)
     ragged_prose(lines, column)
     prose_in_columns(lines, column, below_rule)
     beside_art = prose_round_a_picture(lines) if art is not None and art.any() else set()
@@ -1198,6 +1209,8 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
     pitch = _pitch(lines, column)
     unindented = _without_indents(lines, full, margins, tilt, talk) if (full or talk) and not any(column.values()) else False
     hanging = _hanging_numbers(lines, column)
+    opening = second_rows(lines, column) | beside_letter
+    brief = _short_ends(lines) if not any(column.values()) else set()
     quotations = _large_type(lines, normal) if any(column.values()) or art is not None and art.any() else set()
     for index, line in enumerate(lines):
         if not line.words:
@@ -1230,6 +1243,10 @@ def layout(lines: list[Line], image: Image.Image, other_margins: tuple[MarginTex
                       and abs(sum(line.box[1::2]) - sum(previous.box[1::2])) < normal and previous.box[0] - line.box[2] < 3 * normal)
             large = id(line) in quotations, id(previous) in quotations
             if id(line) in hanging:
+                paragraph += 1
+            elif id(line) in opening:
+                pass  # beside a large first letter the rows begin further in
+            elif id(previous) in brief and line.kind == 'text':
                 paragraph += 1
             elif id(previous) in hanging and line.kind == 'text' and gap < 1.8 * normal and (
                     len(previous.words) == 1 or not ends_short(lines, at, column)):
@@ -1277,6 +1294,21 @@ def _without_indents(lines, full, margins, tilt, talk) -> bool:
     inset = [.02 < right - (line.box[2] - tilt * line.box[1]) < .12 for line in rows]
     alone = sum(here and not after for here, after in zip(inset, [*inset[1:], False]))  # the rows of a quotation are inset together
     return (talk or sum(id(line) in full for line in rows) >= .3 * len(rows)) and alone <= max(1, .05 * len(rows))
+
+
+def _short_ends(lines) -> set:
+    """The last rows of paragraphs in wide prose with an uneven left edge: much shorter than the two rows at each side of them, which are all
+    long, and at the end of a sentence."""
+    rows = [line for line in lines if line.kind == 'text' and line.box and line.words]
+    if len(rows) < 12:
+        return set()
+    width = statistics.median(line.box[2] - line.box[0] for line in rows)
+    long = [line.box[2] - line.box[0] >= .85 * width and len(line.words) >= 5 for line in rows]
+    if width < .5 or sum(long) < .6 * len(rows):
+        return set()
+    return {id(line) for i, line in enumerate(rows) if 2 <= i < len(rows) - 2 and line.box[2] - line.box[0] <= .7 * width
+            and long[i-2] and long[i-1] and long[i+1] and long[i+2] and abs(line.box[2] - rows[i-1].box[2]) <= .015
+            and abs(line.box[2] - rows[i+1].box[2]) <= .015 and _SENTENCE_END.search(line.text)}
 
 
 def _large_type(lines, normal) -> set:

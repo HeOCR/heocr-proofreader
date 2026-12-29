@@ -728,6 +728,7 @@ async function openBook(book, fresh = false) {
   $("welcome").hidden = true;
   $("book").hidden = false;
   $("book-start").hidden = $("book-places").hidden = $("book-actions").hidden = false;
+  $("book-actions").append($("book-menu"));
   $("welcome-actions").hidden = true;
   document.body.classList.add("book-open");
   const position = book.position ?? {page: book.pages[0].id, token: null};
@@ -834,10 +835,13 @@ function askRemove(books) {
     ? t("removeOneText", {title: `\u2068${books[0].title}\u2069`}) : t("removeAllText", {count: books.length});
   $("remove-dialog").querySelector(".dialog-status").textContent = "";
   $("remove-confirm").onclick = () => act(async () => {
-    await request("delete_books", books.map(book => book.id));
-    $("remove-dialog").close();
-    if (books.some(book => book.id === state.cameFrom?.id)) state.cameFrom = null;
-    loadLibrary();  // not awaited: a library still coming from iCloud must not hold the actions
+    try {
+      await request("delete_books", books.map(book => book.id));
+      $("remove-dialog").close();
+      if (books.some(book => book.id === state.cameFrom?.id)) state.cameFrom = null;
+    } finally {
+      loadLibrary();  // also after a failure: some of the books may be gone. Not awaited: a library still coming from iCloud must not hold the actions
+    }
   });
   $("remove-dialog").showModal();
 }
@@ -853,6 +857,7 @@ async function showLibrary() {
   $("book").hidden = true;
   $("book-start").hidden = $("book-places").hidden = $("book-actions").hidden = true;
   $("welcome-actions").hidden = false;
+  $("welcome-actions").append($("book-menu"));
   document.body.classList.remove("book-open");
   $("welcome").hidden = false;
   state.book = state.view = state.page = null;
@@ -2893,6 +2898,7 @@ function keyboard(event) {
 }
 
 const bookMenu = $("book-menu");
+$("welcome-actions").append(bookMenu);  // the window opens on the library, which has the menu too; it moves with the screen
 const menuToggle = bookMenu.querySelector("summary");
 bookMenu.addEventListener("click", event => {
   if (!event.target.closest("button")) return;

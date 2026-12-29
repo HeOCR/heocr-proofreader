@@ -123,6 +123,7 @@ kbd { display: inline-block; min-width: 18px; padding: 0 4px; border: 1px solid 
 #welcome-actions { margin-inline-start: auto }
 .book-action-icon { display: inline-flex }
 #book-menu { position: relative }
+body:not(.book-open) .menu-panel .of-book { display: none }  /* the library has the same menu, without what needs an open book */
 #book-menu summary { list-style: none }
 #book-menu summary::-webkit-details-marker { display: none }
 .menu-panel { position: absolute; inset-block-start: 36px; inset-inline-end: 0; background: var(--bg);

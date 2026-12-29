@@ -2,13 +2,17 @@ import base64
 import hashlib
 import inspect
 import json
+import os
 import re
 import sys
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from heocr_proofreader.settings import Settings
+from heocr_proofreader.store import Store
 from heocr_proofreader.window import UI, Api, page_html
 
 
@@ -198,6 +202,66 @@ def test_delete_books_removes_only_the_books_asked_for(tmp_path):
         assert api.delete_books(["keep"]) == {"error": "unreadable"}
         assert api.delete_books(["a.heocrbook", "b.heocrbook"]) == {"removed": 2}
         assert sorted(p.name for p in tmp_path.iterdir()) == ["c.heocrbook", "export.docx", "keep"]
+    finally:
+        api._stop()
+
+
+def _small_book(library, name):
+    folder = library / f"{name}.heocrbook"
+    for part in ("pages/p0001", "source"):
+        (folder / part).mkdir(parents=True)
+    (folder / "book.json").write_text(json.dumps({"id": name, "title": name, "pages": []}), "utf-8")
+    (folder / "pages/p0001/scan.jpg").write_bytes(b"x")
+    (folder / "source/scan.pdf").write_bytes(b"x")
+    return folder
+
+
+def test_a_book_with_a_read_only_scan_is_removed(tmp_path):
+    folder = _small_book(tmp_path, "a")
+    (folder / "source/scan.pdf").chmod(0o444)  # on Windows such a file cannot be deleted as it is
+    api = Api(Settings(library=str(tmp_path)))
+    try:
+        assert api.delete_books([folder.name]) == {"removed": 1}
+        assert not folder.exists()
+    finally:
+        api._stop()
+
+
+def test_a_file_in_use_does_not_keep_a_removed_book_in_the_library(tmp_path, monkeypatch):
+    held, other = _small_book(tmp_path, "a"), _small_book(tmp_path, "b")
+    unlink = os.unlink
+
+    def in_use(path, *args, **more):
+        if os.path.basename(path) == "scan.pdf" and held.exists() and (held / "source/scan.pdf").exists():
+            raise PermissionError(13, "in use", str(path))
+        return unlink(path, *args, **more)
+
+    api = Api(Settings(library=str(tmp_path)))
+    try:
+        with monkeypatch.context() as patch, open(held / "source/scan.pdf", "rb"):
+            patch.setattr(os, "unlink", in_use)
+            assert api.delete_books([held.name]) == {"removed": 1}
+            assert (held / "source/scan.pdf").exists()
+            assert Store.books(tmp_path) == [other]
+            Store.clear_removed(tmp_path)
+            assert Store.books(tmp_path) == [other]
+        assert api.delete_books([held.name, other.name]) == {"removed": 1}  # one that is gone does not stop the other
+        Store.clear_removed(tmp_path)
+        assert not held.exists() and not other.exists()
+    finally:
+        api._stop()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to delete a file that is open")
+def test_a_scan_open_in_another_program_on_windows(tmp_path):
+    folder = _small_book(tmp_path, "a")
+    api = Api(Settings(library=str(tmp_path)))
+    try:
+        with open(folder / "source/scan.pdf", "rb"):
+            assert api.delete_books([folder.name]) == {"removed": 1}
+            assert folder.exists() and Store.books(tmp_path) == []
+        Store.clear_removed(tmp_path)
+        assert not folder.exists()
     finally:
         api._stop()
 

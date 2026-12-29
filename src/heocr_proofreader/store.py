@@ -48,6 +48,7 @@ from typing import Any, Callable, Iterator
 from heocr_proofreader.model import Book, LibraryProgress, Page, PageText, Reading, Source, Weights, dump, load
 
 SUFFIX = ".heocrbook"
+REMOVED = ".removed"  # in a book the person removed, while some of its files cannot be deleted yet
 _READER = re.compile(r"[a-z0-9-]+")
 # How sync clients name the second of two texts: "text 2", "text (1)", "text (conflicted copy ...)"; OneDrive "text-<computer>";
 # Syncthing "text.sync-conflict-<when>-<device>".
@@ -86,6 +87,34 @@ def replace_file(new: Path, path: Path) -> None:
             if wait is None or getattr(error, "winerror", None) not in _IN_USE:
                 raise
             time.sleep(wait)
+
+
+def _clear(folder: Path) -> bool:
+    """Delete a removed book's files, its mark last. What is in use stays; a read-only file (a scan copied with that mark) does not."""
+    def writable(function, path, _error):
+        try:
+            if os.path.islink(path):
+                return
+            os.chmod(path, stat.S_IRWXU if os.path.isdir(path) else stat.S_IRUSR | stat.S_IWUSR)
+            function(path)
+        except OSError:
+            pass  # in use: it goes the next time
+
+    try:
+        inside = [path for path in folder.iterdir() if path.name != REMOVED]
+    except OSError:
+        return not folder.exists()
+    for path in inside:
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path, onexc=writable)
+        else:
+            try:
+                path.unlink()
+            except OSError as error:
+                writable(os.unlink, path, error)
+    if all(path.name == REMOVED for path in folder.iterdir()):
+        shutil.rmtree(folder, onexc=writable)
+    return not folder.exists()
 
 
 class StaleText(Exception):
@@ -151,8 +180,27 @@ class Store:
                 pass
         except (FileNotFoundError, NotADirectoryError):
             return []
-        found = [p for p in Path(library).glob("*" + SUFFIX) if (p / "book.json").is_file() or _has_pages(p)]
+        found = [p for p in Path(library).glob("*" + SUFFIX) if ((p / "book.json").is_file() or _has_pages(p)) and not (p / REMOVED).exists()]
         return sorted(found, key=lambda p: (p / "book.json" if (p / "book.json").is_file() else p).stat().st_mtime, reverse=True)
+
+    @staticmethod
+    def remove(folder: str | os.PathLike[str]) -> bool:
+        """Remove a book. True when nothing of it is left on the disk.
+
+        On Windows a file that another program holds open cannot be deleted. The book is marked first, so that it leaves the
+        library whole and never stays there with half its files; ``clear_removed`` deletes what is left. OSError when the book
+        cannot be marked: then nothing of it was touched."""
+        folder = Path(folder)
+        if folder.is_symlink():
+            raise OSError(errno.EINVAL, "a link, not a book")
+        (folder / REMOVED).touch()
+        return _clear(folder)
+
+    @staticmethod
+    def clear_removed(library: str | os.PathLike[str]) -> None:
+        """Delete what is left of removed books whose files were in use."""
+        for mark in Path(library).glob(f"*{SUFFIX}/{REMOVED}"):
+            _clear(mark.parent)
 
     # -- paths -------------------------------------------------------------------------------------
 

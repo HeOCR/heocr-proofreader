@@ -372,6 +372,7 @@ class Api:
         result = {"error": "unreadable"}
         try:
             stores = []
+            Store.clear_removed(self._settings.library_folder)
             for path in Store.books(self._settings.library_folder):
                 store = Store(path)
                 try:
@@ -509,19 +510,19 @@ class Api:
                 found = [path for path in Store.books(self._settings.library_folder) if path.name in names]
             except OSError:
                 return {"error": "unreadable"}
-            if len(found) != len(set(names)):
+            if not found:
                 return {"error": "unreadable"}
             self._stop()
-            removed = 0
+            removed = 0  # one that is no longer there needs no removing
             for path in found:
                 try:  # a book still in iCloud is removed without downloading it
                     ident = path.name if Store(path).cloud_only() else Store(path).book().id
                 except (OSError, ValueError):
                     ident = path.name
                 try:
-                    shutil.rmtree(path)
+                    Store.remove(path)
                 except OSError:
-                    break
+                    continue  # the others can go
                 self._positions.pop(ident, None)
                 self._positions.pop(path.name, None)
                 removed += 1

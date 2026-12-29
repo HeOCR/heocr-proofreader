@@ -120,3 +120,13 @@ def test_very_large_type_at_the_side_is_a_title_over_the_text_only(y, kind):
                 draw.rectangle((x, top * 1400 + 4, x + wide, bottom * 1400 - 4), fill=20)
         out = reading.layout([title, *rows] if y < .2 else [*rows, title], scan)
     assert next(line for line in out if line.text == 'גלים').kind == kind
+
+
+def test_a_row_in_pieces_does_not_disturb_titled_columns():
+    columns = contents()
+    whole = columns[1][6]
+    left, top, right, bottom = whole.box
+    columns[1][6:7] = [printed('1 הסירה', top, .64, right), printed('חזרה אל המזח', top, left, .62)]
+    out = laid(across(columns))
+    assert [line.text for line in out] == [line.text for own in columns for line in own]
+    assert sum(line.kind == 'heading' for line in out) == 8

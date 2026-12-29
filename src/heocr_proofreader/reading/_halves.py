@@ -252,6 +252,11 @@ def mixed(lines, gray, normal, spacing):
     return found
 
 
+def _long(halves):
+    """Columns of prose: half a row of verse has some 15 to 25 letters and spaces, a row in one of two columns 30 and more."""
+    return median(len(re.sub('[\u0591-\u05bd\u05bf-\u05c7]', '', half.text)) for half in halves) >= 29
+
+
 def paired(lines, gray, normal, spacing):
     """The runs of rows whose halves were read apart: the right and the left half of each row, with the strip between them."""
     least = .8 * normal * gray.height / gray.width
@@ -260,8 +265,9 @@ def paired(lines, gray, normal, spacing):
         own = _two(row, least)
         if run and (own is None or abs(own[2][0] - run[-1][2][0]) > _SAME or own[0].box[1] - run[-1][0].box[1] > 2.5 * spacing):
             strips, edges = [one[2] for one in run], [(left.box[0], right.box[2]) for right, left, _ in run]
-            if (len(run) >= ROWS and not _figures([half for one in run for half in one[:2]]) and _in_the_middle(strips, edges)
-                    and sum(_loose(half, gray, least) for one in run for half in one[:2]) >= len(run)):
+            halves = [half for one in run for half in one[:2]]
+            if (len(run) >= ROWS and not _figures(halves) and not _long(halves) and _in_the_middle(strips, edges)
+                    and sum(_loose(half, gray, least) for half in halves) >= len(run)):
                 found.append(run)
             run = []
         if own:

@@ -567,7 +567,7 @@ def test_marks_in_large_type_are_never_dropped():
             assert any(row is line for row in out), (mark, size)
 
 
-def test_a_large_initial_stays_beside_its_paragraph():
+def test_a_large_initial_is_the_first_letter_of_its_paragraph():
     for right in (.79, .84):
         rows = prose(.12)
         initial = printed('ו', .30, left=right + .008, right=.87, height=.085)
@@ -575,4 +575,5 @@ def test_a_large_initial_stays_beside_its_paragraph():
         with Image.new('L', (1000, 1400), 236) as scan:
             ImageDraw.Draw(scan).rectangle((855, 425, 866, 535), fill=20)
             out = reading.layout([*rows, initial, *beside, *prose(.42)], scan)
-        assert any(row is initial for row in out)
+        assert [row.text for row in out].count('והרוח נושבת אל החוף והסירה') == 1 and not any(row is initial for row in out)
+        assert len({row.paragraph for row in out if row.text.endswith('הרוח נושבת אל החוף והסירה') and .29 < row.box[1] < .4}) == 1

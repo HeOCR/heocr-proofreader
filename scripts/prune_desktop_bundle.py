@@ -16,6 +16,7 @@ The licence files of everything that stays are kept.
 
 import os
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -80,6 +81,24 @@ def missing_requirements(packages: Path) -> list[str]:
     return missing
 
 
+def check_telemetry(packages: Path) -> None:
+    """Check the bundled startup code without ever loading a runtime that could send events."""
+    for lib in (packages / "onnxruntime").rglob("*"):
+        if lib.suffix.lower() not in {".so", ".dylib", ".pyd", ".dll"}:
+            continue
+        if b"mobile.events.data.microsoft.com" in lib.read_bytes():
+            # Only the app and standard library are visible. An early runtime import also fails.
+            subprocess.run(
+                [sys.executable, "-I", "-S", "-c",
+                 "import os, sys; sys.path.insert(0, sys.argv[1]); import heocr_proofreader; "
+                 "sys.exit(0 if os.environ.get('ORT_DISABLE_TELEMETRY') == '1' "
+                 "else 'ONNX Runtime telemetry must be off before import')",
+                 str(packages.parent / "app")],
+                env={**os.environ, "ORT_DISABLE_TELEMETRY": "0"}, check=True,
+            )
+            return
+
+
 def main(packages: Path) -> None:
     if packages.name != "app_packages" or not packages.is_dir():
         raise SystemExit(f"could not find Briefcase's app_packages at {packages}")
@@ -92,6 +111,7 @@ def main(packages: Path) -> None:
     for path in [*packages.rglob("*.dSYM"), *packages.rglob("*.pdb")]:
         remove(path)
     print(f"Removed {before - size(packages):,} bytes the app never loads; {size(packages):,} left")
+    check_telemetry(packages)
     capi = packages / "onnxruntime" / "capi"
     if (capi / "onnxruntime_pybind11_state.pyd").is_file():
         source = vc_redist()

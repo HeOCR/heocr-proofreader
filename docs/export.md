@@ -33,7 +33,7 @@ The Word and text exports of the app default to the **proofreading-ready** prese
 
 - Hard paragraph breaks only. The prose lines of one paragraph become one paragraph, with no soft line breaks. In a poem every line is a paragraph of its own. A paragraph that goes on over a page boundary is not joined: the page marker closes the page.
 - The printed page number is a separate marker paragraph, `[עמ׳ 17]`, at the end of its page, never inside the page text. The page's lines are in the draft's reading order, so a two-column page flows on from its first column into the next. Running heads are left out.
-- A word split at the end of a line by a hyphen or a maqaf is joined when the two halves make a word of the lexicon (`deciding/hebrew_words.txt.gz`, with prefixes). A maqaf whose halves are both words and whose join is not a word (a real compound such as על־ידי) keeps its maqaf, with no space. A hyphen that makes no word stays as printed.
+- A word split at the end of a line by a hyphen or a maqaf is joined when the two halves make a word of the lexicon (`deciding/hebrew_words.txt.gz`, with prefixes). A maqaf whose halves are both words and whose join is not a word (a real compound such as על־ידי) keeps its maqaf, with no space. A hyphen between Hebrew letters is written as a maqaf, and a long dash (—) as the dash `–`.
 - No space before `? ! : ; . , )` and none after `(`.
 - Letter-spaced emphasis (four or more single letters separated by spaces, such as מ ו ד ג ש) becomes one word marked bold (`**מודגש**`), real bold in Word. Shorter runs are left alone.
 - In the Word file a printed note that has its place in the text is a Word footnote with its printed mark. In the text file the notes stay where they were read.

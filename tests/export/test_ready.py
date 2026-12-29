@@ -49,6 +49,8 @@ def test_spaces_around_punctuation_and_letter_spaced_emphasis():
     assert _ready.tidy('אמר : כן ; ולא .') == 'אמר: כן; ולא.'
     assert _ready.tidy('וזה מ ו ד ג ש מאוד') == 'וזה **מודגש** מאוד'
     assert _ready.tidy('הם א ב') == 'הם א ב'  # two letters are not emphasis
+    assert _ready.tidy('בית-ספר — ועל-ידי צה"ל-נט') == 'בית־ספר – ועל־ידי צה"ל־נט'
+    assert _ready.tidy('ב-43 03-555 well-known אבל- לא') == 'ב-43 03-555 well-known אבל- לא'
 
 
 def test_paragraphs_poems_and_page_marker_at_the_end(tmp_path):

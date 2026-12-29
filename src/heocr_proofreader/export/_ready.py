@@ -31,6 +31,7 @@ _TRAILING = '.,;:!?)]}"\'”’״׳»…'
 _NIQQUD = '֑-ׇ'
 _SPACED = re.compile(rf'(?<![\w{_NIQQUD}])(?:[א-ת][{_NIQQUD}]*[  ]){{3,}}[א-ת][{_NIQQUD}]*(?![\w{_NIQQUD}])')
 _BEFORE = re.compile(r'[ \t ]+(?=[?!:;.,)])')
+_HYPHEN = re.compile(rf'(?<=[א-ת{_NIQQUD}])["\'״׳]?[-‐‑](?=["\'״׳]?[א-ת])')
 _AFTER_OPEN = re.compile(r'\([ \t ]+')
 
 
@@ -72,7 +73,10 @@ def join(before: str, after: str) -> str:
 
 
 def tidy(text: str) -> str:
-    """Letter-spaced emphasis becomes one bold word; the spaces before ? ! : ; . , ) and after ( go."""
+    """Letter-spaced emphasis becomes one bold word; the spaces before ? ! : ; . , ) and after ( go. Hebrew words are joined by a
+    maqaf, which the readers often give as a hyphen, and a long dash is the one dash of Hebrew."""
+    text = _HYPHEN.sub(lambda m: m.group()[:-1] + '־', text)
+    text = re.sub('[—―]', '–', text)
     text = _SPACED.sub(lambda m: '**' + re.sub(r'[  ]', '', m.group()) + '**', text)
     return _AFTER_OPEN.sub('(', _BEFORE.sub('', text))
 

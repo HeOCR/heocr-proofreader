@@ -113,7 +113,7 @@ def test_the_window_imports_a_word_file_and_saves_it_corrected_with_the_list_in_
         report = api.import_transcription()
         assert report["suspects"] >= 4 and api.call("book_view")["typed_file"] is True
         strong = lambda: sum(page["strong"] for page in api.call("book_view")["pages"])
-        before = strong()
+        before, others = strong(), len(session._threads)
         assert api.preference("review_small", "loud") == {"error": "bad_change"}
         assert api.preference("review_small", "show")["review_small"] == "show"
         wait_for(lambda: strong() > before)  # the pointed poem's small differences join the strong ones
@@ -121,13 +121,15 @@ def test_the_window_imports_a_word_file_and_saves_it_corrected_with_the_list_in_
         assert api.preference("review_niqqud", "hide")["review_niqqud"] == "hide"
         api.preference("review_niqqud", "auto")
         api.preference("review_small", "after")
-        wait_for(lambda: strong() == before and not session._to_lay)
+        # Each change is marked behind the window's back. Saving has to wait for the last of them.
+        wait_for(lambda: strong() == before and not any(thread.is_alive() for thread in session._threads[others:]))
         api.preference("language", "en")
         assert api.preference("review_list", "pdf") == {"error": "bad_change"}
         assert api.preference("review_list", "text")["review_list"] == "text"
         answers[30] = str(tmp_path / "out" / "book.docx")
         (tmp_path / "out").mkdir()
         saved = api.export_typed()
+        assert "error" not in saved, saved
         assert saved["path"].endswith("book.docx") and saved["changes"].endswith("book - changes.txt")
         listed = (tmp_path / "out" / "book - changes.txt").read_text(encoding="utf-8").splitlines()
         assert listed[0] == "Page\tLine\tTyped\tAfter proofreading\tDecided by"

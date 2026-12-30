@@ -72,9 +72,38 @@ def _broken(left: str, right: str) -> bool:
     return not any(left[n:] in _BEFORE_MAQAF for n in range(len(left) - 1) if n < 4 and not left[:n].strip("ושהבכלמ"))
 
 
-def join(before: str, after: str, *, broken: bool = False) -> str:
+class BookWords:
+    """What the lines of a book hold away from their ends: its words, and the pairs that it joins by a maqaf. A name or a rare word that
+    a line broke is in no lexicon, but often it stands whole elsewhere in the book."""
+
+    def __init__(self, lines=()):
+        from heocr_proofreader.deciding._doubt import unpointed
+
+        self.words, self.pairs = set(), set()
+        for line in lines:
+            for at, text in enumerate(words := line.split()):
+                if at + 1 == len(words) and _TAIL.search(text):
+                    continue
+                pieces = [unpointed(_core(piece)) for piece in re.split(f'[{_DASHES}]', _core(text))]
+                if len(pieces) == 1:
+                    self.words.add(pieces[0])
+                self.pairs.update(zip(pieces, pieces[1:]))
+
+    def _whole(self, word: str) -> bool:
+        """The word itself, or the word with or without one letter such as ו or ה before it."""
+        return word in self.words or len(word) > 5 and (
+            word[0] in 'ושהבכלמ' and word[1:] in self.words or any(letter + word in self.words for letter in 'ושהבכלמ'))
+
+    def broken(self, left: str, right: str) -> bool | None:
+        """Whether the line broke this word, or None when the book doesn't tell."""
+        if (left, right) in self.pairs:
+            return False
+        return True if len(left + right) > 3 and left[-1:] not in 'םןץףך' and self._whole(left + right) else None
+
+
+def join(before: str, after: str, *, broken: bool | BookWords = False) -> str:
     """The text of two printed lines of one paragraph. With ``broken``, a known word is also made whole when both halves could be
-    words, but for the words that take a maqaf."""
+    words, but for the words that take a maqaf. The words of the book, given there, decide first."""
     from heocr_proofreader.deciding._doubt import unpointed
 
     before, after = before.rstrip(), after.lstrip()
@@ -84,10 +113,13 @@ def join(before: str, after: str, *, broken: bool = False) -> str:
     if tail:
         left, dash = _core(tail.group(1)), tail.group(2)
         first = after.split(None, 1)[0]
-        right = _core(first)
+        right = re.split(f'[{_DASHES}]', _core(first))[0]  # a second maqaf may follow
         if left and right:
             whole = known(left + right)
-            if whole and broken:
+            seen = broken.broken(unpointed(left), unpointed(right)) if isinstance(broken, BookWords) else None
+            if seen is not None:
+                whole = seen
+            elif whole and broken:
                 whole = _broken(left, right)
             elif dash == '־':
                 whole = whole and not (known(left) and known(right))

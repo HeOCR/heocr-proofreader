@@ -273,7 +273,7 @@ def _places(lines, notes, page: int = 0) -> dict[tuple[int, int], list[tuple[int
     return found
 
 
-def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, skip=()) -> list[Blk]:
+def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, skip=(), book=True) -> list[Blk]:
     """The blocks of a page. ``refs`` and ``skip`` (its marks of notes, and the rows of the notes) come from the whole book, whose
     lines are ready then; a page on its own finds them here."""
     if refs is None:
@@ -330,7 +330,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
             for first, last in reversed(table.pieces(row)):
                 text = ''
                 for piece in texts.get((row, first), ()):
-                    text = _ready.join(text, piece, broken=True) if text else piece
+                    text = _ready.join(text, piece, broken=book) if text else piece
                 top, foot = table.spans[row, first]
                 cells[-1].append((tidy(text), last - first + 1, '' if top == foot else 'restart' if row == top else 'continue'))
         x0, y0, x1, y1 = table.box
@@ -345,7 +345,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
             _, figure, rows, under = waiting.pop(0)
             text = ''
             for own in rows:
-                text = _ready.join(text, text_of(own, lines[own]).strip(), broken=True) if text else text_of(own, lines[own]).strip()
+                text = _ready.join(text, text_of(own, lines[own]).strip(), broken=book) if text else text_of(own, lines[own]).strip()
             box = lines[rows[0]].box if rows else None
             caption = [Blk('caption', text, y=box[1], x=(box[0], box[2]), rows=len(rows))] if box else []
             unit = [figure, *caption] if under else [*caption, figure]
@@ -384,7 +384,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
             if kind == 'caption' and previous is not None and previous.kind == 'caption' and blocks and blocks[-1].kind == 'caption':
                 same = previous.paragraph == line.paragraph and line.starts is not True  # the rows of a caption with no picture found
             if same:
-                blocks[-1].text = _ready.join(blocks[-1].text, text, broken=True)
+                blocks[-1].text = _ready.join(blocks[-1].text, text, broken=book)
                 blocks[-1].rows += 1
             else:
                 place(row)
@@ -655,6 +655,7 @@ def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str],
     texts = [shown(text) if (text := store.text(page)) else None for page in book.pages]
     rows = structured([part_notes([line for line in text.lines if line.text.strip()]) if text else [] for text in texts])
     found = linked(rows)
+    seen = _ready.BookWords(line.text for lines in rows for line in lines)
     notes = [note_text(note, rows) for note in found]
     before: list = []
     for index, (page, text, lines) in enumerate(zip(book.pages, texts, rows)):
@@ -667,7 +668,7 @@ def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str],
         tables = _page_tables(scan)
         figures = _page_figures(scan, text, tables, cut=pictures == 'picture')
         blocks = _page(lines, notes, figures, _page_boxes(scan), tables, _places(lines, enumerate(found, 1), index),
-                       {row for note in found for places in note.paragraphs for at, row in places if at == index})
+                       {row for note in found for places in note.paragraphs for at, row in places if at == index}, seen)
         if pictures == 'none':
             blocks = [block for block in blocks if block.kind != 'figure' or block.table]
             for block in blocks:  # the captions stay, without their pictures
@@ -691,6 +692,7 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
     """All the pages' blocks in order; an unfinished paragraph goes on over the page break."""
     out: list[Blk] = []
     beside = 'figure', 'caption'
+    book = _ready.BookWords(block.text for blocks in pages for block in blocks)
     for blocks in pages:
         before = next((block for block in reversed(out) if block.kind not in beside and not block.note), None)
         first = next((block for block in blocks if block.kind not in beside and not block.note), None)
@@ -698,7 +700,7 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
                    and (first.joins or first.joins is None and _open(before.text)))
         for block in blocks:
             if goes_on and block is first:
-                before.text = _ready.join(before.text, block.text, broken=True)
+                before.text = _ready.join(before.text, block.text, broken=book)
             else:
                 out.append(block)
     kept = []

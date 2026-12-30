@@ -53,6 +53,19 @@ def test_a_short_word_after_a_maqaf_is_not_drawn_into_the_word_before_it():
     assert _ready.join('אז ישר־', 'אל', broken=True) == 'אז ישראל'
 
 
+def test_the_rest_of_the_book_tells_whether_a_line_broke_a_word():
+    book = _ready.BookWords(['אמר זלמנבורג, ובא', 'הוא וגרינדלשטיין באו אל בר־כוכבון', 'ראה את שמש־הקהילה ואת קרו־'])
+    for left, right, joined in (('זלמנ', 'בורג', True), ('גרינדל', 'שטיין', True), ('לזלמנ', 'בורג', True), ('בר', 'כוכבון', False),
+                                ('שמש', 'הקהילה', False), ('קרו', 'בצקי', False)):
+        for dash in '־-':
+            assert _ready.join(f'אז {left}{dash}', f'{right}. אמר', broken=book) == f'אז {left}{"" if joined else dash}{right}. אמר'
+        assert _ready.join(f'אז {left}־', right, broken=True) == f'אז {left}־{right}' or (left, right) == ('שמש', 'הקהילה')
+
+
+def test_a_second_maqaf_does_not_keep_a_broken_word_apart():
+    assert _ready.join('אז חשי־', 'בות־רבה לו', broken=True) == 'אז חשיבות־רבה לו'
+
+
 def test_join_end_of_line_hyphen_and_maqaf():
     assert _ready.join('הלכנו אל הספ־', 'רייה הגדולה') == 'הלכנו אל הספרייה הגדולה'
     assert _ready.join('הלכנו אל הספ-', 'רייה') == 'הלכנו אל הספרייה'

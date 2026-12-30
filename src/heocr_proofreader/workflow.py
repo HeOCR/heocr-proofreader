@@ -235,7 +235,7 @@ class Session:
         if self._review_read is not None and len(self._review_read) >= len(store.book().pages):
             self._review_read = None  # read before the app was closed: lay it over now
             self._threads.append(threading.Thread(target=self._lay_waiting, daemon=True))
-        elif self._review_read is None and self._to_lay:
+        elif self._review_read is None and (self._to_lay or self._match_waits()):
             self._threads.append(threading.Thread(target=self._lay_rest, daemon=True))
         for thread in self._threads:
             thread.start()
@@ -841,13 +841,19 @@ class Session:
             self._redraw(lay, imported_now=True)
             suspects = sum(1 for p in order if (t := self.store.text(p)) is not None
                            for tok in t.tokens() if tok.mark == "strong" and tok.why.startswith("transcription"))
+        self._match_again()  # the last page may have been read meanwhile
         return {"pages": list(cut.found), "left": cut.left, "unsure": cut.unsure, "suspects": suspects,
                 **self._without_reading(order, read), "match": self.typed_match()}
 
-    def _keep_transcription(self, text, integrity, typed, typed_file, *, how="", match=None, starts=None, unsure=(), again=False):
+    def _keep_transcription(self, text, integrity, typed, typed_file, *, how="", match=None, starts=None, unsure=(), again=False,
+                            by_itself=False):
         """Cut the typed text to the pages and keep it. Nothing is laid over a page yet. ``how``, ``match`` and ``starts`` (with
         ``unsure``): as the proofreader asked. ``again``: the same text is cut in another way; only pages that get another part are
-        laid, and one that the proofreader finished is not taken from them."""
+        laid, and one that the proofreader finished is not taken from them. ``by_itself``: nobody asked for it now, so a finished
+        page keeps the part it has.
+
+        While pages are still to be read, only those that were read get a part, and the match is made again after the last one
+        (``_match_again``)."""
         while True:
             book = self.store.book()
             pages = [(p, r) for p in book.pages for r in self._heocr(p)]
@@ -862,6 +868,13 @@ class Session:
                                   book.pages, pages, how, match, starts, unsure)
             if not pages and not again and cut.record["how"] == "text":
                 raise PartError("read_first")  # nothing to find the words by
+            to_read = [] if match is not None or starts is not None else self._to_read(book.pages)
+            if to_read and (cut.record["how"] == "text" or len(cut.record["parts"]) != len(book.pages)):
+                cut.record["waits"], cut.record["asked"] = True, how
+                if cut.record["how"] == "text":  # where the others start is only a guess
+                    for page in to_read:
+                        cut.found.pop(page, None)
+                        cut.starts.pop(page, None)
             found, places, words_read = cut.found, None, self._ocr_words(book.pages)
             if typed is not None and typed_file is not None:
                 found, places = _typed_places(clean, kept, found, typed, cut.starts, words_read, book.pages)
@@ -878,8 +891,20 @@ class Session:
                 if again:
                     lay = [p for p in book.pages if (found.get(p), (places or {}).get(p)) != (
                         (self.store.transcription(p) or (None,))[0], self.store.transcription_places(p))]
-                    if any(self._not_to_move(p) for p in lay):
+                    kept_pages = [p for p in lay if self._not_to_move(p)]
+                    if kept_pages and not by_itself:
                         raise PartError("typed_finished")
+                    for p in kept_pages:
+                        lay.remove(p)
+                        found.pop(p, None)
+                        (places or {}).pop(p, None)
+                        if (old := self.store.transcription(p)) is not None:
+                            found[p] = old[0]
+                            if places is not None and (at := self.store.transcription_places(p)) is not None:
+                                places[p] = at
+                        cut.record["look"] = True  # the words at its edges may stand twice now, or nowhere
+                        if cut.record["how"] == "text":
+                            cut.record["unsure"] = sorted({*cut.record.get("unsure", []), book.pages.index(p)})
                 self.store.save_transcription(clean, found, integrity, places=places,
                                               typed=typed_file if typed is not None else None,
                                               match={**cut.record, "seen": False})
@@ -945,13 +970,18 @@ class Session:
     def typed_match(self) -> dict | None:
         """How the typed text was cut to the images: {"how": "breaks" | "marks" | "text", "few", "ways", "parts", "images", "empty":
         images with no typed text, "left": parts on no image, "unsure": the numbers of the images whose text starts at a place that is
-        a guess, "look": the proofreader should look at it}. None without one, or
+        a guess, "look": the proofreader should look at it, "waits": None, or {"read", "pages"} while pages are still to be read: then
+        nothing is said of the match yet, as it is made again after the last one}. None without one, or
         when it was laid by a version that did not keep it."""
         match = self.store.typed_match()
         if match is None or not self.store.has_transcription():
             return None
         pages = self.store.book().pages
-        return {"how": match["how"], "few": match["few"], "ways": match["ways"], "parts": len(match["parts"]), "images": len(pages),
+        about = {"how": match["how"], "few": match["few"], "ways": match["ways"], "parts": len(match["parts"]), "images": len(pages)}
+        if match.get("waits"):
+            return {**about, "few": 0, "empty": 0, "left": 0, "unsure": [], "look": False,
+                    "waits": {"read": len(pages) - len(self._to_read(pages)), "pages": len(pages)}}
+        return {**about, "waits": None,
                 "empty": sum(self.store.transcription(page) is None for page in pages),
                 "left": len(typed_pages.left(match["match"], len(match["parts"]))),
                 "unsure": [n + 1 for n in match.get("unsure", [])],
@@ -1011,6 +1041,8 @@ class Session:
             if do == "right":
                 self.store.keep_typed_match({**match, "seen": True})
                 return self.typed_table()
+            if match.get("waits"):
+                raise PartError("laying")  # it is made again after the last page, and would undo this
             how, moved, starts, unsure = do, None, None, ()
             if do in ("start", "none"):
                 if page not in book.pages:
@@ -1033,6 +1065,32 @@ class Session:
                                                      unsure=unsure, again=True)
             self._redraw(lay, imported_now=True)
         return self.typed_table()
+
+    def _to_read(self, pages: list[str]) -> list[str]:
+        """The pages for which no local reader has an answer yet, not even that it failed."""
+        return [page for page in pages if not any(r.family == "heocr" for r in self.store.readings(page).values())]
+
+    def _match_waits(self) -> bool:
+        return bool((self.store.typed_match() or {}).get("waits"))
+
+    def _match_again(self) -> None:
+        """The typed file was matched when only some of the pages were read. Match it from the start once all of them are."""
+        if not self._match_waits():
+            return
+        with self._laying_over():
+            with self._lock:
+                match = self.store.typed_match()
+                if not match or not match.get("waits") or self._to_read(self.store.book().pages):
+                    return
+                data = self.store.typed_file()
+                text, integrity = self.store.typed_text(), self.store.typed_integrity()
+            try:
+                typed = typed_word.read(data) if data is not None else None
+                _, _, lay, _ = self._keep_transcription(text, integrity, typed, data, how=match.get("asked", ""), again=True,
+                                                         by_itself=True)
+            except PartError:
+                return  # closed on the way: it is matched when the book opens again
+            self._redraw(lay, imported_now=True)
 
     def _redraw(self, pages: list[str], *, imported_now: bool = False) -> list[str]:
         """Make the drafts of these pages again with the typed text over them, from the page on the screen on. Each page is one
@@ -1087,8 +1145,11 @@ class Session:
     def _lay_rest(self) -> None:
         """The book was closed while a typed file was laid over it: go on with the pages left."""
         try:
-            with self._laying_over():
-                self._redraw(list(self._to_lay), imported_now=any(self._to_lay.values()))
+            if self._to_lay:
+                with self._laying_over():
+                    self._redraw(list(self._to_lay), imported_now=any(self._to_lay.values()))
+            if not self._closing.is_set():
+                self._match_again()
         except (OSError, ValueError):
             traceback.print_exc()  # what is left stays on disk for the next time
 
@@ -1759,6 +1820,8 @@ class Session:
             self._notify("page", {"page": updated})
         if local and self._review_read is not None:
             self._review_step(page)
+        elif local:
+            self._match_again()
 
     def review_view(self) -> dict | None:
         """{"state": "reading" | "laid" | "failed", "read", "pages", "error"} for a book opened for review, else None."""

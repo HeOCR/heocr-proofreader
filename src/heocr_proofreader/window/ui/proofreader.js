@@ -745,11 +745,27 @@ function drawReviewBanner() {
   const banner = $("review-banner");
   $("transcription-file").disabled = Boolean(state.laying);
   const match = state.book?.typed_match;
-  $("menu-typed-pages").hidden = !match;
-  banner.hidden = !review && !state.laying && !match?.look;
+  $("menu-typed-pages").hidden = !match || Boolean(match.waits);
+  const waits = match?.waits;
+  banner.hidden = !review && !state.laying && !match?.look && !waits;
   if (state.laying) {
     for (const place of [banner, $("transcription-progress")])
       showMessage(place, state.laying.pages ? "typedLaying" : "typedMatching", state.laying);
+    return;
+  }
+  if (waits && (!review || review.state === "laid")) {
+    const asks = !state.book.reading_all && waits.read < waits.pages;
+    showMessage(banner, waits.read >= waits.pages ? "typedMatching" : asks ? "typedWaitsForYou" : "typedWaits", waits);
+    if (asks) {
+      const read = el("button", t("readAll"), "quiet-button");
+      read.type = "button";
+      read.onclick = () => act(async () => {
+        await call("read_all", true);
+        state.book = await call("book_view");
+        drawReviewBanner();
+      });
+      banner.append(read);
+    }
     return;
   }
   if (match?.look && (!review || review.state === "laid")) {
@@ -3216,7 +3232,7 @@ $("menu-typed-pages").onclick = () => {
 // A page still to be read can be matched later. One that was read and is empty, such as a cover, has nothing to wait for.
 function pagesWithoutText(report) {
   const notes = [];
-  if (report.unread?.length) notes.push(t("referenceUnread", {count: report.unread.length}));
+  if (report.unread?.length && !report.match?.waits) notes.push(t("referenceUnread", {count: report.unread.length}));
   if (report.blank?.length) {
     notes.push(t("referenceBlank", {pages: report.blank.map(id => state.book.pages.findIndex(page => page.id === id) + 1).join(", ")}));
   }
@@ -3695,6 +3711,7 @@ async function poll() {
         if (!$("welcome").hidden) chooseFile("drop");
       }
       if (bookId && state.book?.id === bookId) {
+        let matched = false;
         for (const event of events) {
           if (event.name === "page") {
             state.dirtyCards.add(event.page);
@@ -3703,6 +3720,7 @@ async function poll() {
           if (event.name === "progress") takeProgress(event);
           if (event.name === "laying") {
             state.laying = event.read < event.pages || !event.pages ? event : null;
+            matched = !state.laying;
             drawReviewBanner();
           }
           if (event.name === "other_texts") {
@@ -3721,6 +3739,12 @@ async function poll() {
             if (!state.overCap.has(event.page)) state.overCap.set(event.page, new Set());
             state.overCap.get(event.page).add(event.reader);
           }
+        }
+        // The match changes when it is made again after the last page, and how many pages are read, with each of them.
+        if (state.book.typed_match?.waits && (matched || events.some(event => event.name === "page"))) {
+          const view = await call("book_view");
+          if (state.book?.id === view.id) state.book = view;
+          drawReviewBanner();
         }
         const index = state.book.pages.findIndex(item => item.id === state.page);
         const previous = state.book.pages[index - 1]?.id;

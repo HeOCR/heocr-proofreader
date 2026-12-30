@@ -33,6 +33,7 @@ from heocr_proofreader.reading._foot import foot_row
 from heocr_proofreader.reading._halves import verse_in_halves, without_poems
 from heocr_proofreader.reading._folio import _letter_height, find_folios
 from heocr_proofreader.reading._initials import join_first, join_initials
+from heocr_proofreader.reading._low_quotes import low_quotes
 from heocr_proofreader.reading._note_marks import add_note_marks
 from heocr_proofreader.reading._shared_calls import share_calls
 from heocr_proofreader.reading._sideways import credits_beside, put_beside, sideways
@@ -1586,8 +1587,9 @@ class Heocr:
                 put_beside(lines, strips, art)
                 for line, source in scored:
                     _attach_confidence(line, source)
-                if not cancel.is_set() and (digits := _digit_reader()):
-                    with image.convert('L') as gray:
+                with image.convert('L') as gray:
+                    low_quotes(gray, lines)
+                    if not cancel.is_set() and (digits := _digit_reader()):
                         add_note_marks(gray, lines, digits)
                 put_back(lines, rows)  # only now: a table's rows are no verse, no heading and no columns
             return Reading(self.id, self.family, 'ok' if lines else 'empty',

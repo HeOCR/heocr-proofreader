@@ -1185,7 +1185,7 @@ class Session:
     def _marks_now(self) -> dict:
         """What the marks of small differences follow. A book marked by something else (an older version, or a setting changed
         while it was closed) is marked anew when it opens."""
-        return {"kinds": 2, **self._small_marks()}
+        return {"kinds": 3, **self._small_marks()}
 
     def _remark(self, page: str) -> bool:
         """Mark the page's small differences by the setting. No word changes, and undo and redo stay, with the same marks."""

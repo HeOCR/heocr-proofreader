@@ -393,3 +393,52 @@ def test_the_file_is_right_stays_answered_until_another_word_is_read_there():
         new = again(*read)
         assert words(new) == typed.split() and not suspects(new)
         assert [t.text for t in new.tokens() if t.by == 'user'] == ['מאוד', 'הבית', '']
+
+
+def small(typed, read):
+    return [(t.text, t.choices[-1].text) for t in imported.apply(page(read), typed, small='show').tokens() if t.mark]
+
+
+def test_a_run_of_dots_is_read_unevenly_but_typed_dots_are_checked():
+    for read in ('הלך..', 'הלך.…', 'הלך….', 'הלך…'):
+        assert small('הילד הלך... הביתה', f'הילד {read} הביתה') == []
+    assert small('הילד הלך... הביתה', 'הילד הלך. הביתה') == [('הלך...', 'הלך.')]
+    assert small('הילד הלך.. הביתה', 'הילד הלך... הביתה') == [('הלך..', 'הלך...')]
+
+
+def test_a_slash_between_quoted_verses():
+    verse = 'הים כחול / והחול חם'
+    assert small(verse, 'הים כחול/ והחול חם') == []  # a space put before it
+    assert small(verse, 'הים כחול | והחול חם') == []  # misread
+    assert small(verse, 'הים כחול והחול חם') == small('הים כחול,/ והחול חם', 'הים כחול, והחול חם') == []  # not read
+    assert small('הים כחול והחול חם', verse) == [('', '/')]  # not typed
+    assert small('הים כחול/ והחול חם', verse) == [('', '/')]  # the printed space not typed
+
+
+def test_words_that_the_reader_joined_or_broke_are_no_difference_and_those_the_typist_joined_are():
+    assert small('הילד הוא בבית הגדול', 'הילד הואבבית הגדול') == []
+    assert small('הילד בבית הגדול', 'הילד בבית הגדו ל') == []
+    draft = page('הילד לא הגדול')
+    draft.lines[0].tokens[1].text = 'לא רק'  # one place with two words
+    assert suspects(imported.apply(draft, 'הילד לא רק הגדול')) == []
+    assert small('הילד הואבבית הגדול', 'הילד הוא בבית הגדול')
+    assert small('ספר Tomוהוא הלך', 'ספר Tom והוא הלך')  # words in another language are not known here
+
+
+def test_a_whole_line_is_missing_and_not_parts_of_two():
+    rows = ['הבית הישן עומד', 'ליד הנהר', 'פתח אותו', 'סגור אותו', 'ולך משם', 'אל היער', 'עד הערב']
+    typed = ' '.join(rows[:3] + rows[4:])
+    out = imported.apply(page(*rows), typed)
+    assert [[t.why for t in line.tokens] for line in out.lines[2:5]] == [['', ''], ['transcription_missing'] * 2, ['', '']]
+    # Near the head or the foot of the page such a line would be taken for a part of it: something has to stay marked.
+    assert any(t.why == 'transcription_missing' for t in imported.apply(page(*rows[2:5]), 'פתח אותו ולך משם').tokens())
+
+
+def test_only_a_page_that_nobody_changed_is_laid_anew():
+    laid = imported.apply(page('הילד הלך הביתה'), 'הילד הלך הביתה')
+    assert imported.untouched(laid) and not imported.untouched(page('הילד הלך הביתה'))
+    laid.lines[0].tokens[0].looked = True
+    assert imported.untouched(laid)
+    assert [t.looked for t in imported.seen_before(imported.apply(page('הילד הלך הביתה'), 'הילד הלך הביתה'), laid).tokens()] == [True, False, False]
+    laid.lines[0].tokens[1].by = 'user'
+    assert not imported.untouched(laid)

@@ -2,6 +2,7 @@
 
 import random
 from copy import deepcopy
+from dataclasses import replace
 
 import pytest
 
@@ -159,3 +160,27 @@ def test_marking_small_differences_in_another_way_changes_only_marks_and_keeps_u
     assert word.text in words(session, page) and "אדום" not in words(session, page) and marks() == {"soft"}
     session.edit(page, {"do": "redo"})
     assert "אדום" in words(session, page) and marks() == {"soft"}
+
+
+def test_half_a_word_that_only_the_second_reader_sees_is_not_a_missing_word(session):
+    """The print breaks a word at the end of a line, and the first reader sees only its second half."""
+    page = session.store.book().pages[0]
+    lay(session)
+    marked = [(token.text, token.why) for token in session.store.text(page).tokens() if token.why]
+    whole, half = [], []
+    for reading in session.store.readings(page).values():
+        text = [line for line in reading.lines if line.kind == "text"]
+        at = next(n for n, line in enumerate(text[:-1]) if len(line.words) > 3 and len(line.words[-1].text) > 4)
+        word = text[at].words[-1]
+        text[at].words[-1] = replace(word, text=word.text[:2] + "-")
+        text[at + 1].words.insert(0, replace(text[at + 1].words[0], text=word.text[2:]))
+        whole.append(reading)
+        half.append(deepcopy(reading))
+        [line for line in half[-1].lines if line.kind == "text"][at].words.pop()
+    for reading in half:
+        session.store.save_reading(page, reading)
+    session._draft(page, imported_now=True)
+    for reading in whole:
+        session.store.save_reading(page, reading)
+    session._draft(page)
+    assert [(token.text, token.why) for token in session.store.text(page).tokens() if token.why] == marked

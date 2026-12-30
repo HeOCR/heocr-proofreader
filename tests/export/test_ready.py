@@ -43,6 +43,16 @@ def test_a_word_that_the_line_broke_is_made_whole_although_its_halves_could_be_w
     assert _ready.join('בוא על-', 'ידי חבר', broken=True) == 'בוא על-ידי חבר'
 
 
+def test_a_short_word_after_a_maqaf_is_not_drawn_into_the_word_before_it():
+    """Without its maqaf each of these spells another word."""
+    for word in 'שודד־ים אחרי־כן כמו־כן שש־עשרה בוא־נא גלי־ים שְׁהוּת־מָה'.split():
+        left, right = word.split('־')
+        for dash in '־-':
+            for broken in (True, False):
+                assert _ready.join(f'אז {left}{dash}', f'{right}, אמר', broken=broken) == f'אז {left}{dash}{right}, אמר'
+    assert _ready.join('אז ישר־', 'אל', broken=True) == 'אז ישראל'
+
+
 def test_join_end_of_line_hyphen_and_maqaf():
     assert _ready.join('הלכנו אל הספ־', 'רייה הגדולה') == 'הלכנו אל הספרייה הגדולה'
     assert _ready.join('הלכנו אל הספ-', 'רייה') == 'הלכנו אל הספרייה'

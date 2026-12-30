@@ -476,3 +476,34 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
     --surface: #1c1c1c; --accent: #8fa3ff; --accent-press: #a6b5ff; --accent-soft: #1b2040; --on-accent: #101226;
   }
 }
+
+/* A typed file checked by its differences: only the page, what is left, the notes and "I've read the page" stay above. */
+.differences-only :is(#done-count, #place-track, #page-print, .stats-bar, #mark-pictures, #split, #text-pane > .pane-bar,
+  #reader-status, #bulk-kinds) { display: none }
+#differences { flex: 1; min-height: 0; overflow: auto; padding: 14px 24px 24px }
+html[dir=rtl] #differences { direction: rtl }
+html[dir=ltr] #differences { direction: ltr }
+#differences:focus { outline: none }
+.differences-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px }
+.differences-bar button { flex: none; white-space: nowrap }
+#differences-none { margin-bottom: 10px }
+#differences-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px }
+.difference-card { padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; min-width: 0 }
+.difference-card.answered { border-color: var(--line); background: var(--surface) }
+.difference-card.current { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft) }
+.difference-head { color: var(--muted); font-size: 12.5px }
+.difference-said { display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 10px; color: var(--ok); font-weight: 700 }
+.difference-said .ico { width: 14px; height: 14px }
+.difference-context { font: 400 calc(var(--text-size) * .85)/1.5 var(--serif); margin: 2px 0 6px; overflow-wrap: anywhere }
+.difference-context mark { color: inherit; background: var(--diff-bg); border-bottom: 2px solid var(--accent); padding: 0 2px }
+.answered .difference-context mark { background: var(--tag); border-color: var(--line-strong) }
+.difference-row { display: grid; gap: 6px }
+.difference-facts { display: flex; flex-wrap: wrap; gap: 2px 20px }
+.difference-fact { white-space: nowrap }
+.difference-fact bdi { font: 700 17px/1.4 var(--serif) }
+.difference-fact .difference { background: var(--diff-bg) }
+.difference-answers { display: flex; flex-wrap: wrap; gap: 8px }
+.difference-answer { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap }
+.difference-answer[aria-pressed=true] { background: var(--text); border-color: var(--text); color: var(--bg) }
+.difference-other { display: flex; gap: 8px; margin-top: 8px }
+.difference-other input { flex: 1; min-width: 0; padding: 4px 8px; font: 400 18px/1.4 var(--serif) }

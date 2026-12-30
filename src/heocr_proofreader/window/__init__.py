@@ -77,7 +77,7 @@ def page_html(bridge: str = "") -> str:
 
     strings = json.dumps(_strings(), ensure_ascii=True).replace("<", "\\u003c")
     info = json.dumps(dict(report.details(), address=report.EMAIL)).replace("<", "\\u003c")
-    script = f"{bridge}\nconst REPORT_INFO = {info};\nconst STRINGS = {strings};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('pictures.js')}\n{read('proofreader.js')}\n{read('credits.js')}"
+    script = f"{bridge}\nconst REPORT_INFO = {info};\nconst STRINGS = {strings};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('pictures.js')}\n{read('differences.js')}\n{read('proofreader.js')}\n{read('credits.js')}"
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
 
     def font_url(match: re.Match[str]) -> str:
@@ -278,7 +278,7 @@ class Api:
                     continue
                 marks = [token["mark"] for line in (view["text"] or {}).get("lines", []) for token in line["tokens"]]
                 rows.append({**view["page"], "strong": marks.count("strong"), "soft": marks.count("soft"),
-                             "reader_family_count": view["reader_family_count"]})
+                             "reader_family_count": view["reader_family_count"], "compared": view.get("compared", False)})
             return rows
 
     def search(self, query: str, page: str | None = None, whole_words: bool = False, offset: int = 0) -> dict:

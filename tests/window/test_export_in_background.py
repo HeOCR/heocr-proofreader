@@ -369,7 +369,7 @@ TEST = r"""
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node runs the window's script")
 def test_the_page_goes_on_working_while_a_file_is_saved():
-    script = "\n".join((UI / name).read_text(encoding="utf-8") for name in ("reader-notice.js", "band.js", "pictures.js", "proofreader.js", "credits.js"))
+    script = "\n".join((UI / name).read_text(encoding="utf-8") for name in ("reader-notice.js", "band.js", "pictures.js", "differences.js", "proofreader.js", "credits.js"))
     page = HARNESS[:HARNESS.index("    async ({state}) => {")]
     assert page.count("test({state})") == 1
     page = page.replace("test({state})", "test({state, poll})")

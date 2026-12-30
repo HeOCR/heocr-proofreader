@@ -1,0 +1,344 @@
+// Checking a typed file: beside the scan stands a list of the places where the file and what was read from the scan differ,
+// each with its three answers. The whole text, as for any other book, is a click away (state.fullText).
+
+function comparedPage() {
+  return state.book?.review?.state === "laid" && Boolean(state.view?.text && state.view.compared);
+}
+
+function differencesShown() {
+  return comparedPage() && !state.fullText;
+}
+
+// The page's differences in reading order: those still open, and those a person answered (here, or once for the whole book).
+function differences() {
+  const open = new Map((state.view?.review?.places ?? []).map(place => [place.token, place.kind]));
+  const hidden = new Set(state.view?.in_picture ?? []);
+  return lines().flatMap((line, index) => hidden.has(line.id) ? [] : line.tokens.flatMap(token => {
+    const typed = token.choices?.[0]?.readers?.[0] === "transcript" ? token.choices[0] : null;
+    const read = typed ? token.choices[1] ?? null : null;
+    const answered = !open.has(token.id) && read && !settledEmpty(token)
+      && (token.by === "user" && token.settled_by === "word" || Boolean(token.review_source));
+    return open.has(token.id) || answered
+      ? [{token, line, number: index + 1, open: open.has(token.id), kind: open.get(token.id), typed, read}] : [];
+  }));
+}
+
+function differenceKind({token, kind, typed, read}) {
+  if (kind === "unread_line") return "unread_line";
+  if (!typed || !read) return token.why || "strong";
+  if (!typed.text) return "diffNotTyped";
+  if (!read.text) return token.why === "transcription_moved" ? token.why : "diffNotRead";
+  if (token.why === "transcription_small") return "diffSmall";
+  const changed = [differenceFlags(typed.text, read.text), differenceFlags(read.text, typed.text)]
+    .map(parts => parts.filter(([, other]) => other).length);
+  return Math.max(...changed) <= 1 ? "diffLetter" : "diffWord";
+}
+
+function differenceAnswer({token, open, typed, read}) {
+  if (open) return "";
+  return token.text === read?.text ? "read" : token.text === typed?.text ? "typed" : "other";
+}
+
+const NEAR = 4;  // words shown on each side of a difference
+
+function differenceContext(token) {
+  const words = tokens().filter(word => word.text || word.id === token.id);
+  const at = words.findIndex(word => word.id === token.id);
+  const row = el("p", "", "difference-context");
+  row.dir = "rtl";
+  const near = (from, to) => words.slice(Math.max(0, from), to).map(word => word.text).join(" ");
+  const before = near(at - NEAR, at), after = near(at + 1, at + 1 + NEAR);
+  row.append(at > NEAR ? "… " : "", before, before ? " " : "", bidiText(el("mark"), token.text || "□"),
+             after ? " " : "", after, at + 1 + NEAR < words.length ? " …" : "");
+  return row;
+}
+
+function differenceFact(label, text, other) {
+  const fact = el("span", "", "difference-fact");
+  const value = el("bdi", text ? "" : "—");
+  value.dir = textDir(text);
+  if (text) for (const [part, changed] of differenceFlags(text, other ?? "")) {
+    value.append(changed && other ? el("span", part, "difference") : part);
+  }
+  fact.append(`${t(label)}: `, value);
+  return fact;
+}
+
+function answerButton(key, name, answer, handler) {
+  const control = button(t(name), () => act(handler), "difference-answer");
+  control.append(el("kbd", key));
+  control.dataset.answer = key;
+  control.setAttribute("aria-keyshortcuts", key);
+  control.setAttribute("aria-pressed", String(answer));
+  return control;
+}
+
+function otherWordForm(id, unread) {
+  const form = el("form", "", "difference-other");
+  const field = el("input");
+  field.type = "text";
+  field.id = "difference-input";
+  field.value = state.otherWord.value;
+  field.dir = textDir(field.value);
+  field.autocomplete = "off";
+  field.spellcheck = false;
+  field.setAttribute("aria-label", t(unread ? "lineText" : "wordText"));
+  field.oninput = () => {
+    state.otherWord.value = field.value;
+    field.dir = textDir(field.value);
+    tellUnsaved();
+  };
+  form.onkeydown = event => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    closeOtherWord();
+    drawDifferences();
+    focusDifference();
+  };
+  const save = el("button", t("save"), "primary");
+  save.type = "submit";
+  form.onsubmit = event => {
+    event.preventDefault();
+    const text = field.value.trim();
+    if (text) act(() => answerDifference(id, unread ? {do: "line", line: unread, text, was: ""} : {do: "type", token: id, text}));
+  };
+  form.append(field, save);
+  return form;
+}
+
+function openOtherWord(id, text) {
+  state.otherWord = {id, value: text, was: text};
+  drawDifferences();
+  $("differences").querySelector("#difference-input")?.select();
+}
+
+function closeOtherWord() {
+  state.otherWord = null;
+  tellUnsaved();
+}
+
+function otherWordUnsaved() {
+  return Boolean(state.otherWord) && state.otherWord.value !== state.otherWord.was;
+}
+
+function differenceCard(difference, index) {
+  const {token, line, number, open, kind, typed, read} = difference;
+  const id = token.id, given = differenceAnswer(difference), unread = kind === "unread_line";
+  const card = el("li", "", "difference-card");
+  card.dataset.difference = id;
+  card.tabIndex = id === state.selected || !state.selected && !index ? 0 : -1;
+  card.classList.toggle("answered", !open);
+  card.classList.toggle("current", id === state.selected);
+  if (id === state.selected) card.setAttribute("aria-current", "true");
+  const head = el("p", `${index + 1} · ${t("line", {number})} · ${t(differenceKind(difference))}`, "difference-head");
+  if (!open) {
+    const said = el("span", t({read: "diffAnswerRead", typed: "diffAnswerTyped", other: "diffAnswerOther"}[given]), "difference-said");
+    said.prepend(icon("check"));
+    head.append(said);
+  }
+  card.append(head, differenceContext(token));
+  const row = el("div", "", "difference-row");
+  const facts = el("div", "", "difference-facts");
+  // Read elsewhere on the page: to take the scan's side here would only remove the word.
+  const moved = token.why === "transcription_moved";
+  if (typed && read && !moved) facts.append(differenceFact("diffTyped", typed.text, read.text), differenceFact("diffRead", read.text, typed.text));
+  const answers = el("div", "", "difference-answers");
+  if (typed && read && !moved) {
+    answers.append(answerButton("1", "diffTakeRead", given === "read",
+                                () => answerDifference(id, {do: "choose", token: id, choice_text: read.text})));
+  }
+  answers.append(unread
+    ? answerButton("2", "dismissUnread", false, () => answerDifference(id, {do: "remove", token: id}))
+    : answerButton("2", "diffTakeTyped", given === "typed", () => answerDifference(id, typed && read
+      ? {do: "choose", token: id, choice_text: typed.text} : {do: "confirm", token: id})));
+  answers.append(answerButton("3", "diffTakeOther", given === "other", () => {
+    state.selected = id;
+    openOtherWord(id, token.text);
+  }));
+  row.append(facts, answers);
+  card.append(row);
+  if (state.otherWord?.id === id) card.append(otherWordForm(id, unread && line.id));
+  card.onclick = event => {
+    if (event.target.closest("button, input") || state.busy || window.getSelection()?.toString()) return;
+    if (id !== state.selected && keepUnsavedEdit()) return;
+    selectDifference(id);
+  };
+  return card;
+}
+
+// Drawn again after each answer, and when a page is read again: what was being typed, and the place in the list, stay.
+function drawDifferences() {
+  const shown = differencesShown();
+  if (document.body.classList.contains("differences-only") !== shown) {
+    document.body.classList.toggle("differences-only", shown);
+    drawReviewBanner();
+  }
+  $("text").hidden = shown;
+  $("differences").hidden = !shown;
+  $("show-differences").hidden = shown || !comparedPage();
+  if (!shown) return;
+  const found = differences();
+  if (state.otherWord && !found.some(({token}) => token.id === state.otherWord.id)) closeOtherWord();
+  const active = document.activeElement;
+  const list = $("differences-list");
+  const inList = list.contains(active);
+  const card = inList ? active.closest("[data-difference]")?.dataset.difference : null;
+  const answer = active?.dataset?.answer, typing = active?.id === "difference-input";
+  const from = typing ? active.selectionStart : 0, to = typing ? active.selectionEnd : 0;
+  const open = found.filter(difference => difference.open).length;
+  $("differences-title").textContent = t(found.length === 1 ? "diffTitle1" : found.length ? "diffTitle" : "diffTitleNone", {count: found.length});
+  $("differences-none").hidden = open > 0;
+  $("differences-none").textContent = t(state.view.page.state === "done" ? "pageIsDone" : found.length ? "diffAllHere" : "diffComparedOnly");
+  list.replaceChildren(...found.map(differenceCard));
+  if (!inList) return;
+  const again = [...list.children].find(row => row.dataset.difference === card);
+  const target = typing ? again?.querySelector("#difference-input") : answer ? again?.querySelector(`[data-answer="${answer}"]`) : again;
+  (target ?? again ?? $("differences")).focus({preventScroll: true});
+  if (typing && target) target.setSelectionRange(from, to);
+}
+
+function drawDifferencePrimary() {
+  const found = differences(), open = found.filter(difference => difference.open).length;
+  const finished = state.view.page.state === "done";
+  const marks = $("marks");
+  marks.textContent = t(open === 1 ? "diffLeft1" : open ? "diffLeft" : finished ? "pageIsDone" : found.length ? "diffNoneLeft" : "diffTitleNone",
+                        {count: open});
+  if (!open) marks.prepend(icon("check"));
+  marks.classList.toggle("review-complete", !open);
+  $("next").hidden = false;
+  $("next").classList.add("primary");
+  $("next-label").textContent = t(open ? "diffNext" : differencesElsewhere() ? "diffNextPage" : "exportDocument");
+  $("done").classList.remove("primary");
+  $("done").querySelector("kbd").hidden = true;
+}
+
+// A page that was not counted yet may have some.
+function differencesElsewhere() {
+  return state.book.pages.some(page => page.id !== state.page && (page.counted === false || page.strong + page.soft > 0));
+}
+
+// Nothing is left to answer on this page of a typed file, and no person said that they read it.
+function comparedOnly(page) {
+  return Boolean(state.book.review && page.compared && !page.strong && !page.soft && ["ready", "open"].includes(page.state));
+}
+
+function focusDifference() {
+  const card = [...$("differences-list").children].find(row => row.dataset.difference === state.selected);
+  (card ?? $("differences")).focus({preventScroll: true});
+  card?.scrollIntoView({block: "nearest"});
+}
+
+function selectDifference(id, remember = true) {
+  if (!differences().some(({token}) => token.id === id)) return;
+  closeEditor(false);
+  if (state.otherWord && state.otherWord.id !== id) closeOtherWord();
+  state.selected = id;
+  drawDifferences();
+  paintSelection();
+  focusDifference();
+  markScan(true);
+  reportLooked(id);
+  if (remember) rememberPosition();
+}
+
+// The page was opened: at the place asked for, or at its first open difference.
+function startDifferences(selected) {
+  const found = differences();
+  const start = found.find(({token}) => token.id === selected) ?? found.find(({open}) => open);
+  state.selected = null;
+  if (start) selectDifference(start.token.id);
+  else {
+    drawDifferences();
+    paintSelection();
+    rememberPosition();
+  }
+}
+
+async function answerDifference(id, change) {
+  state.selected = id;
+  try {
+    await (["choose", "type", "confirm"].includes(change.do) ? changeWord(change) : changeText(change));
+  } catch (error) {
+    if (error.message !== "stale_choice") throw error;
+    drawPage(await call("page_view", state.page));
+    status("stale_choice");
+    return;
+  }
+  if (state.otherWord) closeOtherWord();
+  const next = nextWordAfter(tokenById(id));
+  if (next) {
+    selectDifference(next.id);
+    return;
+  }
+  drawDifferences();
+  paintSelection();
+  rememberPosition();
+  $("next").focus();
+}
+
+async function nextDifference() {
+  const open = differences().filter(difference => difference.open);
+  if (open.length) {
+    selectDifference((nextWordAfter(currentToken()) ?? open[0].token).id);
+    return;
+  }
+  if (!differencesElsewhere()) {
+    await showExport();
+    return;
+  }
+  const pages = state.book.pages, here = pages.findIndex(page => page.id === state.page);
+  let found = here + 1 < pages.length ? await call("next_place", pages[here + 1].id) : null;
+  if (!found && here > 0) {
+    found = await call("next_place", pages[0].id);
+    if (found && pages.findIndex(page => page.id === found.page) >= here) found = null;
+  }
+  if (found) {
+    await showPage(found.page, found.token);
+    return;
+  }
+  state.book = await call("book_view");  // the last ones were answered by an answer given on another page
+  drawStrip();
+  drawPrimary();
+  status("diffAllDone");
+}
+
+function stepDifference(direction) {
+  const found = differences();
+  const target = found[found.findIndex(({token}) => token.id === state.selected) + direction];
+  if (target && !keepUnsavedEdit()) selectDifference(target.token.id);
+}
+
+// 1, 2 and 3 answer, Enter goes on without an answer, the arrows move in the list. True: the key was one of these.
+function differenceKey(event) {
+  const node = event.target, list = $("differences");
+  if (event.altKey || event.ctrlKey || event.metaKey || !list.contains(node) && node !== document.body) return false;
+  const card = [...$("differences-list").children].find(row => row.dataset.difference === state.selected);
+  const answer = /^[1-3]$/.test(event.key) && card?.querySelector(`[data-answer="${event.key}"]`);
+  if (answer) answer.click();
+  else if (event.key === "ArrowDown" || event.key === "ArrowUp") stepDifference(event.key === "ArrowDown" ? 1 : -1);
+  else if (event.key === "Enter" && !node.closest("button")) {
+    if (!keepUnsavedEdit()) act(nextDifference);
+  } else return false;
+  event.preventDefault();
+  return true;
+}
+
+function showFullText(full) {
+  if (keepUnsavedEdit()) return;
+  closeEditor(false);
+  state.fullText = full;
+  const selected = state.selected;
+  drawDifferences();
+  if (differencesShown()) startDifferences(selected);
+  else {
+    paintSelection();
+    scheduleFit();
+    wordNode(selected)?.scrollIntoView({block: "center"});
+    focusText();
+  }
+}
+
+function focusText() {
+  if (differencesShown()) focusDifference();
+  else $("text").focus();
+}

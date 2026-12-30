@@ -257,7 +257,7 @@ function updatePageStatus(view) {
   $("split").classList.toggle("suggested", twoPages);
   drawReviewStatus();
   const index = state.book.pages.findIndex(page => page.id === state.page);
-  if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, reader_family_count: families};
+  if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, compared: view.compared, reader_family_count: families};
   drawSavedPage();
   drawOtherText(view);
   state.dirtyCards.delete(state.page);
@@ -408,6 +408,7 @@ function drawPage(view) {
     return row;
   }));
   if (state.selected && !currentToken()) state.selected = null;
+  drawDifferences();
   drawKindSelection();
   paintSelection();
   if (focusedContinuation) {
@@ -483,6 +484,10 @@ function trackedPlaces() {
 }
 
 function reviewTag() {
+  if (differencesShown()) {
+    const found = differences(), at = found.findIndex(({token}) => token.id === state.selected);
+    return at >= 0 ? `${at + 1}/${found.length}` : "";
+  }
   const places = trackedPlaces();
   const index = places.findIndex(place => place.token === state.selected);
   if (state.editor?.mode === "addLine") return "+";
@@ -492,6 +497,10 @@ function reviewTag() {
 }
 
 function drawPrimary() {
+  if (differencesShown()) {
+    drawDifferencePrimary();
+    return;
+  }
   const view = state.view;
   const finished = view?.page.state === "done";
   const waiting = !view?.text && !view?.blank;
@@ -561,7 +570,8 @@ function showLineStarts(right) {
 
 function markScan(scroll = false) {
   const token = currentToken();
-  const box = state.editor ? bandBox() ?? token?.box : token?.box;
+  const box = state.editor ? bandBox() ?? token?.box
+    : token?.box ?? (differencesShown() ? tokenLines.get(token?.id)?.box : null);
   const mark = $("scan-mark");
   const row = $("scan-row");
   const image = $("image");
@@ -699,7 +709,8 @@ async function showPage(page, selected = null, showChoices = true) {
     throw error;
   }
   revealPage(state.book.pages.findIndex(item => item.id === page));
-  if (currentToken()) selectWord(selected, showChoices);
+  if (differencesShown()) startDifferences(selected);
+  else if (currentToken()) selectWord(selected, showChoices);
   else rememberPosition();
   saveVisits(visits);
   const book = state.book;
@@ -719,6 +730,8 @@ async function openBook(book, fresh = false) {
   state.book = book;
   state.savedPage = state.savedMoment = null;
   state.laying = null;
+  state.fullText = false;
+  state.otherWord = null;
   state.overCap.clear();
   state.dirtyCards = new Set(book.pages.filter(page => page.counted === false).map(page => page.id));  // poll() asks for the ones in view
   state.stripIndex = 0;
@@ -735,7 +748,7 @@ async function openBook(book, fresh = false) {
   await showPage(position.page, position.token, false);
   $("autosave").textContent = "";
   if (book.resumed) status("resumedAt", {number: book.pages.findIndex(page => page.id === position.page) + 1});
-  if (!state.selected) $("text").focus();
+  if (!state.selected) focusText();
   if (fresh) showBookDetails(true);
 }
 
@@ -778,6 +791,10 @@ function drawReviewBanner() {
     return;
   }
   if (!review) return;
+  if (differencesShown()) {
+    banner.hidden = true;  // the list says it
+    return;
+  }
   const key = {reading: "reviewReading", laid: "reviewLaid", failed: "reviewFailed"}[review.state] ?? "reviewLaid";
   showMessage(banner, key, {read: review.read, pages: review.pages, error: review.error ? t(review.error) : ""},
               review.state === "failed" ? "warning" : "info");
@@ -1069,6 +1086,7 @@ function showBookDetails(first = false) {
 }
 
 function pageStatus(page) {
+  if (comparedOnly(page)) return t("comparedOnly");
   return t(({open: "inReview", done: "pageFinished"})[page.state] ?? page.state);
 }
 
@@ -1101,7 +1119,7 @@ function drawStrip() {
     const index = first + offset;
     const label = t("pageShort", {number: index + 1});
     const marks = page.strong + page.soft;
-    const count = page.counted === false ? "" : t(page.reader_family_count === 1 && !marks ? "compareWholePage" : "pageMarks", {count: marks});
+    const count = page.counted === false || comparedOnly(page) ? "" : t(page.reader_family_count === 1 && !marks ? "compareWholePage" : "pageMarks", {count: marks});
     const summary = pageStatus(page);
     const item = button("", () => {
       $("find-dialog").close();
@@ -1132,8 +1150,9 @@ function revealPage(index, focus = false) {
 function gotoPage(index, token = null) {
   const page = state.book?.pages[index];
   if (page) return act(async () => {
+    if (token) state.fullText = true;  // a word that was looked for may stand anywhere on the page
     await showPage(page.id, token, false);
-    if (!state.selected) $("text").focus();
+    if (!state.selected) focusText();
   });
 }
 
@@ -1720,7 +1739,7 @@ function showKeyboardHelp() {
     ["Enter", "helpEnter"], ["Tab / Shift+Tab", "helpTab"], ["1–4", "helpChoice"],
     [t("helpTypeKey"), "helpType"], ["F2", "helpFocus"], ["← / →", "helpArrows"], ["↑ / ↓", "helpPages"], ["Esc", "helpEscape"],
     ["⌘/Ctrl+Z", "helpUndo"], ["⌘/Ctrl+Y, ⌘/Ctrl+Shift+Z", "helpRedo"], ["⌘/Ctrl+− / +", "helpSize"], ["⌘/Ctrl+F", "helpFind"],
-    ["⌘/Ctrl+Enter", "helpFinish"], ["F4 / Alt+L", "helpLine"], ["Alt+1–7", "helpKind"], ["Alt+X", "helpUnread"],
+    ["⌘/Ctrl+Enter", "helpFinish"], ["1–3, ↑ / ↓", "helpDifferences"], ["F4 / Alt+L", "helpLine"], ["Alt+1–7", "helpKind"], ["Alt+X", "helpUnread"],
     ["Alt+↑ / ↓", "helpInsert"], ["Alt+Enter", "helpSplit"], ["Alt+J", "helpJoin"],
     ["Shift+Enter", "helpNewline"], ["Home / End", "helpHome"],
   ];
@@ -1785,6 +1804,10 @@ function settledEmpty(token) {
 }
 
 function selectWord(id, showEditor = true, remember = true) {
+  if (differencesShown()) {
+    selectDifference(id, remember);
+    return;
+  }
   const token = tokenById(id);
   if (!token) return;
   closeEditor(false);
@@ -1887,6 +1910,7 @@ function drawConfirmation(result) {
   drawReaderStatus();
   drawReaderButton();
   if (changedText) scheduleFit(true);
+  drawDifferences();
 }
 
 async function changeWord(change) {
@@ -1964,6 +1988,10 @@ async function advanceAfterWord(change) {
 }
 
 async function moveNext(confirm) {
+  if (differencesShown()) {
+    await nextDifference();
+    return;
+  }
   const token = currentToken();
   if (confirm && token?.mark && !isUnread(token)) {
     try {
@@ -2219,7 +2247,7 @@ function closeEditor(focus = true) {
 // Text typed in the editor and not saved yet. It shows in the page as it is typed, so leaving it must never drop it in silence:
 // the editor stays open until the person saves it (Enter) or cancels it (Escape, or the close button).
 function unsavedEdit() {
-  return Boolean(state.editor) && $("editor-input").value !== state.editor.text;
+  return otherWordUnsaved() || Boolean(state.editor) && $("editor-input").value !== state.editor.text;
 }
 
 // The app has to know before the window is closed: it can't ask the page then.
@@ -2235,12 +2263,12 @@ function tellUnsaved() {
 function keepUnsavedEdit() {
   if (!unsavedEdit()) return false;
   status("unsavedEdit");
-  $("editor-input").focus({preventScroll: true});
+  (otherWordUnsaved() ? $("difference-input") : $("editor-input")).focus({preventScroll: true});
   return true;
 }
 
 // Buttons outside the editor lead away from it, except these: how the page looks, and the two that ask by themselves.
-const staysBeside = "#zoom-out, #zoom-in, #zoom-fit, #text-smaller, #text-larger, #size-menu *, #book-menu > summary, #done, #find-book, dialog *";
+const staysBeside = "#zoom-out, #zoom-in, #zoom-fit, #text-smaller, #text-larger, #size-menu *, #book-menu > summary, #done, #find-book, dialog *, .difference-card.current button";
 const leavesEditor = "#edit-line, #word-note, #insert-above, #insert-below, #join-next, #split-line, #editor-next, #notes button";
 
 function guardUnsavedEdit(event) {
@@ -2441,8 +2469,8 @@ function drawSavedPage() {
 
 async function finishPage(confirmed = false, blank = false) {
   await saveVisits(takeVisits());
-  const input = $("editor-input");
-  if (state.editor && input.value !== state.editor.text) {
+  const input = $(otherWordUnsaved() ? "difference-input" : "editor-input");
+  if (unsavedEdit()) {
     status("saveCorrectionFirst");
     input.focus({preventScroll: true});
     return;
@@ -2489,7 +2517,7 @@ async function finishPage(confirmed = false, blank = false) {
       if (state.view) drawPrimary();
     }, 2600);
     await showPage(next.id);
-    $("text").focus();
+    focusText();
   } else {
     drawSavedPage();
     $("export-finished").focus();
@@ -2854,6 +2882,7 @@ function keyboard(event) {
     if (state.view?.redo) act(() => changeText({do: "redo"}));
     return;
   }
+  if (differencesShown() && differenceKey(event)) return;
   const word = node.closest(".word");
   const line = node.closest(".line-number");
   const place = word || line || node === $("text") || editor && $("editor").contains(node);
@@ -3461,6 +3490,8 @@ function reviewFromStart() {
   selectWord(first.id, isUnread(first));
 }
 $("review-page").onclick = reviewFromStart;
+$("show-full-text").onclick = () => showFullText(true);
+$("show-differences").onclick = () => showFullText(false);
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
 $("confirm-blank").onclick = () => act(() => finishPage(false, true));
 $("done").onclick = () => act(finishPage).then(() => setTimeout(refreshContribute, 1500));
@@ -3734,6 +3765,7 @@ async function poll() {
             if (event.state === "laid") {  // now it is known how the file was cut to the images
               const view = await call("book_view");
               if (state.book?.id === view.id) state.book = view;
+              state.refresh = true;  // the page may have been drawn just before
             }
             drawReviewBanner();
           }

@@ -226,7 +226,7 @@ def test_every_library_button_works_while_the_library_and_a_book_are_still_downl
             "settings", "language", "contribute", "update-open", "update-dismiss"} <= set(ids)
     strings = (UI / "strings.json").read_text(encoding="utf-8")
     script = "\n".join((UI / name).read_text(encoding="utf-8")  # as page_html puts them together
-                       for name in ("reader-notice.js", "band.js", "pictures.js", "proofreader.js", "credits.js"))
+                       for name in ("reader-notice.js", "band.js", "pictures.js", "differences.js", "proofreader.js", "credits.js"))
     harness = HARNESS.replace("IDS", json.dumps(ids)).replace("STRINGS_JSON", strings).replace("SCRIPT", json.dumps(script))
     result = subprocess.run([shutil.which("node"), "-"], input=harness, text=True, encoding="utf-8",
                             capture_output=True, timeout=30)

@@ -25,7 +25,7 @@ TEST = r"""
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node runs the window's script")
 def test_the_first_line_of_a_page_is_indented_unless_it_goes_on_from_the_page_before():
-    script = "\n".join((UI / name).read_text(encoding="utf-8") for name in ("reader-notice.js", "band.js", "pictures.js", "proofreader.js", "credits.js"))
+    script = "\n".join((UI / name).read_text(encoding="utf-8") for name in ("reader-notice.js", "band.js", "pictures.js", "differences.js", "proofreader.js", "credits.js"))
     page = HARNESS[:HARNESS.index("    async ({state}) => {")]
     assert page.count("test({state})") == 1
     page = page.replace("test({state})", "test({opensParagraph})")

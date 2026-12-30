@@ -15,7 +15,7 @@ from statistics import median
 from PIL import Image, ImageOps
 
 from heocr_proofreader.model import Word
-from heocr_proofreader.reading._coverage import _components, _union
+from heocr_proofreader.reading._coverage import ink_boxes, _union
 
 RAISED = str.maketrans('0123456789', '⁰¹²³⁴⁵⁶⁷⁸⁹')
 # Digits that fill up alike in small worn print.
@@ -88,7 +88,7 @@ def _number_beside(bracket, parts, letter, ground):
 def find_marks(gray: Image.Image, boxes) -> list[Mark]:
     """Small numbers beside a bracket in the rows of these boxes, in reading order."""
     width, height = gray.size
-    parts = [box for box, _ in _components(gray)]
+    parts = ink_boxes(gray)
     marks = []
     for row, (x0, y0, x1, y1) in enumerate(boxes):
         left, right, top, bottom = (x0 - .035) * width, (x1 + .04) * width, y0 * height, y1 * height

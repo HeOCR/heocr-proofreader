@@ -48,10 +48,34 @@ def test_a_low_mark_is_kept_whether_it_was_read_as_straight_or_left_out(read, wa
     lambda draw, x: [draw.ellipse((x + n, FOOT - 3, x + n + 3, FOOT), fill=20) for n in (0, 8, 16)],  # dots
     lambda draw, x: draw.rectangle((x, FOOT - 9, x + 13, FOOT), fill=20),  # a blot
     lambda draw, x: strokes(draw, x + 24, FOOT + 1),  # apart from the word
+    lambda draw, x: [draw.ellipse((x + n, FOOT - 7, x + n + 7, FOOT), fill=20) for n in (0, 9, 18)],  # larger dots
+    lambda draw, x: (strokes(draw, x, FOOT + 1), draw.rectangle((x, TOP, x + 13, TOP + 4), fill=20)),  # the feet and the roof of a pale letter
     lambda draw, x: None])
 def test_other_things_beside_the_word_change_nothing(paint):
     for read in ('"בואו', 'בואו'):
         assert [word.text for word in row(['אמר', read, 'הנה'], paint)] == ['אמר', read, 'הנה']
+
+
+def test_a_speck_over_the_row_does_not_hide_the_mark():
+    words = row(['אמר', 'בואו', 'הנה'], lambda draw, x: (strokes(draw, x, FOOT + 1), draw.rectangle((x, TOP - 13, x + 9, TOP - 7), fill=20)))
+    assert words[1].text == '„בואו'
+
+
+@pytest.mark.parametrize('upside_down', [False, True])
+def test_a_scan_read_from_the_foot_up_gets_no_low_marks(upside_down):
+    """Its high marks look low."""
+    with Image.new('L', (W, H), 236) as gray:
+        draw, lines = ImageDraw.Draw(gray), []
+        for at in range(6):
+            top = TOP + 60 * at
+            for n in range(10):
+                draw.rectangle((842 - n * 24, top, 860 - n * 24, top + LETTER), outline=25, width=4)
+            strokes(draw, 864, top + LETTER + 1)
+            lines.append(Line([Word('בואו', (.75, top / H, .874, (top + LETTER) / H)), Word('הנה', (.6, top / H, .74, (top + LETTER) / H))],
+                              'text', (.6, (top - 5) / H, .874, (top + LETTER + 6) / H)))
+        lines = lines[::-1] if upside_down else lines
+        low_quotes(gray, lines)
+    assert {line.words[0].text for line in lines} == {'בואו' if upside_down else '„בואו'}
 
 
 def test_the_scores_stay_with_their_letters():

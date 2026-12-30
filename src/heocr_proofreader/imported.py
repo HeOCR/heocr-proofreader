@@ -196,6 +196,17 @@ def _is_laid(token: Token) -> bool:
     return bool(token.choices) and token.choices[0].readers == [READER]
 
 
+def compared(text: PageText) -> bool:
+    """The transcription lies over the page, beside what was read from its image."""
+    return bool(text.readings) and any(_is_laid(token) for token in text.tokens())
+
+
+def _file_was_right(token: Token) -> bool:
+    """The proofreader looked at a difference here and left the transcription's word."""
+    return (token.by == "user" and token.settled_by == "word" and _is_laid(token) and len(token.choices) > 1
+            and token.text == token.choices[0].text)
+
+
 def _stands_for(token: Token) -> str:
     """The word by which a place is matched to the transcription, "" for a place that has no part in it. A place the
     proofreader settled stands for the word that was there, also when they removed it: else the transcription's word would
@@ -311,9 +322,12 @@ def held(current: PageText) -> PageText:
     for token in text.tokens():
         if not _is_laid(token):
             continue
-        if token.by != "user" and token.text and (not _read_there(token) or _put_in(token)):
+        right = _file_was_right(token)
+        if (token.by != "user" or right) and token.text and (not _read_there(token) or _put_in(token)):
             token.by, token.choices = "user", []
         else:
+            if right:  # the new draft says what is read here now
+                token.by, token.settled_by = "draft", ""
             token.choices = token.choices[1:] or token.choices
     return text
 
@@ -368,6 +382,12 @@ def _over_again(draft: PageText, before: PageText, small: str) -> PageText:
                 token.box, token.exact = found.box, found.exact
             if prior.by == "user":
                 token.choices = token.choices or (deepcopy(found.choices) if found is not None else [])
+                now_read = found.text if found is not None and found.by != "user" else ""
+                if (now_read and _file_was_right(prior)
+                        and loose(now_read) not in (loose(prior.choices[1].text), loose(prior.text))):
+                    # "The file is right" was said of another reading: the word stays, and the place is open again.
+                    token.by, token.settled_by, token.looked = "draft", "", False
+                    _lay_word(token, prior.text, now_read, small)
             elif _is_laid(prior):
                 typed = prior.choices[0].text
                 ocr = "" if found is None else found.text if found.by != "user" else found.choices[0].text if found.choices else ""
@@ -406,7 +426,7 @@ def _as_read(token: Token) -> Token:
 
 def _read_at_last(before: PageText, fresh: dict[str, Token], new: list[Token], draft: PageText) -> dict[str, Token]:
     """Typed words that no reader had, or whose place the new draft does not have, by id, with the new word that reads each."""
-    lone = [t for t in before.tokens() if t.by != "user" and t.text and _is_laid(t)
+    lone = [t for t in before.tokens() if (t.by != "user" or _file_was_right(t)) and t.text and _is_laid(t)
             and (t.id not in fresh or t.why == "transcription_extra" and not fresh[t.id].choices)]
     found: dict[str, Token] = {}
     for a, b, size in difflib.SequenceMatcher(None, [loose(t.text) for t in lone], [loose(t.text) for t in new],

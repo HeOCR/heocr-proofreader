@@ -97,9 +97,14 @@ The scan can be a PDF, a choice of image files, or a folder of images (in the or
    `transcription/review.json`); the book is read whole, and once every page has a reading the typed file is laid over it
    (also when the book is opened again after the app was closed). A banner says which of the three it is: reading, laid
    over, or could not be laid over (then the menu's import still works).
+   A page whose image was read is then shown by a list of its differences beside the scan (`window/ui/differences.js`), each
+   with three answers: correct by the scan, the file is right, other. "Show the full text" brings the page's text and its word
+   editor. After a page's last difference the main button goes to the next page that has any, and then to the export. A page
+   with nothing left is listed as "checked by comparison", not as read: only the reviewer says that they read a page.
 2. The word editor calls the two sides "typed" and "print"; small differences follow the setting above.
    A change of that setting changes marks only, and undo still works after it.
 3. When another reading of a page comes in after the typed file was laid over it, the page keeps its words, their order and its
    lines: they are typed, or the reviewer's. The new reading only changes the other choice and the marks, and a word that
-   nobody had read before is a suspect. The typed file is matched to a page only once.
+   nobody had read before is a suspect. "The file is right" stays an answer, unless another word is read at that place now: then
+   the file's word stays and the place is asked again. The typed file is matched to a page only once.
 4. Export → "The typed file, corrected", and the list of changes beside it (`docs/export.md`).

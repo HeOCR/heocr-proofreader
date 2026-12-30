@@ -163,7 +163,7 @@ def _keep_looked(current: PageText, new: PageText) -> PageText:
 def _window_word(token: Token) -> dict:
     # The transcript needs display fields. Its review metadata is sent separately.
     word = {"id": token.id, "text": token.text, "mark": token.mark}
-    for field in ("why", "settled_by", "box", "choices", "sup"):
+    for field in ("why", "settled_by", "review_source", "box", "choices", "sup"):
         if value := getattr(token, field):
             word[field] = dump(value)
     if token.by == "user":
@@ -303,7 +303,7 @@ class Session:
         keys = frozenset() if done else frozenset(filter(None, (editing.repeat_key(t) for t in text.tokens() if t.mark and t.by != "user")))
         answers = self._answers_for(page, keys)
         editing.apply_repeats(text, answers)
-        counts = {**editing.review_counts(text), "reader_family_count": text.reader_family_count}
+        counts = {**editing.review_counts(text), "reader_family_count": text.reader_family_count, "compared": imported.compared(text)}
         self._counts[page] = (stamp, done), keys, answers, counts
         return counts
 
@@ -366,7 +366,7 @@ class Session:
         if blank:
             details["state"] = "ready"
         return {"page": details, "blank": blank, **rendered,
-                "reader_family_count": text.reader_family_count if text else 0,
+                "reader_family_count": text.reader_family_count if text else 0, "compared": bool(text and imported.compared(text)),
                 "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
                 "review": editing.page_review(text), "stats": editing.page_stats(text),
                 "continuation": self._continuation(page, text),

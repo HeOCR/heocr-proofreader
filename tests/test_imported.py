@@ -332,3 +332,35 @@ def test_a_moved_passage_stays_so_when_the_page_is_drawn_again():
         return text
     before, after, again = redrawn(nothing, rows, typed, small='after')
     assert before == after == typed.split() and suspects(again) == [('עץ', ['עץ', 'עט'])]
+
+
+def test_the_file_is_right_stays_answered_until_another_word_is_read_there():
+    from heocr_proofreader import editing
+    from heocr_proofreader.deciding._refresh import merge_current
+
+    typed = 'הילד הלך מאוד אל הבית הגדול ברחוב'  # "מאוד" is only in the file, "הישן" only on the scan
+    rows = ('הילד הלך אל הביח', 'הגדול הישן ברחוב')
+    current = imported.apply(page(*rows), typed)
+    asked = [t for t in current.tokens() if t.mark]
+    assert [t.why for t in asked] == ['transcription_extra', 'transcription', 'transcription_missing']
+    for token in asked:
+        current = editing.apply(current, {'do': 'choose', 'token': token.id, 'choice_text': token.choices[0].text})
+    assert words(current) == typed.split() and not any(t.mark for t in current.tokens())
+
+    def again(*read):
+        return imported.apply(merge_current(page(*read), imported.held(current)), typed, before=current)
+    def places(text):
+        return [(t.id, t.text, t.by, t.settled_by, t.mark, t.why, t.choices) for t in text.tokens()]
+    assert places(again(*rows)) == places(current)
+    assert places(imported.apply(current, typed)) == places(current)  # the whole file matched from the start
+    for read, reopened in ((('הילד הלך אל הבור', 'הגדול הישן ברחוב'), ('הבית', ['הבית', 'הבור'])),
+                           (('הילד הלך אל הביח', 'הגדול החדש ברחוב'), ('', ['', 'החדש']))):
+        new = again(*read)
+        assert words(new) == typed.split()  # the word stays; only the question is asked again
+        assert suspects(new) == [reopened]
+        assert [t.by for t in new.tokens() if t.mark] == ['draft']
+    for read in (('הילד הלך אל הבית', 'הגדול הישן ברחוב'),  # read as in the file now
+                 ('הילד הלך מאוד אל הביח', 'הגדול הישן ברחוב')):
+        new = again(*read)
+        assert words(new) == typed.split() and not suspects(new)
+        assert [t.text for t in new.tokens() if t.by == 'user'] == ['מאוד', 'הבית', '']

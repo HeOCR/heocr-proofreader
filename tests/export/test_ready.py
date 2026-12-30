@@ -30,6 +30,19 @@ def paragraphs(target):
     return [''.join(t.text or '' for t in p.iter(W + 't')) for p in document.iter(W + 'p')], document
 
 
+def test_a_word_that_the_line_broke_is_made_whole_although_its_halves_could_be_words():
+    broken = 'הרא־שונה למר־חקים להת־נפח במש־חקים'.split()
+    for word in broken:
+        left, right = word.split('־')
+        assert _ready.join(f'אז {left}־', f'{right}, אמר') == f'אז {left}־{right}, אמר'  # only when asked
+        for dash in '־-':
+            assert _ready.join(f'אז {left}{dash}', f'{right}, אמר', broken=True) == f'אז {left}{right}, אמר'
+    for word in 'על־ידי שעל־ידי בית־ספר אי־אפשר בין־לאומי קול־נוע כדור־סל כל־כך בן־אדם יום־טוב תל־אביב אנשי־שרת'.split():
+        left, right = word.split('־')
+        assert _ready.join(f'אז {left}־', right, broken=True) == f'אז {word}'
+    assert _ready.join('בוא על-', 'ידי חבר', broken=True) == 'בוא על-ידי חבר'
+
+
 def test_join_end_of_line_hyphen_and_maqaf():
     assert _ready.join('הלכנו אל הספ־', 'רייה הגדולה') == 'הלכנו אל הספרייה הגדולה'
     assert _ready.join('הלכנו אל הספ-', 'רייה') == 'הלכנו אל הספרייה'

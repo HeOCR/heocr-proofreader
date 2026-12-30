@@ -52,8 +52,26 @@ def _core(word: str) -> str:
     return word.strip(_TRAILING + '([{"\'“‘„«*')
 
 
-def join(before: str, after: str) -> str:
-    """The text of two printed lines of one paragraph."""
+# Words that stand before a maqaf ("על־ידי", "אי־אפשר"), also with a prefix ("שעל־ידי"). Only those with which some compound is a word
+# without its maqaf too: "עלידי" and "קולנוע" are in the lexicon, "ביתספר" is not.
+_BEFORE_MAQAF = frozenset("""אב אי אל אף את בא בו בי בן בר בת גב גם גן דו די דם דק הא הן זה זו חד חי טל יד יש כד כה כח כי כך כל כן כף לא לב לו לי מה מי מן מס
+נא עד עז על עם עץ פה פי צו קו קל רב רם רע שב שם שר תא תו תל תת אין אנטי בין בלי בלתי חוץ חצי כדור פרו קול שאר תלת""".split())
+
+
+def _broken(left: str, right: str) -> bool:
+    """Whether a word that is in the lexicon, printed with a maqaf where the line ends, is one word that the line broke, although
+    each half could be a word too: the lexicon has many short fragments."""
+    from heocr_proofreader.deciding._doubt import unpointed
+
+    left = unpointed(left)
+    if len(left) < 2 or left[-1:] in "םןץףך":
+        return False  # a final letter ends a word
+    return not any(left[n:] in _BEFORE_MAQAF for n in range(len(left) - 1) if n < 4 and not left[:n].strip("ושהבכלמ"))
+
+
+def join(before: str, after: str, *, broken: bool = False) -> str:
+    """The text of two printed lines of one paragraph. With ``broken``, a known word is also made whole when both halves could be
+    words, but for the words that take a maqaf."""
     before, after = before.rstrip(), after.lstrip()
     if not before or not after:
         return before + after
@@ -64,7 +82,9 @@ def join(before: str, after: str) -> str:
         right = _core(first)
         if left and right:
             whole = known(left + right)
-            if dash == '־':
+            if whole and broken:
+                whole = _broken(left, right)
+            elif dash == '־':
                 whole = whole and not (known(left) and known(right))
             if whole:
                 return before[:tail.start(2)] + after

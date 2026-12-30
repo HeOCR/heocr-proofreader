@@ -73,6 +73,7 @@ class Blk:
     starts: bool | None = None  # the line opened a paragraph (printed indent), when the draft knows
     joins: bool | None = None  # a page's first text: it goes on from the page before, or not, when the margins or the person tell
     stanza: int = 0
+    beside: bool = False  # a picture's caption or a caption's picture: nothing stands between it and the block before
     note: bool = False  # a note at the foot of its page that has no place in the text
     last: bool = False  # the last line of a stanza
     y: float | None = None  # where the block opens on its page (0 to 1), when the lines have places
@@ -329,7 +330,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
             for first, last in reversed(table.pieces(row)):
                 text = ''
                 for piece in texts.get((row, first), ()):
-                    text = _ready.join(text, piece) if text else piece
+                    text = _ready.join(text, piece, broken=True) if text else piece
                 top, foot = table.spans[row, first]
                 cells[-1].append((tidy(text), last - first + 1, '' if top == foot else 'restart' if row == top else 'continue'))
         x0, y0, x1, y1 = table.box
@@ -344,10 +345,13 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
             _, figure, rows, under = waiting.pop(0)
             text = ''
             for own in rows:
-                text = _ready.join(text, text_of(own, lines[own]).strip()) if text else text_of(own, lines[own]).strip()
+                text = _ready.join(text, text_of(own, lines[own]).strip(), broken=True) if text else text_of(own, lines[own]).strip()
             box = lines[rows[0]].box if rows else None
             caption = [Blk('caption', text, y=box[1], x=(box[0], box[2]), rows=len(rows))] if box else []
-            blocks.extend([figure, *caption] if under else [*caption, figure])
+            unit = [figure, *caption] if under else [*caption, figure]
+            for block in unit[1:]:
+                block.beside = True
+            blocks.extend(unit)
 
     previous, previous_row = None, -1
     last_text = max((row for row, line in enumerate(lines) if row not in skip and line.kind not in (*_SKIP, 'footnote')), default=-1)
@@ -380,7 +384,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
             if kind == 'caption' and previous is not None and previous.kind == 'caption' and blocks and blocks[-1].kind == 'caption':
                 same = previous.paragraph == line.paragraph and line.starts is not True  # the rows of a caption with no picture found
             if same:
-                blocks[-1].text = _ready.join(blocks[-1].text, text)
+                blocks[-1].text = _ready.join(blocks[-1].text, text, broken=True)
                 blocks[-1].rows += 1
             else:
                 place(row)
@@ -666,6 +670,8 @@ def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str],
                        {row for note in found for places in note.paragraphs for at, row in places if at == index})
         if pictures == 'none':
             blocks = [block for block in blocks if block.kind != 'figure' or block.table]
+            for block in blocks:  # the captions stay, without their pictures
+                block.beside = block.beside and block.kind == 'figure'
         file = store.page(page).source_index + 1
         for block in blocks:
             if block.kind == 'figure':
@@ -692,7 +698,7 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
                    and (first.joins or first.joins is None and _open(before.text)))
         for block in blocks:
             if goes_on and block is first:
-                before.text = _ready.join(before.text, block.text)
+                before.text = _ready.join(before.text, block.text, broken=True)
             else:
                 out.append(block)
     kept = []
@@ -705,6 +711,20 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
         if tidy(_NUMBER.sub('', block.text)):
             kept.append(block)
     return kept
+
+
+def _set_apart(blocks: list[Blk]) -> set[int]:
+    """The blocks before which two lines stay empty: a picture and its caption are one unit, with two empty lines on each side."""
+    apart: set[int] = set()
+    at = 0
+    while at < len(blocks):
+        end = at + 1
+        while end < len(blocks) and blocks[end].beside:
+            end += 1
+        if any(block.kind == 'figure' and not block.table for block in blocks[at:end]):
+            apart |= {at, end}
+        at = end
+    return apart - {0, len(blocks)}
 
 
 # -- Word --------------------------------------------------------------------------------------------------------------------
@@ -841,12 +861,16 @@ def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | Non
     numbered = any(_NUMBER.match(block.text) for block in blocks if block.kind == 'verse')
     body, used = [], []
     media = media if media is not None else []
-    for block in blocks:
+    apart = _set_apart(blocks)
+    for at, block in enumerate(blocks):
+        close = 0 if at + 1 < len(blocks) and blocks[at + 1].beside else None  # its picture or caption comes right after it
+        if at in apart:
+            body += [_para('', after=0)] * 2
         if block.kind == 'figure' and not block.image:
-            body.append(_para(_run(block.text, color=PICTURE_COLOR), jc='center'))
+            body.append(_para(_run(block.text, color=PICTURE_COLOR), jc='center', after=close))
         elif block.kind == 'figure':
             media.append(block.image)
-            body.append(_para(_drawing(len(media), block.size), jc='center', after=60))
+            body.append(_para(_drawing(len(media), block.size), jc='center', after=60 if close is None else close))
         elif block.kind == 'table':
             body.append(_table(block, used))
         elif block.kind == 'verse':
@@ -862,7 +886,7 @@ def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | Non
             else:
                 body.append(_para(content, after=after, indent=f'<w:ind w:left="{NUMBER_WIDTH}" w:right="0" w:firstLine="0"/>'))
         elif block.kind == 'caption':
-            body.append(_para(_inline(block.text, used, italic=True), shade=True))
+            body.append(_para(_inline(block.text, used, italic=True), shade=True, after=close))
         elif block.kind == 'heading':
             body.append(_para(_inline(block.text, used, bold=True), 'H1'))
         else:
@@ -966,7 +990,14 @@ def text_of(blocks: list[Blk], notes: list[str]) -> str:
         return _REF.sub(number, text)
 
     verse = []
-    for block in blocks:
+    apart = _set_apart(blocks)
+    gaps: dict[int, str] = {}  # what stands before a part of the text, where it is not one empty line
+    for at, block in enumerate(blocks):
+        if at in apart or block.beside:
+            if verse:
+                body.append('\n'.join(verse))
+                verse = []
+            gaps[len(body)] = '\n\n\n' if at in apart else '\n'
         if block.kind == 'verse':
             match = _NUMBER.match(block.text)
             line = refs(tidy(_NUMBER.sub('', block.text)))
@@ -983,7 +1014,11 @@ def text_of(blocks: list[Blk], notes: list[str]) -> str:
         body.append('\n'.join(verse))
     for index, number in enumerate(used, 1):
         body.append(f'[{index}] ' + '\n'.join(tidy(text) for text in notes[number - 1].split('\n')))
-    return '\n\n'.join(part for part in body if part.strip()) + '\n'
+    out = ''
+    for n, part in enumerate(body):
+        if part.strip():
+            out += (gaps.get(n, '\n\n') if out else '') + part
+    return out + '\n'
 
 
 def export_text(store, target: Path, *, keep_marks: bool = True, pictures: str = 'mark') -> dict:

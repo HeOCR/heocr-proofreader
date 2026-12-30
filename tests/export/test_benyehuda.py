@@ -175,7 +175,7 @@ def test_pictures_are_cut_from_the_scan_and_placed_with_their_caption(tmp_path):
     assert 380 <= picture.width <= 440 and 280 <= picture.height <= 340
     document = read(target)
     order = [('drawing' if p.find(f'.//{W}drawing') is not None else ''.join(t.text or '' for t in p.iter(W + 't'))) for p in document.iter(W + 'p')]
-    assert order == ['פסקה לפני התמונה.', 'drawing', 'איור 1: כיתוב לתמונה', 'פסקה אחרי התמונה.']
+    assert order == ['פסקה לפני התמונה.', '', '', 'drawing', 'איור 1: כיתוב לתמונה', '', '', 'פסקה אחרי התמונה.']
 
 
 def picture_page(store, page):
@@ -203,11 +203,11 @@ def test_a_red_mark_stands_at_the_place_of_a_picture_unless_something_else_is_as
     export_docx(store, target, preset='ben-yehuda')
     with ZipFile(target) as archive:
         assert not [n for n in archive.namelist() if n.startswith('word/media')]
-    assert texts(read(target)) == marked
+    assert texts(read(target)) == [marked[0], '', '', *marked[1:3], '', '', marked[3]]
     red = [''.join(t.text or '' for t in r.iter(W + 't')) for r in read(target).iter(W + 'r') if r.find(f'{W}rPr/{W}color') is not None]
     assert red == ['תמונה ? קובץ 1']
     export_text(store, plain, preset='ben-yehuda')
-    assert plain.read_text('utf-8') == '\n\n'.join(marked) + '\n'
+    assert plain.read_text('utf-8') == '\n\n\n'.join([marked[0], '\n'.join(marked[1:3]), marked[3]]) + '\n'
     # Pictures that may not be published are not marked. Their captions are text and stay.
     export_docx(store, target, preset='ben-yehuda', pictures='none')
     export_text(store, plain, preset='ben-yehuda', pictures='none')

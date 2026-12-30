@@ -113,18 +113,23 @@ def test_the_window_imports_a_word_file_and_saves_it_corrected_with_the_list_in_
         report = api.import_transcription()
         assert report["suspects"] >= 4 and api.call("book_view")["typed_file"] is True
         strong = lambda: sum(page["strong"] for page in api.call("book_view")["pages"])
-        before = strong()
+        before, others = strong(), len(session._threads)
         assert api.preference("review_small", "loud") == {"error": "bad_change"}
         assert api.preference("review_small", "show")["review_small"] == "show"
         wait_for(lambda: strong() > before)  # the pointed poem's small differences join the strong ones
+        assert api.preference("review_niqqud", "after") == {"error": "bad_change"}
+        assert api.preference("review_niqqud", "hide")["review_niqqud"] == "hide"
+        api.preference("review_niqqud", "auto")
         api.preference("review_small", "after")
-        wait_for(lambda: strong() == before and not session._to_lay)
+        # Each change is marked behind the window's back. Saving has to wait for the last of them.
+        wait_for(lambda: strong() == before and not any(thread.is_alive() for thread in session._threads[others:]))
         api.preference("language", "en")
         assert api.preference("review_list", "pdf") == {"error": "bad_change"}
         assert api.preference("review_list", "text")["review_list"] == "text"
         answers[30] = str(tmp_path / "out" / "book.docx")
         (tmp_path / "out").mkdir()
         saved = api.export_typed()
+        assert "error" not in saved, saved
         assert saved["path"].endswith("book.docx") and saved["changes"].endswith("book - changes.txt")
         listed = (tmp_path / "out" / "book - changes.txt").read_text(encoding="utf-8").splitlines()
         assert listed[0] == "Page\tLine\tTyped\tAfter proofreading\tDecided by"
@@ -205,20 +210,23 @@ def test_changing_how_small_differences_are_marked_redraws_the_pages_and_keeps_t
     from heocr_proofreader.settings import Settings
 
     data = typed_file()
-    session = open_madeup(tmp_path, Settings(review_small="hide"), services=False)
+    session = open_madeup(tmp_path, Settings(review_small="hide", review_niqqud="hide"), services=False)
     try:
         review(session, data)  # the reviewer's five fixes are their own words now
         poem = session.store.book().pages[-1]
         small = lambda mark: [t.text for p in session.store.book().pages for t in session.store.text(p).tokens()
                               if t.why == "transcription_small" and t.mark == mark]
         assert small("soft") == small("strong") == []
-        session.settings.review_small = "after"
+        session.settings.review_niqqud = "show"
         assert poem in session.remark_transcription()
-        softly = small("soft")
-        assert softly and small("strong") == []
+        niqqud = small("soft")
+        assert niqqud and small("strong") == []
         session.settings.review_small = "show"
         session.remark_transcription()
-        assert small("strong") == softly
+        assert small("soft") == niqqud  # never before a difference in letters
+        session.settings.review_niqqud = "hide"
+        session.remark_transcription()
+        assert small("soft") == []
         fixed = {t.text for p in session.store.book().pages for t in session.store.text(p).tokens() if t.by == "user"}
         assert {"ספינה", "הישנות", "מַנְעוּל"} <= fixed
     finally:

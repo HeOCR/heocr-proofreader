@@ -51,8 +51,10 @@ class Settings:
     the pictures may not be published."""
     review_list: Literal["word", "csv", "text"] = "word"  # the list of changes beside it
     review_small: Literal["after", "show", "hide"] = "after"
-    """A typed word that differs from the print only in niqqud, punctuation or ו/י: marked softly, to look at after the
-    others; marked like any difference; or not marked."""
+    """A typed word that differs from the print only in punctuation: marked softly, to look at after the others; marked like
+    any difference; or not marked."""
+    review_niqqud: Literal["auto", "show", "hide"] = "auto"
+    """The same for a word that differs only in niqqud: marked softly on a pointed page only, on every page, or on none."""
 
     @property
     def library_folder(self) -> Path:

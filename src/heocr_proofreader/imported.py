@@ -2,9 +2,10 @@
 
 The transcription is the default: every word shows the transcription's version. Only where the transcription and the OCR
 disagree in letters is the place marked "strong", with the transcription's word first and the OCR's word second, so the
-proofreader steps through the suspects only. A difference only in niqqud, punctuation or full or defective spelling (ו, י) is
-a small one (why "transcription_small"): by the person's setting it is marked softly, to look at after the others ("after"),
-strongly ("show"), or not at all ("hide"). A word the proofreader already settled is never touched.
+proofreader steps through the suspects only; full or defective spelling (ו, י) is a difference in letters too. A difference only
+in punctuation or niqqud is a small one (why "transcription_small"): by the person's setting it is marked softly, to look at
+after the others ("after"), strongly ("show"), or not at all ("hide"). Niqqud has a setting of its own (``AUTO``). A word the
+proofreader already settled is never touched.
 
 Nothing here reads a file: ``clean`` works on text, ``apply`` on a page's draft.
 """
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import unicodedata
 from bisect import bisect_left
 from copy import deepcopy
 from dataclasses import replace
@@ -26,6 +28,8 @@ READER = "transcript"
 WHY = ("transcription", "transcription_missing", "transcription_extra", "transcription_small", "transcription_moved", "transcription_unread",
        "unclosed")
 SMALL = {"after": "soft", "show": "strong", "hide": ""}  # the mark of a small difference, by the setting
+AUTO = "auto"  # niqqud alone is marked softly on a pointed page, and not on one with little or none
+POINTED = .8  # of a page's words have niqqud: a pointed page
 
 _WORK_MARK = re.compile(r"&{3}[^\S\f]*")  # a form feed is a page break, and stays
 _QUOTE_MARK = re.compile(r"(?<![\w\u0590-\u05ff])(?:התחלהה|סוףף)(?![\w\u0590-\u05ff])[^\S\f]*")
@@ -87,8 +91,40 @@ _TOGETHER = 4  # so many words at most are one word, or a few others, in the oth
 
 def _house(words: str) -> str:
     """The words as any publisher would set them: which maqaf, dash, quotation mark or dots were chosen, and whether there are
-    spaces around a dash, is a convention of the typist or the printer and no mistake."""
-    return re.sub(r"\s*-\s*", "-", re.sub("-+", "-", words.translate(_CONVENTION)).replace("\'\'", '"')).strip()
+    spaces around a dash, is a convention of the typist or the printer and no mistake. The points of one letter may be stored
+    in any order."""
+    words = unicodedata.normalize("NFD", words).translate(_CONVENTION)
+    return re.sub(r"\s*-\s*", "-", re.sub("-+", "-", words).replace("\'\'", '"')).strip()
+
+
+def _bare(words: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", words) if not unicodedata.combining(c))
+
+
+def pointed(text: PageText) -> bool:
+    """Most of the words read from the page have niqqud. On a page with a few pointed words the readers often miss a single
+    point, or fill in the usual ones, so there a difference in niqqud says little."""
+    read = [_read_there(token) if _is_laid(token) else token.text
+            for line in text.lines if line.kind not in SKIP_KINDS for token in line.tokens]
+    read = [word for word in read if len(_key(word)) > 1]
+    return bool(read) and sum(_bare(word) != unicodedata.normalize("NFD", word) for word in read) >= POINTED * len(read)
+
+
+def small_kind(typed: str, read: str) -> str:
+    """How two words that say the same differ: "niqqud" (only in it), "punctuation" (with niqqud or without), or "" for not at all."""
+    if _house(typed) == _house(read):
+        return ""
+    return "niqqud" if _house(_bare(typed)) == _house(_bare(read)) else "punctuation"
+
+
+def difference(token: Token) -> str:
+    """The kind of a small difference that the transcription has here, also where it is not marked; "" for any other place."""
+    if not _is_laid(token) or len(token.choices) < 2:
+        return ""
+    typed, read = token.choices[0].text, token.choices[1].text
+    if token.why != "transcription_small" and (loose(typed) != loose(read) or _key(typed) != _key(read)):
+        return ""
+    return small_kind(typed, read)
 
 
 def _divided(mine: list[str], theirs: list[str], ends: list[bool]) -> list[tuple[int, int, int, int, bool]]:
@@ -286,27 +322,38 @@ def _read_there(token: Token) -> str:
     return token.choices[1].text if len(token.choices) > 1 else token.text
 
 
-def _small(token: Token, small: str) -> None:
-    """Mark the transcription's word by how it differs from the OCR's in niqqud, punctuation or ו/י only."""
+def _by_kind(text: PageText, small: str, niqqud: str) -> dict[str, str]:
+    """The mark of each kind of small difference on this page. ``niqqud`` "" goes as ``small`` does."""
+    if niqqud == AUTO:
+        niqqud = "after" if pointed(text) else "hide"
+    return {"punctuation": SMALL.get(small, ""), "niqqud": SMALL.get(niqqud or small, "")}
+
+
+def _small(token: Token, marks: dict[str, str]) -> None:
+    """Mark the transcription's word by how it differs from the OCR's in letters that ``loose`` leaves out, punctuation or niqqud."""
     if token.why not in ("", "transcription_small"):
         return  # a mark of another kind (an unclosed bracket) stays
     ocr = _read_there(token)
     if loose(ocr) == loose(token.text):  # else the same letters, divided into words in another way: judged when they were laid
-        token.why = "transcription_small" if _house(ocr) != _house(token.text) else ""
-    token.mark = SMALL.get(small, "") if token.why else ""
+        if _key(ocr) != _key(token.text):  # ו or י
+            token.mark, token.why = "strong", "transcription"
+            return
+        token.why = "transcription_small" if small_kind(token.text, ocr) else ""
+    token.mark = marks[small_kind(token.text, ocr) or "punctuation"] if token.why else ""
 
 
-def remark(text: PageText, small: str, *, integrity: bool = False) -> PageText:
-    """The page with its small differences marked in another way (``small``, as in ``apply``). Only marks change: no word, line
+def remark(text: PageText, small: str, *, niqqud: str = "", integrity: bool = False) -> PageText:
+    """The page with its small differences marked in another way (``small`` and ``niqqud``, as in ``apply``). Only marks change: no word, line
     or choice does. A new page is returned."""
     text = deepcopy(text)
+    marks = _by_kind(text, small, niqqud)
     was = {token.id: (token.mark, token.why) for token in text.tokens()}
     for token in text.tokens():
         if token.by == "user" or not _is_laid(token) or token.why not in ("", "transcription_small", "unclosed"):
             continue
         token.mark = ""
         token.why = "" if token.why == "unclosed" else token.why
-        _small(token, small)
+        _small(token, marks)
     _same_convention(text)
     if integrity:
         _unclosed(text)
@@ -332,23 +379,23 @@ def held(current: PageText) -> PageText:
     return text
 
 
-def _lay_word(token: Token, typed: str, ocr: str, small: str) -> None:
+def _lay_word(token: Token, typed: str, ocr: str, marks: dict[str, str]) -> None:
     """The typed word at the place where ``ocr`` is read now. "" is a word that the typist does not have, or none reads."""
     if not loose(typed or ocr):  # a dash or dots that only one of the two has
         _put(token, typed, ocr, "")
-        _small(token, small)
+        _small(token, marks)
     elif not typed:
         _put(token, "", ocr, "transcription_missing")
     elif not ocr:
         _put(token, typed, "", "transcription_extra")
     elif loose(typed) == loose(ocr):
         _put(token, typed, ocr, "")
-        _small(token, small)
+        _small(token, marks)
     else:
         _put(token, typed, ocr, "transcription")
 
 
-def _over_again(draft: PageText, before: PageText, small: str) -> PageText:
+def _over_again(draft: PageText, before: PageText, marks: dict[str, str]) -> PageText:
     """A new draft of a page that the transcription lies over already. The page stays as it was: its words, their order and its
     lines, all of them typed or the proofreader's. From the draft come the other choice and the marks of each place, and
     the words that nobody had read before: they are suspects, as words that the typist does not have. (Matching the whole
@@ -387,7 +434,7 @@ def _over_again(draft: PageText, before: PageText, small: str) -> PageText:
                         and loose(now_read) not in (loose(prior.choices[1].text), loose(prior.text))):
                     # "The file is right" was said of another reading: the word stays, and the place is open again.
                     token.by, token.settled_by, token.looked = "draft", "", False
-                    _lay_word(token, prior.text, now_read, small)
+                    _lay_word(token, prior.text, now_read, marks)
             elif _is_laid(prior):
                 typed = prior.choices[0].text
                 ocr = "" if found is None else found.text if found.by != "user" else found.choices[0].text if found.choices else ""
@@ -396,9 +443,9 @@ def _over_again(draft: PageText, before: PageText, small: str) -> PageText:
                 if _put_in(prior) and prior.id not in read:
                     pass  # it has no place of its own in the draft
                 elif prior.why in ("", "transcription_small", "transcription_moved") and ocr == _read_there(prior):
-                    _small(token, small)  # nothing new was read: also words divided in another way stay as they were judged
+                    _small(token, marks)  # nothing new was read: also words divided in another way stay as they were judged
                 else:
-                    _lay_word(token, typed, ocr, small)
+                    _lay_word(token, typed, ocr, marks)
                 token.looked = prior.looked and (prior.text, prior.why) == (token.text, token.why)
             elif found is not None:
                 token = replace(deepcopy(found), text=found.text or prior.text)
@@ -474,14 +521,15 @@ def _add_new(text: PageText, draft: PageText, new: set[str], was: set[str], coun
             last = token
 
 
-def apply(draft: PageText, transcription: str, *, integrity: bool = False, small: str = "hide",
+def apply(draft: PageText, transcription: str, *, integrity: bool = False, small: str = "hide", niqqud: str = "",
           before: PageText | None = None) -> PageText:
     """The page's draft with the transcription over it. A new draft is returned; the argument is not changed. ``small`` is
-    how a difference only in niqqud, punctuation or ו/י is marked: "after" (softly), "show" (strongly) or "hide". ``before`` is
+    how a difference only in punctuation is marked: "after" (softly), "show" (strongly) or "hide"; ``niqqud`` the same for one
+    only in niqqud, or ``AUTO``: by how much of the page is pointed. ``before`` is
     the page until now when this same transcription may lie over it already (the draft is then made from ``held(before)``)."""
-    text = deepcopy(draft)
+    text, marks = deepcopy(draft), _by_kind(draft, small, niqqud)
     if before is not None and text.lines and any(_is_laid(token) for token in before.tokens()):
-        text = _over_again(text, before, small)
+        text = _over_again(text, before, marks)
         _same_convention(text)
         if integrity:
             _unclosed(text)
@@ -514,7 +562,7 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
                 _put(mine[places[k]], theirs[j1 + k], mine[places[k]].text, "transcription")
         for i in places[paired:]:  # OCR words the transcription does not have
             if mine[i].by != "user":
-                _lay_word(mine[i], "", mine[i].text, small)
+                _lay_word(mine[i], "", mine[i].text, marks)
         if j1 + paired < j2:  # transcription words the OCR does not have: after the OCR word before them
             inserts.setdefault(i2 - 1, []).extend((word, "transcription_extra") for word in theirs[j1 + paired:j2])
 
@@ -528,7 +576,7 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
                     continue
                 if not _is_laid(mine[i]):
                     _put(mine[i], theirs[j], mine[i].text, "")
-                _small(mine[i], small)
+                _small(mine[i], marks)
             continue
         if tag == "replace":
             first, second = i1, j1
@@ -544,7 +592,7 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
                     else:
                         inserts.setdefault(a2 - 1, []).append((typed, ""))
                 if not convention:
-                    mine[a1].mark, mine[a1].why = SMALL.get(small, ""), "transcription_small"
+                    mine[a1].mark, mine[a1].why = marks["punctuation"], "transcription_small"
                 i1, j1 = a2, b2
         differ(i1, i2, j1, j2)
     for at in sorted(inserts, reverse=True):
@@ -560,7 +608,7 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
             token = Token(id=ident, text=word, box=box)
             _put(token, word, "", why if loose(word) else "")
             if why and not loose(word):
-                _small(token, small)
+                _small(token, marks)
             ti += 1
             line.tokens.insert(ti, token)
     _moved(text)

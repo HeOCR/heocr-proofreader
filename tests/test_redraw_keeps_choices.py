@@ -147,15 +147,15 @@ def test_marking_small_differences_in_another_way_changes_only_marks_and_keeps_u
     plain = lambda: [(line.id, line.kind, [(t.id, t.text, t.choices, t.by) for t in line.tokens]) for line in session.store.text(page).lines]
     marks = lambda: {t.mark for t in session.store.text(page).tokens() if t.why == "transcription_small"}
     before, seen = plain(), {}
-    for setting in ("show", "hide", "after"):
-        session.settings.review_small = setting
+    for setting in ("show", "hide"):
+        session.settings.review_niqqud = setting
         session.remark_transcription()
         assert plain() == before
         seen[setting] = marks()
-    assert seen == {"show": {"strong"}, "hide": {""}, "after": {"soft"}}
-    session.settings.review_small = "show"
+    assert seen == {"show": {"soft"}, "hide": {""}}
+    session.settings.review_niqqud = "show"
     session.remark_transcription()
     session.edit(page, {"do": "undo"})
-    assert word.text in words(session, page) and "אדום" not in words(session, page) and marks() == {"strong"}
+    assert word.text in words(session, page) and "אדום" not in words(session, page) and marks() == {"soft"}
     session.edit(page, {"do": "redo"})
-    assert "אדום" in words(session, page) and marks() == {"strong"}
+    assert "אדום" in words(session, page) and marks() == {"soft"}

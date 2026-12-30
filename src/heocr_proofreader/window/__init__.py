@@ -966,6 +966,7 @@ class Api:
             "by_pictures": self._settings.by_pictures,
             "review_list": self._settings.review_list,
             "review_small": self._settings.review_small,
+            "review_niqqud": self._settings.review_niqqud,
         }
 
     def preference(self, name: str, value: str | int) -> dict:
@@ -980,6 +981,7 @@ class Api:
             or name == "by_pictures" and value in ("mark", "picture", "none")
             or name == "review_list" and value in ("word", "csv", "text")
             or name == "review_small" and value in ("after", "show", "hide")
+            or name == "review_niqqud" and value in ("auto", "show", "hide")
         )
         if not allowed:
             return {"error": "bad_change"}
@@ -995,8 +997,8 @@ class Api:
             except OSError:
                 return {"error": "unreadable"}
             setattr(self._settings, name, value)
-            if name == "review_small" and self._session is not None:
-                self._session.settings.review_small = value
+            if name in ("review_small", "review_niqqud") and self._session is not None:
+                setattr(self._session.settings, name, value)
                 self._session.remark_soon()
             return self.preferences()
 

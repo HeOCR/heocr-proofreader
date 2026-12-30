@@ -84,3 +84,19 @@ def test_the_last_way_of_marking_chosen_is_the_one_laid(book):
     kept = {page: book.store.text(page) for page in PAGES}
     assert book.remark_transcription() == []  # nothing left to change
     assert {page: book.store.text(page) for page in PAGES} == kept
+
+
+def test_a_book_marked_by_other_settings_is_marked_anew_once_when_it_opens(book):
+    book.import_transcription(typed(book))
+    folder, now = book.store.folder, book._marks_now()
+    assert book.store.laid_marks() == now
+    book.close()
+    again = Session(Store(folder), Settings(), parts=parts(False))
+    assert again._to_lay == {}
+    again.close()
+    other = Session(Store(folder), Settings(review_niqqud="show"), parts=parts(False))
+    try:
+        wait_for(lambda: not other._to_lay and other.store.laid_marks() == other._marks_now())
+        assert other.store.laid_marks() != now
+    finally:
+        other.close()

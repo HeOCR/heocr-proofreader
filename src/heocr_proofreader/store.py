@@ -969,6 +969,14 @@ class Store:
         with self._lock:
             self._write(self._laid / "match.json", match, indent=None)
 
+    def laid_marks(self) -> dict | None:
+        """What the small differences of the typed text were marked by last."""
+        return self._if_there(self._laid / "marks.json")
+
+    def keep_laid_marks(self, marks: dict) -> None:
+        with self._lock:
+            self._write(self._laid / "marks.json", marks, indent=None)
+
     def typed_text(self) -> str:
         """The whole typed text that is laid over the pages."""
         return (self._laid / "book.txt").read_bytes().decode("utf-8")

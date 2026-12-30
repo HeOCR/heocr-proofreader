@@ -29,10 +29,13 @@ def test_the_transcription_is_the_default_and_only_disagreements_are_suspects():
     assert all(t.mark == '' for t in out.tokens() if t.text != 'הביח')  # the OCR's own doubts are not suspects
 
 
-def test_niqqud_punctuation_and_full_spelling_are_not_suspects():
-    out = imported.apply(page('בוקר טוב, חבר'), 'בֹּקֶר טוב חבר.')
+def test_niqqud_and_punctuation_are_not_suspects_and_full_spelling_is():
+    out = imported.apply(page('בקר טוב, חבר'), 'בֹּקֶר טוב חבר.')
     assert suspects(out) == []
     assert words(out) == ['בֹּקֶר', 'טוב', 'חבר.']
+    for small in ('hide', 'after'):
+        out = imported.apply(page('בוקר טוב, חבר'), 'בֹּקֶר טוב חבר.', small=small)
+        assert suspects(out) == [('בֹּקֶר', ['בֹּקֶר', 'בוקר'])]
 
 
 def test_a_missing_and_an_extra_word():
@@ -151,7 +154,7 @@ def marked(text):
 
 
 def test_a_small_difference_is_marked_by_the_setting_and_the_mark_follows_a_change_of_it():
-    draft = page('בוקר טוב, חבר שלי')
+    draft = page('בקר טוב, חבר שלי')
     after = imported.apply(draft, 'בֹּקֶר טוב חבר. שלי', small='after')
     assert marked(after) == {'בֹּקֶר': ('soft', 'transcription_small'), 'טוב': ('soft', 'transcription_small'),
                              'חבר.': ('soft', 'transcription_small')}  # niqqud, a comma less, a full stop more
@@ -161,11 +164,11 @@ def test_a_small_difference_is_marked_by_the_setting_and_the_mark_follows_a_chan
     hidden = imported.apply(shown, 'בֹּקֶר טוב חבר. שלי', small='hide')
     assert marked(hidden) == {w: ('', 'transcription_small') for w in ('בֹּקֶר', 'טוב', 'חבר.')}  # kept, so it can be shown again
     assert imported.apply(hidden, 'בֹּקֶר טוב חבר. שלי', small='after') == after
-    assert [c.text for c in after.lines[0].tokens[0].choices] == ['בֹּקֶר', 'בוקר']  # the print's word is the other choice
+    assert [c.text for c in after.lines[0].tokens[0].choices] == ['בֹּקֶר', 'בקר']  # the print's word is the other choice
 
 
 def test_small_marks_leave_a_settled_word_and_an_unclosed_bracket_alone():
-    draft = page('(בוקר טוב חבר')
+    draft = page('(בקר טוב חבר')
     draft.lines[0].tokens[1].by, draft.lines[0].tokens[1].text = 'user', 'טוב'
     out = imported.apply(draft, '(בֹּקֶר טוֹב חבר', integrity=True, small='show')
     assert marked(out)['(בֹּקֶר'][1] == 'transcription_small'
@@ -174,6 +177,32 @@ def test_small_marks_leave_a_settled_word_and_an_unclosed_bracket_alone():
     again = imported.apply(out, '(בֹּקֶר טוֹב חבר', integrity=True, small='hide')
     assert marked(again)['(בֹּקֶר'] == ('soft', 'unclosed')  # unmarked as small, so the integrity check may mark it
     assert marked(imported.apply(again, '(בֹּקֶר טוֹב חבר', integrity=True, small='show'))['(בֹּקֶר'] == ('soft', 'unclosed')
+
+
+def test_the_points_of_a_letter_in_another_order_are_no_difference():
+    typed, read = 'ת\u05bc\u05b4קרא', 'ת\u05b4\u05bcקרא'
+    assert typed != read
+    out = imported.apply(page(f'הספר {read} טוב'), f'הספר {typed} טוב', small='show')
+    assert not [t for t in out.tokens() if t.mark or t.why] and words(out)[1] == typed
+
+
+def test_the_kind_of_a_small_difference():
+    kinds = {t.text: imported.difference(t) for t in imported.apply(
+        page('ילד טוב, בגן שלום. ספר גדול'), 'יֶלֶד טוב בגן שָׁלום ספר גודל').tokens()}
+    assert kinds == {'יֶלֶד': 'niqqud', 'טוב': 'punctuation', 'בגן': '', 'שָׁלום': 'punctuation', 'ספר': '', 'גודל': ''}
+
+
+def test_niqqud_alone_is_marked_by_how_much_of_the_page_is_pointed():
+    bare, full = 'ילד קטן הלך אל הים, ושב', 'יֶלֶד קָטָן הָלַךְ אֶל הַיָּם, וְשָׁב'
+    for read, typed, seen in ((bare, bare.replace('קטן', 'קָטָן'), False), (full, full.replace('קָטָן', 'קָטָן'.replace('\u05b8', '\u05b7', 1)), True)):
+        assert imported.pointed(page(read)) is seen
+        typed = typed.replace(',', '')
+        out = imported.apply(page(read), typed, small='after', niqqud=imported.AUTO)
+        marks = {imported.difference(t): t.mark for t in out.tokens() if t.why}
+        assert marks == {'niqqud': 'soft' if seen else '', 'punctuation': 'soft'}
+        for niqqud, mark in (('after', 'soft'), ('hide', ''), (imported.AUTO, marks['niqqud'])):
+            again = imported.remark(out, 'hide', niqqud=niqqud)
+            assert {imported.difference(t): t.mark for t in again.tokens() if t.why} == {'niqqud': mark, 'punctuation': ''}
 
 
 def redrawn(change, draft_rows, transcription, **options):

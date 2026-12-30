@@ -9,7 +9,15 @@ function differencesShown() {
   return comparedPage() && !state.fullText;
 }
 
-// The page's differences in reading order: those still open, and those a person answered (here, or once for the whole book).
+// Letters and words come before punctuation, and niqqud alone comes last.
+const KINDS = ["letters", "punctuation", "niqqud"];
+
+function smallKind(token) {
+  return token.difference ?? (token.why === "unclosed" ? "punctuation" : "letters");
+}
+
+// The page's differences: those still open, and those a person answered (here, or once for the whole book). Each kind is in
+// reading order.
 function differences() {
   const open = new Map((state.view?.review?.places ?? []).map(place => [place.token, place.kind]));
   const hidden = new Set(state.view?.in_picture ?? []);
@@ -20,7 +28,90 @@ function differences() {
       && (token.by === "user" && token.settled_by === "word" || Boolean(token.review_source));
     return open.has(token.id) || answered
       ? [{token, line, number: index + 1, open: open.has(token.id), kind: open.get(token.id), typed, read}] : [];
+  })).sort((a, b) => KINDS.indexOf(smallKind(a.token)) - KINDS.indexOf(smallKind(b.token)));
+}
+
+// The places of a kind that is not listed now.
+function notListed(kind) {
+  // Of the lines: ``tokens()`` leaves out a mark that only the scan has once it isn't marked.
+  return lines().flatMap(line => line.tokens).filter(token => token.why === "transcription_small" && !token.mark && token.by !== "user" && token.difference === kind).length;
+}
+
+function kindShown(kind) {
+  if (kind === "punctuation") return state.reviewSmall !== "hide";
+  return state.reviewNiqqud === "show" || state.reviewNiqqud === "auto" && Boolean(state.view.pointed);
+}
+
+// The choice is for every page. Where "by the page" gives what the person asks for, niqqud goes back to that.
+async function toggleKind(kind) {
+  if (keepUnsavedEdit()) return;
+  const shown = kindShown(kind), pointed = Boolean(state.view.pointed);
+  const [name, value] = kind === "punctuation" ? ["review_small", shown ? "hide" : "after"]
+    : ["review_niqqud", shown === pointed ? shown ? "hide" : "show" : "auto"];
+  const settings = await request("preference", name, value);
+  state.reviewSmall = settings.review_small;
+  state.reviewNiqqud = settings.review_niqqud;
+  drawDifferences();
+}
+
+function drawKinds(found) {
+  const count = kind => found.filter(({token}) => smallKind(token) === kind).length;
+  const letters = el("span", t("diffKindLetters", {count: count("letters")}), "difference-kind");
+  const active = document.activeElement?.dataset?.kind;
+  $("differences-kinds").replaceChildren(letters, ...["punctuation", "niqqud"].map(kind => {
+    const shown = kindShown(kind);
+    const control = button(t(kind === "niqqud" ? "diffKindNiqqud" : "diffKindPunctuation", {count: count(kind) + notListed(kind)}),
+                           () => act(() => toggleKind(kind)), "difference-kind");
+    control.dataset.kind = kind;
+    control.setAttribute("aria-pressed", String(shown));
+    control.title = t(shown ? "diffKindHide" : "diffKindShow");
+    control.prepend(icon(shown ? "check" : "close"));
+    return control;
   }));
+  if (active) $("differences-kinds").querySelector(`[data-kind="${active}"]`)?.focus();
+  const niqqud = notListed("niqqud"), punctuation = notListed("punctuation");
+  const notes = [];
+  if (niqqud) {
+    notes.push(t(state.reviewNiqqud === "auto" ? niqqud === 1 ? "diffNiqqudOff1" : "diffNiqqudOff" : "diffNiqqudHidden", {count: niqqud}));
+  }
+  if (punctuation) notes.push(t("diffPunctuationHidden", {count: punctuation}));
+  $("differences-hidden").textContent = notes.join(" ");
+  $("differences-hidden").hidden = !notes.length;
+}
+
+function nextDifferenceAfter(id) {
+  const found = differences(), at = found.findIndex(({token}) => token.id === id);
+  const open = ({open, token}) => open && token.id !== id;
+  return found.slice(at + 1).find(open) ?? found.find(open);
+}
+
+// The word itself, cut from the scan: single points are too small to compare from across the window.
+function wordPicture(token) {
+  if (!token.box) return null;
+  const picture = el("div", "", "difference-picture");
+  picture.setAttribute("role", "img");
+  picture.setAttribute("aria-label", t("diffPicture"));
+  picture.dataset.box = JSON.stringify(token.box);
+  return picture;
+}
+
+function paintWordPictures() {
+  const image = $("image"), width = image.naturalWidth, height = image.naturalHeight;
+  for (const picture of $("differences-list").querySelectorAll(".difference-picture")) {
+    picture.hidden = !width;
+    if (!width) continue;
+    const [x0, y0, x1, y1] = JSON.parse(picture.dataset.box);
+    const tall = (y1 - y0) * height, pad = tall * .18;  // points stand above and below the letters
+    const scale = 64 / (tall + 2 * pad);
+    const cut = el("img");
+    cut.src = image.src;
+    cut.alt = "";
+    cut.style.width = `${width * scale}px`;
+    cut.style.left = `${-(x0 * width - pad) * scale}px`;
+    cut.style.top = `${-(y0 * height - pad) * scale}px`;
+    picture.style.width = `${((x1 - x0) * width + 2 * pad) * scale}px`;
+    picture.replaceChildren(cut);
+  }
 }
 
 function differenceKind({token, kind, typed, read}) {
@@ -28,7 +119,7 @@ function differenceKind({token, kind, typed, read}) {
   if (!typed || !read) return token.why || "strong";
   if (!typed.text) return "diffNotTyped";
   if (!read.text) return token.why === "transcription_moved" ? token.why : "diffNotRead";
-  if (token.why === "transcription_small") return "diffSmall";
+  if (token.difference) return token.difference === "niqqud" ? "diffNiqqud" : "diffPunctuation";
   const changed = [differenceFlags(typed.text, read.text), differenceFlags(read.text, typed.text)]
     .map(parts => parts.filter(([, other]) => other).length);
   return Math.max(...changed) <= 1 ? "diffLetter" : "diffWord";
@@ -132,7 +223,7 @@ function differenceCard(difference, index) {
   if (id === state.selected) card.setAttribute("aria-current", "true");
   const head = el("p", `${index + 1} · ${t("line", {number})} · ${t(differenceKind(difference))}`, "difference-head");
   if (!open) {
-    const said = el("span", t({read: "diffAnswerRead", typed: "diffAnswerTyped", other: "diffAnswerOther"}[given]), "difference-said");
+    const said = el("span", t({read: token.difference === "niqqud" ? "diffAnswerNiqqud" : "diffAnswerRead", typed: "diffAnswerTyped", other: "diffAnswerOther"}[given]), "difference-said");
     said.prepend(icon("check"));
     head.append(said);
   }
@@ -142,9 +233,11 @@ function differenceCard(difference, index) {
   // Read elsewhere on the page: to take the scan's side here would only remove the word.
   const moved = token.why === "transcription_moved";
   if (typed && read && !moved) facts.append(differenceFact("diffTyped", typed.text, read.text), differenceFact("diffRead", read.text, typed.text));
+  const niqqud = token.difference === "niqqud", picture = niqqud && wordPicture(token);
+  if (picture) row.append(picture);
   const answers = el("div", "", "difference-answers");
   if (typed && read && !moved) {
-    answers.append(answerButton("1", "diffTakeRead", given === "read",
+    answers.append(answerButton("1", niqqud ? "diffTakeNiqqud" : "diffTakeRead", given === "read",
                                 () => answerDifference(id, {do: "choose", token: id, choice_text: read.text})));
   }
   answers.append(unread
@@ -188,8 +281,12 @@ function drawDifferences() {
   const open = found.filter(difference => difference.open).length;
   $("differences-title").textContent = t(found.length === 1 ? "diffTitle1" : found.length ? "diffTitle" : "diffTitleNone", {count: found.length});
   $("differences-none").hidden = open > 0;
-  $("differences-none").textContent = t(state.view.page.state === "done" ? "pageIsDone" : found.length ? "diffAllHere" : "diffComparedOnly");
+  $("differences-none").textContent = t(state.view.page.state === "done" ? "pageIsDone" :
+    notListed("niqqud") + notListed("punctuation") ? found.length ? "diffAllListed" : "diffOthersNone"
+    : found.length ? "diffAllHere" : "diffComparedOnly");
+  drawKinds(found);
   list.replaceChildren(...found.map(differenceCard));
+  paintWordPictures();
   if (!inList) return;
   const again = [...list.children].find(row => row.dataset.difference === card);
   const target = typing ? again?.querySelector("#difference-input") : answer ? again?.querySelector(`[data-answer="${answer}"]`) : again;
@@ -265,9 +362,9 @@ async function answerDifference(id, change) {
     return;
   }
   if (state.otherWord) closeOtherWord();
-  const next = nextWordAfter(tokenById(id));
+  const next = nextDifferenceAfter(id);
   if (next) {
-    selectDifference(next.id);
+    selectDifference(next.token.id);
     return;
   }
   drawDifferences();
@@ -279,7 +376,7 @@ async function answerDifference(id, change) {
 async function nextDifference() {
   const open = differences().filter(difference => difference.open);
   if (open.length) {
-    selectDifference((nextWordAfter(currentToken()) ?? open[0].token).id);
+    selectDifference((nextDifferenceAfter(state.selected) ?? open[0]).token.id);
     return;
   }
   if (!differencesElsewhere()) {
@@ -293,7 +390,7 @@ async function nextDifference() {
     if (found && pages.findIndex(page => page.id === found.page) >= here) found = null;
   }
   if (found) {
-    await showPage(found.page, found.token);
+    await showPage(found.page);
     return;
   }
   state.book = await call("book_view");  // the last ones were answered by an answer given on another page

@@ -168,6 +168,8 @@ def _window_word(token: Token) -> dict:
             word[field] = dump(value)
     if token.by == "user":
         word["by"] = token.by
+    if kind := imported.difference(token):
+        word["difference"] = kind
     return word
 
 
@@ -183,6 +185,16 @@ def _window_text(text: PageText) -> dict:
     }
 
 
+def _full_text(text: PageText) -> dict:
+    """Every field of the text, and the kind of each small difference, as in ``_window_text``."""
+    full = dump(text)
+    for line, shown in zip(text.lines, full["lines"]):
+        for token, word in zip(line.tokens, shown["tokens"]):
+            if kind := imported.difference(token):
+                word["difference"] = kind
+    return full
+
+
 class Session:
     def __init__(self, store: Store, settings: Settings, notify: Notify = lambda event, data: None, parts: Parts | None = None) -> None:
         self.store, self.settings, self.parts = store, settings, parts or Parts()
@@ -193,6 +205,8 @@ class Session:
         self._laying = threading.Lock()  # one typed file, or one way of marking it, is laid over the book at a time
         self._remarks = 0
         self._to_lay: dict[str, bool] = dict.fromkeys(*store.laying())  # pages waiting for the typed text; True: imported now, False: marked anew
+        if not self._to_lay and store.has_transcription() and store.laid_marks() != self._marks_now():
+            self._to_lay = {page: False for page in store.book().pages if store.transcription(page) is not None}
         self._local: list[Reader] = list(self.parts.reading.local_readers())
         self._services: list[Reader] = list(self.parts.services.service_readers())
         self._started = now()  # this working session, for the history of finished pages
@@ -359,14 +373,14 @@ class Session:
         if patch is not None:
             rendered = {"patch": patch}
         else:
-            encode = _window_text if compact else dump
-            rendered = {"text": encode(text) if text else None}
+            rendered = {"text": (_window_text(text) if compact else _full_text(text)) if text else None}
         blank = self._can_finish_blank(page, text)
         details = dump(record)
         if blank:
             details["state"] = "ready"
         return {"page": details, "blank": blank, **rendered,
                 "reader_family_count": text.reader_family_count if text else 0, "compared": bool(text and imported.compared(text)),
+                "pointed": bool(text and imported.pointed(text)),
                 "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
                 "review": editing.page_review(text), "stats": editing.page_stats(text),
                 "continuation": self._continuation(page, text),
@@ -1110,6 +1124,9 @@ class Session:
                 changed.append(page)
             self._notify("laying", {"read": n, "pages": len(order)})
             self._closing.wait(.002)  # whoever waits for the book goes first
+        with self._lock:
+            if self.store.has_transcription() and not self._to_lay:
+                self.store.keep_laid_marks(self._marks_now())
         return changed
 
     @contextmanager
@@ -1153,13 +1170,23 @@ class Session:
         except (OSError, ValueError):
             traceback.print_exc()  # what is left stays on disk for the next time
 
+    def _small_marks(self) -> dict[str, str]:
+        """How small differences are marked now. "after" and "show" are one for niqqud: it never goes before letters."""
+        niqqud = getattr(self.settings, "review_niqqud", imported.AUTO)
+        return {"small": getattr(self.settings, "review_small", "hide"), "niqqud": "after" if niqqud == "show" else niqqud}
+
+    def _marks_now(self) -> dict:
+        """What the marks of small differences follow. A book marked by something else (an older version, or a setting changed
+        while it was closed) is marked anew when it opens."""
+        return {"kinds": 2, **self._small_marks()}
+
     def _remark(self, page: str) -> bool:
         """Mark the page's small differences by the setting. No word changes, and undo and redo stay, with the same marks."""
         part, text = self.store.transcription(page), self.store.text(page)
         if part is None or text is None or self.store.page(page).state == "done":
             return False
         def marked(one: PageText) -> PageText:
-            return imported.remark(one, getattr(self.settings, "review_small", "hide"), integrity=part[1])
+            return imported.remark(one, integrity=part[1], **self._small_marks())
         new = marked(text)
         if new == text:
             return False
@@ -1777,7 +1804,7 @@ class Session:
         draft.readings = sorted(good)
         if transcription is not None:
             draft = imported.apply(draft, transcription[0], integrity=transcription[1],
-                                   small=getattr(self.settings, "review_small", "hide"),
+                                   **self._small_marks(),
                                    before=None if imported_now else current_words)
         if page != self._visible:
             self._revotes.pop(page, None)

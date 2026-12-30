@@ -117,6 +117,9 @@ def test_the_window_imports_a_word_file_and_saves_it_corrected_with_the_list_in_
         assert api.preference("review_small", "loud") == {"error": "bad_change"}
         assert api.preference("review_small", "show")["review_small"] == "show"
         wait_for(lambda: strong() > before)  # the pointed poem's small differences join the strong ones
+        assert api.preference("review_niqqud", "after") == {"error": "bad_change"}
+        assert api.preference("review_niqqud", "hide")["review_niqqud"] == "hide"
+        api.preference("review_niqqud", "auto")
         api.preference("review_small", "after")
         wait_for(lambda: strong() == before and not session._to_lay)
         api.preference("language", "en")
@@ -205,20 +208,23 @@ def test_changing_how_small_differences_are_marked_redraws_the_pages_and_keeps_t
     from heocr_proofreader.settings import Settings
 
     data = typed_file()
-    session = open_madeup(tmp_path, Settings(review_small="hide"), services=False)
+    session = open_madeup(tmp_path, Settings(review_small="hide", review_niqqud="hide"), services=False)
     try:
         review(session, data)  # the reviewer's five fixes are their own words now
         poem = session.store.book().pages[-1]
         small = lambda mark: [t.text for p in session.store.book().pages for t in session.store.text(p).tokens()
                               if t.why == "transcription_small" and t.mark == mark]
         assert small("soft") == small("strong") == []
-        session.settings.review_small = "after"
+        session.settings.review_niqqud = "show"
         assert poem in session.remark_transcription()
-        softly = small("soft")
-        assert softly and small("strong") == []
+        niqqud = small("soft")
+        assert niqqud and small("strong") == []
         session.settings.review_small = "show"
         session.remark_transcription()
-        assert small("strong") == softly
+        assert small("soft") == niqqud  # never before a difference in letters
+        session.settings.review_niqqud = "hide"
+        session.remark_transcription()
+        assert small("soft") == []
         fixed = {t.text for p in session.store.book().pages for t in session.store.text(p).tokens() if t.by == "user"}
         assert {"ספינה", "הישנות", "מַנְעוּל"} <= fixed
     finally:

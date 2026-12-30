@@ -192,6 +192,8 @@ INLINE_ICONS
           <h2 id="differences-title"></h2>
           <button id="show-full-text" type="button" data-t="diffFullText"></button>
         </div>
+        <div id="differences-kinds" role="group" data-label="diffKinds"></div>
+        <p id="differences-hidden" class="quiet" hidden></p>
         <p id="differences-none" class="quiet" hidden></p>
         <ol id="differences-list"></ol>
       </div>
@@ -575,6 +577,14 @@ INLINE_ICONS
         <label><input type="radio" name="settingsReviewSmall" value="after"><span data-t="reviewSmallAfter"></span></label>
         <label><input type="radio" name="settingsReviewSmall" value="show"><span data-t="reviewSmallShow"></span></label>
         <label><input type="radio" name="settingsReviewSmall" value="hide"><span data-t="reviewSmallHide"></span></label>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend data-t="reviewNiqqud"></legend>
+      <div class="segmented" id="settings-review-niqqud">
+        <label><input type="radio" name="settingsReviewNiqqud" value="auto"><span data-t="reviewNiqqudAuto"></span></label>
+        <label><input type="radio" name="settingsReviewNiqqud" value="show"><span data-t="reviewNiqqudShow"></span></label>
+        <label><input type="radio" name="settingsReviewNiqqud" value="hide"><span data-t="reviewSmallHide"></span></label>
       </div>
     </fieldset>
     <fieldset>

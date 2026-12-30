@@ -83,7 +83,7 @@ def test_only_a_compared_page_of_a_typed_file_is_shown_so():
 def test_next_goes_to_the_pages_that_have_differences_and_then_to_the_export():
     run({**VIEW, "review": {"places": []}}, """
       const went = [];
-      globalThis.showPage = async (page, token) => { went.push([page, token]); };
+      globalThis.showPage = async page => { went.push(page); };
       globalThis.showExport = async () => { went.push("export"); };
       globalThis.drawStrip = globalThis.drawPrimary = () => {};
       globalThis.status = key => { went.push(key); };
@@ -98,7 +98,53 @@ def test_next_goes_to_the_pages_that_have_differences_and_then_to_the_export():
       await nextDifference();          // then an earlier one
       delete answers.p1;
       await nextDifference();          // the count was old: an answer settled it from another page
-      assert.deepEqual(went, ["export", ["p4", "t"], ["p1", "u"], "diffAllDone"]);
+      assert.deepEqual(went, ["export", "p4", "p1", "diffAllDone"]);
+    """)
+
+
+def small(ident, typed, read, kind, mark="soft"):
+    return word(ident, typed, typed, read, mark=mark, why="transcription_small", difference=kind)
+
+
+KINDS = {**VIEW, "pointed": False, "review": {"places": [
+    {"token": t, "kind": k, "line": "l1"} for t, k in (("dot", "soft"), ("point", "soft"), ("letter", "strong"))]},
+    "text": {"lines": [{"id": "l1", "tokens": [
+        small("dot", "טוב", "טוב,", "punctuation"), small("point", "יֶלֶד", "ילד", "niqqud"),
+        word("letter", "ספינח", "ספינח", "ספינה", mark="strong", why="transcription"),
+        small("off", "קָטָן", "קטן", "niqqud", ""), small("off2", "גן", "גן.", "punctuation", ""),
+        small("star", "", "*", "punctuation", "")]}]}}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node runs the list's script")
+def test_letters_come_first_and_niqqud_last():
+    run(KINDS, """
+      assert.deepEqual(differences().map(d => d.token.id), ["letter", "dot", "point"]);
+      assert.deepEqual(differences().map(differenceKind), ["diffLetter", "diffPunctuation", "diffNiqqud"]);
+      assert.equal(nextDifferenceAfter("letter").token.id, "dot");
+      assert.equal(nextDifferenceAfter("point").token.id, "letter");
+      assert.deepEqual([notListed("niqqud"), notListed("punctuation")], [1, 2]);
+    """)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node runs the list's script")
+def test_each_small_kind_has_a_switch_and_niqqud_goes_by_the_page():
+    run(KINDS, """
+      const asked = [];
+      globalThis.keepUnsavedEdit = () => false;
+      globalThis.drawDifferences = drawDifferences = () => {};
+      globalThis.request = async (_, name, value) => {
+        asked.push([name, value]);
+        return {review_small: state.reviewSmall, review_niqqud: state.reviewNiqqud, [name]: value};
+      };
+      state.reviewSmall = "after"; state.reviewNiqqud = "auto";
+      const shown = () => [kindShown("punctuation"), kindShown("niqqud")];
+      assert.deepEqual(shown(), [true, false]);
+      await toggleKind("niqqud"); assert.deepEqual(shown(), [true, true]);
+      await toggleKind("niqqud"); assert.deepEqual(shown(), [true, false]);
+      state.view.pointed = true; assert.deepEqual(shown(), [true, true]);
+      await toggleKind("niqqud"); assert.deepEqual(shown(), [true, false]);
+      await toggleKind("niqqud"); await toggleKind("punctuation"); assert.deepEqual(shown(), [false, true]);
+      assert.deepEqual(asked.map(([, value]) => value), ["show", "auto", "hide", "auto", "hide"]);
     """)
 
 
@@ -115,6 +161,11 @@ def test_a_page_says_that_it_was_compared_only_when_its_image_was_read(tmp_path)
         assert not any(page.get("compared") for page in session.book_view()["pages"])
         review(session, typed_file())
         assert all(page["compared"] for page in session.book_view()["pages"])
+        for page in session.book_view()["pages"]:  # the window gets a page both ways
+            kinds = [{word["id"]: word["difference"] for line in session.page_view(page["id"], compact)["text"]["lines"]
+                      for word in line["tokens"] if "difference" in word} for compact in (True, False)]
+            assert kinds[0] == kinds[1]
+        assert "niqqud" in kinds[0].values()  # the last page is the poem
         view = session.page_view("p0001r", True)
         assert view["compared"]
         text = session.store.text("p0001r")

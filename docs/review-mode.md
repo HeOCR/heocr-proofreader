@@ -50,7 +50,8 @@ Each is a choice the reviewer can change without a new version.
 
 | Question | Default | Where to change it |
 |---|---|---|
-| A difference only in niqqud, punctuation or ו/י | a soft mark, looked at after the others | Settings → Reviewing a typed file (soft, strong, none) |
+| A difference only in punctuation | a soft mark, looked at after the others | the switch above the list, or Settings → Reviewing a typed file (soft, strong, none) |
+| A difference only in niqqud | a soft mark on a page where most words are pointed, none on others | the switch above the list, or Settings (by the page, every page, none) |
 | The corrected file | the typed file itself, its styles kept; only changed letters are written | Settings → Reviewing a typed file |
 | The list of changes | Word table | Settings → Reviewing a typed file (Word, CSV, text) |
 
@@ -101,7 +102,9 @@ The scan can be a PDF, a choice of image files, or a folder of images (in the or
    with three answers: correct by the scan, the file is right, other. "Show the full text" brings the page's text and its word
    editor. After a page's last difference the main button goes to the next page that has any, and then to the export. A page
    with nothing left is listed as "checked by comparison", not as read: only the reviewer says that they read a page.
-2. The word editor calls the two sides "typed" and "print"; small differences follow the setting above.
+2. The word editor calls the two sides "typed" and "print"; small differences follow the settings above.
+   A difference in ו or י is one in letters. A difference only in niqqud asks to check the pointing against the scan, beside a
+   picture of the word: single points are often missed, and the print need not follow today's usual pointing.
    A change of that setting changes marks only, and undo still works after it.
 3. When another reading of a page comes in after the typed file was laid over it, the page keeps its words, their order and its
    lines: they are typed, or the reviewer's. The new reading only changes the other choice and the marks, and a word that

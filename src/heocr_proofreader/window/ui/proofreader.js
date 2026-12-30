@@ -554,6 +554,7 @@ function paintWordsOnScan() {
   frame.style.width = `${width * state.zoom}px`;
   $("image-tail").src = image.src;
   drawScanBand();
+  paintWordPictures();
   const fitted = `${state.page} ${Math.round(width)}`;
   if (fitted !== paintWordsOnScan.fitted || state.zoom === 1) showLineStarts(box[1]);
   paintWordsOnScan.fitted = fitted;
@@ -2102,8 +2103,8 @@ function openNote(token = null, existing = null) {
 
 function differenceFlags(text, other) {
   // Compare grapheme clusters, keeping the consonant and its points together.
-  const a = Array.from(segments.segment(text), item => item.segment);
-  const b = Array.from(segments.segment(other), item => item.segment);
+  const parts = word => Array.from(segments.segment(word.normalize("NFD")), item => item.segment);
+  const a = parts(text), b = parts(other);
   let head = 0;
   let tail = 0;
   while (head < Math.min(a.length, b.length) && a[head] === b[head]) head += 1;
@@ -2761,7 +2762,7 @@ function drawSettings() {
   custom.querySelector("span").textContent = field.value;
   for (const [id, value] of [["settings-face", root.dataset.face], ["settings-size", String(state.textSize)],
     ["settings-language", state.language], ["settings-review-file", state.reviewFile], ["settings-review-list", state.reviewList],
-    ["settings-review-small", state.reviewSmall]]) {
+    ["settings-review-small", state.reviewSmall], ["settings-review-niqqud", state.reviewNiqqud]]) {
     for (const radio of $(id).querySelectorAll("input")) radio.checked = radio.value === value;
   }
 }
@@ -3464,6 +3465,10 @@ $("settings-review-small").onchange = event => act(async () => {
   state.reviewSmall = (await request("preference", "review_small", event.target.value)).review_small;
   drawSettings();
 });
+$("settings-review-niqqud").onchange = event => act(async () => {
+  state.reviewNiqqud = (await request("preference", "review_niqqud", event.target.value)).review_niqqud;
+  drawSettings();
+});
 $("settings-review-list").onchange = event => act(async () => {
   state.reviewList = (await request("preference", "review_list", event.target.value)).review_list;
   drawSettings();
@@ -3883,6 +3888,7 @@ async function ready() {
     state.byPictures = settings.by_pictures;
     state.reviewList = settings.review_list;
     state.reviewSmall = settings.review_small;
+    state.reviewNiqqud = settings.review_niqqud;
     $("updates-ask").hidden = state.updates !== "unasked";
     if (state.updates === "yes") checkForUpdate();
     // The app can stay open for days. GitHub is still asked once a day at most (updates.check).

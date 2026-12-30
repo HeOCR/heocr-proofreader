@@ -419,3 +419,54 @@ def test_a_part_of_the_book_knows_the_page_numbers_beside_it(tmp_path, monkeypat
         assert part.any_text(pages[0]).lines
     finally:
         api._stop()
+
+
+@pytest.fixture
+def held(tmp_path, monkeypatch):
+    """A window whose typed text is being marked anew, and stops at the first page until it is let go."""
+    from heocr_proofreader import typed_word
+    from typed_fixture import typed_file
+
+    api, session = opened(tmp_path, monkeypatch, tmp_path / "book.docx")
+    typed = typed_word.read(typed_file())
+    session.import_transcription(typed.text, typed=typed, typed_file=typed_file())
+    go, notify = Event(), session._notify
+    monkeypatch.setattr(session, "_notify", lambda name, data: (name == "laying" and go.wait(20), notify(name, data)))
+    session.remark_soon()
+    wait_for(lambda: session._to_lay)
+    answers = []
+    saving = Thread(target=lambda: answers.append(api.export_typed()))
+    saving.start()
+    wait_for(api._exporting.locked)
+    try:
+        yield SimpleNamespace(api=api, session=session, go=go, saving=saving, answers=answers, target=tmp_path / "book.docx")
+    finally:
+        go.set()
+        saving.join(20)
+        api._stop()
+
+
+def test_a_file_asked_for_while_the_typed_text_is_marked_anew_is_saved_after_it(held):
+    held.saving.join(.3)
+    assert held.saving.is_alive() and not held.target.exists()
+    held.go.set()
+    held.saving.join(20)
+    assert held.answers[0]["path"] == str(held.target) and held.target.exists() and not held.session._to_lay
+
+
+def test_such_a_file_can_be_cancelled_before_it_is_begun(held):
+    held.saving.join(.3)
+    held.api.cancel_export()
+    held.saving.join(20)
+    assert held.answers == [{"error": "export_cancelled"}] and not held.target.exists()
+
+
+def test_nobody_waits_for_pages_that_are_not_being_laid(tmp_path, monkeypatch):
+    api, session = opened(tmp_path, monkeypatch, tmp_path / "book.docx")
+    try:
+        session._to_lay = {session.store.book().pages[0]: False}
+        assert api.export_text() == {"error": "txt_extension"}
+        assert api.export_word() == {"error": "laying"} and not (tmp_path / "book.docx").exists()
+    finally:
+        session._to_lay = {}
+        api._stop()

@@ -1201,7 +1201,17 @@ class Api:
                 if self._session is not session or self._closing.is_set():
                     return {"error": "bad_change"}
             try:
-                result = write()
+                while True:
+                    try:
+                        result = write()
+                        break
+                    except PartError as error:
+                        # The typed text is still being laid, or marked anew after a setting was changed: the file is saved after it.
+                        if error.code != "laying" or not session.wait_for_laying(self._export_cancelled):
+                            raise
+                    self._export_progress(0)  # raises when the person cancelled meanwhile
+                    if self._closing.is_set() or self._session is not session:
+                        return {"error": "bad_change"}
             except PartError as error:
                 return {"error": error.code}
             except OSError:

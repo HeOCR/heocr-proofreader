@@ -1142,6 +1142,13 @@ class Session:
         if self._to_lay:
             raise PartError("laying")
 
+    def wait_for_laying(self, cancelled: threading.Event) -> bool:
+        """Wait until nobody lays the typed text any more. False when pages are left that nobody is working on."""
+        idle = 0
+        while self._to_lay and idle < 20 and not self._closing.is_set() and not cancelled.wait(.05):
+            idle = 0 if self._laying.locked() else idle + 1  # who is about to begin has a second
+        return idle < 20
+
     def _lay_rest(self) -> None:
         """The book was closed while a typed file was laid over it: go on with the pages left."""
         try:

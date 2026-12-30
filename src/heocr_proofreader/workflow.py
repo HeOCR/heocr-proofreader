@@ -1803,7 +1803,9 @@ class Session:
             current_words = None  # typed text on an image that nobody had read: nothing of it was decided
         else:
             current_words = current
-        known = imported.held(current_words) if current_words and transcription is not None and not imported_now else current_words
+        anew = transcription is not None and not imported_now and current_words is not None and imported.untouched(current_words)
+        known = (None if anew else imported.held(current_words) if current_words and transcription is not None and not imported_now
+                 else current_words)
         draft = (self.parts.deciding.decide(page, good, self._print(page), weights, known, **self._folio_hint(page)) if good
                  else PageText(page))
         if current:
@@ -1812,7 +1814,9 @@ class Session:
         if transcription is not None:
             draft = imported.apply(draft, transcription[0], integrity=transcription[1],
                                    **self._small_marks(),
-                                   before=None if imported_now else current_words)
+                                   before=None if imported_now or anew else current_words)
+            if anew:
+                imported.seen_before(draft, current_words)
         if page != self._visible:
             self._revotes.pop(page, None)
         if self.store.text_stamp(page) != stamp:

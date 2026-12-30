@@ -97,6 +97,39 @@ def _house(words: str) -> str:
     return re.sub(r"\s*-\s*", "-", re.sub("-+", "-", words).replace("\'\'", '"')).strip()
 
 
+def _alike(typed: str, read: str) -> bool:
+    """The typed words say what was read, but for a convention or a sign that the readers often get wrong: a run of dots counts as three,
+    a slash is read as an upright line or not at all. Between verses quoted in a row the typist may put a space before the slash;
+    one that is printed there and not typed is a mistake."""
+    if typed == read:
+        return True
+    typed, read = _house(typed), re.sub(r"\.{2,}", "...", _house(read)).replace("|", "/")
+    if typed == read:
+        return True
+    if "/" not in typed:
+        return False
+    if "/" not in read:
+        return " ".join(typed.replace("/", " ").split()) == read
+    apart = [[bool(space) for space in re.findall(r"(\s*)/", words)] for words in (typed, read)]
+    return (re.sub(r"\s+/", "/", typed) == re.sub(r"\s+/", "/", read)
+            and not any(printed and not space for space, printed in zip(*apart)))
+
+
+def _are_words(text: str) -> bool:
+    from heocr_proofreader.deciding._doubt import _known, unpointed
+
+    words = [re.sub(r"[\W_]", "", unpointed(word)) for word in re.split(r"[\s-]+", text.translate(_CONVENTION)) if _key(word)]
+    return bool(words) and all(len(word) > 1 and _known(word) for word in words)
+
+
+def _only_spaces(typed: str, read: str) -> bool:
+    """The reader joined words, or broke one: the letters are the same, and only as typed are they words."""
+    one, other = ("".join(_house(_bare(words)).split()) for words in (typed, read))
+    if one != other or re.search(r"[^\W\u05d0-\u05ea]", one):  # only Hebrew: a word in another language is in no list here
+        return False
+    return _house(_bare(typed)) == _house(_bare(read)) or _are_words(typed) and not _are_words(read)
+
+
 def _bare(words: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFD", words) if not unicodedata.combining(c))
 
@@ -112,9 +145,9 @@ def pointed(text: PageText) -> bool:
 
 def small_kind(typed: str, read: str) -> str:
     """How two words that say the same differ: "niqqud" (only in it), "punctuation" (with niqqud or without), or "" for not at all."""
-    if _house(typed) == _house(read):
+    if _alike(typed, read):
         return ""
-    return "niqqud" if _house(_bare(typed)) == _house(_bare(read)) else "punctuation"
+    return "niqqud" if _alike(_bare(typed), _bare(read)) else "punctuation"
 
 
 def difference(token: Token) -> str:
@@ -128,8 +161,9 @@ def difference(token: Token) -> str:
 
 
 def _divided(mine: list[str], theirs: list[str], ends: list[bool]) -> list[tuple[int, int, int, int, bool]]:
-    """Where the same letters are divided into words in another way around a hyphen or a dash: (from, to in ``mine``, from, to in
-    ``theirs``, whether that is only a convention). ``ends``: the words of ``mine`` that end a printed line."""
+    """Where the same letters are divided into words in another way around a hyphen or a dash, or because the reader lost a space or put one
+    in: (from, to in ``mine``, from, to in ``theirs``, whether that is only a convention). ``ends``: the words of ``mine`` that end a
+    printed line."""
     found = []
     keys, other = [loose(w) for w in mine], [loose(w) for w in theirs]
     ways = sorted(((a, b) for a in range(1, _TOGETHER + 1) for b in range(1, _TOGETHER + 1) if a != b), key=sum)
@@ -145,8 +179,9 @@ def _divided(mine: list[str], theirs: list[str], ends: list[bool]) -> list[tuple
             # a word that the printed line broke, typed whole
             whole = "".join(re.sub("-$", "", w.translate(_CONVENTION)) if ends[i + k] and k < a - 1 else w + " "
                             for k, w in enumerate(mine[i:i + a]))
-            if "-" in (print_ + typed).translate(_CONVENTION):
-                found.append((i, i + a, n, n + b, _house(typed) in (_house(print_), _house(whole))))
+            spaces = _only_spaces(typed, print_)
+            if spaces or "-" in (print_ + typed).translate(_CONVENTION):
+                found.append((i, i + a, n, n + b, spaces or _house(typed) in (_house(print_), _house(whole))))
                 i, j = i + a, n + b
                 continue
         i += 1
@@ -280,7 +315,7 @@ def _same_convention(text: PageText) -> None:
             for start in range(max(0, at - size + 1), at + 1):
                 near = row[start:start + size]
                 if (all(t.by != "user" and _is_laid(t) and t.why in ("", "transcription_small") for t in near)
-                        and _house(" ".join(t.text for t in near)) == _house(" ".join(_read_there(t) for t in near))):
+                        and _alike(" ".join(t.text for t in near if t.text), " ".join(w for t in near if (w := _read_there(t))))):
                     for t in near:
                         t.mark = t.why = ""
 
@@ -359,6 +394,22 @@ def remark(text: PageText, small: str, *, niqqud: str = "", integrity: bool = Fa
         _unclosed(text)
     for token in text.tokens():
         token.looked = token.looked and was[token.id][1] == token.why
+    return text
+
+
+def untouched(text: PageText) -> bool:
+    """The transcription lies over the page, and nobody changed anything there since. When one more reader has read the page, the typed
+    text can then be laid anew. (Laid over what the first reader saw, pieces of a word that the next one reads whole would stay.)"""
+    return (any(_is_laid(token) for token in text.tokens())
+            and not (text.shaped or text.notes or text.pictures or text.repeat_answers or any(line.by == "user" for line in text.lines))
+            and not any(token.by == "user" or token.settled_by or token.review_source for token in text.tokens()))
+
+
+def seen_before(text: PageText, before: PageText) -> PageText:
+    """The places that the proofreader has seen already, and that are marked as they were."""
+    looked = {(token.id, token.text, token.why) for token in before.tokens() if token.looked}
+    for token in text.tokens():
+        token.looked = token.looked or (token.id, token.text, token.why) in looked
     return text
 
 
@@ -456,7 +507,7 @@ def _over_again(draft: PageText, before: PageText, marks: dict[str, str]) -> Pag
             line.tokens.append(token)
         lines.append(line)
     text = replace(draft, lines=lines)
-    _add_new(text, draft, {token.id for token in new} - taken, was, counted)
+    _add_new(text, draft, {token.id for token in new} - taken, was, counted, marks)
     text.lines = [line for line in text.lines if line.tokens]
     renumber(text.lines)
     _heads(text, [li for li, line in enumerate(text.lines) if line.kind not in SKIP_KINDS], {line.id for line in before.lines})
@@ -484,7 +535,8 @@ def _read_at_last(before: PageText, fresh: dict[str, Token], new: list[Token], d
     return {ident: token for ident, token in found.items() if ident not in order or abs(order[ident] - order[token.id]) <= 2}
 
 
-def _add_new(text: PageText, draft: PageText, new: set[str], was: set[str], counted: bool) -> None:
+def _add_new(text: PageText, draft: PageText, new: set[str], was: set[str], counted: bool,
+             marks: dict[str, str]) -> None:
     """Put the words read for the first time (``new``) where the draft has them, after the word before them."""
     home = {token.id: line for line in text.lines for token in line.tokens}
     known = {line.id: line for line in text.lines}
@@ -504,7 +556,7 @@ def _add_new(text: PageText, draft: PageText, new: set[str], was: set[str], coun
             if head:
                 token = _as_read(token)
             elif token.text:
-                _put(token, "", token.text, "transcription_missing")
+                _lay_word(token, "", token.text, marks)
             if place is None:  # a line that nobody had read
                 place = replace(deepcopy(source), tokens=[])
                 at = next((n for n, line in enumerate(text.lines) if last is not None and line is home[last.id]), -1)
@@ -519,6 +571,29 @@ def _add_new(text: PageText, draft: PageText, new: set[str], was: set[str], coun
                 place.tokens.insert(0, token)
             home[token.id] = place
             last = token
+
+
+def _whole_lines(steps: list[tuple[str, int, int, int, int]], mine: list[str], ends: list[bool],
+                 outer: list[bool]) -> list[tuple[str, int, int, int, int]]:
+    """The steps of a comparison, with a gap in the typed text moved to where whole printed lines are missing. Of "take it, / leave
+    it" and a typed "take it", the second line is missing, not "it, / leave". ``outer``: the words in lines that would be taken for the
+    page's head or foot if none of them were typed (``_heads``); no gap is moved there, where nobody would see it."""
+    steps = [list(step) for step in steps]
+    for before, gap, after in zip(steps, steps[1:], steps[2:]):
+        if (before[0], gap[0], after[0]) != ("equal", "delete", "equal"):
+            continue
+        start, end = gap[1:3]
+        up = down = 0
+        while up < start - before[1] - 1 and mine[start - up - 1] == mine[end - up - 1]:
+            up += 1
+        while down < after[2] - end - 1 and mine[start + down] == mine[end + down]:
+            down += 1
+        by = next((n for n in sorted(range(-up, down + 1), key=abs)
+                   if ends[start + n - 1] and ends[end + n - 1] and not any(outer[start + n:end + n])), 0)
+        for step, places in ((before, (2, 4)), (gap, (1, 2, 3, 4)), (after, (1, 3))):
+            for place in places:
+                step[place] += by
+    return [tuple(step) for step in steps]
 
 
 def apply(draft: PageText, transcription: str, *, integrity: bool = False, small: str = "hide", niqqud: str = "",
@@ -547,6 +622,8 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
     matcher = difflib.SequenceMatcher(None, [loose(word) for _, _, word in slots], [loose(w) for w in theirs], autojunk=False)
     inserts: dict[int, list[tuple[str, str]]] = {}  # after which place, the typed words and why they are marked
     ends = [ti == len(text.lines[li].tokens) - 1 for li, ti, _ in slots]
+    rows = sorted({li for li, _, _ in slots})
+    outer = [li in rows[:2] + rows[-2:] for li, _, _ in slots]
     existing = {t.id for t in text.tokens()}
 
     def differ(i1: int, i2: int, j1: int, j2: int) -> None:
@@ -566,7 +643,7 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
         if j1 + paired < j2:  # transcription words the OCR does not have: after the OCR word before them
             inserts.setdefault(i2 - 1, []).extend((word, "transcription_extra") for word in theirs[j1 + paired:j2])
 
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+    for tag, i1, i2, j1, j2 in _whole_lines(matcher.get_opcodes(), [loose(word) for _, _, word in slots], ends, outer):
         if tag == "equal":
             for i, j in zip(range(i1, i2), range(j1, j2)):
                 if mine[i].by == "user":

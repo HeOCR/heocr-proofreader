@@ -47,6 +47,7 @@ with the transcription's word first and the OCR's second; the word's crop from t
 and Next steps through the suspects only; the editor calls the two sides "typed" and "print". A difference only in niqqud
 or punctuation is not a suspect (a ו or י more or less is a difference in letters): by Settings → "Reviewing a typed file" it gets a soft mark, to look
 at after the others (default), a strong mark like any difference, or none. A change of that setting marks the open book again.
+What the readers often get wrong is no difference: a run of dots read unevenly, a slash not read, two Hebrew words read as one.
 Words the proofreader already settled are never touched. The export is the proofreading-ready export.
 
 A Word file is cut into pages at its page breaks, or without any at the words highlighted light blue (the first words of each

@@ -105,7 +105,13 @@ def _with_points(word: str, pointed: str) -> str:
     return ''.join(result)
 
 
+def _straight(text: str) -> str:
+    """A low mark was seen on the scan. A reader that gives the usual straight one has read the same mark."""
+    return text.replace('„', '"')
+
+
 def _disagreement(values: list[str]) -> str:
+    values = [_straight(value) for value in values]
     if len({_form(value) for value in values}) < 2:
         return ''
     letters = {_letters(value) for value in values}
@@ -887,6 +893,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             winner = vote_niqqud(winner, forms, weights)
             if not paste_conflict:
                 winner = _boxed_punctuation(winner, vals)
+        winner = next((c.text for c in choices if '„' in c.text and _straight(c.text) == _straight(winner)), winner)
         choices.sort(key=lambda c: c.text != winner)
         readings_by_family = [value for value, _ in votes.values()]
         why = 'paste_disagrees' if paste_conflict else _disagreement(readings_by_family)
@@ -923,7 +930,7 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
         # malformed letters. Never manufacture a pointed form from a guess.
         if (not mark and winner and line.kind != 'page_number'
                 and not (line.kind == 'footnote' and winner == line.note)):
-            signs = {re.sub(r"""[^־–—׳״'"-]""", '', choice.text) for choice in choices if choice.readers}
+            signs = {re.sub(r"""[^־–—׳״'"-]""", '', _straight(choice.text)) for choice in choices if choice.readers}
             if len(signs) > 1:
                 mark, why, cause = 'soft', 'checkSigns', 'punctuation'
             elif two_local and len(families) == 1 and word_evidence(winner, english=slot['line'] in english) == 'signs':

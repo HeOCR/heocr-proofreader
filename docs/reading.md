@@ -104,7 +104,9 @@ known words. Other small type on its side is not read.
 Three or more columns with a title over each, as on the contents page of a magazine (`reading/_titled.py`), are read one after the other:
 a title, its rows, then the next column. The titles are headings, and the number under a column stays in the text, because it is the page
 where the piece begins. A large first letter (`reading/_initials.py`) joins the word beside it. When nobody read it, it is
-looked for on the scan and read in front of its row. In wide prose with an uneven left edge,
+looked for on the scan and read in front of its row.
+An opening quotation mark that stands low, „, is seen on the scan (`reading/_low_quotes.py`): the readers give it as a straight one or
+leave it out. In wide prose with an uneven left edge,
 a row much shorter than the two at each side of it ends a paragraph when it ends a sentence.
 
 In old type a row with few words has wide spaces, and the readers can take it for two rows or more. On a page with two columns of prose set

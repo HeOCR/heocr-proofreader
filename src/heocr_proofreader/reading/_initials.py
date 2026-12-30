@@ -7,7 +7,7 @@ from statistics import median
 from PIL import Image, ImageOps
 
 from heocr_proofreader.model import Line, Word
-from heocr_proofreader.reading._coverage import _components
+from heocr_proofreader.reading._coverage import _components, ink_boxes
 
 _LETTER = re.compile('[א-ת]')
 
@@ -86,7 +86,7 @@ def find_initials(gray, lines, recognize) -> None:
         return
     normal, (width, height) = median(rows), gray.size
     found = []
-    for left, top, right, bottom in (box for box, _ in _components(gray)):
+    for left, top, right, bottom in ink_boxes(gray):
         high, wide = (bottom - top) / height / normal, (right - left) / (bottom - top)
         box = left / width, top / height, right / width, bottom / height
         if not (1.4 <= high <= 4.5 and .3 <= wide <= 1.4) or any(

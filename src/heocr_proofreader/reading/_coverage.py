@@ -55,6 +55,13 @@ def _components(image):
     return list(boxes.values())
 
 
+def ink_boxes(gray):
+    """The bounds of the ink on a page. It takes a while, so the picture keeps them for whoever asks next."""
+    if not hasattr(gray, 'ink_boxes'):
+        gray.ink_boxes = [box for box, _ in _components(gray)]
+    return gray.ink_boxes
+
+
 def _union(a, b):
     return min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])
 

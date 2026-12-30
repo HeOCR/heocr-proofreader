@@ -7,7 +7,6 @@ from dataclasses import replace
 import pytest
 
 from heocr_proofreader import typed_word
-from heocr_proofreader.model import Choice
 from heocr_proofreader.parts import PartError
 from support import all_read, open_madeup, wait_for
 from typed_fixture import typed_file
@@ -163,21 +162,25 @@ def test_marking_small_differences_in_another_way_changes_only_marks_and_keeps_u
     assert "אדום" in words(session, page) and marks() == {"soft"}
 
 
-def test_a_word_that_the_first_reader_broke_leaves_no_piece_when_the_next_one_reads_it_whole(session):
-    lay(session)
+def test_half_a_word_that_only_the_second_reader_sees_is_not_a_missing_word(session):
+    """The print breaks a word at the end of a line, and the first reader sees only its second half."""
     page = session.store.book().pages[0]
-    text, readings = session.store.text(page), session.store.readings(page)
-    marked = [(token.text, token.why) for token in text.tokens() if token.why]
-    line, broken = next((line, token) for line in text.lines if line.kind == "text" for token in line.tokens
-                        if not token.why and token.text.isalpha() and len(token.text) > 4)
-    at = line.tokens.index(broken)
-    piece = replace(deepcopy(broken), id="piece", text="", choices=[replace(broken.choices[0], text=""), Choice(broken.text[-3:], ["heocr"])],
-                    mark="strong", why="transcription_missing")
-    broken.choices = [broken.choices[0], Choice(broken.text[:-3] + "-", ["heocr"])]
-    broken.mark, broken.why = "strong", "transcription"
-    line.tokens.insert(at + 1, piece)
-    text.readings = text.readings[:1]
-    session.store.save_text(text)
+    lay(session)
+    marked = [(token.text, token.why) for token in session.store.text(page).tokens() if token.why]
+    whole, half = [], []
+    for reading in session.store.readings(page).values():
+        text = [line for line in reading.lines if line.kind == "text"]
+        at = next(n for n, line in enumerate(text[:-1]) if len(line.words) > 3 and len(line.words[-1].text) > 4)
+        word = text[at].words[-1]
+        text[at].words[-1] = replace(word, text=word.text[:2] + "-")
+        text[at + 1].words.insert(0, replace(text[at + 1].words[0], text=word.text[2:]))
+        whole.append(reading)
+        half.append(deepcopy(reading))
+        [line for line in half[-1].lines if line.kind == "text"][at].words.pop()
+    for reading in half:
+        session.store.save_reading(page, reading)
+    session._draft(page, imported_now=True)
+    for reading in whole:
+        session.store.save_reading(page, reading)
     session._draft(page)
     assert [(token.text, token.why) for token in session.store.text(page).tokens() if token.why] == marked
-    assert session.store.readings(page) == readings

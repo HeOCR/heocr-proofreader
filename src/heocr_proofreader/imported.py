@@ -23,7 +23,8 @@ from heocr_proofreader.model import Choice, PageText, TextLine, Token, renumber
 
 SKIP_KINDS = ("running_head", "page_number")
 READER = "transcript"
-WHY = ("transcription", "transcription_missing", "transcription_extra", "transcription_small", "transcription_unread", "unclosed")
+WHY = ("transcription", "transcription_missing", "transcription_extra", "transcription_small", "transcription_moved", "transcription_unread",
+       "unclosed")
 SMALL = {"after": "soft", "show": "strong", "hide": ""}  # the mark of a small difference, by the setting
 
 _WORK_MARK = re.compile(r"&{3}[^\S\f]*")  # a form feed is a page break, and stays
@@ -237,6 +238,38 @@ def _same_convention(text: PageText) -> None:
                         t.mark = t.why = ""
 
 
+def _put_in(token: Token) -> bool:
+    """A typed word that was put between the places that were read."""
+    return token.id.startswith("tx-") and len(token.choices) > 1
+
+
+def _moved(text: PageText) -> None:
+    """A passage that was read in one place and typed in another is not missing. Mostly the page was read across two columns; the
+    typist may also have put a paragraph in the wrong place, so its first word has a soft mark."""
+    row = [t for line in text.lines if line.kind not in SKIP_KINDS for t in line.tokens if t.by != "user"]
+    lost = [t for t in row if t.why == "transcription_missing"]
+    extra = [t for t in row if t.why == "transcription_extra"]
+    blocks = difflib.SequenceMatcher(None, [loose(_read_there(t)) for t in lost], [loose(t.text) for t in extra],
+                                     autojunk=False).get_matching_blocks()
+    a = b = 0  # after the passage found before this one
+    for i, j, size in blocks:
+        if size < RUN:
+            continue
+        near = 0 < a and i - a <= RUN and j - b <= RUN  # a word or two between them were misread, or typed wrong
+        if near and i - a == j - b:
+            for there, typed in zip(lost[a:i], extra[b:j]):
+                typed.choices[1:], typed.box, typed.exact = [Choice(_read_there(there), ["heocr"])], there.box, there.exact
+                typed.why = "transcription"
+                _put(there, "", _read_there(there), "")
+        for there, typed in zip(lost[i:i + size], extra[j:j + size]):
+            typed.box, typed.exact = there.box, there.exact
+            typed.mark = typed.why = ""
+            _put(there, "", _read_there(there), "")
+        if not near:
+            extra[j].mark, extra[j].why = "soft", "transcription_moved"
+        a, b = i + size, j + size
+
+
 def _read_there(token: Token) -> str:
     """What was read at a place that the transcription lies over."""
     return token.choices[1].text if len(token.choices) > 1 else token.text
@@ -278,7 +311,7 @@ def held(current: PageText) -> PageText:
     for token in text.tokens():
         if not _is_laid(token):
             continue
-        if token.text and not _read_there(token) and token.by != "user":
+        if token.by != "user" and token.text and (not _read_there(token) or _put_in(token)):
             token.by, token.choices = "user", []
         else:
             token.choices = token.choices[1:] or token.choices
@@ -340,7 +373,9 @@ def _over_again(draft: PageText, before: PageText, small: str) -> PageText:
                 ocr = "" if found is None else found.text if found.by != "user" else found.choices[0].text if found.choices else ""
                 if not typed and not ocr and prior.id not in noted:
                     continue  # nobody has a word here any more
-                if prior.why in ("", "transcription_small") and ocr == _read_there(prior):
+                if _put_in(prior) and prior.id not in read:
+                    pass  # it has no place of its own in the draft
+                elif prior.why in ("", "transcription_small", "transcription_moved") and ocr == _read_there(prior):
                     _small(token, small)  # nothing new was read: also words divided in another way stay as they were judged
                 else:
                     _lay_word(token, typed, ocr, small)
@@ -508,6 +543,7 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
                 _small(token, small)
             ti += 1
             line.tokens.insert(ti, token)
+    _moved(text)
     _heads(text, [li for li, _, _ in slots])
     _same_convention(text)
     if integrity:

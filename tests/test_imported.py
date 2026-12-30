@@ -292,3 +292,43 @@ def test_words_divided_in_another_way_stay_so_when_the_page_is_drawn_again():
         before, after, again = redrawn(nothing, rows, typed, small='after')
         assert before == after == typed.split() and not suspects(again)
         assert imported.apply(again, typed, small='after') == again
+
+
+LEFT, RIGHT = 'ירד אל החוף ומצא שם סירה', 'הספן קם מוקדם בבוקר החורפי הזה'
+
+
+def across(*, misread=()):
+    """Two columns of three words a row, read across."""
+    rows = []
+    for n in range(2):
+        rows.append(' '.join(RIGHT.split()[3 * n:3 * n + 3] + LEFT.split()[3 * n:3 * n + 3]))
+    return [' '.join(dict(misread).get(word, word) for word in row.split()) for row in rows]
+
+
+def test_a_passage_read_in_another_place_is_not_missing_and_asks_softly_where_it_belongs():
+    out = imported.apply(page(*across()), f'{RIGHT} {LEFT}', small='after')
+    assert words(out) == f'{RIGHT} {LEFT}'.split() and not suspects(out)
+    assert {t.why for t in out.tokens() if t.mark} == {'transcription_moved'}
+    assert all(t.mark == 'soft' for t in out.tokens() if t.why)
+
+
+def test_a_misread_word_in_such_a_passage_shows_both_words():
+    typed = 'אחד שניים שלושה ארבעה ים הר גן עץ פרח אור חול'
+    read = ('ים הר גן עט פרח אור חול', 'אחד שניים שלושה ארבעה חמישה ששה שבעה שמונה')
+    out = imported.apply(page(*read), typed + ' חמישה ששה שבעה שמונה', small='after')
+    assert suspects(out) == [('עץ', ['עץ', 'עט'])] and words(out)[:11] == typed.split()
+
+
+def test_two_words_that_stand_elsewhere_are_still_missing_and_extra():
+    out = imported.apply(page('הספן קם מוקדם וירד אל החוף הרחוק'), 'וירד אל הספן קם מוקדם החוף הרחוק', small='after')
+    assert {t.why for t in out.tokens() if t.mark} == {'transcription_missing', 'transcription_extra'}
+
+
+def test_a_moved_passage_stays_so_when_the_page_is_drawn_again():
+    rows = ('ים הר גן עט פרח אור חול', 'אחד שניים שלושה ארבעה חמישה ששה שבעה שמונה')
+    typed = 'אחד שניים שלושה ארבעה ים הר גן עץ פרח אור חול חמישה ששה שבעה שמונה'
+
+    def nothing(text):
+        return text
+    before, after, again = redrawn(nothing, rows, typed, small='after')
+    assert before == after == typed.split() and suspects(again) == [('עץ', ['עץ', 'עט'])]

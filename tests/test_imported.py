@@ -233,3 +233,102 @@ def test_a_typed_line_made_a_running_head_is_not_put_in_a_second_time():
     before, after, _ = redrawn(lambda text: editing.apply(text, {'do': 'kind', 'line': 'l1', 'kind': 'running_head'}),
                                ('הילד הלך אל הבית', 'הגדול ברחוב', 'ואמר שלום לכולם'), 'הילד הלך אל הבית הגדול ברחוב ואמר שלום לכולם')
     assert after == before
+
+
+def test_brackets_that_are_in_the_print_stay_in_the_typed_text():
+    text = 'הספן שתק [...] והים\n[...] ענה לו בנו [הצעיר] בקול [צחוק]\n[...]\nסוף'
+    assert imported.clean(text) == text
+    assert imported.clean('[שם שהוסיפה הקלדנית]\nהספן שתק') == 'הספן שתק'
+    out = imported.apply(page('הספן שתק [...] והים', '[...] ענה לו בנו [הצעיר] בקול'), 'הספן שתק [...] והים [...] ענה לו בנו [הצעיר] בקול', small='show')
+    assert not [t for t in out.tokens() if t.mark]
+
+
+def test_the_conventions_of_a_publisher_are_no_differences():
+    typed = 'בית-ספר "ישן" אמר ר\' יוסי... ושוב – הלך\u00ad'
+    for small in ('show', 'after'):
+        out = imported.apply(page('בית־ספר ״ישן״ אמר ר׳ יוסי… ושוב — הלך'), typed, small=small)
+        assert words(out) == typed.split() and not [t for t in out.tokens() if t.mark or t.why]
+        assert not [t for t in imported.remark(out, 'show').tokens() if t.mark]
+    out = imported.apply(page('בוקר טוב, חבר'), 'בוקר טוב. חבר', small='after')
+    assert marked(out) == {'טוב.': ('soft', 'transcription_small')}  # a comma or a full stop is no convention
+
+
+def test_a_dash_with_or_without_spaces_is_no_difference():
+    for typed, read in (('הלך–וחזר מהים הקר–אמר הספן', 'הלך – וחזר מהים הקר — אמר הספן'), ('הלך – וחזר מהים', 'הלך—וחזר מהים'),
+                        ('לך–וחזר\u00ad– ובא–ושב', 'לך — וחזר – ובא — ושב')):
+        out = imported.apply(page(read), typed, small='show')
+        assert words(out) == typed.split() and not [t for t in out.tokens() if t.mark or t.why]
+
+
+def test_a_word_that_the_printed_line_broke_is_the_typed_word():
+    out = imported.apply(page('הספן הביט אל האו־', 'פק הרחוק ושתק'), 'הספן הביט אל האופק הרחוק ושתק', small='show')
+    assert words(out) == 'הספן הביט אל האופק הרחוק ושתק'.split() and not [t for t in out.tokens() if t.mark or t.why]
+
+
+def test_a_maqaf_typed_as_a_space_is_a_small_difference_and_a_lost_space_a_real_one():
+    for typed, read in (('ראה בית ספר קטן', 'ראה בית־ספר קטן'), ('ראה בית־ספר קטן', 'ראה בית ספר קטן')):
+        out = imported.apply(page(read), typed, small='after')
+        assert words(out) == typed.split() and [(t.mark, t.why) for t in out.tokens() if t.why] == [('soft', 'transcription_small')]
+        assert [t.mark for t in imported.remark(out, 'show').tokens() if t.why] == ['strong']
+        assert [t.mark for t in imported.remark(imported.remark(out, 'hide'), 'after').tokens() if t.why] == ['soft']
+    assert suspects(imported.apply(page('ראה ספינה קטנה'), 'ראה ספינהקטנה'))
+
+
+def test_a_real_mistake_beside_a_glued_dash_is_still_found():
+    out = imported.apply(page('הים היה שקט – אבל הספן פחד — מאוד'), 'הים היה שקת–אבל הספן פחד–מאוד', small='show')
+    assert [t.text for t in out.tokens() if t.mark] and words(out) == 'הים היה שקת–אבל הספן פחד–מאוד'.split()
+    assert all('פחד' not in t.text for t in out.tokens() if t.mark)
+
+
+def test_a_dash_or_dots_that_only_one_side_has_are_small():
+    out = imported.apply(page('הים שקט – והספן ישן'), 'הים שקט והספן ישן [...]', small='after')
+    assert {(t.mark, t.why) for t in out.tokens() if t.why} == {('soft', 'transcription_small')} and not suspects(out)
+
+
+def test_words_divided_in_another_way_stay_so_when_the_page_is_drawn_again():
+    for rows, typed in ((('הלך — וחזר אל האו־', 'פק הרחוק'), 'הלך–וחזר אל האופק הרחוק'), (('ראה בית־ספר — קטן',), 'ראה בית ספר–קטן')):
+        def nothing(text):
+            return text
+        before, after, again = redrawn(nothing, rows, typed, small='after')
+        assert before == after == typed.split() and not suspects(again)
+        assert imported.apply(again, typed, small='after') == again
+
+
+LEFT, RIGHT = 'ירד אל החוף ומצא שם סירה', 'הספן קם מוקדם בבוקר החורפי הזה'
+
+
+def across(*, misread=()):
+    """Two columns of three words a row, read across."""
+    rows = []
+    for n in range(2):
+        rows.append(' '.join(RIGHT.split()[3 * n:3 * n + 3] + LEFT.split()[3 * n:3 * n + 3]))
+    return [' '.join(dict(misread).get(word, word) for word in row.split()) for row in rows]
+
+
+def test_a_passage_read_in_another_place_is_not_missing_and_asks_softly_where_it_belongs():
+    out = imported.apply(page(*across()), f'{RIGHT} {LEFT}', small='after')
+    assert words(out) == f'{RIGHT} {LEFT}'.split() and not suspects(out)
+    assert {t.why for t in out.tokens() if t.mark} == {'transcription_moved'}
+    assert all(t.mark == 'soft' for t in out.tokens() if t.why)
+
+
+def test_a_misread_word_in_such_a_passage_shows_both_words():
+    typed = 'אחד שניים שלושה ארבעה ים הר גן עץ פרח אור חול'
+    read = ('ים הר גן עט פרח אור חול', 'אחד שניים שלושה ארבעה חמישה ששה שבעה שמונה')
+    out = imported.apply(page(*read), typed + ' חמישה ששה שבעה שמונה', small='after')
+    assert suspects(out) == [('עץ', ['עץ', 'עט'])] and words(out)[:11] == typed.split()
+
+
+def test_two_words_that_stand_elsewhere_are_still_missing_and_extra():
+    out = imported.apply(page('הספן קם מוקדם וירד אל החוף הרחוק'), 'וירד אל הספן קם מוקדם החוף הרחוק', small='after')
+    assert {t.why for t in out.tokens() if t.mark} == {'transcription_missing', 'transcription_extra'}
+
+
+def test_a_moved_passage_stays_so_when_the_page_is_drawn_again():
+    rows = ('ים הר גן עט פרח אור חול', 'אחד שניים שלושה ארבעה חמישה ששה שבעה שמונה')
+    typed = 'אחד שניים שלושה ארבעה ים הר גן עץ פרח אור חול חמישה ששה שבעה שמונה'
+
+    def nothing(text):
+        return text
+    before, after, again = redrawn(nothing, rows, typed, small='after')
+    assert before == after == typed.split() and suspects(again) == [('עץ', ['עץ', 'עט'])]

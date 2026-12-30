@@ -1762,8 +1762,10 @@ function isUnread(token) {
 }
 
 function settledEmpty(token) {
-  return !token.text && !token.mark && token.by === "user" &&
-    (token.why === "unread_line" || token.settled_by === "page" || token.settled_by === "deleted");
+  if (token.text || token.mark) return false;
+  // Beside a typed file: what was read here is typed too, in the word before it or elsewhere on the page.
+  if (token.by !== "user") return token.choices?.[0]?.text === "" && token.choices[0].readers?.[0] === "transcript";
+  return token.why === "unread_line" || token.settled_by === "page" || token.settled_by === "deleted";
 }
 
 function selectWord(id, showEditor = true, remember = true) {

@@ -17,7 +17,7 @@ import truststore
 from heocr_proofreader import __version__, net
 
 HOST = "donate.heocr.org"
-EMAIL = "heocrproject@gmail.com"
+EMAIL = "contact@heocr.org"
 PAGE = {"he": "https://heocr.org/report", "en": "https://heocr.org/en/report"}  # for a computer with no mail program
 
 _LETTER = {

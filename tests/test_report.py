@@ -15,7 +15,7 @@ def test_the_letter_holds_the_questions_the_version_and_the_system(language, ask
     url = report.letter(language)
     parts = urlsplit(url)
     fields = parse_qs(parts.query, strict_parsing=True)
-    assert (parts.scheme, parts.path, set(fields)) == ("mailto", report.EMAIL, {"subject", "body"})
+    assert (parts.scheme, parts.path, set(fields)) == ("mailto", "contact@heocr.org", {"subject", "body"})
     lines = fields["body"][0].split("\r\n")
     assert ask in lines and lines[-2:] == [f"HeOCR Proofreader {__version__}", report.system()]
     assert sum(line.endswith("?") for line in lines) == 3

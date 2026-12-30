@@ -32,7 +32,7 @@ from heocr_proofreader.reading._flow import ends_short, join_pieces, order_colum
 from heocr_proofreader.reading._foot import foot_row
 from heocr_proofreader.reading._halves import verse_in_halves, without_poems
 from heocr_proofreader.reading._folio import _letter_height, find_folios
-from heocr_proofreader.reading._initials import join_first, join_initials
+from heocr_proofreader.reading._initials import find_initials, join_first, join_initials
 from heocr_proofreader.reading._note_marks import add_note_marks
 from heocr_proofreader.reading._shared_calls import share_calls
 from heocr_proofreader.reading._sideways import credits_beside, put_beside, sideways
@@ -1582,6 +1582,8 @@ class Heocr:
                 lines[:] = under_pictures(lines, image, art, read)
                 if cancel.is_set():
                     return Reading(self.id, self.family, 'failed', reason='cancelled')
+                with image.convert('L') as gray:
+                    find_initials(gray, lines, recognize)
                 self._layout(job.page, lines, image, recognize, art)
                 put_beside(lines, strips, art)
                 for line, source in scored:

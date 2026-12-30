@@ -57,6 +57,9 @@ def _core(word: str) -> str:
 _BEFORE_MAQAF = frozenset("""אב אי אל אף את בא בו בי בן בר בת גב גם גן דו די דם דק הא הן זה זו חד חי טל יד יש כד כה כח כי כך כל כן כף לא לב לו לי מה מי מן מס
 נא עד עז על עם עץ פה פי צו קו קל רב רם רע שב שם שר תא תו תל תת אין אנטי בין בלי בלתי חוץ חצי כדור פרו קול שאר תלת""".split())
 
+# Words that stand after a maqaf ("שודד־ים", "זמן־מה", "אחרי־כן"). With the word before them they can spell another word.
+_AFTER_MAQAF = frozenset('ים מה כן נא עשר עשרה קן הן זה זו יורק'.split())
+
 
 def _broken(left: str, right: str) -> bool:
     """Whether a word that is in the lexicon, printed with a maqaf where the line ends, is one word that the line broke, although
@@ -72,6 +75,8 @@ def _broken(left: str, right: str) -> bool:
 def join(before: str, after: str, *, broken: bool = False) -> str:
     """The text of two printed lines of one paragraph. With ``broken``, a known word is also made whole when both halves could be
     words, but for the words that take a maqaf."""
+    from heocr_proofreader.deciding._doubt import unpointed
+
     before, after = before.rstrip(), after.lstrip()
     if not before or not after:
         return before + after
@@ -86,7 +91,7 @@ def join(before: str, after: str, *, broken: bool = False) -> str:
                 whole = _broken(left, right)
             elif dash == '־':
                 whole = whole and not (known(left) and known(right))
-            if whole:
+            if whole and not (unpointed(right) in _AFTER_MAQAF and known(left)):
                 return before[:tail.start(2)] + after
         return before + after  # not joined: the dash stays and there is no space after it
     return before + ' ' + after

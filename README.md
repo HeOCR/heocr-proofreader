@@ -1,5 +1,7 @@
 # HeOCR Proofreader
 
+**🌐 Website: [heocr.org](https://heocr.org)** · [HeOCR Proofreader page](https://heocr.org/proofreader.html)
+
 For volunteers who proofread scanned Hebrew books and journals. It gives them a good first draft, and shows exactly where to look.
 
 - **Opens** a PDF, a folder of images, a single image or a Word file with scans. A photographed spread becomes two pages.

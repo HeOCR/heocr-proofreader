@@ -86,6 +86,7 @@ class Blk:
     size: tuple[int, int] = (0, 0)  # and its size in pixels
     fraction: float | None = None  # picture width relative to the printed column
     frame_align: str = ''  # a single cell around framed prose, in its printed alignment
+    frame_lines: list[Blk] = field(default_factory=list)  # explicitly marked lines retain their breaks and styles
     cells: list[list[tuple[str, int, str]]] = field(default_factory=list)  # a 'table': of each row, from the right: text, columns, and '', 'restart' or 'continue' (rows)
     printed: list[tuple[str, tuple[bool, bool] | None]] = field(default_factory=list)
     widths: list[float] = field(default_factory=list)  # and how wide the columns are, from the right
@@ -282,7 +283,7 @@ def _places(lines, notes, page: int = 0) -> dict[tuple[int, int], list[tuple[int
     return found
 
 
-def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, skip=(), book=True, frames=(), styles=None) -> list[Blk]:
+def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, skip=(), book=True, frames=(), styles=None, marked_rows=()) -> list[Blk]:
     """The blocks of a page. ``refs`` and ``skip`` (its marks of notes, and the rows of the notes) come from the whole book, whose
     lines are ready then; a page on its own finds them here."""
     if refs is None:
@@ -292,6 +293,12 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
         notes.extend(note_text(note, [lines]) for note in own)
         skip = {row for note in own for places in note.paragraphs for _, row in places}
     skip = set(skip)
+    # Reserve marked lines before assigning automatic table cells or picture captions.
+    manual = {}
+    for rows in marked_rows:
+        if not skip.intersection(rows):
+            manual[rows[0]] = rows
+            skip.update(rows)
     in_table = {}  # the first line of each table, with the table and all its lines
     for table in tables:
         if own := cells_of(table, lines, skip):
@@ -302,6 +309,8 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
         if not skip.intersection(rows):
             in_frame[rows[0]] = rows, alignment
             skip.update(rows, rules)
+        elif any(i in manual for i in rows):
+            skip.update(i for i in rules if not lines[i].frame)
     waiting = []  # the pictures: the row each one goes before, and the rows of its caption
     for figure in figures:
         if not figure.table:  # what was read of a table is text
@@ -375,6 +384,27 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
     previous, previous_row = None, -1
     last_text = max((row for row, line in enumerate(lines) if row not in skip and line.kind not in (*_SKIP, 'footnote')), default=-1)
     for row, line in enumerate(lines):
+        if row in manual:
+            place(row)
+            parts = []
+            values = [text_of(i, lines[i]) for i in manual[row]]
+            paired, bold = typed.paired(values), False
+            for i, words in zip(manual[row], values):
+                source = lines[i]
+                # A bold span can cross a printed line break. Balance each Word paragraph separately.
+                if paired:
+                    words = ('**' if bold else '') + words
+                    bold = words.count('**') % 2 == 1
+                    if bold:
+                        words += '**'
+                align = source.frame_align if source.frame_align in ('center', 'both') else 'start'
+                part = Blk(source.kind, tidy(words), frame_align=align)
+                if styles:
+                    part.printed = [(t.text, styles.get(t.id)) for t in source.tokens if t.text.strip()]
+                parts.append(part)
+            text = '\n'.join(part.text for part in parts)
+            blocks.append(Blk('table', text, cells=[[(text, 1, '')]], widths=[1], frame_lines=parts))
+            previous = None
         if row in in_frame:
             place(row)
             rows, alignment = in_frame[row]
@@ -731,10 +761,16 @@ def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_
         scan = store.scan(page)
         tables = _page_tables(scan)
         figures = _page_figures(scan, text, tables, cut=pictures == 'picture', straighten=straighten_pictures)
-        frames = _frames.find(scan, lines, figures, tables) if frame_text else ()
+        frames = marked_rows = ()
+        if frame_text:
+            marked_rows = _frames.marked_rows(lines)
+            if marked_rows:
+                # A broken rule may have been taken for a picture. The person's text takes precedence.
+                figures = [fig for fig in figures if not _frames.covers_marked_text(fig, lines)]
+            frames = _frames.find(scan, lines, figures, tables)
         blocks = _page(lines, notes, figures, _page_boxes(scan), tables, _places(lines, enumerate(found, 1), index),
                        {row for note in found for places in note.paragraphs for at, row in places if at == index}, seen, frames,
-                       _emphasis.styles(scan, lines) if emphasis else None)
+                       _emphasis.styles(scan, lines) if emphasis else None, marked_rows)
         if pictures == 'none':
             blocks = [block for block in blocks if block.kind != 'figure' or block.table]
             for block in blocks:  # the captions stay, without their pictures
@@ -936,8 +972,15 @@ def _table(block: Blk, used: list) -> str:
         for text, columns, rows_on in row:
             span = f'<w:gridSpan w:val="{columns}"/>' if columns > 1 else ''
             span += f'<w:vMerge w:val="{rows_on}"/>' if rows_on else ''
-            rows += (f'<w:tc><w:tcPr><w:tcW w:w="{sum(widths[at:at + columns])}" w:type="dxa"/>{span}</w:tcPr>'
-                     + ''.join(_para(_inline(part, used), jc=block.frame_align, after=0) for part in text.split('\n')) + '</w:tc>')
+            if block.frame_lines:
+                content = ''
+                for line in block.frame_lines:
+                    runs = (_inline(line.text, used, bold=line.kind == 'heading', italic=line.kind == 'caption')
+                            if line.kind in ('heading', 'caption') else _printed(line.text, line, used))
+                    content += _para(runs, jc=line.frame_align, after=0)
+            else:
+                content = ''.join(_para(_inline(part, used), jc=block.frame_align, after=0) for part in text.split('\n'))
+            rows += f'<w:tc><w:tcPr><w:tcW w:w="{sum(widths[at:at + columns])}" w:type="dxa"/>{span}</w:tcPr>{content}</w:tc>'
             at += columns
         rows += '</w:tr>'
     rules = ''.join(f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="auto"/>' for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'))

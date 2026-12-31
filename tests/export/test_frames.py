@@ -167,3 +167,31 @@ def test_a_centred_frame_keeps_each_printed_row_even_in_one_paragraph(tmp_path, 
     paragraphs = cell.findall(W + 'p')
     assert [''.join(p.itertext()) for p in paragraphs] == [line.text for line in lines]
     assert all(p.find('.//' + W + 'jc').get(W + 'val') == 'center' for p in paragraphs)
+
+
+def test_marked_passage_is_one_editable_cell_even_without_a_measurable_rule(tmp_path, monkeypatch):
+    from heocr_proofreader import editing
+    from heocr_proofreader.export import _emphasis
+
+    store = Store.create(tmp_path, 'מחברת הגן')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1', state='done'))
+    lines = [TextLine(str(i), [Token(str(i), s)]) for i, s in enumerate(
+        ('לפני המסגרת.', 'בגינה', 'נפתח **שער', 'חדש** מחר', 'שלכת', 'אחרי המסגרת.'))]
+    text = editing.apply(PageText('p1', lines), {'do': 'frame', 'lines': ['4', '3', '1', '2'], 'align': 'start'})
+    text = editing.apply(text, {'do': 'frame', 'lines': ['1'], 'align': 'center'})
+    store.save_text(text)
+    monkeypatch.setattr(_emphasis, 'styles', lambda scan, lines: {'4': (False, True)})
+    target = tmp_path / 'marked.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    with ZipFile(target) as archive:
+        doc = ET.fromstring(archive.read('word/document.xml'))
+    cell, = doc.iter(W + 'tc')
+    paragraphs = cell.findall(W + 'p')
+    assert [''.join(p.itertext()) for p in paragraphs] == ['בגינה', 'נפתח שער', 'חדש מחר', 'שלכת']
+    assert [p.find(f'{W}pPr/{W}jc').get(W + 'val') for p in paragraphs] == ['center', 'start', 'start', 'start']
+    assert all(p.find(f'{W}pPr/{W}bidi') is not None for p in paragraphs)
+    assert [''.join(r.itertext()).strip() for r in cell.iter(W + 'r') if r.find(f'{W}rPr/{W}b') is not None] == ['שער', 'חדש']
+    assert paragraphs[-1].find('.//' + W + 'i') is not None
+    assert len(list(doc.iter(W + 'tblBorders'))) == 1 and not list(doc.iter(W + 'drawing'))
+    assert ''.join(doc.itertext()).count('המסגרת') == 2

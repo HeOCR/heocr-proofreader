@@ -208,6 +208,8 @@ def _action_log(store: Store, page: str) -> list[dict]:
                 except ValueError:
                     continue
                 if isinstance(row, dict):
+                    if row.get('do') == 'frame':
+                        continue  # local Word layout, outside the contribution format
                     if row.get('do') in ('note', 'edit_note'):
                         # The action stays in the log; the comment's words stay on this computer.
                         row = {key: value for key, value in row.items() if key != 'text'}

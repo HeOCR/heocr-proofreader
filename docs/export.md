@@ -149,3 +149,7 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   pictures are not marked. With the pictures themselves, the table is cut from the scan like a picture.
 
 Look-alike letters of other scripts inside a Hebrew word (an Arabic waw for a vav, a Cyrillic letter) are replaced by the Hebrew letter when the match is unambiguous; any other foreign-script letter stuck to Hebrew, or character outside the usual set, is highlighted yellow for a last check. The result of the export has an `odd` count of such characters.
+
+### Mark a passage for the Ben-Yehuda Word export
+
+Choose **Select lines**, then the numbers of consecutive lines on one page. Choose an alignment and **Frame selection**. Each line stays editable in a single bordered Word cell. To centre just the title, select that line within the frame and apply its alignment. **Clear marking** returns the selected lines to automatic detection. Undo restores the previous selection's formatting. This mark does not change the words, line kinds or other export formats.

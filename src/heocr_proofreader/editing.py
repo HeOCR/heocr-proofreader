@@ -398,6 +398,8 @@ def _insert_line(text: PageText, anchor: str | None, above: bool, words: str) ->
         else:
             new.paragraph = max(line.paragraph for line in text.lines) + 1
     new.tokens = _words(words, new.box)
+    if 0 < at < len(text.lines) and text.lines[at - 1].frame == text.lines[at].frame:
+        new.frame, new.frame_align = text.lines[at - 1].frame, text.lines[at - 1].frame_align
     text.lines.insert(at, new)
 
 
@@ -410,6 +412,7 @@ def _split_line(text: PageText, at: int, after: str) -> None:
         raise PartError("bad_change", "nothing to split")
     second = TextLine(id=new_id("l"), tokens=line.tokens[cut:], kind=line.kind, paragraph=line.paragraph, by=line.by)
     line.tokens = line.tokens[:cut]
+    second.frame, second.frame_align = line.frame, line.frame_align
     whole = line.box
     line.box, second.box = (_around([t.box for t in part.tokens]) or whole for part in (line, second))
     text.lines.insert(at + 1, second)
@@ -558,6 +561,24 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
             _join_line(text, _line(text, change["line"]))
         text.shaped = True
         renumber(text.lines)
+    elif do == "frame":
+        ids, align = change.get("lines"), change.get("align")
+        if (not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids)
+                or align not in ("start", "center", "both", "")):
+            raise PartError("bad_change")
+        wanted = set(ids)
+        rows = [i for i, line in enumerate(text.lines) if line.id in wanted]
+        if len(rows) != len(ids) or rows[-1] - rows[0] + 1 != len(rows):
+            raise PartError("bad_change")
+        selected = text.lines[rows[0]:rows[-1] + 1]
+        if align and any(line.kind not in ("text", "verse", "heading", "caption") or pictures.inside(line, text) for line in selected):
+            raise PartError("bad_change")
+        # Changing the alignment of just the title should not split the border.
+        frame = selected[0].frame
+        if not frame or any(line.frame != frame for line in selected):
+            frame = new_id("f")
+        for line in selected:
+            line.frame, line.frame_align = (frame, align) if align else ("", "start")
     elif do == "kind":
         if change["kind"] not in KINDS:
             raise PartError("bad_change", "no such kind")

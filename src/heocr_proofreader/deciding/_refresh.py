@@ -139,6 +139,7 @@ def _raised(prior, fresh) -> list[list[int]]:
 def _keep_line(line, prior):
     line.id = prior.id
     line.starts = prior.starts
+    line.frame, line.frame_align = prior.frame, prior.frame_align
     if prior.by == 'user':
         line.by = prior.by
         line.kind = prior.kind

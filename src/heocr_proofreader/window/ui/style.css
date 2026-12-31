@@ -242,6 +242,11 @@ html[dir=rtl] #picture-bar { direction: rtl }
 .line.working::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; width: 3px; background: var(--accent) }
 .line.selected-line { background: var(--sel-bg) }
 .kind-panel { margin: .25rem .7rem }
+#frame-options { align-items: center }
+.line.framed { border-inline: 1px solid var(--control-line); padding-inline: 4px }
+.line.frame-centred .words { text-align: center; text-indent: 0; padding-inline-start: 0 }
+.line.frame-first { border-top: 1px solid var(--control-line) }
+.line.frame-last { border-bottom: 1px solid var(--control-line) }
 .kind-panel p, .kind-hint { margin: 0 0 .2rem }
 .kind-buttons { display: flex; flex-wrap: wrap; gap: .25rem; margin-block-end: .3rem }
 .kind-buttons button { min-height: 32px; padding: .15rem .5rem }

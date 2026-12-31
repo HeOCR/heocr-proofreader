@@ -226,6 +226,17 @@ INLINE_ICONS
       <div id="bulk-kinds" class="kind-panel" hidden>
         <p id="selected-lines" class="quiet" role="status"></p>
         <div id="bulk-kind-buttons" class="kind-buttons" role="group" data-label="lineKind"></div>
+        <div id="frame-options" class="kind-buttons">
+          <label><span data-t="wordFrame"></span>
+            <select id="frame-align">
+              <option value="start" data-t="frameRight"></option>
+              <option value="center" data-t="frameCenter"></option>
+              <option value="both" data-t="frameBoth"></option>
+            </select>
+          </label>
+          <button id="frame-add" type="button" data-t="frameAdd"></button>
+          <button id="frame-clear" type="button" data-t="frameClear"></button>
+        </div>
       </div>
       <div id="text" tabindex="0" data-label="transcription" aria-describedby="reading-hint">
         <div id="lines" dir="rtl"></div>

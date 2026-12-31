@@ -1,6 +1,19 @@
 """Find simple closed frames around runs of ordinary text in the library Word export."""
 from __future__ import annotations
 
+from itertools import groupby
+
+
+def marked_rows(lines):
+    """Consecutive rows only. Separate marks can sit next to one another."""
+    return [[i for i, _ in group] for frame, group in groupby(enumerate(lines), lambda item: item[1].frame) if frame]
+
+
+def covers_marked_text(figure, lines):
+    return any(line.frame and line.box and figure.x[0] <= (line.box[0] + line.box[2]) / 2 <= figure.x[1]
+               and figure.y <= (line.box[1] + line.box[3]) / 2 <= figure.end for line in lines)
+
+
 
 def _alignment(boxes, left, right):
     """Measure line ends relative to the frame. A single full-width line is ambiguous."""

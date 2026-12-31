@@ -362,6 +362,12 @@ function drawPage(view) {
   renderRows(list.map((line, index) => {
     const row = el("div", "", `line line-${line.kind}`);
     row.dataset.row = line.id;
+    if (line.frame) {
+      row.classList.add("framed");
+      row.classList.toggle("frame-centred", line.frame_align === "center");
+      row.classList.toggle("frame-first", list[index - 1]?.frame !== line.frame);
+      row.classList.toggle("frame-last", list[index + 1]?.frame !== line.frame);
+    }
     if (columns.has(line.id)) row.append(el("p", t(columns.get(line.id)), "column-label"));
     if (line.by === "user" && line.tokens.every(token => token.by === "user")) row.classList.add("added-line");
     row.classList.toggle("paragraph", opensParagraph(view, list, index));
@@ -2133,6 +2139,16 @@ function drawKindSelection() {
   if (state.selectingLines) {
     $("selected-lines").textContent = t(count ? "linesSelected" : "selectLinesHint", {count});
     for (const button of $("bulk-kind-buttons").children) button.disabled = !count;
+    const selected = list.filter(line => state.kindLines.has(line.id));
+    const adjacent = count && list.indexOf(selected[count - 1]) - list.indexOf(selected[0]) + 1 === count;
+    const allowed = adjacent && selected.every(line => ["text", "verse", "heading", "caption"].includes(line.kind)
+      && !state.view.in_picture?.includes(line.id));
+    $("frame-add").disabled = $("frame-align").disabled = !allowed;
+    $("frame-clear").disabled = !adjacent || !selected.some(line => line.frame);
+    if (count && !allowed) $("selected-lines").textContent = t("frameConsecutive");
+    if (count && selected.every(line => line.frame_align === selected[0].frame_align)) {
+      $("frame-align").value = selected[0].frame_align || "start";
+    }
   }
   for (const number of $("lines").querySelectorAll(".line-number")) {
     if (state.selectingLines) number.setAttribute("aria-pressed", String(state.kindLines.has(number.dataset.line)));
@@ -3751,6 +3767,8 @@ $("select-lines").onclick = () => {
   drawKindSelection();
   if (state.selectingLines) $("lines").querySelector(".line-number")?.focus();
 };
+$("frame-add").onclick = () => act(() => changeText({do: "frame", lines: [...state.kindLines], align: $("frame-align").value}));
+$("frame-clear").onclick = () => act(() => changeText({do: "frame", lines: [...state.kindLines], align: ""}));
 $("paragraph").onchange = event => act(() => {
   const line = state.editor.id;
   return changeText({do: "paragraph", line, start: event.target.checked});

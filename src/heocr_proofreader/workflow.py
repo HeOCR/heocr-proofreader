@@ -179,6 +179,7 @@ def _window_text(text: PageText) -> dict:
         "lines": [
             {"id": line.id, "kind": line.kind, "by": line.by, "paragraph": line.paragraph,
              "box": dump(line.box), "starts": line.starts,
+             **({"frame": line.frame, "frame_align": line.frame_align} if line.frame else {}),
              "tokens": [_window_word(token) for token in line.tokens]}
             for line in text.lines
         ],

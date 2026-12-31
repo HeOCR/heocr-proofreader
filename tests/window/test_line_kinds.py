@@ -54,3 +54,35 @@ def test_one_undo_restores_a_ten_line_kind_change(tmp_path):
         assert api.call("edit", page, {"do": "undo"})["text"]["notes"] == []
     finally:
         session.close()
+
+
+def test_one_frame_is_one_edit_and_does_not_change_the_reading(tmp_path):
+    from heocr_proofreader.model import Page
+    from heocr_proofreader.store import Store
+
+    store = Store.create(tmp_path, "מחברת")
+    store.change_book(pages=["p1"])
+    store.save_page(Page("p1", state="open"))
+    store.save_text(PageText("p1", [TextLine(str(i), [Token(str(i), "שורה")]) for i in range(4)]))
+    api = Api(Settings(), position_file=tmp_path / "position")
+    try:
+        api._open(store)
+        def edit(ids, align):
+            return api.call("edit", "p1", {"do": "frame", "lines": ids, "align": align})
+
+        assert edit(["0", "2"], "both")["error"] == "bad_change"
+        assert edit(["1"], "invalid")["error"] == "bad_change"
+        assert edit(["3", "3"], "both")["error"] == "bad_change"
+        edit(["1", "2"], "both")
+        lines = store.text("p1").lines
+        assert lines[1].frame and lines[1].frame == lines[2].frame
+        assert not lines[0].frame and not lines[3].frame
+        assert all(line.text == "שורה" and line.kind == "text" for line in lines)
+        api.call("edit", "p1", {"do": "undo"})
+        assert not any(line.frame for line in store.text("p1").lines)
+        api.call("edit", "p1", {"do": "redo"})
+        assert store.text("p1").lines[1].frame == lines[1].frame
+        edit(["1", "2"], "")
+        assert not any(line.frame for line in store.text("p1").lines)
+    finally:
+        api._stop()

@@ -193,6 +193,8 @@ class TextLine:
     starts: bool | None = None
     """The proofreader's word on paragraphs: True, a new one (a stanza) starts here; False, it goes on from the line before. None: as the
     readings have it. On a page's opening body line it is about the page before. ``renumber`` turns it into ``paragraph``."""
+    frame: str = ""  # adjacent lines with the same nonempty id share one editable border in the library Word export
+    frame_align: Literal["start", "center", "both"] = "start"
 
     @property
     def text(self) -> str:

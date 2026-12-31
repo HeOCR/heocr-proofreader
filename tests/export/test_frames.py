@@ -147,3 +147,23 @@ def test_picture_or_table_takes_precedence(tmp_path):
     grid = SimpleNamespace(box=(.1, .1, .45, .3))
     assert _frames.find(path, lines, [picture], []) == []
     assert _frames.find(path, lines, [], [grid]) == []
+
+
+@pytest.mark.parametrize('kind', ['text', 'verse'])
+def test_a_centred_frame_keeps_each_printed_row_even_in_one_paragraph(tmp_path, kind):
+    store = Store.create(tmp_path, 'ספר בדיקה')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1', state='done'))
+    lines = [row(0, .35, .65), row(1, .4, .6), row(2, .38, .62)]
+    for i, line in enumerate(lines):
+        line.kind = kind
+        line.tokens[0].text = f'שורה {i}'
+    store.save_text(PageText('p1', [row(-5, .1, .9), *lines, row(6, .1, .9)]))
+    scan(store.scan('p1'))
+    export_docx(store, tmp_path / 'book.docx', preset='ben-yehuda')
+    with ZipFile(tmp_path / 'book.docx') as archive:
+        root = ET.fromstring(archive.read('word/document.xml'))
+    cell, = root.iter(W + 'tc')
+    paragraphs = cell.findall(W + 'p')
+    assert [''.join(p.itertext()) for p in paragraphs] == [line.text for line in lines]
+    assert all(p.find('.//' + W + 'jc').get(W + 'val') == 'center' for p in paragraphs)

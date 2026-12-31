@@ -52,6 +52,7 @@ INLINE_ICONS
         <button id="library" class="of-book"><svg class="ico" aria-hidden="true"><use href="#icon-library"/></svg><span data-t="library"></span></button>
         <button id="book-details" class="of-book"><svg class="ico" aria-hidden="true"><use href="#icon-book"/></svg><span data-t="bookDetails"></span></button>
         <button id="menu-readers" class="of-book"><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span data-t="readers"></span></button>
+        <button id="hand-menu" class="of-book" hidden><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span data-t="handBook"></span></button>
         <button id="menu-paste" class="of-book"><svg class="ico" aria-hidden="true"><use href="#icon-paste"/></svg><span data-t="pasteTitle"></span></button>
         <button id="menu-transcription" class="of-book"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="transcriptionTitle"></span></button>
         <button id="menu-typed-pages" class="of-book" hidden><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="typedPagesMenu"></span></button>
@@ -145,6 +146,7 @@ INLINE_ICONS
     <button id="back-to-saved" type="button" class="quiet-button" data-t="backToSaved"></button>
     <button id="export-finished" type="button" class="primary" data-t="exportDocument" hidden></button>
   </div>
+  <div id="hand-bar" hidden></div>
   <div id="spread">
     <section id="scan-pane" class="pane" data-label="scan">
       <div class="pane-bar">
@@ -390,6 +392,15 @@ INLINE_ICONS
     <p id="split-status" class="dialog-status" role="status"></p>
   </div>
 </dialog>
+<dialog id="hand-dialog" aria-labelledby="hand-title">
+  <h2 id="hand-title" data-t="handLearn"></h2>
+  <p data-t="handPrivate" class="quiet"></p>
+  <p id="hand-instructions"></p>
+  <div id="hand-lines"></div>
+  <p id="hand-status" role="status"></p>
+  <div id="hand-actions" class="dialog-actions"></div>
+</dialog>
+
 <dialog id="readers-dialog" aria-labelledby="readers-title">
   <div class="dialog-heading">
     <h2 id="readers-title" data-t="readersTitle"></h2>

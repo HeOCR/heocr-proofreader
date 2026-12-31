@@ -87,6 +87,7 @@ function translate() {
       if (data === "title") node.setAttribute("aria-label", text);
     }
   }
+  globalThis.handwriting?.drawBar();
   const pageIndex = state.book?.pages.findIndex(page => page.id === state.page) ?? -1;
   if (pageIndex >= 0) $("image").alt = t("scanOfPage", {number: pageIndex + 1});
   contributeLabel();
@@ -237,6 +238,7 @@ function drawOtherText(view) {
 function updatePageStatus(view) {
   const previous = state.view;
   state.view = view;
+  globalThis.handwriting?.page(view);
   drawStats(view, previous);
   const strong = view.review_groups?.strong.length ?? 0;
   const soft = view.review_groups?.soft.length ?? 0;
@@ -729,6 +731,7 @@ async function openBook(book, fresh = false) {
   libraryRequest++; // A late list must never replace this view or steal focus.
   preparedPage = null;
   state.book = book;
+  globalThis.handwriting?.start(book.hand);
   state.savedPage = state.savedMoment = null;
   state.laying = null;
   state.fullText = false;
@@ -924,6 +927,7 @@ async function showLibrary() {
   document.body.classList.remove("book-open");
   $("welcome").hidden = false;
   state.book = state.view = state.page = null;
+  globalThis.handwriting?.start(null);
   document.title = t("app");
   state.refresh = state.bookRefresh = false;
   loadLibrary();

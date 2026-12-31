@@ -88,3 +88,15 @@ def test_the_first_search_in_a_book_lets_other_buttons_in_between_its_pages(tmp_
     assert clicks and clicks[0] < len(pages), "the button waited for the whole search"
     read.clear()
     assert api.search("ספינה")["total"] == len(pages) and not read  # and every page was read once
+
+
+def test_refreshed_comparison_counts_a_repeated_choice_once():
+    api = Api(Settings())
+    api._session = Mock()
+    api._page_ids = ('p1',)
+    api._session.page_view.return_value = {**draft('p1'), 'compared': True,
+                                           'review_groups': {'strong': [['t1', 't2']], 'soft': []}}
+    for token in api._session.page_view.return_value['text']['lines'][0]['tokens']:
+        token['mark'] = 'strong'
+    summary, = api.page_summaries(['p1'])
+    assert summary['strong'] == 1 and summary['soft'] == 0 and summary['compared']

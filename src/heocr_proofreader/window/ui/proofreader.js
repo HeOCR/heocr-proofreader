@@ -3864,7 +3864,15 @@ async function poll() {
           state.refresh = false;
         }
       }
+      // A reopened book initially has unknown counts. In comparison view fill them in small batches,
+      // even when the page picker is closed. Visible pages still come first.
       const dirty = state.stripPages.filter(id => state.dirtyCards.has(id)).slice(0, 20);
+      if (!dirty.length && differencesShown()) {
+        for (const id of state.dirtyCards) {
+          dirty.push(id);
+          if (dirty.length === 5) break;
+        }
+      }
       if (state.book && dirty.length && state.epoch === epoch) {
         const rows = await request("page_summaries", dirty);
         if (state.epoch === epoch) {
@@ -3874,6 +3882,7 @@ async function poll() {
           }
           for (const id of dirty) state.dirtyCards.delete(id);
           drawStrip();
+          if (differencesShown()) drawDifferencePrimary();
         }
       }
       if ($("readers-dialog").open && state.bookRefresh && state.epoch === epoch && Date.now() - state.updatedAt > 1500) {

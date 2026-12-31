@@ -155,8 +155,18 @@ function differenceFact(label, text, other) {
   return fact;
 }
 
-function answerButton(key, name, answer, handler) {
-  const control = button(t(name), () => act(handler), "difference-answer");
+// The labels describe the exact edit, including an empty reading on either side.
+// Isolate the word so punctuation and mixed scripts stay inside the quotes.
+function differenceChoices(typed, read) {
+  const word = text => `\u2068${text}\u2069`;
+  return [
+    read ? t(typed ? "diffReplace" : "diffInsert", {word: word(read)}) : t("diffDelete", {word: word(typed)}),
+    typed ? t("diffKeep", {word: word(typed)}) : t("diffDoNotAdd"),
+  ];
+}
+
+function answerButton(key, label, answer, handler) {
+  const control = button(label, () => act(handler), "difference-answer");
   control.append(el("kbd", key));
   control.dataset.answer = key;
   control.setAttribute("aria-keyshortcuts", key);
@@ -236,15 +246,16 @@ function differenceCard(difference, index) {
   const niqqud = token.difference === "niqqud", picture = niqqud && wordPicture(token);
   if (picture) row.append(picture);
   const answers = el("div", "", "difference-answers");
+  const [replace, keep] = differenceChoices(typed?.text ?? token.text, read?.text);
   if (typed && read && !moved) {
-    answers.append(answerButton("1", niqqud ? "diffTakeNiqqud" : "diffTakeRead", given === "read",
+    answers.append(answerButton("1", replace, given === "read",
                                 () => answerDifference(id, {do: "choose", token: id, choice_text: read.text})));
   }
   answers.append(unread
-    ? answerButton("2", "dismissUnread", false, () => answerDifference(id, {do: "remove", token: id}))
-    : answerButton("2", "diffTakeTyped", given === "typed", () => answerDifference(id, typed && read
+    ? answerButton("2", t("dismissUnread"), false, () => answerDifference(id, {do: "remove", token: id}))
+    : answerButton("2", keep, given === "typed", () => answerDifference(id, typed && read
       ? {do: "choose", token: id, choice_text: typed.text} : {do: "confirm", token: id})));
-  answers.append(answerButton("3", "diffTakeOther", given === "other", () => {
+  answers.append(answerButton("3", t("diffTakeOther"), given === "other", () => {
     state.selected = id;
     openOtherWord(id, token.text);
   }));
@@ -295,16 +306,16 @@ function drawDifferences() {
 }
 
 function drawDifferencePrimary() {
-  const found = differences(), open = found.filter(difference => difference.open).length;
-  const finished = state.view.page.state === "done";
+  const {left, pending, skipped} = comparisonCounts(state.book.pages);
+  const open = differences().some(difference => difference.open);
+  const more = open || differencesElsewhere();
   const marks = $("marks");
-  marks.textContent = t(open === 1 ? "diffLeft1" : open ? "diffLeft" : finished ? "pageIsDone" : found.length ? "diffNoneLeft" : "diffTitleNone",
-                        {count: open});
-  if (!open) marks.prepend(icon("check"));
-  marks.classList.toggle("review-complete", !open);
+  marks.textContent = t(pending ? "diffCounting" : left ? "bookDiffLeft" : skipped ? "notCompared" : "diffBookChecked",
+                        {n: left || skipped});
+  marks.classList.toggle("review-complete", !more && !skipped);
   $("next").hidden = false;
   $("next").classList.add("primary");
-  $("next-label").textContent = t(open ? "diffNext" : differencesElsewhere() ? "diffNextPage" : "exportDocument");
+  $("next-label").textContent = t(more ? "diffNext" : state.book.typed_file ? "saveCopy" : "exportDocument");
   $("done").classList.remove("primary");
   $("done").querySelector("kbd").hidden = true;
 }

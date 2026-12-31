@@ -38,6 +38,13 @@ Fit to pane, Frank Ruhl Libre and Noto Serif Hebrew. Ctrl/Cmd+− and Ctrl/Cmd++
 change the transcription size. Fit chooses 18–24 points and lets lines that cannot
 fit at 18 points wrap. The working zoom and divider do not change with page layout.
 
+When comparing a typed file, the choices show the words that will be kept,
+added, removed or substituted. Keys 1–3 and Undo work as before. The toolbar
+counts outstanding checks across the book, grouping repeated choices. Hidden
+punctuation and vowel marks are listed separately on the page. Checking the
+differences leaves full-page sign-off to the reader. Open **Full text** for
+the button or use the usual explicit shortcut.
+
 **I've read this page** asks before settling remaining strong marks and takes
 you to the next unfinished page. An unread line or measured empty place must
 be resolved individually. The saved-page message offers a way back, where

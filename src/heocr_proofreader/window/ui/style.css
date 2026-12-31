@@ -477,9 +477,11 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
   }
 }
 
-/* A typed file checked by its differences: only the page, what is left, the notes and "I've read the page" stay above. */
-.differences-only :is(#done-count, #place-track, #page-print, .stats-bar, #mark-pictures, #split, #text-pane > .pane-bar,
+/* Full-page sign-off lives with the full text. The explicit keyboard shortcut stays available. */
+.differences-only :is(#done, #done-count, #place-track, #page-print, .stats-bar, #mark-pictures, #split, #text-pane > .pane-bar,
   #reader-status, #bulk-kinds) { display: none }
+.differences-only #next { display: inline-flex; align-items: center; gap: 6px }
+.differences-only #marks { white-space: normal; text-align: center }
 #differences { flex: 1; min-height: 0; overflow: auto; padding: 14px 24px 24px }
 html[dir=rtl] #differences { direction: rtl }
 html[dir=ltr] #differences { direction: ltr }
@@ -506,11 +508,11 @@ button.difference-kind .ico { width: 14px; height: 14px }
 .answered .difference-context mark { background: var(--tag); border-color: var(--line-strong) }
 .difference-row { display: grid; gap: 6px }
 .difference-facts { display: flex; flex-wrap: wrap; gap: 2px 20px }
-.difference-fact { white-space: nowrap }
+.difference-fact { overflow-wrap: anywhere; min-width: 0 }
 .difference-fact bdi { font: 700 17px/1.4 var(--serif) }
 .difference-fact .difference { background: var(--diff-bg) }
 .difference-answers { display: flex; flex-wrap: wrap; gap: 8px }
-.difference-answer { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap }
+.difference-answer { display: inline-flex; align-items: center; gap: 7px; white-space: normal; overflow-wrap: anywhere; max-width: 100% }
 .difference-answer[aria-pressed=true] { background: var(--text); border-color: var(--text); color: var(--bg) }
 .difference-other { display: flex; gap: 8px; margin-top: 8px }
 .difference-other input { flex: 1; min-width: 0; padding: 4px 8px; font: 400 18px/1.4 var(--serif) }

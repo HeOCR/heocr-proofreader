@@ -57,8 +57,9 @@ def _word(rows: list[dict], labels: dict, title: str) -> bytes:
     body = "".join("<w:tr>" + "".join(_cell(cell, False) for cell in _cells(row, labels)) + "</w:tr>" for row in rows)
     borders = "".join(f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="999999"/>'
                       for side in ("top", "left", "bottom", "right", "insideH", "insideV"))
+    grid = "<w:gridCol/>" * len(_COLUMNS)
     table = (f'<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="5000" w:type="pct"/><w:tblBorders>{borders}</w:tblBorders></w:tblPr>'
-             f'{head}{body}</w:tbl>')
+             f'<w:tblGrid>{grid}</w:tblGrid>{head}{body}</w:tbl>')
     heading = f'<w:p><w:pPr><w:bidi/></w:pPr><w:r><w:rPr><w:b/><w:bCs/><w:rtl/></w:rPr><w:t xml:space="preserve">{escape(title)}</w:t></w:r></w:p>'
     files = {
         "[Content_Types].xml": f'{_XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'

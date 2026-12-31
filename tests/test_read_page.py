@@ -369,3 +369,27 @@ def test_second_pass_resumes_after_reopening_and_skips_a_stale_bookmark(tmp_path
                 assert book['second_pass'] == ['p2', 'p3']
         finally:
             api._stop()
+
+
+def test_second_pass_local_changes_update_snapshot_without_replacing_donation(session):
+    store = session.store
+    for page in ('p1', 'p2'):
+        session.edit(page, {'do': 'read_page'})
+    queued = {path: path.read_bytes() for path in donation._folder().glob('*.page')}
+    assert len(queued) == 2
+    history = session.history()
+    session.start_second_pass()
+    session.edit('p1', {'do': 'note', 'token': 'first', 'text': 'לבדוק שוב'})
+    session.edit('p2', {'do': 'frame', 'lines': ['line'], 'align': 'center'})
+    for page in ('p1', 'p2'):
+        session.review_again(page, store.text(page).revision)
+        assert store.done_text(page) == store.text(page)
+    assert session.history() == history
+    assert queued == {path: path.read_bytes() for path in donation._folder().glob('*.page')}
+
+    session.start_second_pass()
+    session.edit('p2', {'do': 'frame', 'lines': ['line'], 'align': 'both'})
+    session.edit('p2', {'do': 'type', 'token': 'first', 'text': 'גשם'})
+    session.review_again('p2', store.text('p2').revision)
+    assert sum(path.read_bytes() != data for path, data in queued.items()) == 1
+    assert store.done_text('p2').lines[0].frame_align == 'both'

@@ -160,6 +160,11 @@ def _keep_looked(current: PageText, new: PageText) -> PageText:
     return new
 
 
+def _without_local_markup(text: PageText) -> PageText:
+    """Private comments and Word borders belong to the local snapshot only."""
+    return replace(text, notes=[], lines=[replace(line, frame="", frame_align="start") for line in text.lines])
+
+
 def _window_word(token: Token) -> dict:
     # The transcript needs display fields. Its review metadata is sent separately.
     word = {"id": token.id, "text": token.text, "mark": token.mark}
@@ -383,10 +388,15 @@ class Session:
             saved = self.store.done_text(page)
             if self.store.page(page).state != "done":  # reopened by an older version
                 self._read_page(page, text, {"do": "read_page", "revision": revision})
-            elif saved and _keep_looked(text, replace(saved, revision=revision)) != text:
-                settled = editing.read_page(text)
-                self._save_edit(settled, {"do": "read_page", "source": "human"})
-                self._complete(page, settled, "done", corrected=True)
+            elif saved:
+                before = _keep_looked(text, replace(saved, revision=revision))
+                if before != text:
+                    if _without_local_markup(before) == _without_local_markup(text):
+                        self.store.restore_done(page, text)
+                    else:
+                        settled = editing.read_page(text)
+                        self._save_edit(settled, {"do": "read_page", "source": "human"})
+                        self._complete(page, settled, "done", corrected=True)
             self._save_pass([p for p in pending if p != page])
             return self._second_pass
 

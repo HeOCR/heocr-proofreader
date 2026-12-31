@@ -195,3 +195,24 @@ def test_marked_passage_is_one_editable_cell_even_without_a_measurable_rule(tmp_
     assert paragraphs[-1].find('.//' + W + 'i') is not None
     assert len(list(doc.iter(W + 'tblBorders'))) == 1 and not list(doc.iter(W + 'drawing'))
     assert ''.join(doc.itertext()).count('המסגרת') == 2
+
+
+@pytest.mark.parametrize('kind', ['text', 'verse'])
+def test_frame_alone_on_a_page_keeps_bold_across_centred_rows(tmp_path, kind):
+    store = Store.create(tmp_path, 'כרזה')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1', state='done'))
+    scan(store.scan('p1'))
+    lines = [row(0, .35, .65), row(1, .4, .6), row(2, .38, .62)]
+    for line, value in zip(lines, ('מחר **בחצר', 'נפתח** שער', 'כולם מוזמנים')):
+        line.kind = kind
+        line.tokens[0].text = value
+    store.save_text(PageText('p1', lines))
+    target = tmp_path / 'notice.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    with ZipFile(target) as archive:
+        cell, = ET.fromstring(archive.read('word/document.xml')).iter(W + 'tc')
+    paragraphs = cell.findall(W + 'p')
+    assert [''.join(p.itertext()) for p in paragraphs] == ['מחר בחצר', 'נפתח שער', 'כולם מוזמנים']
+    assert all(p.find('.//' + W + 'jc').get(W + 'val') == 'center' for p in paragraphs)
+    assert [''.join(r.itertext()) for r in cell.iter(W + 'r') if r.find(f'{W}rPr/{W}b') is not None] == ['בחצר', 'נפתח']

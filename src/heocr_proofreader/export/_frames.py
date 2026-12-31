@@ -16,8 +16,44 @@ def _alignment(boxes, left, right):
     return 'start' if any(a > .2 for a, _ in margins) else ''
 
 
+def _rules_alone(gray, frame, lines) -> set[int]:
+    """The rows that were read from the frame's upper or lower rule: they lie on it, and the scan shows nothing else there. What the
+    proofreader wrote or confirmed is text, and so is a row that any other ink touches."""
+    import numpy as np
+
+    h, w = gray.shape
+    x, y, r, b = frame
+    dark = gray < np.median(gray[y:b + 1, x:r + 1]) - 30
+    rest = dark.copy()
+
+    def clear(at, along, marks):
+        """Take away the rule in the three rows ``at``, with the row of soft ink at each side of it."""
+        first = last = max(at, key=along)
+        while first > 0 and along(first - 1) > .5:
+            first -= 1
+        while last + 1 < len(marks) and along(last + 1) > .5:
+            last += 1
+        marks[max(0, first - 1):last + 2] = False
+
+    for edge in (range(y, y + 3), range(b - 2, b + 1)):
+        clear(edge, lambda i: dark[i, x:r + 1].mean(), rest)
+    for edge in (range(x, x + 3), range(r - 2, r + 1)):
+        clear(edge, lambda i: dark[y:b + 1, i].mean(), rest.T)
+    found = set()
+    for i, line in enumerate(lines):
+        if not line.box or any(token.by == 'user' for token in line.tokens):
+            continue
+        left, top, right, bottom = line.box[0] * w, line.box[1] * h, line.box[2] * w, line.box[3] * h
+        if left < x - 3 or right > r + 3 or not any(top - 2 <= edge <= bottom + 2 for edge in (y, b)):
+            continue
+        if not rest[max(0, int(top) - 2):int(bottom) + 3, max(0, int(left) - 1):int(right) + 2].any():
+            found.add(i)
+    return found
+
+
 def find(scan, lines, figures, tables):
-    """Only a continuous rectangle with no inner rule, crossed line, picture, table or interleaved column."""
+    """Only a continuous rectangle with no inner rule, crossed line, picture, table or interleaved column. Of each: its rows of text,
+    their alignment, and the rows that are its own rules read as letters."""
     import numpy as np
     from PIL import Image
 
@@ -31,8 +67,9 @@ def find(scan, lines, figures, tables):
             gray.thumbnail((800, 1200))
     except (OSError, ValueError, Image.DecompressionBombError):
         return []
-    ink = np.asarray(gray) < 165
-    w, h = gray.size
+    gray = np.asarray(gray)
+    ink = gray < 165
+    h, w = gray.shape
     obstacles = [table.box for table in tables] + [(b.x[0], b.y, b.x[1], b.end) for b in figures]
     found = []
     for x, y, r, b in _areas(ink):
@@ -51,8 +88,9 @@ def find(scan, lines, figures, tables):
 
         if any(map(overlaps, obstacles)):
             continue
-        rows = [i for i, line in enumerate(lines) if overlaps(line.box)]
-        if not rows or rows[-1] - rows[0] + 1 != len(rows) or any(lines[i].kind != 'text' for i in rows):
+        rules = _rules_alone(gray, (x, y, r, b), lines)
+        rows = [i for i, line in enumerate(lines) if overlaps(line.box) and i not in rules]
+        if not rows or set(range(rows[0], rows[-1] + 1)) - rules != set(rows) or any(lines[i].kind != 'text' for i in rows):
             continue
         boxes = [lines[i].box for i in rows]
         if not all(left < a < c < right and top < t < d < bottom for a, t, c, d in boxes):
@@ -60,5 +98,5 @@ def find(scan, lines, figures, tables):
         if any(a[3] > b[1] for a, b in zip(boxes, boxes[1:])):
             continue
         if alignment := _alignment(boxes, left, right):
-            found.append((rows, alignment))
+            found.append((rows, alignment, sorted(rules)))
     return found

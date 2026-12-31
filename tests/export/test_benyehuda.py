@@ -402,3 +402,61 @@ def test_rows_whose_words_have_only_guessed_places_stay_text(tmp_path):
     export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
     assert not list(read(tmp_path / 'out.docx').iter(W + 'tbl'))
     assert len(texts(read(tmp_path / 'out.docx'))) == 3
+
+
+def test_spaced_inside_bold_and_an_unmatched_mark_do_not_flip_following_words(tmp_path):
+    store = book(tmp_path, [line('a', 'לפני **עוד ש ל ו ם כאן** אחרי'), line('b', 'סימן **פתוח נשאר', paragraph=2)])
+    target = tmp_path / 'out.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    document = read(target)
+    assert texts(document) == ['לפני עוד שלום כאן אחרי', 'סימן **פתוח נשאר']
+    assert [''.join(r.itertext()) for r in document.iter(W + 'r') if r.find(f'{W}rPr/{W}b') is not None] == ['עוד שלום כאן']
+
+
+@pytest.mark.parametrize('preset', ['layout', 'ben-yehuda'])
+def test_three_measured_stanzas_and_an_explicit_join(tmp_path, preset):
+    rows = []
+    for i, y in enumerate((.1, .15, .25, .3, .4, .45)):
+        row = line(str(i), 'שורה של שיר', 'verse')
+        row.box = (.3, y, .81, y + .03)
+        rows.append(row)
+    store = book(tmp_path, rows)
+    for join in (False, True):
+        if join:
+            rows[2].starts = False
+            store.save_text(PageText('p1', rows))
+        target = tmp_path / f'{join}.docx'
+        export_docx(store, target, preset=preset)
+        doc = read(target)
+        if preset == 'layout':
+            assert len(texts(doc)) == 3 - join
+        else:
+            assert [p.find(f'{W}pPr/{W}spacing').get(W + 'after') for p in doc.iter(W + 'p')] == [
+                '0', '0' if join else '240', '0', '240', '0', '240']
+
+
+@pytest.mark.parametrize('preset', ['layout', 'ben-yehuda'])
+def test_styles_are_local_to_the_printed_word(tmp_path, preset):
+    from PIL import Image, ImageDraw
+
+    image = Image.new('L', (1200, 200), 255)
+    draw = ImageDraw.Draw(image)
+    row = line('a', 'רגיל עבה רגיל נטוי רגיל little רגיל רחוק רגיל')
+    for i, token in enumerate(row.tokens):
+        x = 1100 - 120 * i
+        token.box = (x / 1200, .25, (x + 110) / 1200, .55)
+        for j in range(4):
+            a = x + 14 + j * (25 if i == 7 else 15)
+            width = 9 if i == 1 else 5
+            shift = 10 if i == 3 else -10 if i == 5 else 0
+            draw.polygon([(a, 55), (a + width - 1, 55), (a + width - 1 + shift, 104), (a + shift, 104)], fill=0)
+    store = book(tmp_path, [row])
+    image.save(store.scan('p1'), quality=97)
+    target = tmp_path / 'out.docx'
+    export_docx(store, target, preset=preset)
+    document = read(target)
+    for tag, expected in [('b', ['עבה', 'רחוק']), ('i', ['נטוי', 'little'])]:
+        for prop in (tag, tag + 'Cs'):
+            assert [''.join(r.itertext()) for r in document.iter(W + 'r')
+                    if r.find(f'{W}rPr/{W}{prop}') is not None and ''.join(r.itertext()).strip('\u200f')] == expected
+    assert store.text('p1').lines[0].text == row.text

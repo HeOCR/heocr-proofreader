@@ -37,7 +37,8 @@ from heocr_proofreader.model import another_block
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.pictures import found_apart, marked, shown
 
-from . import _frames, _ready
+from . import _emphasis, _frames, _ready
+from ._verse import stanza_breaks
 from ._notes import linked, note_text, part_notes, raised
 from ._paragraphs import continues_page, opens_page, picture_fraction, printed_body
 from ._structure import structured
@@ -86,6 +87,7 @@ class Blk:
     fraction: float | None = None  # picture width relative to the printed column
     frame_align: str = ''  # a single cell around framed prose, in its printed alignment
     cells: list[list[tuple[str, int, str]]] = field(default_factory=list)  # a 'table': of each row, from the right: text, columns, and '', 'restart' or 'continue' (rows)
+    printed: list[tuple[str, tuple[bool, bool] | None]] = field(default_factory=list)
     widths: list[float] = field(default_factory=list)  # and how wide the columns are, from the right
 
 
@@ -216,8 +218,13 @@ def _dashes(text: str) -> str:
 
 def _spaced_bold(text: str) -> str:
     """Letter-spaced emphasis (מ ו ד ג ש) is one bold word, the Ben-Yehuda way of giving it. Already bold stays as it is."""
-    text = re.sub(rf'\*\*((?:[א-ת][{_NIQQUD}]* ){{3,}}[א-ת][{_NIQQUD}]*)\*\*', lambda m: '**' + m.group(1).replace(' ', '') + '**', text)
-    return _SPACED.sub(lambda m: '**' + m.group().replace(' ', '') + '**', text)
+    if not typed.paired([text]):
+        return text
+    parts = text.split('**')
+    for i, part in enumerate(parts):
+        mark = '' if i % 2 else '**'
+        parts[i] = _SPACED.sub(lambda m: mark + m.group().replace(' ', '') + mark, part)
+    return '**'.join(parts)
 
 
 def tidy(text: str) -> str:
@@ -275,7 +282,7 @@ def _places(lines, notes, page: int = 0) -> dict[tuple[int, int], list[tuple[int
     return found
 
 
-def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, skip=(), book=True, frames=()) -> list[Blk]:
+def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, skip=(), book=True, frames=(), styles=None) -> list[Blk]:
     """The blocks of a page. ``refs`` and ``skip`` (its marks of notes, and the rows of the notes) come from the whole book, whose
     lines are ready then; a page on its own finds them here."""
     if refs is None:
@@ -364,6 +371,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
                 block.beside = True
             blocks.extend(unit)
 
+    breaks = stanza_breaks(lines)
     previous, previous_row = None, -1
     last_text = max((row for row, line in enumerate(lines) if row not in skip and line.kind not in (*_SKIP, 'footnote')), default=-1)
     for row, line in enumerate(lines):
@@ -391,7 +399,9 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
         text = text_of(row, line).strip()
         kind = {'footnote': 'text'}.get(line.kind, line.kind)
         if kind == 'verse':
-            if not (previous is not None and previous.kind == 'verse' and previous.paragraph == line.paragraph):
+            if line.id in breaks or not (previous is not None and previous.kind == 'verse' and previous.paragraph == line.paragraph):
+                if blocks and blocks[-1].kind == 'verse':
+                    blocks[-1].last = True
                 place(row)  # never inside a stanza
             blocks.append(Blk('verse', text, stanza=line.paragraph, y=line.box[1] if line.box else None))
         else:
@@ -420,6 +430,8 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
                 blocks.append(Blk(kind, text, starts=line.starts, note=foot, beside=near is not None and blocks[-1] is near,
                                   y=line.box[1] if line.box else None,
                                   x=(line.box[0], line.box[2]) if line.box else None))
+        if styles and kind in ('text', 'verse'):
+            blocks[-1].printed.extend((token.text, styles.get(token.id)) for token in line.tokens if token.text.strip())
         previous, previous_row = line, row
     place(len(lines))
     for index, block in enumerate(blocks):
@@ -700,7 +712,7 @@ def _book_page(store, page: str, figure: Blk) -> str:
     return own[0][0] if own and own[0][0].strip('0') else '?'  # no page has the number 0: it was misread
 
 
-def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_text=False) -> tuple[list[list[Blk]], list[str], int, list[str]]:
+def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_text=False, emphasis=False) -> tuple[list[list[Blk]], list[str], int, list[str]]:
     """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
     book, undone, strong, pages = store.book(), [], 0, []
     texts = [shown(text) if (text := store.text(page)) else None for page in book.pages]
@@ -720,7 +732,8 @@ def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_
         figures = _page_figures(scan, text, tables, cut=pictures == 'picture', straighten=straighten_pictures)
         frames = _frames.find(scan, lines, figures, tables) if frame_text else ()
         blocks = _page(lines, notes, figures, _page_boxes(scan), tables, _places(lines, enumerate(found, 1), index),
-                       {row for note in found for places in note.paragraphs for at, row in places if at == index}, seen, frames)
+                       {row for note in found for places in note.paragraphs for at, row in places if at == index}, seen, frames,
+                       _emphasis.styles(scan, lines) if emphasis else None)
         if pictures == 'none':
             blocks = [block for block in blocks if block.kind != 'figure' or block.table]
             for block in blocks:  # the captions stay, without their pictures
@@ -753,6 +766,7 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
         for block in blocks:
             if goes_on and block is first:
                 before.text = _ready.join(before.text, block.text, broken=book)
+                before.printed.extend(block.printed)
             else:
                 out.append(block)
     kept = []
@@ -828,9 +842,26 @@ def _runs(text: str, **style) -> str:
 _MARKS = re.compile(r'\*\*|\^\{([^{}\s]{1,12})\}|</?r>')
 
 
+def _printed(text, block, used):
+    """Only style words still at the same place after joining and tidying. Do not insert marks into the text."""
+    if not any(style for _, style in block.printed) or _MARKS.search(text) or _REF.search(text):
+        return _inline(text, used)
+    if [word.strip('\u200e\u200f') for word, _ in block.printed] != text.split():
+        return _inline(text, used)
+    out, at = [], 0
+    for match, (_, style) in zip(re.finditer(r'\S+', text), block.printed):
+        if style:
+            bold, italic = style
+            out.append(_inline(text[at:match.start()], used))
+            out.append(_inline(match.group(), used, bold=bold, italic=italic))
+            at = match.end()
+    return ''.join(out) + _inline(text[at:], used)
+
+
 def _inline(text: str, notes_in: list, *, italic=False, bold=False) -> str:
     """A paragraph's runs: bold, superscript and Rashi script from the typed marks, and the footnote references."""
     out, rashi, at = '', False, 0
+    paired = typed.paired([text])
     pieces = re.split(f'({REF_OPEN}\\d+{REF_CLOSE})', text)
     for piece in pieces:
         if found := _REF.fullmatch(piece):
@@ -844,7 +875,10 @@ def _inline(text: str, notes_in: list, *, italic=False, bold=False) -> str:
                 out += _runs(piece[at:match.start()], bold=bold, rashi=rashi, italic=italic)
             token = match.group()
             if token == '**':
-                bold = not bold
+                if paired:
+                    bold = not bold
+                else:
+                    out += _runs(token, bold=bold, rashi=rashi, italic=italic)
             elif token == '<r>':
                 rashi = True
             elif token == '</r>':
@@ -933,7 +967,7 @@ def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | Non
             match = _NUMBER.match(block.text)
             line = tidy(_NUMBER.sub('', block.text))
             after = 240 if block.last else 0
-            content = _inline(line, used)
+            content = _printed(line, block, used)
             if not numbered:
                 body.append(_para(content, after=after))
             elif match:
@@ -946,7 +980,7 @@ def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | Non
         elif block.kind == 'heading':
             body.append(_para(_inline(block.text, used, bold=True), 'H1'))
         else:
-            body.append(_para(_inline(block.text, used), jc='both'))
+            body.append(_para(_printed(block.text, block, used), jc='both'))
     order = {number: index + 1 for index, number in enumerate(dict.fromkeys(used))}
     xml = ''.join(body)
     xml = re.sub(r'<w:footnoteReference w:id="(\d+)"/>', lambda m: f'<w:footnoteReference w:id="{order[int(m.group(1))]}"/>', xml)
@@ -983,7 +1017,7 @@ def export(store, target: Path, *, pictures: str = 'mark', straighten_pictures=T
     target = Path(target)
     _check_editor_lock(target)
     ODD[0] = 0
-    pages, undone, strong, notes = pages_of(store, pictures, straighten_pictures=straighten_pictures, frame_text=frame_text)
+    pages, undone, strong, notes = pages_of(store, pictures, straighten_pictures=straighten_pictures, frame_text=frame_text, emphasis=True)
     media: list[bytes] = []
     body, footnotes = document_parts(paragraphs(pages), notes, media)
     ns = (f'xmlns:w="{W}" xmlns:r="{R}"')

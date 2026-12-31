@@ -39,7 +39,7 @@ from heocr_proofreader.pictures import found_apart, marked, shown
 
 from . import _frames, _ready
 from ._notes import linked, note_text, part_notes, raised
-from ._paragraphs import continues_page, opens_page, printed_body
+from ._paragraphs import continues_page, opens_page, picture_fraction, printed_body
 from ._structure import structured
 from ._tables import cells_of
 
@@ -83,6 +83,7 @@ class Blk:
     image: bytes = b''  # a 'figure': the picture as JPEG; empty when its place is marked with the text
     table: bool = False  # a 'figure': a ruled table that was not read
     size: tuple[int, int] = (0, 0)  # and its size in pixels
+    fraction: float | None = None  # picture width relative to the printed column
     frame_align: str = ''  # a single cell around framed prose, in its printed alignment
     cells: list[list[tuple[str, int, str]]] = field(default_factory=list)  # a 'table': of each row, from the right: text, columns, and '', 'restart' or 'continue' (rows)
     widths: list[float] = field(default_factory=list)  # and how wide the columns are, from the right
@@ -301,6 +302,10 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
         rows, under = _caption(lines, figure, skip, figures)
         skip.update(rows)
         waiting.append((figure, rows, under))
+    for figure, _, _ in waiting:
+        if figure.image and not figure.table:
+            body = (line for i, line in enumerate(lines) if i not in skip)
+            figure.fraction = picture_fraction(body, (figure.x[0], figure.y, figure.x[1], figure.end))
     waiting = sorted(((_row_after(lines, figure, skip), figure, rows, under) for figure, rows, under in waiting), key=lambda item: item[0])
 
     def words_of(row: int, line) -> list[str]:
@@ -369,7 +374,8 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
             for i in rows:
                 words = text_of(i, lines[i])
                 # Every justified row but the last is full, so they are one paragraph, also where the reader took each for its own.
-                if paragraphs and (alignment == 'both' or lines[i].paragraph == lines[i - 1].paragraph) and lines[i].starts is not True:
+                if paragraphs and alignment != 'center' and lines[i].starts is not True and (
+                        alignment == 'both' or lines[i].paragraph == lines[i - 1].paragraph):
                     paragraphs[-1] = _ready.join(paragraphs[-1], words, broken=book)
                 else:
                     paragraphs.append(words)
@@ -868,10 +874,11 @@ EMU = 9525  # per pixel at 96 dpi
 MAX_WIDTH, MAX_HEIGHT = 5_700_000, 7_000_000  # the text area of the page, in EMU
 
 
-def _drawing(number: int, size: tuple[int, int]) -> str:
+def _drawing(number: int, size: tuple[int, int], fraction: float | None = None) -> str:
     width, height = size[0] * EMU, size[1] * EMU
-    shrink = min(1.0, MAX_WIDTH / width, MAX_HEIGHT / height)
-    width, height = round(width * shrink), round(height * shrink)
+    target = MAX_WIDTH * fraction if fraction is not None else min(width, MAX_WIDTH)
+    scale = min(target / width, MAX_HEIGHT / height)
+    width, height = round(width * scale), round(height * scale)
     return (f'<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">'
             f'<wp:extent cx="{width}" cy="{height}"/><wp:docPr id="{number}" name="Picture {number}"/>'
             '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">'
@@ -919,7 +926,7 @@ def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | Non
             body.append(_para(_run(block.text, color=PICTURE_COLOR), jc='center', after=close, keep=close == 0))
         elif block.kind == 'figure':
             media.append(block.image)
-            body.append(_para(_drawing(len(media), block.size), jc='center', after=60 if close is None else close, keep=close == 0))
+            body.append(_para(_drawing(len(media), block.size, block.fraction), jc='center', after=60 if close is None else close, keep=close == 0))
         elif block.kind == 'table':
             body.append(_table(block, used))
         elif block.kind == 'verse':

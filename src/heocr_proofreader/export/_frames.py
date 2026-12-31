@@ -90,7 +90,10 @@ def find(scan, lines, figures, tables):
             continue
         rules = _rules_alone(gray, (x, y, r, b), lines)
         rows = [i for i, line in enumerate(lines) if overlaps(line.box) and i not in rules]
-        if not rows or set(range(rows[0], rows[-1] + 1)) - rules != set(rows) or any(lines[i].kind != 'text' for i in rows):
+        if not rows or set(range(rows[0], rows[-1] + 1)) - rules != set(rows):
+            continue
+        kinds = {lines[i].kind for i in rows}
+        if not kinds <= {'text', 'verse'}:
             continue
         boxes = [lines[i].box for i in rows]
         if not all(left < a < c < right and top < t < d < bottom for a, t, c, d in boxes):
@@ -98,5 +101,7 @@ def find(scan, lines, figures, tables):
         if any(a[3] > b[1] for a, b in zip(boxes, boxes[1:])):
             continue
         if alignment := _alignment(boxes, left, right):
-            found.append((rows, alignment, sorted(rules)))
+            # A short centred notice can be read as verse. Never reflow verse into a paragraph.
+            if alignment == 'center' or 'verse' not in kinds:
+                found.append((rows, alignment, sorted(rules)))
     return found

@@ -38,6 +38,15 @@ def _edges(rows):
             median(sorted((box[2] for box in boxes), reverse=True)[:count]))
 
 
+def picture_fraction(lines, box) -> float | None:
+    """The share of its own printed column occupied by a picture, if there is enough prose to measure it."""
+    rows = _column_rows(lines, box)
+    if len(rows) < 2:
+        return None
+    left, right = _edges(rows)
+    return min(1.0, (box[2] - box[0]) / (right - left))
+
+
 def _tolerance(width):
     # Keep a closing row that is even one normal type space short from
     # looking flush just because the page has wide margins.

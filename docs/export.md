@@ -115,12 +115,15 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   inside. A drawing in several faint pieces may be missed, and a page of text the reader missed is not taken for a picture (it has gaps
   between its rows). A row of one or two words inside a picture is its label and is left out, but not a row of a paragraph with longer
   rows and not a title in large type.
+- Embedded pictures keep their share of the printed column, measured from prose above and below them.
+  With fewer than two usable rows the usual pixel size and page limits apply. The aspect ratio and height limit always apply.
 - For embedded pictures only, the library Word export straightens the copy when all four outer edges are clear and agree on
   a tilt between 0.3° and 5°. It samples the original crop once, leaving a narrow strip of the actual paper around the edges.
   An unclear frame, a drawing outside it or too little margin leaves the usual crop in place. The scan is unchanged.
   Pass `straighten_pictures=False` to `export_docx` to turn this off. This does not affect placeholders or tables.
 - A complete rectangular rule around ordinary lines can become a single Word cell with editable text. Line ends inside the
-  rule determine centre, right or justified alignment. The reader stores line boxes and no frame, so the export checks the
+  rule determine centre, right or justified alignment. Centred frames keep each printed line separate,
+  including lines read as verse. The reader stores line boxes and no frame, so the export checks the
   scan. It skips ambiguous alignment, overlapping pictures, partial rules and grids. A row that was read from the frame's own rule is
   left out when the scan shows nothing else there; when letters touch the rule there is no frame and all the text stays. Use `frame_text=False` in
   `export_docx` to disable this for library Word files.

@@ -423,3 +423,21 @@ def test_explicit_continuation_under_a_picture_stays_in_the_sentence():
     under = row('c', 'עד הבוקר.', .5, RIGHT, x=(.63, .84), starts=False)
     blocks = _benyehuda._page([above, under], [], [picture(.2, .49, RIGHT)])
     assert shape(blocks) == [('text', WORDS + ' ' + under.text), ('figure', '')]
+
+
+@pytest.mark.parametrize('size', [(1600, 800), (160, 80)])
+def test_picture_width_is_a_share_of_its_own_column_independent_of_resolution(size):
+    right = column('א', (.55, .95), steps(.1, 3), 1)
+    left = column('ב', LEFT, steps(.1, 5), 2)
+    figure = picture(.25, .45, (.65, .85))
+    figure.image, figure.size = b'picture', size
+    blocks = _benyehuda._page([*right, *left], [], [figure])
+    xml, _ = _benyehuda.document_parts(blocks, [])
+    width = _benyehuda.MAX_WIDTH // 2
+    for name in ('wp:extent', 'a:ext'):
+        assert f'<{name} cx="{width}" cy="{width // 2}"' in xml
+
+
+def test_picture_without_column_evidence_keeps_pixel_size_and_tall_picture_fits():
+    assert 'cx="952500" cy="952500"' in _benyehuda._drawing(1, (100, 100))
+    assert 'cx="700000" cy="7000000"' in _benyehuda._drawing(1, (200, 2000), .5)

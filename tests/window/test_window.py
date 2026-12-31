@@ -148,7 +148,7 @@ def test_window_restores_layout_preferences(tmp_path, monkeypatch):
     assert api.preference("text_size", 36)["text_size"] == 36
     reopened = Api(Settings.read())
     assert reopened.preferences() == {
-        "language": "en", "text_size": 36, "consent": "unasked", "reask_consent": False, "scan_share": 63,
+        "language": "en", "text_size": 36, "consent": "unasked", "reask_consent": False, "offer_after_save": True, "scan_share": 63,
         "text_face": "frank", "updates": "unasked", "review_file": "typed", "by_pictures": "mark", "review_list": "word", "review_small": "after", "review_niqqud": "auto",
     }
 

@@ -372,7 +372,10 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
             foot = line.kind == 'footnote' and row > last_text
             same = (previous is not None and kind in ('text',) and previous.kind in ('text', 'footnote') and line.starts is not True
                     and blocks and blocks[-1].kind == 'text' and blocks[-1].note == foot)
-            if same and waiting and waiting[0][0] <= row:  # a picture lies between: only an unfinished sentence goes on after it
+            near = next((fig for at, fig, rows, _ in reversed(waiting) if at == row and not rows and _under_picture(line, fig)), None)
+            if near:
+                same = False  # even an unmarked short row belongs here, not in the unfinished sentence above the picture
+            elif same and waiting and waiting[0][0] <= row:  # a picture lies between: only an unfinished sentence goes on after it
                 same = line.starts is False or not _other_type(previous, line) and _open(blocks[-1].text) and not _indented(lines, row, skip) and not (
                     previous.box and line.box and another_block(previous.box, line.box))
             elif same:
@@ -388,11 +391,14 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
                 blocks[-1].rows += 1
             else:
                 place(row)
-                blocks.append(Blk(kind, text, starts=line.starts, note=foot, y=line.box[1] if line.box else None,
+                blocks.append(Blk(kind, text, starts=line.starts, note=foot, beside=near is not None and blocks[-1] is near,
+                                  y=line.box[1] if line.box else None,
                                   x=(line.box[0], line.box[2]) if line.box else None))
         previous, previous_row = line, row
     place(len(lines))
     for index, block in enumerate(blocks):
+        if block.kind == 'text' and block.rows > 1:
+            block.beside = False  # the short row turned out to open a paragraph
         if block.kind == 'verse' and (index + 1 == len(blocks) or blocks[index + 1].kind != 'verse'
                                       or blocks[index + 1].stanza != block.stanza):
             block.last = True
@@ -456,6 +462,17 @@ def _beside(a, b) -> bool:
     return min(a[3], b[3]) - max(a[1], b[1]) > .5 * min(a[3] - a[1], b[3] - b[1])
 
 
+def _under_picture(line, figure: Blk, *, strict=False) -> bool:
+    """A possible caption. Require a closer fit to promote it than to keep the two empty lines outside it."""
+    if figure.table or not line.box or line.kind != 'text' or line.starts is False or len(line.text.split()) > 8:
+        return False
+    left, top, right, _ = line.box
+    width = figure.x[1] - figure.x[0]
+    offset = abs(left + right - sum(figure.x)) / 2
+    return (-.01 <= top - figure.end <= (.03 if strict else .04) and right - left <= (.7 if strict else .8) * width
+            and offset <= (.06 if strict else .15) * width)
+
+
 def _caption(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool]:
     """The rows of the picture's caption from the top down, and whether they stand under it. A short row that was read in pieces
     is taken as one row."""
@@ -502,7 +519,7 @@ def _caption_rows(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool
 
     def small(line):
         """Smaller type than the page's. The letters' width tells it best: one low letter makes a row of small type tall."""
-        return tall(line) < .75 * height or len(line.text) >= 12 and broad(line) < .82 * letter and tall(line) < 1.1 * height
+        return bool(text) and (tall(line) < .75 * height or len(line.text) >= 12 and broad(line) < .82 * letter and tall(line) < 1.1 * height)
 
     def cut_short(row):
         """The text before the row stops in the middle of a sentence. One letter alone is no text: a stamp or a stain was read as one."""
@@ -532,10 +549,17 @@ def _caption_rows(lines, figure: Blk, skip, figures=()) -> tuple[list[int], bool
         first = lines[group[0]]
         if first.kind == 'caption':
             return group, under
+        nearest = lines[rows[0]]
+        if nearest.starts is False:
+            continue  # an explicit continuation of the paragraph
+        # A short line centred directly under a picture may end in a full stop even in the middle of a sentence.
+        if under and _under_picture(nearest, figure, strict=True) and (len(rows) == 1 or
+                lines[rows[1]].box[1] - nearest.box[3] > tall(nearest) or
+                lines[rows[1]].box[2] - lines[rows[1]].box[0] > .8 * width):
+            return rows[:1], True
         wide = any(line.box[0] < figure.x[0] - .03 or line.box[2] > figure.x[1] + .03 for line in (lines[row] for row in group))
         if len(group) <= 6 and not wide and sum(small(lines[row]) for row in group) * 2 > len(group):
             return group, under  # smaller type
-        nearest = lines[rows[0]]
 
         def centred(line):
             return (line.box[2] - line.box[0] <= .6 * width
@@ -696,7 +720,7 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
     for blocks in pages:
         before = next((block for block in reversed(out) if block.kind not in beside and not block.note), None)
         first = next((block for block in blocks if block.kind not in beside and not block.note), None)
-        goes_on = (before and first and before.kind == first.kind == 'text' and first.starts is not True
+        goes_on = (before and first and before.kind == first.kind == 'text' and first.starts is not True and not first.beside and not before.beside
                    and (first.joins or first.joins is None and _open(before.text)))
         for block in blocks:
             if goes_on and block is first:
@@ -805,13 +829,14 @@ def _inline(text: str, notes_in: list, *, italic=False, bold=False) -> str:
     return out
 
 
-def _para(content: str, style='', jc='', after=None, shade=False, indent='') -> str:
+def _para(content: str, style='', jc='', after=None, shade=False, indent='', keep=False) -> str:
     pstyle = {'FT': '<w:pStyle w:val="FootnoteText"/>', 'H1': '<w:pStyle w:val="Heading1"/>'}.get(style, '')
+    together = '<w:keepNext/>' if keep else ''
     shading = '<w:shd w:val="clear" w:color="auto" w:fill="E2F0D9"/>' if shade else ''
     spacing = f'<w:spacing w:after="{after}"/>' if after is not None else ''
     indent = indent or '<w:ind w:left="0" w:right="0" w:firstLine="0"/>'
     align = f'<w:jc w:val="{jc}"/>' if jc else ''
-    return f'<w:p><w:pPr>{pstyle}{shading}<w:bidi/>{spacing}{indent}{align}</w:pPr>{content}</w:p>'
+    return f'<w:p><w:pPr>{pstyle}{together}{shading}<w:bidi/>{spacing}{indent}{align}</w:pPr>{content}</w:p>'
 
 
 NUMBER_WIDTH = 680
@@ -869,10 +894,10 @@ def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | Non
         if at in apart:
             body += [_para('', after=0)] * 2
         if block.kind == 'figure' and not block.image:
-            body.append(_para(_run(block.text, color=PICTURE_COLOR), jc='center', after=close))
+            body.append(_para(_run(block.text, color=PICTURE_COLOR), jc='center', after=close, keep=close == 0))
         elif block.kind == 'figure':
             media.append(block.image)
-            body.append(_para(_drawing(len(media), block.size), jc='center', after=60 if close is None else close))
+            body.append(_para(_drawing(len(media), block.size), jc='center', after=60 if close is None else close, keep=close == 0))
         elif block.kind == 'table':
             body.append(_table(block, used))
         elif block.kind == 'verse':
@@ -888,7 +913,7 @@ def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | Non
             else:
                 body.append(_para(content, after=after, indent=f'<w:ind w:left="{NUMBER_WIDTH}" w:right="0" w:firstLine="0"/>'))
         elif block.kind == 'caption':
-            body.append(_para(_inline(block.text, used, italic=True), shade=True, after=close))
+            body.append(_para(_inline(block.text, used, italic=True), shade=True, jc='center', after=close, keep=close == 0))
         elif block.kind == 'heading':
             body.append(_para(_inline(block.text, used, bold=True), 'H1'))
         else:

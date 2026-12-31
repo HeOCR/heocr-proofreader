@@ -388,3 +388,38 @@ def test_the_page_says_which_caption_belongs_to_which_picture():
                               [picture(.30, .54, (.15, .80))])
     at = [block.kind for block in blocks].index('figure')
     assert [block.beside for block in blocks[at:at + 3]] == [False, True, False]
+
+
+@pytest.mark.parametrize('image', [b'', b'picture'])
+@pytest.mark.parametrize('by,kind', [('draft', 'caption'), ('user', 'text')])
+def test_short_line_below_a_picture_stays_with_it_in_word(image, by, kind):
+    above = row('a', WORDS, .1, RIGHT)
+    under = row('c', 'מבט אל העיר.', .5, RIGHT, x=(.63, .84), paragraph=2, by=by)
+    below = row('b', WORDS, .56, RIGHT, paragraph=3, starts=True)
+    figure = picture(.2, .49, RIGHT)
+    figure.image, figure.size = image, (200, 100)
+    blocks = _benyehuda.paragraphs([_benyehuda._page([above, under, below], [], [figure])])
+    assert [b.kind for b in blocks] == ['text', 'figure', kind, 'text']
+    assert blocks[2].text == under.text
+    xml, _ = _benyehuda.document_parts(blocks, [])
+    before, blank, blank2, drawing, caption, blank3, blank4, after = xml.split('</w:p>')[:-1]
+    assert blank == blank2 == blank3 == blank4 and '<w:r>' not in blank
+    assert '<w:keepNext/>' in drawing and '<w:spacing w:after="0"/>' in drawing
+    assert '<w:jc w:val="center"/>' in drawing
+    assert ('<w:jc w:val="center"/>' in caption) == (kind == 'caption')
+    assert ('<w:shd ' in caption) == (kind == 'caption')
+
+
+def test_uncertain_short_line_keeps_its_place_at_page_breaks():
+    line = row('c', 'מעבר להרים', .5, RIGHT, x=(.65, .82), by='user')
+    page = _benyehuda._page([line], [], [picture(.2, .49, RIGHT)])
+    blocks = _benyehuda.paragraphs([[_benyehuda.Blk('text', WORDS)], page, [_benyehuda.Blk('text', WORDS)]])
+    assert [b.text for b in blocks] == [WORDS, '', line.text, WORDS]
+    assert _benyehuda._set_apart(blocks) == {1, 3}
+
+
+def test_explicit_continuation_under_a_picture_stays_in_the_sentence():
+    above = row('a', WORDS, .1, RIGHT)
+    under = row('c', 'עד הבוקר.', .5, RIGHT, x=(.63, .84), starts=False)
+    blocks = _benyehuda._page([above, under], [], [picture(.2, .49, RIGHT)])
+    assert shape(blocks) == [('text', WORDS + ' ' + under.text), ('figure', '')]

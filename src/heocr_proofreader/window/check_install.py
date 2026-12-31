@@ -102,13 +102,11 @@ def watch(window, target: Path, folder: Path) -> None:
 
         try:
             assert window.events.loaded.wait(90), "the installed window did not load"
-            wait("$('consent-dialog').open && state.consent === 'unasked'")
-            click("#consent-no")
-            wait("state.consent === 'no' && !$('consent-dialog').open")
+            wait("!state.busy && !libraryMessage && $('welcome-open').getClientRects().length && "
+                 "!document.querySelector('dialog[open]') && state.consent === 'unasked'")
             step = "opening the PDF"
             click("#welcome-open")
-            wait("state.book?.pages.length === 3 && $('book-dialog').open", 90)
-            click("#cancel-book")
+            wait("state.book?.pages.length === 3 && !state.busy && !$('book-dialog').open", 90)
             for index in range(3):
                 step = f"reading page {index + 1}"
                 if index:
@@ -136,6 +134,8 @@ def watch(window, target: Path, folder: Path) -> None:
             wait("!$('export-path').hidden && $('export-path').textContent.endsWith('.docx')")
             with zipfile.ZipFile(exported) as book:
                 assert text in book.read("word/document.xml").decode("utf-8"), "missing edited word"
+            wait("!$('donation-offer').hidden && state.consent === 'unasked'")
+            click("#dismiss-offer")
             step = "saving Word in the Ben-Yehuda format"
             exported.unlink()
             js("$('export-kind').value = 'by'; $('export-kind').dispatchEvent(new Event('change'));")
@@ -150,6 +150,7 @@ def watch(window, target: Path, folder: Path) -> None:
             with zipfile.ZipFile(exported) as book:
                 assert text in book.read("word/document.xml").decode("utf-8"), "missing edited word (Ben-Yehuda)"
                 assert "Narkisim" in book.read("word/styles.xml").decode("utf-8"), "not the Ben-Yehuda file"
+            wait("!state.exporting && $('donation-offer').hidden && state.consent === 'unasked'")
             result = {"ok": True, "pages": pages, "appMemoryLimitBytes": memory_limit}
         except Exception:
             result = {"ok": False, "step": step, "pages": pages, "problem": traceback.format_exc()}

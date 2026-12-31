@@ -24,3 +24,12 @@ def test_book_actions_keep_their_label_when_the_icon_is_shown():
         assert f'data-title="{label}"' in action
         assert '<span class="book-action-icon" aria-hidden="true">' in action
         assert f'data-t="{label}">' in action
+
+
+def test_updates_are_in_settings_and_the_book_title_opens_details():
+    html = page_html()
+    start = html.split('id="welcome"', 1)[1].split('</main>', 1)[0]
+    settings = html.split('id="settings-dialog"', 1)[1].split('</dialog>', 1)[0]
+    assert 'id="updates-ask"' not in start and 'id="updates-ask"' in settings
+    assert 'id="edit-book-title"' in html and 'id="book-details"' in html
+    assert 'id="donation-offer"' not in start

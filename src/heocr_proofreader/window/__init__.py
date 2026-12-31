@@ -951,7 +951,7 @@ class Api:
         return {**self.donation_status(), "queued": queued}
 
     def consent_seen(self) -> dict:
-        """The update's one-time consent screen was shown: never offer it again on its own."""
+        """Remember the one-time invitation without recording a consent choice."""
         with self._lock:
             if not self._settings.consent_reasked:
                 try:
@@ -981,7 +981,8 @@ class Api:
             "language": self._settings.language,
             "text_size": 0 if size == 22 else abs(size),
             "consent": consent,
-            # A "Not now" from before this version is offered the screen once more, after the update.
+            # Both invitations wait until a book is saved. Neither changes the consent choice.
+            "offer_after_save": consent == "unasked" and not self._settings.consent_reasked,
             "reask_consent": consent == "no" and not self._settings.consent_reasked,
             "scan_share": self._settings.scan_share,
             "text_face": self._settings.text_face,

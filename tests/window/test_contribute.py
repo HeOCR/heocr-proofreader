@@ -90,3 +90,18 @@ def test_a_refused_page_can_be_retried_with_a_yes_only(tmp_path, monkeypatch):
     assert api.retry_donation(refused['book'], refused['page'])['queued'] == 1
     assert [p['reason'] for p in api.donation_pages()['pages']] == ['queued']
     assert api.retry_donation()['queued'] == 0  # nothing refused is left
+
+
+def test_after_save_invitation_is_remembered_without_consent_or_updates():
+    api = Api(Settings())
+    assert api.preferences()['offer_after_save']
+    api.consent_seen()
+    saved = Settings.read()
+    assert saved.consent == saved.updates == 'unasked'
+    assert not donation._consented(saved)
+    reopened = Api(saved)
+    assert not reopened.preferences()['offer_after_save']
+    assert not reopened.preferences()['reask_consent']
+    for choice in ('no', 'yes'):
+        settings = Settings(consent=choice, consent_version=CONSENT_VERSION, consent_reasked=True)
+        assert not Api(settings).preferences()['offer_after_save']

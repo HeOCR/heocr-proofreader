@@ -36,6 +36,10 @@
 #more-open h2 { font-size: inherit; margin-top: 12px }
 #open-panel.drag-over { outline: 2px solid var(--accent); outline-offset: 2px }
 
+#edit-book-title { max-width: 100%; padding-inline: 2px; font-size: inherit; font-weight: inherit }
+#edit-book-title bdi { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#donation-offer { margin: 6px 12px; padding: 4px 8px }
+#export-dialog #donation-offer { margin-inline: 0 }
 #book-dialog { width: min(544px, 100vw - 32px); padding: 18px 22px }
 #book-form { gap: 5px }
 #book-form h2 { margin: 0; font-size: 17px }

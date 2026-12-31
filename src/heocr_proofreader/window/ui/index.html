@@ -15,7 +15,7 @@ INLINE_ICONS
     <span class="wordmark" aria-hidden="true">He<b>OCR</b> <span>Proofreader</span></span>
   </div>
   <div id="book-start" class="book-start" hidden>
-    <h1 id="title" dir="auto"></h1>
+    <h1><button id="edit-book-title" class="quiet-button" data-title="bookDetails" aria-haspopup="dialog"><bdi id="title" dir="auto"></bdi></button></h1>
     <nav class="book-position" data-label="pages">
       <button id="previous-page" class="icon-button" data-title="previousPage"><svg class="ico flip" aria-hidden="true"><use href="#icon-back"/></svg></button>
       <button id="find-book" class="quiet-button" aria-haspopup="dialog" data-title="findBook"><span id="position"></span></button>
@@ -58,13 +58,13 @@ INLINE_ICONS
         <button id="menu-reference" class="of-book"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="referenceTitle"></span></button>
         <button id="export" class="of-book"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportDocument"></span></button>
         <button id="key-help" class="of-book"><svg class="ico" aria-hidden="true"><use href="#icon-keyboard"/></svg><span data-t="keyHelp"></span></button>
+        <button id="contribute" aria-haspopup="dialog" data-title="contributeHelp"><svg class="ico" aria-hidden="true"><use href="#icon-donate"/></svg><span data-t="contribute"></span></button>
         <button id="book-settings"><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settings"></span></button>
         <button id="book-language"><svg class="ico" aria-hidden="true"><use href="#icon-language"/></svg><span data-t="otherLanguage"></span></button>
       </div>
     </details>
   </div>
   <div id="welcome-actions" class="book-actions">
-    <button id="contribute" class="quiet-button" data-title="contributeHelp"><svg class="ico" aria-hidden="true"><use href="#icon-donate"/></svg><span data-t="contribute"></span></button>
     <button id="settings" class="quiet-button"><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settings"></span></button>
     <button id="language" class="quiet-button" lang="en"><svg class="ico" aria-hidden="true"><use href="#icon-language"/></svg><span data-t="otherLanguage"></span></button>
   </div>
@@ -74,16 +74,16 @@ INLINE_ICONS
   <button id="update-open" type="button" class="primary" data-t="updateOpen"></button>
   <button id="update-dismiss" type="button" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
 </div>
+<div id="donation-offer" class="updates-ask" role="status" hidden>
+  <p class="quiet" data-t="donationOffer"></p>
+  <button id="offer-details" type="button" class="quiet-button" data-t="offerDetails"></button>
+  <button id="dismiss-offer" type="button" class="icon-button" data-title="close">×</button>
+</div>
 <main id="welcome" class="welcome" data-label="library">
   <div class="library-inner">
     <h1 data-t="welcome"></h1>
     <button id="library-back" type="button" class="quiet-button" hidden><svg class="ico flip" aria-hidden="true"><use href="#icon-back"/></svg><span id="library-back-label"></span></button>
     <p class="quiet autosave-note" data-t="autosaveNote"></p>
-    <div id="updates-ask" class="updates-ask" hidden>
-      <p data-t="updatesAsk"></p>
-      <button id="updates-yes" type="button" class="primary" data-t="updatesYes"></button>
-      <button id="updates-no" type="button" class="quiet-button" data-t="updatesNo"></button>
-    </div>
     <div id="library-opening" class="opening" hidden>
       <p id="opening-book" class="quiet" role="status"></p>
       <div class="opening-line" aria-hidden="true"><i></i></div>
@@ -336,7 +336,7 @@ INLINE_ICONS
 <p id="live" class="visually-hidden" role="status"></p>
 <dialog id="book-dialog" aria-labelledby="book-dialog-title">
   <form id="book-form" class="fields">
-    <h2 id="book-dialog-title" data-t="detailsTitle"></h2>
+    <h2 id="book-dialog-title" data-t="bookDetails"></h2>
     <p class="quiet" data-t="detailsLede"></p>
     <label for="book-title-input" id="book-title-label"></label>
     <input id="book-title-input" dir="auto" pattern=".*\S.*">
@@ -367,7 +367,7 @@ INLINE_ICONS
     <p class="dialog-status quiet" role="status"></p>
     <div class="dialog-actions">
       <button id="cancel-book" type="button" data-t="close"></button>
-      <button id="save-book" type="submit" class="primary"></button>
+      <button id="save-book" type="submit" class="primary" data-t="save"></button>
     </div>
   </form>
 </dialog>
@@ -639,7 +639,12 @@ INLINE_ICONS
   </section>
   <section class="settings-section">
     <h3 data-t="settingsUpdates"></h3>
-    <label><input type="checkbox" id="settings-updates"> <span data-t="updatesCheck"></span></label>
+    <div id="updates-ask" class="updates-ask" hidden>
+      <p data-t="updatesAsk"></p>
+      <button id="updates-yes" type="button" class="primary" data-t="updatesYes"></button>
+      <button id="updates-no" type="button" class="quiet-button" data-t="updatesNo"></button>
+    </div>
+    <label id="updates-toggle"><input type="checkbox" id="settings-updates"> <span data-t="updatesCheck"></span></label>
     <p class="quiet" data-t="updatesWhat"></p>
     <p class="quiet"><span data-t="emailSoon"></span> <button id="releases-page" type="button" class="quiet-button" data-t="releasesPage"></button></p>
   </section>

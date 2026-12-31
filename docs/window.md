@@ -32,7 +32,15 @@ The library uses each book’s saved page, completion count and last-opened time
 Older books start showing the opening time after you next open them. During import,
 the opening screen shows the number of pages already found.
 
-The first-launch donation question stays unanswered until you activate one of its two buttons. Close the desktop window to leave the question for next time. Open Settings to change your choice later. Settings also holds the transcription face, size and interface language. The language, transcription size and divider position are saved between launches.
+New books open with their filename and unknown rights and print type.
+Choose the title or **Book details** to edit those fields. A new comparison
+shows progress and opens the first difference. Reopened books resume where
+you left them. Check the page matches when the app flags uncertain alignment.
+
+After the first successful whole-book save, a quiet invitation opens the
+donation terms only if you choose it. Closing the invitation or the terms
+records no consent. Contribute and Settings keep the same terms and choices.
+Settings also holds the optional daily update check. It also holds the transcription face, size and interface language. The language, transcription size and divider position are saved between launches.
 The transcription toolbar starts at 18 points. Its size menu offers 14–36 points,
 Fit to pane, Frank Ruhl Libre and Noto Serif Hebrew. Ctrl/Cmd+− and Ctrl/Cmd++
 change the transcription size. Fit chooses 18–24 points and lets lines that cannot
@@ -89,7 +97,7 @@ One Undo restores the previous types of every line in that selection.
 
 ## Preview
 
-From an installed checkout run `python scripts/preview_window.py`, then open the printed loopback URL in a browser. It opens the invented fixture through `tests/support.py`. Use `--home` to see the opening screen or `--consent unasked` to see the first-start donation question. The preview keeps its preferences in memory and uses no real service keys or donation. Stop it with Ctrl+C to close the session and remove its temporary book. The desktop window embeds the same HTML, CSS and JavaScript in the system web view.
+From an installed checkout run `python scripts/preview_window.py`, then open the printed loopback URL in a browser. It opens the invented fixture through `tests/support.py`. Use `--home` to see the opening screen or `--consent unasked` to try the library before choosing whether to donate. The preview keeps its preferences in memory and uses no real service keys or donation. Stop it with Ctrl+C to close the session and remove its temporary book. The desktop window embeds the same HTML, CSS and JavaScript in the system web view.
 
 The offline window embeds the approved Noto Sans Hebrew, JetBrains Mono, Frank Ruhl Libre and Noto Serif Hebrew WOFF2 subsets. Their SIL Open Font License files are in `window/ui/fonts`. The page counter opens search and page navigation, and the line below the toolbar shows book completion and the current page.
 

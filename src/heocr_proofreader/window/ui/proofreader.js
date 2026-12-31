@@ -750,7 +750,18 @@ async function openBook(book, fresh = false) {
   $("autosave").textContent = "";
   if (book.resumed) status("resumedAt", {number: book.pages.findIndex(page => page.id === position.page) + 1});
   if (!state.selected) focusText();
-  if (fresh) showBookDetails(true);
+  // Only a new comparison starts at the first difference. Reopened books keep their saved place.
+  state.startReview = fresh && book.review?.state === "reading";
+  if (fresh && book.review?.state === "laid") await startReview();
+}
+
+async function startReview() {
+  state.startReview = false;
+  if (state.page !== state.book.pages[0].id || state.selected || state.editor || state.fullText ||
+      document.querySelector("dialog[open]") || state.book.typed_match?.look) return;
+  const first = state.book.pages.find(page => page.compared && page.strong + page.soft);
+  if (first && first.id !== state.page) await showPage(first.id);
+  else if (differencesShown()) startDifferences();
 }
 
 // A book opened for review says what the typed file is doing: waiting for the pages to be read, laid over, or not laid.
@@ -1084,7 +1095,7 @@ function drawLibrary(books, focus = true) {
   if (focus) ($("books").querySelector(".primary") ?? $("books").querySelector(".library-title") ?? $("pair-scan")).focus();
 }
 
-function showBookDetails(first = false) {
+function showBookDetails() {
   closeEditor(false);
   const book = state.book;
   const form = $("book-form");
@@ -1093,13 +1104,11 @@ function showBookDetails(first = false) {
   title.placeholder = book.donation_title ? "" : book.title;
   title.required = Boolean(book.donation_title);
   $("book-title-label").textContent = t(title.required ? "bookTitle" : "bookTitleOptional");
-  $("book-dialog-title").textContent = t(first ? "detailsTitle" : "bookDetails");
   form.elements.public_domain.value = book.public_domain;
   $("scan-from").value = book.scan_from;
   form.elements.print.value = book.print;
   $("instructions").value = book.instructions;
   $("instructions-field").hidden = !book.instructions && !book.families.some(family => family !== "heocr");  // only the services read them
-  $("save-book").textContent = t(first ? "continueToPage" : "save");
   $("book-dialog").showModal();
 }
 
@@ -2667,7 +2676,7 @@ function showConsent() {
   dialog.querySelector(".dialog-status").textContent = "";
   const first = state.consent === "unasked";
   $("consent-foot").hidden = $("consent-lockup").hidden = !first;
-  $("close-consent").hidden = first;
+  $("donation-offer").hidden = true;
   dialog.classList.toggle("first-start", first);
   consentSummary();
   $("contribute-status").hidden = true;
@@ -2752,6 +2761,8 @@ function chooseConsent(choice) {
   act(async () => {
     const first = state.consent === "unasked";
     state.consent = (await request("preference", "consent", choice)).consent;
+    state.offerAfterSave = false;
+    $("donation-offer").hidden = true;
     consentSummary();
     refreshContribute();
     drawSettings();
@@ -3016,7 +3027,7 @@ $("open-folder").onclick = () => chooseFile("folder");
 $("open-review").onclick = () => chooseFile("review");
 $("open-review-folder").onclick = () => chooseFile("review-folder");
 $("library").onclick = () => act(showLibrary);
-$("book-details").onclick = () => showBookDetails();
+$("edit-book-title").onclick = $("book-details").onclick = showBookDetails;
 $("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
 $("key-help").onclick = showKeyboardHelp;
 $("guide-open").onclick = () => act(() => request("open_updates", "guide"));
@@ -3089,7 +3100,9 @@ async function saveExport() {
   $("export-running").hidden = false;
   let saved = null;
   try {
+    const whole = $("export-kind").value === "typed" || exportRange()[0] === null;
     saved = await writeExport();
+    if (saved && whole && state.offerAfterSave) offerDonation();
     if (!saved) $("export-result").textContent = "";  // no place was chosen
   } catch (error) {
     $("export-result").textContent = "";
@@ -3100,6 +3113,19 @@ async function saveExport() {
     $("export-running").hidden = true;
   }
   if (saved && !$("export-dialog").open) status("exportSavedAt", {path: `\u2068${saved.path}\u2069`});
+}
+
+// A non-modal invitation, never a consent choice. If saving finished in the background,
+// show it in the main window without interrupting the current page.
+function offerDonation() {
+  state.offerAfterSave = false;
+  const offer = $("donation-offer");
+  if ($("export-dialog").open) {
+    $("export-path").after(offer);
+    $("export-dialog").addEventListener("close", () => { offer.hidden = true; }, {once: true});
+  }
+  offer.hidden = false;
+  request("consent_seen").catch(() => {});  // a preference write cannot undo a successful save
 }
 
 async function writeExport() {
@@ -3546,9 +3572,8 @@ $("consent-no").onclick = () => chooseConsent("no");
 $("close-consent").onclick = () => $("consent-dialog").close();
 $("contribute").onclick = $("book-contribute").onclick = showConsent;
 $("contribute-send").onclick = sendNow;
-$("consent-dialog").oncancel = event => {
-  if (state.consent === "unasked") event.preventDefault();
-};
+$("offer-details").onclick = showConsent;
+$("dismiss-offer").onclick = () => { $("donation-offer").hidden = true; };
 $("language").onclick = $("book-language").onclick = () => act(() => changeLanguage(state.language === "he" ? "en" : "he"));
 $("undo").onclick = () => act(() => changeText({do: "undo"}));
 $("other-text-show").onclick = () => act(() => changeText({do: "other_text"}));
@@ -3862,6 +3887,7 @@ async function poll() {
         if (state.epoch === epoch) {
           drawPage(view);
           state.refresh = false;
+          if (state.startReview && state.book.review?.state === "laid") await act(startReview);
         }
       }
       // A reopened book initially has unknown counts. In comparison view fill them in small batches,
@@ -3931,6 +3957,7 @@ function checkForUpdate() {
 async function setUpdates(choice) {
   state.updates = (await request("preference", "updates", choice)).updates;
   $("updates-ask").hidden = true;
+  $("updates-toggle").hidden = false;
   $("settings-updates").checked = state.updates === "yes";
   if (state.updates === "yes") checkForUpdate();
   else $("update-banner").hidden = true;
@@ -3966,19 +3993,14 @@ async function ready() {
     state.reviewSmall = settings.review_small;
     state.reviewNiqqud = settings.review_niqqud;
     $("updates-ask").hidden = state.updates !== "unasked";
+    $("updates-toggle").hidden = state.updates === "unasked";
     if (state.updates === "yes") checkForUpdate();
     // The app can stay open for days. GitHub is still asked once a day at most (updates.check).
     setInterval(() => { if (state.updates === "yes") checkForUpdate(); }, 3600000);
-    if (state.consent === "unasked") {
-      showConsent();
-    } else if (settings.reask_consent) {
-      // A "Not now" from before this version: shown once after the update, then only from Contribute or Settings.
-      showConsent();
-      request("consent_seen").catch(() => {});
-    }
+    state.offerAfterSave = settings.offer_after_save || settings.reask_consent;
   });
   // The shared action guard must already be free when any library I/O begins.
-  loadLibrary(window.previewOpen && state.consent !== "unasked");
+  loadLibrary(window.previewOpen);
   refreshContribute();
   setInterval(refreshContribute, 60000);
   setTimeout(poll, 400);

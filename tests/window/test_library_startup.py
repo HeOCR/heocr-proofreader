@@ -107,7 +107,7 @@ const poll = noop, setTimeout = noop, setInterval = noop, refreshContribute = no
 let finish, rendered;
 const drawLibrary = books => { rendered = books; };
 const request = async name => {
-  if (name === "preferences") return {consent: "unasked", updates: "unasked"};
+  if (name === "preferences") return {consent: "unasked", updates: "unasked", offer_after_save: true};
   if (name === "library") return new Promise(resolve => { finish = resolve; });
   calls.push(name);
 };
@@ -118,7 +118,10 @@ const request = async name => {
   assert.equal(state.busy, false);
   assert.equal($("library-status").textContent, "libraryLoading");
   for (const action of ["language", "updates", "folder", "files"]) await act(() => request(action));
-  assert.deepEqual(calls, ["consent", "language", "updates", "folder", "files"]);
+  assert.deepEqual(calls, ["language", "updates", "folder", "files"]);
+  assert.equal(state.consent, "unasked");
+  assert.equal(state.offerAfterSave, true);
+  assert.equal($("updates-toggle").hidden, true);
   libraryRequest++;
   finish([{title: "late"}]);
   await startup;

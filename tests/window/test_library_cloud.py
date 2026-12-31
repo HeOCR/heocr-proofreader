@@ -219,7 +219,10 @@ def test_every_library_button_works_while_the_library_and_a_book_are_still_downl
     """The window's own script, on a stand-in page: the library is in iCloud and still loading, a book is opened and its
     download never ends. Every button on the library screen must still do its work, and none may find the actions held."""
     ids = []
-    for part in (INDEX[INDEX.index('<div id="welcome-actions"'):INDEX.index('<main id="welcome"')],
+    # Contribute is in the shared menu. The question about updates is now in Settings.
+    for part in (INDEX[INDEX.index('<button id="contribute"'):INDEX.index('<button id="book-settings"')],
+                 INDEX[INDEX.index('<div id="updates-ask"'):INDEX.index('<label id="updates-toggle"')],
+                 INDEX[INDEX.index('<div id="welcome-actions"'):INDEX.index('<main id="welcome"')],
                  INDEX[INDEX.index('<main id="welcome"'):INDEX.index('<main id="book"')]):
         ids += [tag.split('id="')[1].split('"')[0] for tag in part.split("<button")[1:] if 'id="' in tag.split(">")[0]]
     assert {"welcome-open", "open-folder", "updates-yes", "updates-no", "library-retry", "remove-all-books", "library-back",

@@ -263,7 +263,7 @@ class Api:
         return None
 
     def page_summaries(self, pages: list[str]) -> list[dict] | dict:
-        """Refresh the strip's visible cards without reading every page."""
+        """Refresh a batch of page cards or comparison counts without locking the whole book."""
         if not isinstance(pages, list) or len(pages) > 20 or not all(isinstance(page, str) for page in pages):
             return {"error": "bad_change"}
         with self._lock:
@@ -277,8 +277,13 @@ class Api:
                     view = self._session.page_view(page)
                 except OSError:
                     continue
-                marks = [token["mark"] for line in (view["text"] or {}).get("lines", []) for token in line["tokens"]]
-                rows.append({**view["page"], "strong": marks.count("strong"), "soft": marks.count("soft"),
+                if view.get("compared"):
+                    # Match book_view and the open page. A repeated choice can settle several marks together.
+                    strong, soft = (len(view["review_groups"][kind]) for kind in ("strong", "soft"))
+                else:
+                    marks = [token["mark"] for line in (view["text"] or {}).get("lines", []) for token in line["tokens"]]
+                    strong, soft = marks.count("strong"), marks.count("soft")
+                rows.append({**view["page"], "strong": strong, "soft": soft,
                              "reader_family_count": view["reader_family_count"], "compared": view.get("compared", False)})
             return rows
 

@@ -173,3 +173,44 @@ def test_a_page_says_that_it_was_compared_only_when_its_image_was_read(tmp_path)
         assert not session._page_view(session.store.page("p0001r"), text, True)["compared"]
     finally:
         session.close()
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node runs the list's script")
+def test_the_buttons_name_the_exact_change_including_missing_words_and_punctuation():
+    run(VIEW, 'globalThis.STRINGS = ' + json.dumps(STRINGS) + '; globalThis.t = ' + function('t') + r"""
+      state.language = "he";
+      const plain = (a, b) => differenceChoices(a, b).map(s => s.replace(/[\u2068\u2069]/gu, ""));
+      assert.deepEqual(plain("הגג", "הגן"), ["לתקן ל״הגן״", "להשאיר ״הגג״"]);
+      assert.deepEqual(plain("מאוד", ""), ["למחוק ״מאוד״", "להשאיר ״מאוד״"]);
+      assert.deepEqual(plain("", "עוד"), ["להוסיף ״עוד״", "לא להוסיף"]);
+      assert.deepEqual(plain("יֶלֶד", "ילד"), ["לתקן ל״ילד״", "להשאיר ״יֶלֶד״"]);
+      assert.ok(differenceChoices("ABC", "ABC!")[0].includes("\u2068ABC!\u2069"));
+      state.language = "en";
+      assert.deepEqual(plain("A?", "A!"), ["Change to “A!”", "Keep “A?”"]);
+    """)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node runs the list's script")
+def test_toolbar_counts_the_whole_book_without_signing_off_any_page():
+    run({**VIEW, "review": {"places": []}}, "globalThis.comparisonCounts = " + function("comparisonCounts") + """
+      const nodes = {};
+      globalThis.$ = id => nodes[id] ??= {classList:{toggle(){}, add(){}, remove(){}}, querySelector(){return {};}};
+      globalThis.t = (key, opts) => [key, opts?.n];
+      state.book.typed_file = true;
+      const pages = state.book.pages = ["p1","p2"].map(id => ({id, state:"open", compared:true, strong:0, soft:0}));
+      pages[1].soft = 2;
+      drawDifferencePrimary();
+      assert.deepEqual($("marks").textContent, ["bookDiffLeft", 2]);
+      assert.equal($("next-label").textContent[0], "diffNext");
+      pages[1].counted = false;
+      drawDifferencePrimary();
+      assert.equal($("marks").textContent[0], "diffCounting");
+      pages[1].counted = true;
+      pages[1].soft = 0;
+      drawDifferencePrimary();
+      assert.equal($("next-label").textContent[0], "saveCopy");
+      assert.ok(pages.every(page => page.state === "open"));
+      pages[1].compared = false;
+      drawDifferencePrimary();
+      assert.deepEqual($("marks").textContent, ["notCompared", 1]);
+    """)

@@ -99,7 +99,8 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
 - Letter-spaced emphasis (four or more single letters with a space between, such as מ ו ד ג ש) is one bold word (`**מודגש**`): the
   Ben-Yehuda way to give printed letter-spacing. Shorter runs are left alone.
 - A picture, or the mark at its place, and its caption are one unit: two empty lines before it and two after it, and none between them.
-- A caption (text beside a picture) has a green background. Latin text is a left-to-right run inside the right-to-left paragraph.
+- Word centres the caption like the picture or mark and keeps them together across a page break. A short line just under the
+  picture that might be a caption can share its spacing while staying ordinary text. A caption has a green background. Latin text is a left-to-right run inside the right-to-left paragraph.
 - Right to left everywhere; font Narkisim 12 pt; headings use Word's Heading 1.
 
 - Pictures: the reader gives lines of text only, so a picture is found on the scan as a large connected area of ink that no text

@@ -8,6 +8,7 @@
         pages/<page id>/readings/*.json model.Reading, one file a reader
         pages/<page id>/text.json       model.PageText
         pages/<page id>/log.jsonl       every change the proofreader made, in order
+        second-pass.json                optional list of pages still to check again
         weights.json                    model.Weights
         costs.jsonl                     one line a paid call
         pasted/                         pasted text as it came
@@ -857,6 +858,14 @@ class Store:
                 # Each change keeps the moment it was made (UTC, to the second).
                 self._append(self.page_folder(text.page) / "log.jsonl", {**change, "at": change.get("at") or now()})
             return text
+
+    def second_pass(self) -> list[str]:
+        """Page IDs still to check. Older versions ignore this optional file."""
+        pending = self._if_there(self.folder / "second-pass.json")
+        return pending if isinstance(pending, list) and all(isinstance(p, str) for p in pending) else []
+
+    def save_second_pass(self, pending: list[str]) -> None:
+        self._write(self.folder / "second-pass.json", pending, indent=None)
 
     def keep_done(self, page: str) -> None:
         text = self.text(page)

@@ -285,3 +285,87 @@ def test_a_blank_page_that_was_read_is_not_a_page_still_to_read(session):
     store.save_reading('blank', Reading('heocr', 'heocr', status='empty'))
     store.save_reading('failed', Reading('heocr', 'heocr', status='failed', reason='bug'))
     assert [page['id'] for page in session.book_view()['pages'] if page['empty']] == ['blank']
+
+
+def test_second_pass_keeps_finished_pages_and_only_replaces_a_correction(session, tmp_path, monkeypatch):
+    api = Api(session.settings, position_file=tmp_path / 'position.json')
+    api._session = session
+    store = session.store
+    assert api.call('start_second_pass') == {'error': 'bad_change'}
+    for page in ('p1', 'p2'):
+        api.call('edit', page, {'do': 'read_page'})
+    weights, history = store.weights(), session.history()
+    original = store.text('p1')
+    queued = {path: path.read_bytes() for path in donation._folder().glob('*.page')}
+    assert len(queued) == 2
+    sent = []
+    def enqueue(store, page, settings):
+        sent.append(page)
+        return donation.page_done(store, page, settings)
+    monkeypatch.setattr(session.parts.donation, 'page_done', enqueue)
+
+    assert api.call('start_second_pass') == ['p1', 'p2']
+    assert api.call('start_second_pass') == {'error': 'bad_change'}
+    assert not api.call('page_view', 'p1')['undo']
+    assert api.call('review_again', 'p1', original.revision - 1)['reason'] == 'stale_page'
+    assert api.call('review_again', 'p1', original.revision) == ['p2']
+    assert store.text('p1') == store.done_text('p1') == original
+    assert session.history() == history and not sent
+    assert Store(store.folder).second_pass() == ['p2']
+
+    changed = api.call('edit', 'p2', {'do': 'type', 'token': 'first', 'text': 'גשם'})
+    assert changed['page']['state'] == 'done'
+    assert store.book().progress.done == 2
+    assert not sent and all(path.read_bytes() == data for path, data in queued.items())
+    target = tmp_path / 'copy.txt'
+    session.export_text(target)
+    assert 'גשם' in target.read_text(encoding='utf-8')
+    assert api.call('review_again', 'p2', changed['text']['revision']) == []
+    assert sent == ['p2'] and donation.waiting() == 2
+    replaced, = [p for p, data in queued.items() if p.read_bytes() != data]
+    assert 'גשם' in json.loads(replaced.read_bytes().split(b'\n', 1)[0])['lines'][0]['text']
+    assert store.done_text('p2') == store.text('p2')
+    assert store.weights() == weights
+    assert sum(entry['pages'] for entry in session.history()) == 2
+
+
+def test_second_pass_undo_and_edits_to_an_already_checked_page(session, monkeypatch):
+    store = session.store
+    for page in ('p1', 'p2'):
+        session.edit(page, {'do': 'read_page'})
+    session.start_second_pass()
+    monkeypatch.setattr(session.parts.donation, 'page_done', lambda *args: pytest.fail('unchanged page'))
+    session.review_again('p2', store.text('p2').revision)
+    session.edit('p2', {'do': 'type', 'token': 'first', 'text': 'גשם'})
+    undo = session.edit('p2', {'do': 'undo'})
+    assert undo['second_pass'] == ['p1', 'p2']
+    assert undo['page']['state'] == 'done'
+    assert session.review_again('p2', undo['text']['revision']) == ['p1']
+    session.looked('p1', ['first'])
+    assert session.review_again('p1', store.text('p1').revision) == []
+
+
+def test_second_pass_resumes_after_reopening_and_skips_a_stale_bookmark(tmp_path):
+    store = Store.create(tmp_path, 'ספר')
+    store.change_book(pages=['p1', 'p2', 'p3'])
+    for page in store.book().pages:
+        store.save_page(Page(page, state='done'))
+        store.save_text(PageText(page, [TextLine('row', [Token('t', 'גל')])]))
+        store.keep_done(page)
+    position = tmp_path / 'where.json'
+    for expected, visit in [('p1', 'p3'), ('p3', 'p1'), ('p2', None)]:
+        api = Api(Settings(), position_file=position)
+        try:
+            book = api._open(Store(store.folder))
+            assert book['position']['page'] == expected
+            if expected == 'p1':
+                api.call('start_second_pass')
+            if visit:
+                api.call('show', visit)
+                api.remember(book['id'], visit, None)
+                if visit == 'p3':
+                    api.call('review_again', 'p1', store.text('p1').revision)
+            else:
+                assert book['second_pass'] == ['p2', 'p3']
+        finally:
+            api._stop()

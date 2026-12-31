@@ -196,3 +196,12 @@ Word and `page_view.continuation` use the same decision on the printed body rows
 - The packaged app does the same with its own heocr (`smoke.py`), on macOS and Windows, in every PR.
 
 Test text is invented. No text, scan or name of a real book, proofreader or project goes into this repository.
+
+### Checking a finished book again
+
+After the first pass the book menu and completion dialog can start a second pass. The optional
+`second-pass.json` holds only the IDs still to check. An empty list ends the pass. The ordinary bookmark
+resumes it, falling back to the first unchecked page. A new pass starts a fresh undo history.
+Editing a checked page in this pass puts it back on the list. Its first-pass state remains done and
+export uses the latest saved text. Checking it again replaces the finished snapshot and follows the
+usual donation rules only if the page changed. Older versions ignore the checklist.

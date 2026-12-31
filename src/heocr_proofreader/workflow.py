@@ -71,6 +71,8 @@ class _ReviewExport:
             for page in self._book.pages:
                 self.take(page)
                 self._went_on()
+                if self._pictures and self._pages[page][1] is None:
+                    self._went_on()  # a page without a draft has no scan step in the exporter
                 session._closing.wait(.002)  # whoever waits for the book goes first
         finally:
             with session._lock:
@@ -118,10 +120,18 @@ class _ReviewExport:
     def any_text(self, page: str) -> PageText | None:
         return self._session.store.text(page)
 
-    def scan(self, page: str) -> Path:  # the Ben-Yehuda export cuts pictures from the scans, page after page
+    def scan(self, page: str) -> Path:
+        """Check this scan now and the full snapshot at the end, even when the last progress callback edits the book."""
         self._went_on()
-        self.complete()
-        return self._session.store.scan(page)
+        if self._step == self._steps:
+            self.complete()
+        else:
+            with self._session._lock:
+                self._same_cut(page)
+        path = self._session.store.scan(page)
+        if page in self._scans and not path.is_file():
+            raise FileNotFoundError(path)
+        return path
 
 
 def _for_export(text: PageText | None) -> PageText | None:
@@ -1500,7 +1510,7 @@ class Session:
     def export(self, target: str | Path, *, preserve_lines: bool = False, preset: str = 'layout', pictures: str = 'mark',
                pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None) -> dict:
         """``pictures``: at their places in a Ben-Yehuda file a "mark", the "picture" cut from the scan, or "none"."""
-        source = self._export_source(pages, progress, preset)
+        source = self._export_source(pages, progress, preset, layout_scans=preset == "layout")
         if preset == 'ben-yehuda':
             return self.parts.export.export_docx(source, Path(target), preset=preset, pictures=pictures)
         if preset != 'layout':
@@ -1516,11 +1526,12 @@ class Session:
                                                  preset=preset, pictures=pictures)
         return self.parts.export.export_text(self._export_source(pages, progress, preset), Path(target), keep_marks=keep_marks, preset=preset)
 
-    def _export_source(self, pages: tuple[int, int] | None, progress: Callable[[float], None] | None, preset: str) -> _ReviewExport:
+    def _export_source(self, pages: tuple[int, int] | None, progress: Callable[[float], None] | None, preset: str,
+                       *, layout_scans: bool = False) -> _ReviewExport:
         with self._lock:
             self._laid()
             chosen = self._range(pages)
-        return _ReviewExport(self, chosen, progress, pictures=preset == 'ben-yehuda')
+        return _ReviewExport(self, chosen, progress, pictures=layout_scans or preset == 'ben-yehuda')
 
     def _range(self, pages: tuple[int, int] | None) -> tuple[int, int] | None:
         """Pages first to last as numbers from 1, kept inside the book; None for the whole book."""

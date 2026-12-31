@@ -119,6 +119,10 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   a tilt between 0.3° and 5°. It samples the original crop once, leaving a narrow strip of the actual paper around the edges.
   An unclear frame, a drawing outside it or too little margin leaves the usual crop in place. The scan is unchanged.
   Pass `straighten_pictures=False` to `export_docx` to turn this off. This does not affect placeholders or tables.
+- A complete rectangular rule around ordinary lines can become a single Word cell with editable text. Line ends inside the
+  rule determine centre, right or justified alignment. The reader stores line boxes and no frame, so the export checks the
+  scan. It skips ambiguous alignment, overlapping pictures, partial rules and grids. Use `frame_text=False` in
+  `export_docx` to disable this for library Word files.
 - The proofreader can mark pictures on the scan (the button above it; `window/ui/pictures.js`): draw a box, move it, size it, take it away,
   or say that something the app found is no picture. What they said goes before what is found there (`pictures.py`), and the rows inside
   a marked picture are left out of every kind of export.

@@ -37,7 +37,7 @@ from heocr_proofreader.model import another_block
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.pictures import found_apart, marked, shown
 
-from . import _ready
+from . import _frames, _ready
 from ._notes import linked, note_text, part_notes, raised
 from ._paragraphs import continues_page, opens_page, printed_body
 from ._structure import structured
@@ -83,6 +83,7 @@ class Blk:
     image: bytes = b''  # a 'figure': the picture as JPEG; empty when its place is marked with the text
     table: bool = False  # a 'figure': a ruled table that was not read
     size: tuple[int, int] = (0, 0)  # and its size in pixels
+    frame_align: str = ''  # a single cell around framed prose, in its printed alignment
     cells: list[list[tuple[str, int, str]]] = field(default_factory=list)  # a 'table': of each row, from the right: text, columns, and '', 'restart' or 'continue' (rows)
     widths: list[float] = field(default_factory=list)  # and how wide the columns are, from the right
 
@@ -273,7 +274,7 @@ def _places(lines, notes, page: int = 0) -> dict[tuple[int, int], list[tuple[int
     return found
 
 
-def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, skip=(), book=True) -> list[Blk]:
+def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, skip=(), book=True, frames=()) -> list[Blk]:
     """The blocks of a page. ``refs`` and ``skip`` (its marks of notes, and the rows of the notes) come from the whole book, whose
     lines are ready then; a page on its own finds them here."""
     if refs is None:
@@ -288,6 +289,11 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
         if own := cells_of(table, lines, skip):
             in_table[min(own)] = table, own
             skip.update(own)
+    in_frame = {}
+    for rows, alignment in frames:
+        if not skip.intersection(rows):
+            in_frame[rows[0]] = rows, alignment
+            skip.update(rows)
     waiting = []  # the pictures: the row each one goes before, and the rows of its caption
     for figure in figures:
         if not figure.table:  # what was read of a table is text
@@ -356,6 +362,19 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
     previous, previous_row = None, -1
     last_text = max((row for row, line in enumerate(lines) if row not in skip and line.kind not in (*_SKIP, 'footnote')), default=-1)
     for row, line in enumerate(lines):
+        if row in in_frame:
+            place(row)
+            rows, alignment = in_frame[row]
+            paragraphs = []
+            for i in rows:
+                words = text_of(i, lines[i])
+                if paragraphs and lines[i].paragraph == lines[i - 1].paragraph and lines[i].starts is not True:
+                    paragraphs[-1] = _ready.join(paragraphs[-1], words, broken=book)
+                else:
+                    paragraphs.append(words)
+            text = '\n'.join(map(tidy, paragraphs))
+            blocks.append(Blk('table', text, cells=[[(text, 1, '')]], widths=[1], frame_align=alignment))
+            previous = None
         if row in in_table:
             place(row)
             blocks.append(table_block(*in_table[row]))
@@ -674,7 +693,7 @@ def _book_page(store, page: str, figure: Blk) -> str:
     return own[0][0] if own and own[0][0].strip('0') else '?'  # no page has the number 0: it was misread
 
 
-def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False) -> tuple[list[list[Blk]], list[str], int, list[str]]:
+def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_text=False) -> tuple[list[list[Blk]], list[str], int, list[str]]:
     """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
     book, undone, strong, pages = store.book(), [], 0, []
     texts = [shown(text) if (text := store.text(page)) else None for page in book.pages]
@@ -692,8 +711,9 @@ def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False) -> tup
         scan = store.scan(page)
         tables = _page_tables(scan)
         figures = _page_figures(scan, text, tables, cut=pictures == 'picture', straighten=straighten_pictures)
+        frames = _frames.find(scan, lines, figures, tables) if frame_text else ()
         blocks = _page(lines, notes, figures, _page_boxes(scan), tables, _places(lines, enumerate(found, 1), index),
-                       {row for note in found for places in note.paragraphs for at, row in places if at == index}, seen)
+                       {row for note in found for places in note.paragraphs for at, row in places if at == index}, seen, frames)
         if pictures == 'none':
             blocks = [block for block in blocks if block.kind != 'figure' or block.table]
             for block in blocks:  # the captions stay, without their pictures
@@ -874,7 +894,7 @@ def _table(block: Blk, used: list) -> str:
             span = f'<w:gridSpan w:val="{columns}"/>' if columns > 1 else ''
             span += f'<w:vMerge w:val="{rows_on}"/>' if rows_on else ''
             rows += (f'<w:tc><w:tcPr><w:tcW w:w="{sum(widths[at:at + columns])}" w:type="dxa"/>{span}</w:tcPr>'
-                     + _para(_inline(text, used), after=0) + '</w:tc>')
+                     + ''.join(_para(_inline(part, used), jc=block.frame_align, after=0) for part in text.split('\n')) + '</w:tc>')
             at += columns
         rows += '</w:tr>'
     rules = ''.join(f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="auto"/>' for side in ('top', 'left', 'bottom', 'right', 'insideH', 'insideV'))
@@ -947,7 +967,7 @@ STYLES = (
 )
 
 
-def export(store, target: Path, *, pictures: str = 'mark', straighten_pictures=True) -> dict:
+def export(store, target: Path, *, pictures: str = 'mark', straighten_pictures=True, frame_text=True) -> dict:
     """Write the book as a Ben-Yehuda Word file. Returns {"pages", "undone", "strong"} like the other Word exports.
     ``pictures`` as in ``pages_of``."""
     from . import _check_editor_lock
@@ -955,7 +975,7 @@ def export(store, target: Path, *, pictures: str = 'mark', straighten_pictures=T
     target = Path(target)
     _check_editor_lock(target)
     ODD[0] = 0
-    pages, undone, strong, notes = pages_of(store, pictures, straighten_pictures=straighten_pictures)
+    pages, undone, strong, notes = pages_of(store, pictures, straighten_pictures=straighten_pictures, frame_text=frame_text)
     media: list[bytes] = []
     body, footnotes = document_parts(paragraphs(pages), notes, media)
     ns = (f'xmlns:w="{W}" xmlns:r="{R}"')

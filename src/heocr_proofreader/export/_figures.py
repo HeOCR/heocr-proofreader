@@ -100,7 +100,7 @@ def _framed_drawings(scan, lines, tables):
     for table in candidates:
         rows = [line for line in lines if line.box and line.text.strip() and _shared(table.box, line.box)]
         # Never turn legible cells, a paragraph, or a person's correction into part of the image.
-        if rows and (len(rows) > 2 or table.is_read(lines) or any(
+        if rows and (not _caption_below(table.box, lines) or len(rows) > 2 or table.is_read(lines) or any(
                 not is_label(line) or id(line) in prose or line.frame
                 or _shared(table.box, line.box) < _size(line.box)
                 or any(t.by == 'user' and t.settled_by != 'page' for t in line.tokens) for line in rows)):
@@ -108,6 +108,14 @@ def _framed_drawings(scan, lines, tables):
         if box := _framed(gray, table.box, labelled=bool(rows)):
             frames.append(box)
     return frames
+
+
+def _caption_below(box, lines):
+    """With words in the frame, require independent evidence from a caption below it."""
+    left, _, right, end = box
+    return any(line.kind == 'caption' and line.box and line.text.strip()
+               and 0 <= line.box[1] - end <= .04 and left <= line.box[0] < line.box[2] <= right
+               and abs(line.box[0] + line.box[2] - left - right) <= .2 * (right - left) for line in lines)
 
 
 def _clear_inside(frame):

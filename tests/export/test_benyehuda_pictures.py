@@ -485,8 +485,12 @@ def test_framed_art_is_distinct_from_an_unread_grid(tmp_path, kind):
         assert labelled and all(f.table for f in labelled)
 
     if kind in ('mast', 'touching', 'grid'):
+        from heocr_proofreader.export import _figures
+
         labels = [row('a', 'רפרף', .32, (.36, .44)), row('b', 'גלגל', .48, (.58, .66))]
         caption = row('c', 'סירה בנהר', .646, (.41, .59), kind='caption', paragraph=2)
+        assert not _figures._framed_drawings(scan, labels, ruled)
+        assert not _figures._framed_drawings(scan, [*labels, row('far', 'סירה', .84, (.4, .6), kind='caption')], ruled)
         text = PageText('p', [*labels, caption])
         figures = _benyehuda._page_figures(scan, text, ruled, cut=False)
         if kind == 'mast':

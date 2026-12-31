@@ -1,7 +1,7 @@
 """An existing transcription laid over a draft, on invented pages only."""
 
-from heocr_proofreader import imported
-from heocr_proofreader.model import PageText, TextLine, Token
+from heocr_proofreader import editing, imported
+from heocr_proofreader.model import Line, PageText, Reading, TextLine, Token, Word
 
 
 def page(*rows, kinds=()):
@@ -406,13 +406,63 @@ def test_a_run_of_dots_is_read_unevenly_but_typed_dots_are_checked():
     assert small('הילד הלך.. הביתה', 'הילד הלך... הביתה') == [('הלך..', 'הלך...')]
 
 
-def test_a_slash_between_quoted_verses():
+def slashes(typed, *read, small='show'):
+    """What is marked when each reader read the page as given; the draft is the first one's."""
+    readings = [Reading(f'r{n}', 'heocr', lines=[Line([Word(w) for w in row.split()]) for row in rows.split('\n')]) for n, rows in enumerate(read)]
+    out = imported.apply(page(*read[0].split('\n')), typed, small=small, readings=readings)
+    assert imported.remark(out, small, readings=readings) == out
+    assert ' '.join(words(out)) == typed
+    return [(t.text, t.choices[-1].text) for t in out.tokens() if t.why]
+
+
+def test_a_slash_that_was_misread_or_not_typed():
     verse = 'הים כחול / והחול חם'
-    assert small(verse, 'הים כחול/ והחול חם') == []  # a space put before it
-    assert small(verse, 'הים כחול | והחול חם') == []  # misread
-    assert small(verse, 'הים כחול והחול חם') == small('הים כחול,/ והחול חם', 'הים כחול, והחול חם') == []  # not read
-    assert small('הים כחול והחול חם', verse) == [('', '/')]  # not typed
-    assert small('הים כחול/ והחול חם', verse) == [('', '/')]  # the printed space not typed
+    assert slashes(verse, *['הים כחול | והחול חם'] * 2) == []  # misread
+    assert slashes(verse, *['הים כחול והחול חם'] * 2) == slashes('הים כחול,/ והחול חם', *['הים כחול, והחול חם'] * 2) == []  # not read
+    assert slashes('הים כחול והחול חם', *[verse] * 2) == [('', '/')]  # not typed
+
+
+def test_a_slash_with_no_space_in_print_takes_none():
+    row = 'באו ילדים{}ילדות רבים'
+    printed = [row.format('/')] * 2
+    assert slashes(printed[0], *printed) == []
+    assert slashes(row.format(' / '), *printed) == [('ילדים / ילדות', 'ילדים/ילדות')]
+    assert slashes(row.format(' /'), *printed) == [('ילדים /ילדות', 'ילדים/ילדות')]
+    assert slashes(row.format('/ '), *printed) == [('ילדים/ ילדות', 'ילדים/ילדות')]
+
+
+def test_a_printed_space_beside_a_slash_stays_and_a_single_one_may_be_balanced():
+    row = 'הים כחול{}והחול חם'
+    for slash in ('/', '//'):
+        for printed in (f'{slash} ', f' {slash}'):
+            both = [row.format(printed)] * 2
+            assert slashes(both[0], *both) == slashes(row.format(f' {slash} '), *both) == []
+            assert [read for _, read in slashes(row.format(slash), *both)] == [f'כחול{printed}והחול']
+        both = [row.format(f' {slash} ')] * 2
+        assert slashes(both[0], *both) == []
+        assert slashes(row.format(f'{slash} '), *both) == [(f'כחול{slash}', f'כחול {slash}')]
+        assert slashes(row.format(f' {slash}'), *both) == [(f'{slash}והחול', f'{slash} והחול')]
+        assert slashes(row.format(slash), *both) == [(f'כחול{slash}והחול', f'כחול {slash} והחול')]
+    both = [row.format(' / ')] * 2
+    assert slashes(row.format('/'), *both, small='hide') == [('כחול/והחול', 'כחול / והחול')]  # counted, not marked
+
+
+def test_nothing_is_said_of_a_space_that_the_print_does_not_show_for_sure():
+    row = 'באו ילדים{}ילדות רבים'
+    for typed in ('/', ' / ', '/ ', ' /'):
+        assert slashes(row.format(typed), row.format('/'), row.format(' / ')) == []  # the readers do not agree
+        assert slashes(row.format(typed), row.format('/')) == []  # only one reader
+        assert slashes(row.format(typed), *['באו ילדים/\nילדות רבים'] * 2) == []  # the end of a printed line
+
+
+def test_one_answer_puts_all_the_words_around_a_slash_right():
+    printed = 'באו ילדים/ילדות רבים'
+    readings = [Reading(f'r{n}', 'heocr', lines=[Line([Word(w) for w in printed.split()])]) for n in range(2)]
+    out = imported.apply(page(printed), 'באו ילדים / ילדות רבים', small='show', readings=readings)
+    place = next(t for t in out.tokens() if t.mark)
+    assert imported.difference(place) == 'punctuation'
+    fixed = editing.apply(out, {'do': 'choose', 'token': place.id, 'choice_text': place.choices[1].text})
+    assert ' '.join(words(fixed)) == printed
 
 
 def test_words_that_the_reader_joined_or_broke_are_no_difference_and_those_the_typist_joined_are():

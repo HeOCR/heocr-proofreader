@@ -16,12 +16,12 @@ from heocr_proofreader.store import Store
 from heocr_proofreader import marks as typed
 from ._notes import linked, note_mark, part_notes, without_label
 from ._structure import structured
-from . import _ready, _benyehuda
+from . import _ready, _benyehuda, _emphasis
 from ._text import export_text  # noqa: F401
 from ._changes import export_changes, write_file  # noqa: F401
 from ._paragraphs import BODY_KINDS, MARGIN_KINDS, continues_page, printed_body
 from ._speakers import inline_end, label_end, standalone
-from ._verse import printed_rows
+from ._verse import printed_rows, stanza_breaks
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -33,10 +33,12 @@ TAB = f'<w:r>{RPR}<w:tab/></w:r>'
 NOTE_LABEL_CONTROL = '\u200b'
 
 
-def run(text: str, raised: bool = False, bold: bool = False) -> str:
+def run(text: str, raised: bool = False, bold: bool = False, italic: bool = False) -> str:
     props = RPR
     if bold:
         props = props.replace('<w:rtl/>', '<w:b/><w:bCs/><w:rtl/>')
+    if italic:
+        props = props.replace('<w:rtl/>', '<w:i/><w:iCs/><w:rtl/>')
     if raised:
         props = props.replace('<w:rtl/>', '<w:vertAlign w:val="superscript"/><w:rtl/>')
     return f'<w:r>{props}<w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
@@ -120,7 +122,7 @@ class Marking:
         return self.runs(found)
 
 
-def _line_runs(line, text, comments, anchored, *, split=None, references=None, cue=0, marking=None):
+def _line_runs(line, text, comments, anchored, *, split=None, references=None, cue=0, marking=None, styles=None):
     refs = references or {}
     parts = []
     tokens = [token for token in line.tokens if token.text.strip()]
@@ -147,6 +149,9 @@ def _line_runs(line, text, comments, anchored, *, split=None, references=None, c
         def letters(start, stop):
             if start >= stop:
                 return []
+            if styles and token.id in styles and not refs and not marking.bold and not typed.has_marks(value):
+                bold, italic = styles[token.id]
+                return [run(value[start:stop], bold=bold, italic=italic)]
             if token.sup:
                 return _raised_runs(value[start:stop], [[a - start, b - start] for a, b in token.sup if start <= a and b <= stop])
             return marking.token(value[start:stop]) if marking else [run(value[start:stop])]
@@ -206,6 +211,8 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, pre
             continue
         strong += sum(t.mark == "strong" for t in text.tokens())
         lines, splits, markers = layout
+        styles = _emphasis.styles(store.scan(page), lines)
+        breaks = stanza_breaks(lines)
         anchored = anchored_on[page_index]
         references, printed_notes = {}, {}
         for ident, note in enumerate(notes, 1):
@@ -264,7 +271,7 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, pre
             continued_opening = (before_body and continued[page_index] and previous_line is not None
                                  and (line is first_body or margin))
             same = (through_margin or continued_opening or after_cue and line.starts is not True
-                    or line_index > 0 and line.id not in speakers and _same_paragraph(previous_line, line))
+                    or line_index > 0 and line.id not in speakers and line.id not in breaks and _same_paragraph(previous_line, line))
             if not same:
                 kind = line.kind
                 if previous_line and previous_line.kind == 'heading' and _verse_subtitle(previous_line, line, following):
@@ -285,7 +292,7 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, pre
                    if line.kind == 'text' and line.id not in splits else 0)
             parts.extend(_line_runs(line, text, comments, anchored, split=splits.get(line.id),
                                     references={col: sorted(spans) for col, spans in references.get(line_index, {}).items()},
-                                    cue=cue, marking=marking))
+                                    cue=cue, marking=marking, styles=styles))
             previous_line, page_last = line, parts
             before_body = before_body and line is not first_body
             after_body = after_body or line is last_body

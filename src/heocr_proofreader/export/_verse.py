@@ -186,3 +186,24 @@ def printed_rows(lines: list[TextLine]) -> tuple[list[TextLine], dict[str, int],
         if verse:
             splits.update({ident: index for ident, index in _even_gaps(own).items() if ident not in splits})
     return rows, splits, markers
+
+
+def stanza_breaks(lines):
+    """Extra stanza openings within a measured run of verse. Do not split a row or undo an explicit join."""
+    result = set()
+    for verse, group in groupby(lines, key=lambda line: line.kind == 'verse' and bool(line.box)):
+        if not verse:
+            continue
+        rows = list(group)
+        heights = [row.box[3] - row.box[1] for row in rows]
+        gaps = [b.box[1] - a.box[1] for a, b in zip(rows, rows[1:])]
+        if len(gaps) < 3 or min(gaps) <= 0:
+            continue
+        pitch, height = median(gaps), median(heights)
+        if not height > 0 or sum(.8 * pitch <= gap <= 1.2 * pitch for gap in gaps) < 3:
+            continue
+        for a, b, gap in zip(rows, rows[1:], gaps):
+            if (b.starts is None and a.paragraph == b.paragraph and 1.65 * pitch <= gap <= 3 * pitch
+                    and b.box[1] - a.box[3] >= height and abs(a.box[2] - b.box[2]) < .06):
+                result.add(b.id)
+    return result

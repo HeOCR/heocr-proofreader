@@ -203,6 +203,7 @@ def test_the_list_of_changes_as_a_word_table(tmp_path):
     export_changes(rows, tmp_path / "list.docx", "word", title="ספר")
     xml = parts_of((tmp_path / "list.docx").read_bytes())["word/document.xml"].decode("utf-8")
     assert "<w:bidiVisual/>" in xml and "<w:tblHeader/>" in xml and "a&lt;b" in xml
+    assert "</w:tblPr><w:tblGrid>" + "<w:gridCol/>" * 5 + "</w:tblGrid><w:tr>" in xml
     assert xml.count("<w:tr>") == 3 and "המגיה" in xml  # a header row and two rows
 
 

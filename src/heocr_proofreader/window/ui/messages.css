@@ -69,6 +69,10 @@ dialog::backdrop { background: rgb(246 247 252 / 78%) }
 .figures span { font-size: 12.5px; color: var(--muted) }
 #book-complete-title { display: flex; align-items: center; gap: 9px }
 #book-complete-title .ico { color: var(--ok) }
+#pair-summary:not([hidden]) { display: grid; gap: 7px }
+#pair-summary p { margin: 0 }
+#export-path > * { display: block }
+#export-path strong { margin-block-start: 8px }
 #export-path { overflow-wrap: anywhere; margin-block: 10px; font: 500 13px/1.4 var(--mono); user-select: text }
 
 .shortcut-kinds { margin-block-start: 14px }

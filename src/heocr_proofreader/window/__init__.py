@@ -139,6 +139,7 @@ class Api:
         self._drop_setup = Lock()
         self._reporting = Lock()
         self._report_id = uuid4().hex
+        self._review_pair: dict[str, Path] = {}  # only native picker results, held until comparison starts
         self._adding = Lock()  # one new book is made at a time
         self._exporting = Lock()  # one file is written at a time, and nothing else waits for it
         self._export_cancelled = Event()
@@ -555,10 +556,27 @@ class Api:
         return None
 
     def new_review(self, source: str = "files") -> dict | None:
-        """Open a book for review: its scan (files, or a "folder" of pictures), then the typed file made from it (.docx or .txt). The book is read whole and the
-        typed file is laid over it as soon as every page has a reading; then only where the typing and the print differ is marked."""
+        """Choose the PDF and Word file separately, or use the original two pickers for pictures, folders and text."""
         import webview
 
+        if source in ("pick-scan", "pick-typed"):
+            suffix = ".pdf" if source == "pick-scan" else ".docx"
+            kind = "PDF" if source == "pick-scan" else "Word"
+            picked = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=(f"{kind} (*{suffix})",))
+            if not picked:
+                return None
+            path = Path(picked if isinstance(picked, str) else picked[0])
+            if path.suffix.lower() != suffix:
+                return {"error": "unreadable"}
+            self._review_pair[source] = path
+            return {"name": path.name}
+        if source == "pair":
+            if len(self._review_pair) != 2:
+                return {"error": "bad_change"}
+            result = self._start_review([self._review_pair["pick-scan"]], self._review_pair["pick-typed"])
+            if result and "error" not in result:
+                self._review_pair.clear()
+            return result
         if source not in ("files", "folder"):
             return {"error": "bad_change"}
         mode = webview.FileDialog.FOLDER if source == "folder" else webview.FileDialog.OPEN
@@ -567,8 +585,9 @@ class Api:
             return None
         chosen = (chosen,) if isinstance(chosen, str) else chosen
         path = self._pick_reference()
-        if path is None:
-            return None
+        return self._start_review([Path(p) for p in chosen], path) if path else None
+
+    def _start_review(self, scans: list[Path], path: Path) -> dict | None:
         try:
             if path.suffix.lower() == ".docx":
                 data = path.read_bytes()
@@ -580,7 +599,7 @@ class Api:
                 pending = {"text": read_reference(path)}
         except (OSError, ValueError):
             return {"error": "unreadable"}
-        return self._add_book([Path(p) for p in chosen], pending)
+        return self._add_book(scans, pending)
 
     def _set_book(self, changes: dict) -> dict:
         if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS | {"rights_ok"}:

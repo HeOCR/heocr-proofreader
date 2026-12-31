@@ -261,7 +261,7 @@ def _areas(marked) -> list[tuple[int, int, int, int]]:
     return [tuple(boxes[run]) for run in sorted(boxes)]
 
 
-def crop(scan: Path, box) -> tuple[bytes, tuple[int, int]]:
+def crop(scan: Path, box, *, straighten=False) -> tuple[bytes, tuple[int, int]]:
     """The picture as JPEG bytes and its size in pixels."""
     from PIL import Image
 
@@ -271,8 +271,21 @@ def crop(scan: Path, box) -> tuple[bytes, tuple[int, int]]:
         x0, y0, x1, y1 = box
         piece = opened.convert('RGB').crop((max(0, round((x0 - margin) * w)), max(0, round((y0 - margin) * h)),
                                             min(w, round((x1 + margin) * w)), min(h, round((y1 + margin) * h))))
+    corrected = None
+    if straighten:
+        from . import _deskew
+
+        try:
+            corrected = _deskew.straighten(piece)
+        except (ValueError, ArithmeticError, OSError):
+            pass  # a failed measurement must leave the ordinary picture available
+        if corrected is not None:
+            piece = corrected
     if max(piece.size) > MAX_SIDE:
         piece.thumbnail((MAX_SIDE, MAX_SIDE))
     out = io.BytesIO()
-    piece.save(out, format='JPEG', quality=85)
+    if corrected is not None:
+        piece.save(out, format='JPEG', quality=95, subsampling=0)
+    else:
+        piece.save(out, format='JPEG', quality=85)
     return out.getvalue(), piece.size

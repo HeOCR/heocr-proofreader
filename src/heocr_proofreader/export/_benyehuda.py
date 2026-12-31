@@ -585,7 +585,7 @@ def _page_tables(scan) -> list:
         return []
 
 
-def _page_figures(scan, text, tables=(), cut=True) -> list[Blk]:
+def _page_figures(scan, text, tables=(), cut=True, *, straighten=False) -> list[Blk]:
     """The pictures of a page as blocks, cut from its scan or (without ``cut``) only their places; none when there is no scan
     or it cannot be read. What the proofreader marked on the scan goes before what is found there."""
     from . import _figures
@@ -596,9 +596,10 @@ def _page_figures(scan, text, tables=(), cut=True) -> list[Blk]:
         by_hand = marked(text)
         blocks = []
         for box in sorted(found_apart(_figures.find(scan, text.lines, tables), text) + by_hand, key=lambda box: box[1]):
-            data, size = _figures.crop(scan, box) if cut else (b'', (0, 0))
+            table = box not in by_hand and _figures.is_table(box, tables)
+            data, size = _figures.crop(scan, box, straighten=straighten and not table) if cut else (b'', (0, 0))
             blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size,
-                              table=box not in by_hand and _figures.is_table(box, tables)))
+                              table=table))
         return blocks
     except Exception:  # the pictures are a bonus: whatever goes wrong with one scan, the text is still exported
         return []
@@ -649,7 +650,7 @@ def _book_page(store, page: str, figure: Blk) -> str:
     return own[0][0] if own and own[0][0].strip('0') else '?'  # no page has the number 0: it was misread
 
 
-def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str], int, list[str]]:
+def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False) -> tuple[list[list[Blk]], list[str], int, list[str]]:
     """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
     book, undone, strong, pages = store.book(), [], 0, []
     texts = [shown(text) if (text := store.text(page)) else None for page in book.pages]
@@ -666,7 +667,7 @@ def pages_of(store, pictures: str = 'mark') -> tuple[list[list[Blk]], list[str],
         strong += sum(t.mark == 'strong' for t in text.tokens())
         scan = store.scan(page)
         tables = _page_tables(scan)
-        figures = _page_figures(scan, text, tables, cut=pictures == 'picture')
+        figures = _page_figures(scan, text, tables, cut=pictures == 'picture', straighten=straighten_pictures)
         blocks = _page(lines, notes, figures, _page_boxes(scan), tables, _places(lines, enumerate(found, 1), index),
                        {row for note in found for places in note.paragraphs for at, row in places if at == index}, seen)
         if pictures == 'none':
@@ -921,7 +922,7 @@ STYLES = (
 )
 
 
-def export(store, target: Path, *, pictures: str = 'mark') -> dict:
+def export(store, target: Path, *, pictures: str = 'mark', straighten_pictures=True) -> dict:
     """Write the book as a Ben-Yehuda Word file. Returns {"pages", "undone", "strong"} like the other Word exports.
     ``pictures`` as in ``pages_of``."""
     from . import _check_editor_lock
@@ -929,7 +930,7 @@ def export(store, target: Path, *, pictures: str = 'mark') -> dict:
     target = Path(target)
     _check_editor_lock(target)
     ODD[0] = 0
-    pages, undone, strong, notes = pages_of(store, pictures)
+    pages, undone, strong, notes = pages_of(store, pictures, straighten_pictures=straighten_pictures)
     media: list[bytes] = []
     body, footnotes = document_parts(paragraphs(pages), notes, media)
     ns = (f'xmlns:w="{W}" xmlns:r="{R}"')

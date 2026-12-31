@@ -114,6 +114,10 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   inside. A drawing in several faint pieces may be missed, and a page of text the reader missed is not taken for a picture (it has gaps
   between its rows). A row of one or two words inside a picture is its label and is left out, but not a row of a paragraph with longer
   rows and not a title in large type.
+- For embedded pictures only, the library Word export straightens the copy when all four outer edges are clear and agree on
+  a tilt between 0.3° and 5°. It samples the original crop once, leaving a narrow strip of the actual paper around the edges.
+  An unclear frame, a drawing outside it or too little margin leaves the usual crop in place. The scan is unchanged.
+  Pass `straighten_pictures=False` to `export_docx` to turn this off. This does not affect placeholders or tables.
 - The proofreader can mark pictures on the scan (the button above it; `window/ui/pictures.js`): draw a box, move it, size it, take it away,
   or say that something the app found is no picture. What they said goes before what is found there (`pictures.py`), and the rows inside
   a marked picture are left out of every kind of export.

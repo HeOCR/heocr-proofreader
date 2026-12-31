@@ -319,6 +319,7 @@ function paintWord(word, token, noted) {
   const unread = isUnread(token);
   const label = token.text || t(unread ? "unread_line" : "missingWord");
   word.classList.toggle("soft", token.mark === "soft");
+  word.classList.toggle("review-vowels", token.mark === "soft" && token.why === "reviewVowels");
   word.classList.toggle("strong", token.mark === "strong");
   word.classList.toggle("unread", unread);
   word.classList.toggle("chosen", token.settled_by === "word" && token.choices?.[0]?.text !== token.text);

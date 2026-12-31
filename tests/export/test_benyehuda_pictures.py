@@ -483,3 +483,16 @@ def test_framed_art_is_distinct_from_an_unread_grid(tmp_path, kind):
         text = PageText('p', [row('place', 'סכום', .4, (.4, .55))])
         labelled = _benyehuda._page_figures(scan, text, ruled)
         assert labelled and all(f.table for f in labelled)
+
+    if kind in ('mast', 'touching', 'grid'):
+        labels = [row('a', 'רפרף', .32, (.36, .44)), row('b', 'גלגל', .48, (.58, .66))]
+        caption = row('c', 'סירה בנהר', .646, (.41, .59), kind='caption', paragraph=2)
+        text = PageText('p', [*labels, caption])
+        figures = _benyehuda._page_figures(scan, text, ruled, cut=False)
+        if kind == 'mast':
+            assert len(figures) == 1 and not figures[0].table
+            assert shape(_benyehuda._page(text.lines, [], figures, tables=ruled)) == [('figure', ''), ('caption', 'סירה בנהר')]
+            labels[0].tokens[0].by = 'user'
+            labels[0].tokens[0].settled_by = 'word'
+            figures = _benyehuda._page_figures(scan, text, ruled, cut=False)
+        assert figures and all(f.table for f in figures)

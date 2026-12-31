@@ -15,13 +15,13 @@ from __future__ import annotations
 import difflib
 import re
 import unicodedata
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from copy import deepcopy
 from dataclasses import replace
-from typing import Callable, Container
+from typing import Callable, Container, Iterable
 
 from heocr_proofreader import typed_words
-from heocr_proofreader.model import Choice, PageText, TextLine, Token, renumber
+from heocr_proofreader.model import Choice, PageText, Reading, TextLine, Token, renumber
 
 SKIP_KINDS = ("running_head", "page_number")
 READER = "transcript"
@@ -97,22 +97,17 @@ def _house(words: str) -> str:
     return re.sub(r"\s*-\s*", "-", re.sub("-+", "-", words).replace("\'\'", '"')).strip()
 
 
+_SLASH = re.compile(r"(\s*)(/(?:\s*/)*)(\s*)")  # one, or the two between stanzas
+
+
 def _alike(typed: str, read: str) -> bool:
     """The typed words say what was read, but for a convention or a sign that the readers often get wrong: a run of dots counts as three,
-    a slash is read as an upright line or not at all. Between verses quoted in a row the typist may put a space before the slash;
-    one that is printed there and not typed is a mistake."""
+    a slash is read as an upright line or not at all. The spaces around a slash are judged in ``_slashes``."""
     if typed == read:
         return True
-    typed, read = _house(typed), re.sub(r"\.{2,}", "...", _house(read)).replace("|", "/")
-    if typed == read:
-        return True
-    if "/" not in typed:
-        return False
-    if "/" not in read:
-        return " ".join(typed.replace("/", " ").split()) == read
-    apart = [[bool(space) for space in re.findall(r"(\s*)/", words)] for words in (typed, read)]
-    return (re.sub(r"\s+/", "/", typed) == re.sub(r"\s+/", "/", read)
-            and not any(printed and not space for space, printed in zip(*apart)))
+    typed, read = (_SLASH.sub(lambda m: "/" * m[2].count("/"), words)
+                   for words in (_house(typed), re.sub(r"\.{2,}", "...", _house(read)).replace("|", "/")))
+    return typed == read or "/" in typed and "/" not in read and " ".join(typed.replace("/", " ").split()) == " ".join(read.split())
 
 
 def _are_words(text: str) -> bool:
@@ -124,6 +119,8 @@ def _are_words(text: str) -> bool:
 
 def _only_spaces(typed: str, read: str) -> bool:
     """The reader joined words, or broke one: the letters are the same, and only as typed are they words."""
+    if "/" in typed and _alike(typed, read):
+        return True
     one, other = ("".join(_house(_bare(words)).split()) for words in (typed, read))
     if one != other or re.search(r"[^\W\u05d0-\u05ea]", one):  # only Hebrew: a word in another language is in no list here
         return False
@@ -157,7 +154,7 @@ def difference(token: Token) -> str:
     typed, read = token.choices[0].text, token.choices[1].text
     if token.why != "transcription_small" and (loose(typed) != loose(read) or _key(typed) != _key(read)):
         return ""
-    return small_kind(typed, read)
+    return small_kind(typed, read) or ("punctuation" if token.why == "transcription_small" else "")  # the spaces around a slash
 
 
 def _divided(mine: list[str], theirs: list[str], ends: list[bool]) -> list[tuple[int, int, int, int, bool]]:
@@ -311,6 +308,10 @@ def _same_convention(text: PageText) -> None:
     for at, token in enumerate(row):
         if token.why != "transcription_small":
             continue
+        if not token.text and not _read_there(token).strip("/|") and (
+                at and "/" in row[at - 1].text or at + 1 < len(row) and row[at + 1].text.startswith("/")):
+            token.mark = token.why = ""  # typed, but joined to the word beside it
+            continue
         for size in range(2, _TOGETHER + 2):
             for start in range(max(0, at - size + 1), at + 1):
                 near = row[start:start + size]
@@ -318,6 +319,78 @@ def _same_convention(text: PageText) -> None:
                         and _alike(" ".join(t.text for t in near if t.text), " ".join(w for t in near if (w := _read_there(t))))):
                     for t in near:
                         t.mark = t.why = ""
+
+
+def _printed_slashes(readings: Iterable[Reading]) -> dict[tuple[str, str], tuple[bool | None, bool | None]]:
+    """Whether the print has a space before and after each slash, by the words around it. None: the readers do not agree, only one saw
+    the slash, or the printed line ends there."""
+    seen: dict[tuple[str, str], dict[str, set]] = {}
+    for reading in readings:
+        rows = [_house(line.text).replace("|", "/") for line in reading.lines if line.kind not in SKIP_KINDS and line.text.strip()]
+        for n, row in enumerate(rows):
+            for m in _SLASH.finditer(row):
+                left, right = row[:m.start()], row[m.end():]
+                sides = bool(m[1]) if left else None, bool(m[3]) if right else None
+                beside = _beside(left or (rows[n - 1] if n else ""), right or (rows[n + 1] if n + 1 < len(rows) else ""))
+                if all(beside):
+                    seen.setdefault(beside, {}).setdefault(reading.reader, set()).add(sides)
+    found = {}
+    for beside, by in seen.items():
+        shapes = set().union(*by.values())
+        found[beside] = tuple(next(iter(side)) if len(by) > 1 and len(side) == 1 else None for side in map(set, zip(*shapes)))
+    return found
+
+
+def _beside(left: str, right: str) -> tuple[str, str]:
+    """The last word before a slash and the first one after it."""
+    before, after = left.replace("/", " ").split(), right.replace("/", " ").split()
+    return loose(before[-1]) if before else "", loose(after[0]) if after else ""
+
+
+def _slashes(text: PageText, readings: Iterable[Reading], marks: dict[str, str]) -> None:
+    """Mark a slash that was not typed with the printed spaces. A printed space that was not typed is a mistake. A space that is only typed
+    is one where the print has none on either side ("this/that"); after a single one it balances the slash between two verses."""
+    row = [(t, line) for line in text.lines if line.kind not in SKIP_KINDS for t in line.tokens if t.text]
+    if not any("/" in t.text for t, _ in row) or not (printed := _printed_slashes(readings)):
+        return
+    typed, starts = "", []
+    for token, _ in row:
+        starts.append(len(typed))
+        typed += token.text + " "
+    typed = typed[:-1]
+    at = lambda place: bisect_right(starts, place) - 1
+    spans: list[list] = []  # [first word, last word, the changes in them]
+    for m in _SLASH.finditer(typed):
+        before, after = printed.get(_beside(typed[:m.start()], typed[m.end():]), (None, None))
+        never = before is False and after is False
+        left = "" if never else " " if before else m[1]
+        right = "" if never else " " if after else m[3]
+        if (left, right) == (m[1], m[3]):
+            continue
+        first = at(m.start() - 1 if len(left) < len(m[1]) else m.start(2))
+        last = at(m.end() if len(right) < len(m[3]) else m.end(2) - 1)
+        change = (m.start(), m.end(), left + m[2] + right)
+        if spans and first <= spans[-1][1]:
+            spans[-1][1] = last
+            spans[-1][2].append(change)
+        else:
+            spans.append([first, last, [change]])
+    for first, last, changes in spans:
+        place, line = row[first]
+        words = [t for t, _ in row[first:last + 1]]
+        if (any(home is not line for _, home in row[first:last + 1])
+                or any(t.by == "user" or not _is_laid(t) or t.why for t in words)):
+            continue
+        start, end = starts[first], starts[last] + len(row[last][0].text)
+        should = typed[start:end]
+        for a, b, new in reversed(changes):
+            new = new.lstrip() if a < start else new
+            should = should[:max(a - start, 0)] + (new.rstrip() if b > end else new) + should[b - start:]
+        whole = typed[start:end]
+        for other in words[1:]:  # one place for them all, so that one answer puts all of them right
+            _put(other, "", _read_there(other), "")
+        _put(place, whole, should, "transcription_small")
+        place.mark = marks["punctuation"]
 
 
 def _put_in(token: Token) -> bool:
@@ -377,7 +450,7 @@ def _small(token: Token, marks: dict[str, str]) -> None:
     token.mark = marks[small_kind(token.text, ocr) or "punctuation"] if token.why else ""
 
 
-def remark(text: PageText, small: str, *, niqqud: str = "", integrity: bool = False) -> PageText:
+def remark(text: PageText, small: str, *, niqqud: str = "", integrity: bool = False, readings: Iterable[Reading] = ()) -> PageText:
     """The page with its small differences marked in another way (``small`` and ``niqqud``, as in ``apply``). Only marks change: no word, line
     or choice does. A new page is returned."""
     text = deepcopy(text)
@@ -390,6 +463,7 @@ def remark(text: PageText, small: str, *, niqqud: str = "", integrity: bool = Fa
         token.why = "" if token.why == "unclosed" else token.why
         _small(token, marks)
     _same_convention(text)
+    _slashes(text, readings, marks)
     if integrity:
         _unclosed(text)
     for token in text.tokens():
@@ -493,7 +567,8 @@ def _over_again(draft: PageText, before: PageText, marks: dict[str, str]) -> Pag
                     continue  # nobody has a word here any more
                 if _put_in(prior) and prior.id not in read:
                     pass  # it has no place of its own in the draft
-                elif prior.why in ("", "transcription_small", "transcription_moved") and ocr == _read_there(prior):
+                elif prior.why in ("", "transcription_small", "transcription_moved") and (
+                        ocr == _read_there(prior) or "/" in typed and loose(ocr) in loose(typed) == loose(_read_there(prior))):
                     _small(token, marks)  # nothing new was read: also words divided in another way stay as they were judged
                 else:
                     _lay_word(token, typed, ocr, marks)
@@ -597,15 +672,17 @@ def _whole_lines(steps: list[tuple[str, int, int, int, int]], mine: list[str], e
 
 
 def apply(draft: PageText, transcription: str, *, integrity: bool = False, small: str = "hide", niqqud: str = "",
-          before: PageText | None = None) -> PageText:
+          before: PageText | None = None, readings: Iterable[Reading] = ()) -> PageText:
     """The page's draft with the transcription over it. A new draft is returned; the argument is not changed. ``small`` is
     how a difference only in punctuation is marked: "after" (softly), "show" (strongly) or "hide"; ``niqqud`` the same for one
     only in niqqud, or ``AUTO``: by how much of the page is pointed. ``before`` is
-    the page until now when this same transcription may lie over it already (the draft is then made from ``held(before)``)."""
+    the page until now when this same transcription may lie over it already (the draft is then made from ``held(before)``). ``readings``
+    show the spaces that are printed around a slash."""
     text, marks = deepcopy(draft), _by_kind(draft, small, niqqud)
     if before is not None and text.lines and any(_is_laid(token) for token in before.tokens()):
         text = _over_again(text, before, marks)
         _same_convention(text)
+        _slashes(text, readings, marks)
         if integrity:
             _unclosed(text)
         return text
@@ -691,6 +768,7 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
     _moved(text)
     _heads(text, [li for li, _, _ in slots])
     _same_convention(text)
+    _slashes(text, readings, marks)
     if integrity:
         _unclosed(text)
     return text

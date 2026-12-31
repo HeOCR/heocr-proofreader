@@ -1193,7 +1193,7 @@ class Session:
         if part is None or text is None or self.store.page(page).state == "done":
             return False
         def marked(one: PageText) -> PageText:
-            return imported.remark(one, integrity=part[1], **self._small_marks())
+            return imported.remark(one, integrity=part[1], readings=self._good(page).values(), **self._small_marks())
         new = marked(text)
         if new == text:
             return False
@@ -1813,7 +1813,7 @@ class Session:
         draft.readings = sorted(good)
         if transcription is not None:
             draft = imported.apply(draft, transcription[0], integrity=transcription[1],
-                                   **self._small_marks(),
+                                   **self._small_marks(), readings=good.values(),
                                    before=None if imported_now or anew else current_words)
             if anew:
                 imported.seen_before(draft, current_words)

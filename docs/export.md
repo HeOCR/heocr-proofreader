@@ -48,6 +48,8 @@ and Next steps through the suspects only; the editor calls the two sides "typed"
 or punctuation is not a suspect (a ו or י more or less is a difference in letters): by Settings → "Reviewing a typed file" it gets a soft mark, to look
 at after the others (default), a strong mark like any difference, or none. A change of that setting marks the open book again.
 What the readers often get wrong is no difference: a run of dots read unevenly, a slash not read, two Hebrew words read as one.
+Around a slash the printed spaces count, where both readers see the same: none on either side ("this/that") takes none, a printed one stays,
+and a single one (between verses) may be balanced by another.
 Words the proofreader already settled are never touched. The export is the proofreading-ready export.
 
 A Word file is cut into pages at its page breaks, or without any at the words highlighted light blue (the first words of each

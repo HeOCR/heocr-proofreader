@@ -825,6 +825,13 @@ function typedMatchText(match) {
   return say.join(" ");
 }
 
+function pairFile(slot, name) {
+  $(slot + "-name").textContent = name;
+  const picker = $("pair-" + slot);
+  picker.dataset.t = name ? "replaceFile" : slot === "scan" ? "pickPdf" : "pickWord";
+  picker.textContent = t(picker.dataset.t);
+}
+
 // Not in act(): a long PDF takes a while, and the library and its books work meanwhile. Whoever opened another book by then
 // stays in it, and is told that the new one is in the library.
 async function chooseFile(source = "files", fresh = true) {
@@ -834,13 +841,23 @@ async function chooseFile(source = "files", fresh = true) {
   status();
   $("import-problem").hidden = true;
   const progress = $("opening-book"), adding = ["welcome-open", "open-folder", "open-review", "open-review-folder"];
-  $("library-opening").hidden = false;
+  adding.push("pair-scan", "pair-typed", "pair-compare");
+  const slot = {"pick-scan": "scan", "pick-typed": "typed"}[source];
+  $("library-opening").hidden = Boolean(slot);
   for (const id of adding) $(id).disabled = true;
-  const review = {review: "files", "review-folder": "folder"}[source];
-  progress.textContent = t(review ? "reviewChooseBoth" : "openingBook");
+  const review = slot || source === "pair" ? source : {review: "files", "review-folder": "folder"}[source];
+  progress.textContent = t(review && source !== "pair" ? "reviewChooseBoth" : "openingBook");
   try {
     const book = review ? await request("new_review", review) : await request("new_book", source);
     while (state.busy) await new Promise(resolve => setTimeout(resolve, 50));
+    if (slot) {
+      if (book) pairFile(slot, book.name);
+      return;
+    }
+    if (source === "pair" && book) {
+      pairFile("scan", "");
+      pairFile("typed", "");
+    }
     if (book?.added) {
       status("bookAdded", {title: book.added});
       if (!state.book) loadLibrary();
@@ -853,6 +870,7 @@ async function chooseFile(source = "files", fresh = true) {
     state.importing = false;
     $("library-opening").hidden = true;
     for (const id of adding) $(id).disabled = false;
+    $("pair-compare").disabled = !$("scan-name").textContent || !$("typed-name").textContent;
     progress.textContent = "";
   }
 }
@@ -1025,7 +1043,6 @@ function drawLibrary(books, focus = true) {
   $("welcome").classList.toggle("empty-library", empty);
   $("no-books").hidden = $("no-books-folder").hidden = !empty;
   if (empty) paintBooksFolder();
-  $("welcome-open").classList.toggle("primary", empty);
   $("remove-all-books").hidden = books.length < 2;
   paintLibraryBack();
   const continueBook = books.find(book => book.started && book.done !== null && book.done < book.total);
@@ -1064,7 +1081,7 @@ function drawLibrary(books, focus = true) {
   });
   $("books").replaceChildren(...rows);
   markDownloading();
-  if (focus) ($("books").querySelector(".primary") ?? $("books").querySelector(".library-title") ?? $("welcome-open")).focus();
+  if (focus) ($("books").querySelector(".primary") ?? $("books").querySelector(".library-title") ?? $("pair-scan")).focus();
 }
 
 function showBookDetails(first = false) {
@@ -1768,6 +1785,33 @@ function drawUnread() {
   $("export-read-all").hidden = state.book.reading_all;
 }
 
+// A page without a comparison contributes no differences, but must be reported separately.
+function comparisonCounts(pages) {
+  let left = 0, skipped = 0, done = 0, pending = false;
+  for (const page of pages) {
+    if (page.state === "done") done++;
+    if (page.counted === false) pending = true;
+    else if (!page.compared) skipped++;
+    else left += page.strong + page.soft;
+  }
+  return {left, skipped, done, pending};
+}
+
+function showCopySummary(book) {
+  const {left, skipped, done, pending} = comparisonCounts(book.pages);
+  const match = book.typed_match;
+  const summary = $("pair-summary");
+  summary.replaceChildren();
+  if (pending || match?.waits) summary.append(el("p", t("countPending"), "problem"));
+  else {
+    if (skipped) summary.append(el("p", t("notCompared", {n: skipped}), "problem"));
+    if (match?.left) summary.append(el("p", t("unusedParts", {n: match.left}), "problem"));
+    if (skipped < book.pages.length) summary.append(el("strong", t(left ? "bookDiffLeft" : "noDiffLeft", {n: left})));
+  }
+  summary.append(el("p", t("wholePages", {n: done, total: book.pages.length}), "quiet"),
+                 el("p", t(state.reviewFile === "ben-yehuda" ? "exportKindTypedRebuilt" : "copyNote")));
+}
+
 async function showExport() {
   closeEditor(false);
   state.book = await call("book_view");
@@ -1775,8 +1819,6 @@ async function showExport() {
   exportCounts(pages.filter(page => page.state !== "done").length,
                pages.reduce((sum, page) => sum + page.strong, 0));
   showMessage($("export-result"), state.exporting ? "exportSaving" : null);
-  $("export-counts").hidden = false;
-  $("export-ready").hidden = pages.some(page => page.state !== "done");
   showMessage($("export-ready"), "saveWordReady", {}, "check");
   $("close-export").classList.remove("primary");
   $("export-path").hidden = $("reveal-export").hidden = true;
@@ -1785,6 +1827,8 @@ async function showExport() {
   typed.hidden = typed.disabled = !state.book.typed_file;
   typed.textContent = t(state.reviewFile === "ben-yehuda" ? "exportKindTypedRebuilt" : "exportKindTyped");
   $("export-kind").value = state.book.typed_file ? "typed" : "ready";
+  $("more-save").hidden = !state.book.typed_file;
+  $("save-format").hidden = state.book.typed_file;
   showExportKind();
   $("export-first").max = $("export-last").max = pages.length;
   $("export-first").value = 1;
@@ -2964,6 +3008,9 @@ document.addEventListener("click", event => {
 });
 
 $("library-retry").onclick = () => loadLibrary();
+$("pair-scan").onclick = () => chooseFile("pick-scan");
+$("pair-typed").onclick = () => chooseFile("pick-typed");
+$("pair-compare").onclick = () => chooseFile("pair");
 $("welcome-open").onclick = () => chooseFile();
 $("open-folder").onclick = () => chooseFile("folder");
 $("open-review").onclick = () => chooseFile("review");
@@ -2996,6 +3043,13 @@ function exportRange() {
 
 function showExportKind() {
   const kind = $("export-kind").value;
+  const copy = kind === "typed";
+  $("export-title").textContent = t(copy ? "saveCopy" : "exportDocument");
+  $("save-label").textContent = t(copy ? "saveCopy" : "chooseWordFile");
+  $("pair-summary").hidden = !copy;
+  $("export-counts").hidden = copy;
+  $("export-ready").hidden = copy || state.book.pages.some(page => page.state !== "done");
+  if (copy) showCopySummary(state.book);
   $("layout-option").hidden = kind === "by" || kind === "textby" || kind === "typed";
   $("pictures-option").hidden = !["by", "textby"].includes(kind) && !(kind === "typed" && state.reviewFile === "ben-yehuda");
   const cut = $("export-pictures").querySelector("[value=picture]");
@@ -3007,6 +3061,11 @@ function showExportKind() {
   $("export-kind-hint").textContent = hint ? t(hint) : "";
   drawUnread();
 }
+$("more-save").onclick = () => {
+  $("more-save").hidden = true;
+  $("save-format").hidden = false;
+  $("export-kind").focus();
+};
 $("export-kind").onchange = showExportKind;
 $("export-pictures").onchange = event => act(async () => {
   state.byPictures = (await request("preference", "by_pictures", event.target.value)).by_pictures;
@@ -3051,7 +3110,15 @@ async function writeExport() {
     $("export-counts").hidden = $("export-ready").hidden = true;
     $("close-export").classList.add("primary");
     showMessage($("export-result"), "typedSaved", {rows: result.rows}, "check");
-    $("export-path").textContent = [result.path, result.changes].filter(Boolean).join("\n");
+    $("pair-summary").hidden = true;
+    const paths = $("export-path");
+    paths.replaceChildren();
+    for (const [label, path] of [["copyLabel", result.path], ["listLabel", result.changes]]) {
+      if (!path) continue;
+      const name = bidiText(el("bdi"), path.split(/[\\/]/).pop());
+      name.title = path;
+      paths.append(el("strong", t(label)), name);
+    }
     $("export-path").hidden = $("reveal-export").hidden = !result.path;
     $("close-export").focus();
     return result;

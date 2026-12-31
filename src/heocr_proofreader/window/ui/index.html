@@ -93,17 +93,33 @@ INLINE_ICONS
     <ul id="books" data-label="books"></ul>
     <button id="remove-all-books" type="button" class="quiet-button" hidden data-t="removeAllBooks"></button>
     <section id="open-panel" data-label="open">
-      <h2 id="no-books" data-t="noBooks" hidden></h2>
-      <p id="no-books-folder" class="quiet library-path" hidden></p>
-      <div id="open-actions">
-        <button id="welcome-open" class="primary" aria-describedby="book-file-types"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="open"></span></button>
-        <button id="open-folder"><svg class="ico" aria-hidden="true"><use href="#icon-image-file"/></svg><span data-t="openFolder"></span></button>
-        <button id="open-review" aria-describedby="review-hint"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="reviewTyped"></span></button>
-        <button id="open-review-folder" aria-describedby="review-hint"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="reviewTypedFolder"></span></button>
+      <h2 data-t="pairTitle"></h2>
+      <p class="quiet" data-t="pairHint"></p>
+      <div class="pair-row">
+        <div><strong id="scan-label" data-t="pairScan"></strong><bdi id="scan-name" dir="auto" aria-live="polite"></bdi></div>
+        <button id="pair-scan" aria-describedby="scan-label scan-name" data-t="pickPdf"></button>
       </div>
-      <p id="review-hint" class="quiet" data-t="reviewTypedHint"></p>
-      <p id="book-file-types" class="quiet" data-t="bookFileTypes"></p>
-      <p class="quiet" data-t="dropFiles"></p>
+      <div class="pair-row">
+        <div><strong id="typed-label" data-t="pairTyped"></strong><bdi id="typed-name" dir="auto" aria-live="polite"></bdi></div>
+        <button id="pair-typed" aria-describedby="typed-label typed-name" data-t="pickWord"></button>
+      </div>
+      <div id="open-actions">
+        <button id="pair-compare" class="primary" data-t="comparePair" disabled></button>
+        <button id="welcome-open" aria-describedby="book-file-types"><svg class="ico" aria-hidden="true"><use href="#icon-open-file"/></svg><span data-t="scanOnly"></span></button>
+      </div>
+      <details id="more-open">
+        <summary data-t="moreOpen"></summary>
+        <div class="more-files">
+          <button id="open-folder"><svg class="ico" aria-hidden="true"><use href="#icon-image-file"/></svg><span data-t="openFolder"></span></button>
+          <button id="open-review" aria-describedby="review-hint"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="reviewTyped"></span></button>
+          <button id="open-review-folder" aria-describedby="review-hint"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="reviewTypedFolder"></span></button>
+        </div>
+        <p id="review-hint" class="quiet" data-t="reviewTypedHint"></p>
+        <p id="book-file-types" class="quiet" data-t="bookFileTypes"></p>
+        <p class="quiet" data-t="dropFiles"></p>
+        <h2 id="no-books" data-t="noBooks" hidden></h2>
+        <p id="no-books-folder" class="quiet library-path" hidden></p>
+      </details>
       <p id="import-problem" class="problem" role="alert" hidden></p>
     </section>
   </div>
@@ -746,7 +762,8 @@ INLINE_ICONS
     <progress id="export-progress" max="100" value="0" data-label="exportSavingLabel"></progress>
     <button id="cancel-export" type="button" data-t="exportCancel"></button>
   </div>
-  <p id="export-path" dir="auto" hidden></p>
+  <div id="export-path" dir="auto" hidden></div>
+  <div id="pair-summary" hidden></div>
   <ul id="export-counts" class="figures"></ul>
   <div id="export-unread" class="problem" role="status" hidden>
     <p id="export-unread-pages"></p>
@@ -762,7 +779,8 @@ INLINE_ICONS
   <div class="dialog-actions">
     <button id="close-export" data-t="close"></button>
     <button id="reveal-export" data-t="revealExport" hidden></button>
-    <label class="export-kind"><span data-t="exportKind"></span>
+    <button id="more-save" class="quiet-button" aria-controls="save-format" data-t="moreSave" hidden></button>
+    <label class="export-kind" id="save-format"><span data-t="exportKind"></span>
       <select id="export-kind">
         <option value="ready" data-t="exportKindReady"></option>
         <option value="by" data-t="exportKindBy"></option>
@@ -779,7 +797,7 @@ INLINE_ICONS
         <option value="none" data-t="exportPicturesNone"></option>
       </select></label>
     <label id="marks-option" class="inline-check" hidden><input id="text-marks" type="checkbox" checked><span data-t="textKeepMarks"></span></label>
-    <button id="save-export" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="chooseWordFile"></span></button>
+    <button id="save-export" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span id="save-label" data-t="chooseWordFile"></span></button>
   </div>
 </dialog>
 <footer id="status" role="status" aria-live="polite"></footer>

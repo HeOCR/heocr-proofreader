@@ -24,6 +24,10 @@ Use the page or word note button for an annotation. The Page done button saves t
 
 Readers shows how each reader did on the open page and offers retries. The cost cap applies to the current book. For whole-book reading, Stop reading the rest of the book leaves the current page and the nearby reading queue running. Under Service keys, the app clears the password field when you save and displays the result of the key check. Paste text from Gemini accepts pasted text or a Word `.docx` for one page or a whole book and lists the pages it matched.
 
+Choose the scanned PDF and typed Word document in either order. You can replace
+either file before choosing **Compare files**. Open a scan alone directly, or use
+**More ways to open a book** for folders, text files and the two consecutive pickers.
+
 The library uses each book’s saved page, completion count and last-opened time.
 Older books start showing the opening time after you next open them. During import,
 the opening screen shows the number of pages already found.
@@ -39,7 +43,11 @@ you to the next unfinished page. An unread line or measured empty place must
 be resolved individually. The saved-page message offers a way back, where
 Undo restores the prior draft and completion state.
 
-Save as Word shows the number of unfinished pages and remaining strong marks before you pick a destination. The same dialog reports the counts from the saved file. In the preview the Word file is saved beside the temporary fixture book.
+For a typed Word document the save dialog counts pending differences, unmatched
+pages and pages explicitly marked as read separately. It saves a corrected copy
+and a separate change list. **More save options** opens the format selector.
+
+For other books, Save as Word shows the number of unfinished pages and remaining strong marks before you pick a destination. The same dialog reports the counts from the saved file. In the preview the Word file is saved beside the temporary fixture book.
 
 From the transcription, press **Ctrl/Cmd+Enter** to mark the page as read. Save an open correction first.
 

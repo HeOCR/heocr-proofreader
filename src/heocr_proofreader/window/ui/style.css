@@ -482,6 +482,8 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
   #reader-status, #bulk-kinds) { display: none }
 .differences-only #next { display: inline-flex; align-items: center; gap: 6px }
 .differences-only #marks { white-space: normal; text-align: center }
+#copy-hint { display: flex; align-items: center; gap: 10px; padding: 8px 16px; font-size: 14px }
+#copy-save { flex: none }
 #differences { flex: 1; min-height: 0; overflow: auto; padding: 14px 24px 24px }
 html[dir=rtl] #differences { direction: rtl }
 html[dir=ltr] #differences { direction: ltr }

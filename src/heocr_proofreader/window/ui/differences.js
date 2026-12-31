@@ -285,6 +285,7 @@ function drawDifferences() {
   }
   $("text").hidden = shown;
   $("differences").hidden = !shown;
+  if (!shown) $("copy-hint").hidden = true;
   $("show-differences").hidden = shown || !comparedPage();
   if (!shown) return;
   const found = differences();
@@ -369,6 +370,8 @@ function startDifferences(selected) {
 }
 
 async function answerDifference(id, change) {
+  const before = state.book.typed_file && differences().find(({token}) => token.id === id);
+  const original = before?.typed?.text ?? before?.token?.text;
   state.selected = id;
   try {
     await (["choose", "type", "confirm"].includes(change.do) ? changeWord(change) : changeText(change));
@@ -377,6 +380,13 @@ async function answerDifference(id, change) {
     drawPage(await call("page_view", state.page));
     status("stale_choice");
     return;
+  }
+  if (before) {
+    const answer = change.do === "choose" ? change.choice_text : change.text;
+    const firstFix = !state.copyExplained && typeof answer === "string" && answer !== original;
+    const last = before.open && !differences().some(item => item.open) && !differencesElsewhere();
+    $("copy-hint").hidden = !(firstFix || last);
+    if (firstFix || last) state.copyExplained = true;
   }
   if (state.otherWord) closeOtherWord();
   const next = nextDifferenceAfter(id);

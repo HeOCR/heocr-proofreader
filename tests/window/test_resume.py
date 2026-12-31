@@ -43,3 +43,20 @@ def test_a_book_says_when_it_picks_up_where_it_was_left(tmp_path, monkeypatch):
     api.call("show", "p0002")
     api.remember("b", "p0002", "t4")
     assert api._open("b")["resumed"] is True
+
+
+def test_copy_hint_is_remembered_only_for_this_book(tmp_path, monkeypatch):
+    def open_window():
+        api = Api(Settings(), position_file=tmp_path / "where.json")
+        monkeypatch.setattr(api, "_make_session", lambda book, notify: SimpleNamespace(
+            book_view=lambda count=True: {"id": book, "pages": [{"id": "p", "state": "open"}]},
+            show=lambda page: {"page": page}, close=lambda: None))
+        return api
+
+    api = open_window()
+    api._open("first")
+    api.call("show", "p")
+    api.remember("first", "p", "t", True)
+    api.remember("first", "p", "u")
+    assert open_window()._open("first")["copy_explained"] is True
+    assert "copy_explained" not in open_window()._open("second")

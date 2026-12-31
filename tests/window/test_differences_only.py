@@ -244,3 +244,28 @@ def test_unread_word_has_no_guessed_line_number_or_duplicate_ocr_fragment():
       assert.equal(t("diffAnswerTyped"), "Kept as typed");
       assert.ok(t("diffNotRead").includes("approximate"));
     """)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node runs the list's script")
+def test_copy_note_at_first_fix_and_last_answer_only():
+    run(VIEW, """
+        state.book.typed_file = true;
+        const hint = {hidden: true};
+        globalThis.$ = id => id === "copy-hint" ? hint : {focus() {}};
+        globalThis.changeWord = async change => {
+          const review = state.view.review;
+          review.places = review.places.filter(p => p.token !== change.token);
+        };
+        globalThis.paintSelection = globalThis.rememberPosition = () => {};
+        drawDifferences = selectDifference = () => {};
+        const choose = (token, choice_text) => answerDifference(token, {do:"choose", token, choice_text});
+        await choose("letter", "ספינח");
+        assert.equal(hint.hidden, true);
+        await choose("word", "גשר");
+        assert.equal(hint.hidden, false);
+        assert.equal(state.copyExplained, true);
+        await choose("extra", "");
+        assert.equal(hint.hidden, true);
+        await choose("missing", "");
+        assert.equal(hint.hidden, false);
+    """)

@@ -77,6 +77,79 @@ def find(scan: Path, lines, tables=()) -> list[tuple[float, float, float, float]
     return sorted(_merged(boxes), key=lambda box: box[1])
 
 
+def classified(scan, lines, tables):
+    """Use a drawing's complete frame instead of just its dense inner strokes or the guessed cell boundaries."""
+    found = find(scan, lines, tables)
+    frames = _framed_drawings(scan, lines, tables)
+    if frames:
+        found = [box for box in found if not any(_shared(box, frame) > .6 * _size(box) for frame in frames)] + frames
+    return {box: box not in frames and is_table(box, tables) for box in found}
+
+
+def _framed_drawings(scan, lines, tables):
+    """Recover a frame around a drawing mistaken for a grid. No words, no ruling to the frame, positive evidence of a drawing."""
+    from PIL import Image
+
+    candidates = [t for t in tables if not _at_the_edge(t.box) and .03 < _size(t.box) < .65
+                  and not any(line.box and line.text.strip() and _shared(t.box, line.box) for line in lines)]
+    if not candidates:
+        return []
+    with Image.open(scan) as image:
+        gray = image.convert('L')
+    return [box for table in candidates if (box := _framed(gray, table.box))]
+
+
+def _framed(gray, box):
+    import numpy as np
+    from PIL import Image
+
+    w, h = gray.size
+    a, b, c, d = (round(n * f) for n, f in zip((w, h, w, h), box))
+    pad = round(.06 * min(c - a, d - b))
+    if pad < 10 or min(a, b, w - c, h - d) < pad:
+        return None
+    piece = gray.crop((a - pad, b - pad, c + pad, d + pad))
+    width, height = piece.size
+    piece.thumbnail((800, 800), Image.Resampling.BILINEAR)
+    ink = np.asarray(piece) < 160
+    # The outer component must surround the supposed table on all sides.
+    if ink.mean() > .3:
+        return None
+    frames = [(x, y, r + 1, s + 1) for x, y, r, s in _areas(ink)
+              if r - x > .83 * piece.width and s - y > .83 * piece.height]
+    if len(frames) != 1:
+        return None
+    x, y, r, s = frames[0]
+    if min(x, y, piece.width - r, piece.height - s) < 2:
+        return None
+    frame = ink[y:s, x:r]
+    # Require an empty band inside the frame. Even a sparse table or form
+    # normally has at least one rule crossing this band.
+    for view in (frame, frame.T):
+        n = round(.065 * len(view))
+        m = round(.06 * view.shape[1])
+        if view[n:n + 3, m:-m].any() or view[-n - 3:-n, m:-m].any():
+            return None
+    dy, dx = (round(.07 * length) for length in frame.shape)
+    inner = frame[dy:-dy, dx:-dx]
+    marks = [(r - l, b - t) for l, t, r, b in _areas(inner) if max(r - l, b - t) > 4]
+    if not 1 <= len(marks) <= 8 or not any(u > .5 * inner.shape[1] and v > .45 * inner.shape[0] for u, v in marks):
+        return None
+    # A long sloping contour inside the frame, well beyond page tilt.
+    # Shaded grids, horizontal blanks and an isolated inner rectangle fail.
+    present = inner.any(axis=1)
+    for side in (inner, inner[:, ::-1]):
+        edge = side.argmax(axis=1)
+        step = max(1, len(side) // 8)
+        delta = edge[step:] - edge[:-step]
+        if any(((sign * delta > .3 * step) & (sign * delta < 2 * step)
+                & present[step:] & present[:-step]).sum() > .24 * len(side) for sign in (-1, 1)):
+            sx, sy = width / piece.width, height / piece.height
+            return ((a - pad + x * sx) / w, (b - pad + y * sy) / h,
+                    (a - pad + r * sx) / w, (b - pad + s * sy) / h)
+    return None
+
+
 def _is_drawing(area) -> bool:
     """A drawing in thin lines has little ink, but most of it is one mark that goes through its whole inside. A frame is empty there,
     and rows of missed text are many marks."""

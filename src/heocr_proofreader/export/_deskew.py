@@ -13,16 +13,24 @@ def _edge(ink, far):
     band = (ink[::-1] if far else ink)[:height // 5, x]
     y = band.argmax(axis=0)
     valid = band.any(axis=0) & (y > 1)
-    if valid.mean() < .95:
+    if valid.mean() < .76:
         return None
     if far:
         y = height - 1 - y
-    # The medians of two distant strips give a first fit even with dust on the paper.
+    # Estimate the line from distant groups of actual ink. A gap can be
+    # blank or expose a stroke deeper inside the picture.
     n = len(x) // 4
-    slope = (np.median(y[-n:]) - np.median(y[:n])) / (len(x) - n)
-    intercept = np.median(y - slope * x)
+    ends = []
+    for section in (slice(None, n), slice(-n, None)):
+        use = valid[section]
+        if use.mean() < .55:
+            return None
+        ends.append((np.median(x[section][use]), np.median(y[section][use])))
+    (x0, y0), (x1, y1) = ends
+    slope = (y1 - y0) / (x1 - x0)
+    intercept = np.median((y - slope * x)[valid])
     good = valid & (abs(y - slope * x - intercept) <= 1.5)
-    if good.mean() < .9:
+    if good.mean() < .76 or min(good[:n].mean(), good[-n:].mean()) < .55:
         return None
     x, y = x[good] + .5, y[good] + .5
     dx = x - x.mean()

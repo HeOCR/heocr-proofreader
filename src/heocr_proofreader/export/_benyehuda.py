@@ -657,8 +657,9 @@ def _page_figures(scan, text, tables=(), cut=True, *, straighten=False) -> list[
             return []
         by_hand = marked(text)
         blocks = []
-        for box in sorted(found_apart(_figures.find(scan, text.lines, tables), text) + by_hand, key=lambda box: box[1]):
-            table = box not in by_hand and _figures.is_table(box, tables)
+        found = _figures.classified(scan, text.lines, tables)
+        for box in sorted(found_apart(found, text) + by_hand, key=lambda box: box[1]):
+            table = box not in by_hand and found[box]
             data, size = _figures.crop(scan, box, straighten=straighten and not table) if cut else (b'', (0, 0))
             blocks.append(Blk('figure', '', y=box[1], end=box[3], x=(box[0], box[2]), image=data, size=size,
                               table=table))

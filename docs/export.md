@@ -123,6 +123,7 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   With fewer than two usable rows the usual pixel size and page limits apply. The aspect ratio and height limit always apply.
 - For embedded pictures only, the library Word export straightens the copy when all four outer edges are clear and agree on
   a tilt between 0.3° and 5°. It samples the original crop once, leaving a narrow strip of the actual paper around the edges.
+  A short gap is allowed when the surviving portions of the edge agree, with support near both ends.
   An unclear frame, a drawing outside it or too little margin leaves the usual crop in place. The scan is unchanged.
   Pass `straighten_pictures=False` to `export_docx` to turn this off. This does not affect placeholders or tables.
 - A complete rectangular rule around ordinary lines can become a single Word cell with editable text. Line ends inside the
@@ -134,6 +135,9 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
 - The proofreader can mark pictures on the scan (the button above it; `window/ui/pictures.js`): draw a box, move it, size it, take it away,
   or say that something the app found is no picture. What they said goes before what is found there (`pictures.py`), and the rows inside
   a marked picture are left out of every kind of export.
+- A drawing with long internal strokes can resemble a table. The export recovers the full frame only when it
+  encloses a large drawing with a sloping contour, a clear strip separates it from the drawing and no text overlaps the grid.
+  Uncertain grids, including shaded cells, keep the table treatment.
 - A ruled table (rules in both directions; the sides can be open) is a Word table, as section 10 asks, its first column on the right. A
   cell over several columns or several rows is one cell: no rule parts it from the next. A rule that goes only from one upright rule to
   another counts, but a line under a word does not. In the text file a row is a line, with ` | ` between the

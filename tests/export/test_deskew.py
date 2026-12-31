@@ -79,3 +79,72 @@ def test_only_the_embedded_copy_is_straightened(tmp_path):
             jpeg = archive.read('word/media/image1.jpg')
         assert (jpeg == _figures.crop(scan, box)[0]) == (name == 'off')
         assert scan.read_bytes() == original
+
+
+def framed_page(kind, angle=2):
+    frame = Image.new('L', (700, 560), 255)
+    draw = ImageDraw.Draw(frame)
+    draw.rectangle((0, 0, 699, 559), outline=0, width=6)
+    if kind in ('boat', 'gap', 'map'):
+        draw.polygon([(83, 391), (622, 391), (553, 475), (139, 475)], outline=0, width=8)
+        draw.line((340, 62, 340, 390), fill=0, width=8)
+        draw.polygon([(357, 78), (357, 356), (595, 356)], outline=0, width=8)
+        draw.polygon([(319, 125), (319, 354), (116, 354)], outline=0, width=8)
+    if kind in ('table', 'form', 'map'):
+        draw.line((0, 352, 699, 352), fill=0, width=6)
+        draw.line((341, 0, 341, 352 if kind == 'form' else 559), fill=0, width=6)
+    if kind == 'form':
+        draw.line((100, 420, 599, 420), fill=0, width=3)
+    if kind == 'gap':
+        draw.rectangle((310, 0, 369, 12), fill=255)
+    tilted = frame.rotate(angle, expand=True, resample=Image.Resampling.BICUBIC, fillcolor=255)
+    page = Image.new('L', (1120, 1480), 255)
+    page.paste(tilted, ((page.width - tilted.width) // 2, 329))
+    return page
+
+
+@pytest.mark.parametrize('kind', ['boat', 'gap', 'table', 'form', 'map', 'border'])
+def test_framed_drawing_needs_more_than_empty_cells(tmp_path, kind):
+    from heocr_proofreader import tables
+    from heocr_proofreader.export import _benyehuda
+    from heocr_proofreader.model import PageText, TextLine, Token
+
+    page = framed_page(kind)
+    scan = tmp_path / 'scan.png'
+    page.save(scan)
+    original = scan.read_bytes()
+    ruled = tables.find(page)
+    figures = _benyehuda._page_figures(scan, PageText('p'), ruled, straighten=True)
+    if kind == 'border':
+        assert not figures
+        return
+    assert len(ruled) == len(figures) == 1
+    figure, = figures
+    if kind in ('table', 'form', 'map'):
+        assert figure.table
+        assert figure.image == _benyehuda._page_figures(scan, PageText('p'), ruled)[0].image
+        return
+    assert not figure.table and 702 <= figure.size[0] <= 706 and 562 <= figure.size[1] <= 566
+    assert scan.read_bytes() == original
+    mark, = _benyehuda._page_figures(scan, PageText('p'), ruled, cut=False)
+    assert not mark.table and not mark.image
+    line = TextLine('a', [Token('b', 'מקום')], box=(.25, .3, .35, .35))
+    assert not _figures._framed_drawings(scan, [line], ruled)
+
+
+@pytest.mark.parametrize('angle', [-2, 2])
+def test_gap_with_ink_behind_it_and_a_conflicting_side(angle):
+    def frame(conflict):
+        piece = Image.new('L', (760, 620), 255)
+        draw = ImageDraw.Draw(piece)
+        draw.line([(30, 30), (30, 589), (729, 589), (729, 42 if conflict else 30)], fill=0, width=6)
+        draw.line((30, 30, 729, 42 if conflict else 30), fill=0, width=6)
+        draw.rectangle((350, 18, 409, 52), fill=255)
+        for x in range(70, 580, 17):
+            draw.line((x, 72, x + 96, 550), fill=0, width=4)
+        return piece.rotate(angle, expand=True, resample=Image.Resampling.BICUBIC, fillcolor=255)
+
+    corrected = _deskew.straighten(frame(False))
+    assert corrected is not None
+    assert 705 <= corrected.width <= 714 and 562 <= corrected.height <= 574
+    assert _deskew.straighten(frame(True)) is None

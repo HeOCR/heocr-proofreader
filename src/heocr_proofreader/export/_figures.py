@@ -87,16 +87,35 @@ def classified(scan, lines, tables):
 
 
 def _framed_drawings(scan, lines, tables):
-    """Recover a frame around a drawing mistaken for a grid. No words, no ruling to the frame, positive evidence of a drawing."""
+    """Recover a frame around a drawing mistaken for a grid. Only isolated labels are allowed inside a line drawing."""
     from PIL import Image
 
-    candidates = [t for t in tables if not _at_the_edge(t.box) and .03 < _size(t.box) < .65
-                  and not any(line.box and line.text.strip() and _shared(t.box, line.box) for line in lines)]
+    candidates = [t for t in tables if not _at_the_edge(t.box) and .03 < _size(t.box) < .65]
     if not candidates:
         return []
     with Image.open(scan) as image:
         gray = image.convert('L')
-    return [box for table in candidates if (box := _framed(gray, table.box))]
+    frames = []
+    prose = in_the_text(lines)
+    for table in candidates:
+        rows = [line for line in lines if line.box and line.text.strip() and _shared(table.box, line.box)]
+        # Never turn legible cells, a paragraph, or a person's correction into part of the image.
+        if rows and (not _caption_below(table.box, lines) or len(rows) > 2 or table.is_read(lines) or any(
+                not is_label(line) or id(line) in prose or line.frame
+                or _shared(table.box, line.box) < _size(line.box)
+                or any(t.by == 'user' and t.settled_by != 'page' for t in line.tokens) for line in rows)):
+            continue
+        if box := _framed(gray, table.box, labelled=bool(rows)):
+            frames.append(box)
+    return frames
+
+
+def _caption_below(box, lines):
+    """With words in the frame, require independent evidence from a caption below it."""
+    left, _, right, end = box
+    return any(line.kind == 'caption' and line.box and line.text.strip()
+               and 0 <= line.box[1] - end <= .04 and left <= line.box[0] < line.box[2] <= right
+               and abs(line.box[0] + line.box[2] - left - right) <= .2 * (right - left) for line in lines)
 
 
 def _clear_inside(frame):
@@ -142,7 +161,7 @@ def _tone_patches(gray):
     return len(tones) >= 20 and area > .6 * gray.size and np.std(tones) > 30
 
 
-def _framed(gray, box):
+def _framed(gray, box, *, labelled=False):
     import numpy as np
     from PIL import Image
 
@@ -169,6 +188,8 @@ def _framed(gray, box):
                (a - pad + r * sx) / w, (b - pad + s * sy) / h)
     dy, dx = (round(.07 * length) for length in frame.shape)
     if ink.mean() > .3:
+        if labelled:  # a word in a shaded cell outweighs the variation in tones
+            return None
         inside = np.asarray(piece)[y + dy:s - dy, x + dx:r - dx]
         return outline if _clear_inside(frame) and _tone_patches(inside) else None
     # A ruling that joins the border crosses the clear band. When a stroke comes close,

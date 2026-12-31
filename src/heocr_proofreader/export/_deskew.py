@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 
 
-def _edge(ink, far):
+def _edge(ink, far, hint=None):
     """Fit the first ink from one side. Ignore the corners, where the neighbouring side can be the first ink."""
     import numpy as np
 
@@ -20,18 +20,30 @@ def _edge(ink, far):
     # Estimate the line from distant groups of actual ink. A gap can be
     # blank or expose a stroke deeper inside the picture.
     n = len(x) // 4
-    ends = []
-    for section in (slice(None, n), slice(-n, None)):
-        use = valid[section]
-        if use.mean() < .55:
-            return None
-        ends.append((np.median(x[section][use]), np.median(y[section][use])))
-    (x0, y0), (x1, y1) = ends
-    slope = (y1 - y0) / (x1 - x0)
+    if hint is None:
+        ends = []
+        for section in (slice(None, n), slice(-n, None)):
+            use = valid[section]
+            if use.mean() < .55:
+                return None
+            ends.append((np.median(x[section][use]), np.median(y[section][use])))
+        (x0, y0), (x1, y1) = ends
+        slope = (y1 - y0) / (x1 - x0)
+    else:
+        # Three measured sides predict where to look. Fit this side independently below.
+        slope = math.tan(hint)
     intercept = np.median((y - slope * x)[valid])
     good = valid & (abs(y - slope * x - intercept) <= 1.5)
-    if good.mean() < .76 or min(good[:n].mean(), good[-n:].mean()) < .55:
+    # A gap near one end can cover half that quarter. Require stronger support overall on the retry.
+    support, end = (.76, .55) if hint is None else (.83, .4)
+    if good.mean() < support or min(good[:n].mean(), good[-n:].mean()) < end:
         return None
+    if hint is not None:
+        # A solid patch with a notch has an edge too. Require a rule with paper behind it.
+        inward = -1 if far else 1
+        inside = y[good] + inward * max(5, round(.025 * height))
+        if ink[inside, x[good]].mean() > .15:
+            return None
     x, y = x[good] + .5, y[good] + .5
     dx = x - x.mean()
     slope = (dx * (y - y.mean())).sum() / (dx * dx).sum()
@@ -50,6 +62,13 @@ def straighten(piece):
         return None
     ink = np.asarray(piece.convert('L')) < 175
     sides = [_edge(view, far) for view in (ink, ink.T) for far in (False, True)]
+    if sides.count(None) == 1:
+        # An off-centre break may expose the drawing where the first estimate samples the edge.
+        missing = sides.index(None)
+        measured = [side[0] if i < 2 else -side[0] for i, side in enumerate(sides) if side]
+        if math.degrees(max(measured) - min(measured)) <= .25:
+            hint = sorted(measured)[1]
+            sides[missing] = _edge(ink if missing < 2 else ink.T, missing % 2, hint if missing < 2 else -hint)
     if not all(sides):
         return None
     top, bottom, left, right = sides

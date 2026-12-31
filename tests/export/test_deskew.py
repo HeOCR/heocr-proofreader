@@ -148,3 +148,27 @@ def test_gap_with_ink_behind_it_and_a_conflicting_side(angle):
     assert corrected is not None
     assert 705 <= corrected.width <= 714 and 562 <= corrected.height <= 574
     assert _deskew.straighten(frame(True)) is None
+
+
+@pytest.mark.parametrize('angle', [-2, 2])
+@pytest.mark.parametrize('gap', [145, 499])
+def test_gap_over_an_end_sample_uses_the_other_sides_only_as_a_hint(angle, gap):
+    def drawing(conflict=False, solid=False):
+        frame = Image.new('L', (700, 560), 255)
+        draw = ImageDraw.Draw(frame)
+        draw.line([(0, 0), (0, 559), (699, 559), (699, 0)], fill=0, width=6)
+        draw.line((0, 0, 699, 13 if conflict else 0), fill=0, width=6)
+        if solid:
+            draw.rectangle((0, 0, 699, 559), fill=0)
+        draw.rectangle((gap, 0, gap + 59, 17), fill=255)
+        for x in range(53, 527, 18):
+            draw.line((x, 61, x + 110, 495), fill=0, width=4)
+        tilted = frame.rotate(angle, expand=True, resample=Image.Resampling.BICUBIC, fillcolor=255)
+        paper = Image.new('L', (tilted.width + 12, tilted.height + 14), 255)
+        paper.paste(tilted, (6, 7))
+        return paper
+
+    fixed = _deskew.straighten(drawing())
+    assert fixed is not None and 702 <= fixed.width <= 707 and 562 <= fixed.height <= 567
+    assert _deskew.straighten(drawing(conflict=True)) is None
+    assert _deskew.straighten(drawing(solid=True)) is None

@@ -213,6 +213,8 @@ class Api:
         self._opened_at = now()
         self._page_ids = tuple(page["id"] for page in book["pages"])
         saved = self._positions.get(self._book_id)
+        if isinstance(saved, dict) and saved.get("copy_explained") is True:
+            book["copy_explained"] = True
         pages = book["pages"]
         if (isinstance(saved, dict) and any(page["id"] == saved.get("page") for page in pages)
                 and (saved.get("token") is None or isinstance(saved["token"], str))):
@@ -241,7 +243,7 @@ class Api:
             self._pending.clear()
             return events
 
-    def remember(self, book: str, page: str, token: str | None) -> None | dict:
+    def remember(self, book: str, page: str, token: str | None, copy_explained: bool = False) -> None | dict:
         """Keep the last place for each book in the window's app data."""
         if not isinstance(book, str) or not isinstance(page, str) or token is not None and not isinstance(token, str):
             return {"error": "bad_change"}
@@ -249,7 +251,10 @@ class Api:
             if (book, page) != (self._book_id, self._shown_page):
                 return None  # a delayed click from a page that has been left
             position = {"page": page, "token": token, "opened": self._opened_at}
-            if self._positions.get(book) == position:
+            previous = self._positions.get(book)
+            if copy_explained is True or isinstance(previous, dict) and previous.get("copy_explained") is True:
+                position["copy_explained"] = True
+            if previous == position:
                 return None
             saved = {**self._positions, book: position}
             temp = self._position_file.with_suffix(".new")

@@ -604,8 +604,8 @@ function markScan(scroll = false) {
 let positionSave = Promise.resolve();
 
 function rememberPosition() {
-  const {book, page, selected} = state;
-  positionSave = positionSave.then(() => request("remember", book.id, page, selected))
+  const {book, page, selected, copyExplained} = state;
+  positionSave = positionSave.then(() => request("remember", book.id, page, selected, Boolean(copyExplained)))
     .catch(error => status(error.message));
   return positionSave;
 }
@@ -666,6 +666,7 @@ function loadScan(source) {
 }
 
 async function showPage(page, selected = null, showChoices = true) {
+  $("copy-hint").hidden = true;
   const visits = takeVisits();
   const warm = preparedPage?.book === state.book && preparedPage?.view.page.id === page ? preparedPage : null;
   preparedPage = null;
@@ -726,6 +727,7 @@ function showBookTitle(title) {
 }
 
 async function openBook(book, fresh = false) {
+  state.copyExplained = Boolean(book.copy_explained);
   libraryRequest++; // A late list must never replace this view or steal focus.
   preparedPage = null;
   state.book = book;
@@ -3043,6 +3045,7 @@ $("finished-word").onclick = () => {
 };
 $("reveal-export").onclick = () => act(() => request("reveal_export"));
 $("export").onclick = () => act(showExport);
+$("copy-save").onclick = () => act(showExport);
 $("close-export").onclick = $("dismiss-export").onclick = () => $("export-dialog").close();
 // The pages to export: null for all, else [first, last]; a range that is not a range is told to the person.
 function exportRange() {

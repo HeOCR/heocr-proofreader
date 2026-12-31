@@ -161,3 +161,42 @@ def test_a_bare_local_reading_cannot_remove_matching_points():
     assert (first.text, first.why) == ('אוֹר', 'points')
     assert (second.text, second.why) == ('חֶבֶר', 'letters')
     assert result.reader_family_count == 1
+
+
+def test_point_review_keeps_the_word_and_fills_the_general_quota_from_other_words():
+    line = ['שָׁלוֹם'] * 34
+    reading = reading_from_text(' '.join(line), 'heocr-n2', 'heocr')
+    for index, word in enumerate(reading.lines[0].words):
+        word.letter_margins = (index + 1,)
+    reading.lines[0].words[0].check_points = True
+    reading.lines[0].words[-1].check_points = True
+    result = decide('p', {'heocr-n2': reading}, 'pointed', Weights())
+    tokens = list(result.tokens())
+    assert [(i, t.mark, t.review_cause) for i, t in enumerate(tokens) if t.mark] == [
+        (0, 'soft', 'points'), (1, 'soft', 'confidence'), (2, 'soft', 'confidence'), (33, 'soft', 'points')]
+    assert tokens[0].why == 'reviewVowels' and result.text.split() == line
+    assert len(tokens[0].choices) == 1
+
+
+def test_point_review_preserves_strong_warnings_and_missing_points_and_stays_in_pointed_print():
+    reading = reading_from_text('שָׁלוֹם שָׁלוֹם שלום', 'heocr-n2', 'heocr')
+    for word in reading.lines[0].words:
+        word.check_points = True
+    reading.lines[0].words[0].sure = .5
+    words = list(decide('p', {'heocr-n2': reading}, 'pointed', Weights()).tokens())
+    assert words[0].mark == 'strong'
+    assert (words[1].mark, words[1].why) == ('soft', 'reviewVowels')
+    assert words[2].mark and words[2].why != 'reviewVowels'
+    ordinary = decide('p', {'heocr-n2': reading}, 'old', Weights())
+    assert all(t.why != 'reviewVowels' for t in ordinary.tokens())
+
+
+def test_agreeing_readers_leave_one_point_mark_and_a_disagreement_stays_stronger():
+    local = reading_from_text('שָׁלוֹם שָׁלוֹם', 'heocr-n2', 'heocr')
+    for word in local.lines[0].words:
+        word.check_points = True
+    other = reading_from_text('שָׁלוֹם סֵפֶר', 'gemini', 'gemini')
+    result = decide('p', {'heocr-n2': local, 'gemini': other}, 'pointed', Weights())
+    first, second = result.tokens()
+    assert (first.mark, first.why) == ('soft', 'reviewVowels')
+    assert second.mark == 'strong' and second.why != 'reviewVowels'

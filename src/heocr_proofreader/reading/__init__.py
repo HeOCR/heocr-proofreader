@@ -121,6 +121,7 @@ def _attach_confidence(line: Line, source) -> None:
         record = by_span.get(span.span())
         if not record or record.get('text') != word.text:
             continue
+        word.check_points = record.get('check_points') is True
         score = record.get('confidence')
         if type(score) in (int, float) and 0 <= score <= 100:
             word.sure = score / 100
@@ -1784,6 +1785,20 @@ def _digit_reader():
     return reader.recognize_many
 
 
+def _pointed_review_model() -> tuple[Path, str] | None:
+    """heocr#1065 gates point checks on one model digest. Only ask for a verified local copy."""
+    from heocr import models
+    from heocr.ocr import crnn
+
+    model = getattr(models, 'POINTED_LINE_READER', None)
+    if model is None or getattr(crnn, '_REVIEW_READER', None) != model.sha256:
+        return None
+    try:
+        return models.locate(model), model.sha256
+    except (models.ModelError, OSError):
+        return None
+
+
 class HeocrN2(Heocr):
     id = 'heocr-n2'
 
@@ -1800,10 +1815,12 @@ class HeocrN2(Heocr):
         weights = _n2_model()
         if weights is None or not _n2_runtime_available():
             raise FileNotFoundError('n2 model or runtime unavailable')
-        path, digest = weights
         options = {}
         if 'crnn_word_confidence' in signature(heocr.extract).parameters:
             options['crnn_word_confidence'] = True
+            if job.print == 'pointed':
+                weights = _pointed_review_model() or weights
+        path, digest = weights
         if job.print == 'pointed':
             options['ocr_photo_pieces'] = False
         options.update(_line_reader_options(), **(tell or {}))

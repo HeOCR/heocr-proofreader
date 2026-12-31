@@ -103,6 +103,7 @@ class Word:
     letter_sure: tuple[float, ...] = ()  # individual letter scores, when available
     letter_margins: tuple[float, ...] = ()  # confidence lead over the next class, on the reader's 0–100 scale
     alternative: str | None = None  # a review suggestion, without a reader vote
+    check_points: bool = False  # review this word's vowel marks against the scan
 
 
 @dataclass
@@ -282,6 +283,9 @@ def dump(value: Any) -> Any:
     kind = type(value)
     if kind in (str, int, bool, type(None)):
         return value
+    if kind is Word and not value.check_points:
+        # Older engines and books keep exactly the same word records.
+        return {name: dump(getattr(value, name)) for name in _field_names(kind) if name != "check_points"}
     if dataclasses.is_dataclass(value):
         return {name: dump(getattr(value, name)) for name in _field_names(kind)}
     if isinstance(value, (list, tuple)):

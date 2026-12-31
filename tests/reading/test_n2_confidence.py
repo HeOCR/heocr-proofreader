@@ -120,3 +120,55 @@ def test_n2_leaves_a_processor_to_the_ordinary_reader(monkeypatch):
     for limit, threads in [('', 7), ('4', 3), ('1', 1), ('0', 7), ('many', 7), ('99', 7)]:
         monkeypatch.setenv('HEOCR_PROOFREADER_CPU_THREADS', limit)
         assert reading._n2_threads() == threads
+
+
+def test_point_review_needs_a_true_flag_and_matching_text_and_span():
+    from heocr_proofreader.model import Line, Word, dump, load
+
+    text = 'שָׁם'
+    words = [Word(text) for _ in range(5)]
+    records = [dict(text=text, start=i * 5, end=i * 5 + 4, check_points=True) for i in range(5)]
+    records[0]['start'] += 1
+    records[2]['text'] = 'שֵׁם'
+    records[3]['check_points'] = 1
+    del records[4]['check_points']
+    reading._attach_confidence(Line(words), SimpleNamespace(text=' '.join([text] * 5), words=records))
+    assert [w.check_points for w in words] == [False, True, False, False, False]
+    assert load(Word, dump(words[1])).check_points
+    assert 'check_points' not in dump(words[0])
+    assert not load(Word, {'text': text}).check_points
+
+
+def test_pointed_scoring_needs_engine_support_and_a_verified_local_model(monkeypatch):
+    import heocr
+    from heocr import models
+    from heocr.ocr import crnn
+
+    def extract(source, *, crnn_word_confidence=False, **options):
+        assert crnn_word_confidence
+        return SimpleNamespace(pages=[], weights=(options['crnn_model'], options['crnn_sha256']))
+
+    def read(kind):
+        job = PageJob('p', Path('scan.png'), kind)
+        return reading.HeocrN2()._extract(job, 'invented').weights
+
+    standard = ('normal.onnx', 'stock')
+    pointed = models.POINTED_LINE_READER
+    monkeypatch.setattr(heocr, 'extract', extract)
+    monkeypatch.setattr(reading, '_n2_model', lambda: (Path(standard[0]), standard[1]))
+    monkeypatch.setattr(reading, '_n2_runtime_available', lambda: True)
+    monkeypatch.setattr(reading, '_share_n2_session', lambda digest: None)
+    monkeypatch.setattr(models, 'locate', lambda model: Path('pointed.onnx'))
+    monkeypatch.delattr(crnn, '_REVIEW_READER', raising=False)
+    assert read('pointed') == standard
+    monkeypatch.setattr(crnn, '_REVIEW_READER', 'other', raising=False)
+    assert read('pointed') == standard
+    monkeypatch.setattr(crnn, '_REVIEW_READER', pointed.sha256)
+    assert read('old') == standard
+    assert read('pointed') == ('pointed.onnx', pointed.sha256)
+
+    def missing(model):
+        raise models.ModelError('no local weights')
+
+    monkeypatch.setattr(models, 'locate', missing)
+    assert read('pointed') == standard

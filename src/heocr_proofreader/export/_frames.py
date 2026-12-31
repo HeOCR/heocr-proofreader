@@ -72,7 +72,7 @@ def find(scan, lines, figures, tables):
 
     from ._figures import _areas
 
-    if not scan or not any(line.kind == 'text' and line.box for line in lines):
+    if not scan or not any(line.kind in ('text', 'verse') and line.box for line in lines):
         return []
     try:
         with Image.open(scan) as image:

@@ -283,6 +283,18 @@ def _places(lines, notes, page: int = 0) -> dict[tuple[int, int], list[tuple[int
     return found
 
 
+def _frame_paragraphs(values):
+    """Close and reopen a bold span across Word paragraphs. Keep unpaired stars literal."""
+    if not typed.paired(values):
+        return values
+    result, bold = [], False
+    for words in values:
+        words = ('**' if bold else '') + words
+        bold = words.count('**') % 2 == 1
+        result.append(words + ('**' if bold else ''))
+    return result
+
+
 def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, skip=(), book=True, frames=(), styles=None, marked_rows=()) -> list[Blk]:
     """The blocks of a page. ``refs`` and ``skip`` (its marks of notes, and the rows of the notes) come from the whole book, whose
     lines are ready then; a page on its own finds them here."""
@@ -388,15 +400,8 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
             place(row)
             parts = []
             values = [text_of(i, lines[i]) for i in manual[row]]
-            paired, bold = typed.paired(values), False
-            for i, words in zip(manual[row], values):
+            for i, words in zip(manual[row], _frame_paragraphs(values)):
                 source = lines[i]
-                # A bold span can cross a printed line break. Balance each Word paragraph separately.
-                if paired:
-                    words = ('**' if bold else '') + words
-                    bold = words.count('**') % 2 == 1
-                    if bold:
-                        words += '**'
                 align = source.frame_align if source.frame_align in ('center', 'both') else 'start'
                 part = Blk(source.kind, tidy(words), frame_align=align)
                 if styles:
@@ -417,7 +422,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
                     paragraphs[-1] = _ready.join(paragraphs[-1], words, broken=book)
                 else:
                     paragraphs.append(words)
-            text = '\n'.join(map(tidy, paragraphs))
+            text = '\n'.join(map(tidy, _frame_paragraphs(paragraphs)))
             blocks.append(Blk('table', text, cells=[[(text, 1, '')]], widths=[1], frame_align=alignment))
             previous = None
         if row in in_table:

@@ -132,8 +132,11 @@ function differenceAnswer({token, open, typed, read}) {
 
 const NEAR = 4;  // words shown on each side of a difference
 
-function differenceContext(token) {
-  const words = tokens().filter(word => word.text || word.id === token.id);
+function differenceContext(token, approximate) {
+  // If a line was missed, its OCR fragments can stand beside the same
+  // words in the typed file. Show the typed context just once.
+  const words = tokens().filter(word => word.id === token.id ||
+    (word.text && (!approximate || word.by === "user" || word.choices?.[0]?.readers?.[0] === "transcript")));
   const at = words.findIndex(word => word.id === token.id);
   const row = el("p", "", "difference-context");
   row.dir = "rtl";
@@ -231,13 +234,16 @@ function differenceCard(difference, index) {
   card.classList.toggle("answered", !open);
   card.classList.toggle("current", id === state.selected);
   if (id === state.selected) card.setAttribute("aria-current", "true");
-  const head = el("p", `${index + 1} · ${t("line", {number})} · ${t(differenceKind(difference))}`, "difference-head");
+  const label = differenceKind(difference);
+  const approximate = label === "diffNotRead";
+  const location = approximate ? t(label) : `${t("line", {number})} · ${t(label)}`;
+  const head = el("p", `${index + 1} · ${location}`, "difference-head");
   if (!open) {
     const said = el("span", t({read: token.difference === "niqqud" ? "diffAnswerNiqqud" : "diffAnswerRead", typed: "diffAnswerTyped", other: "diffAnswerOther"}[given]), "difference-said");
     said.prepend(icon("check"));
     head.append(said);
   }
-  card.append(head, differenceContext(token));
+  card.append(head, differenceContext(token, approximate || unread));
   const row = el("div", "", "difference-row");
   const facts = el("div", "", "difference-facts");
   // Read elsewhere on the page: to take the scan's side here would only remove the word.
@@ -252,7 +258,7 @@ function differenceCard(difference, index) {
                                 () => answerDifference(id, {do: "choose", token: id, choice_text: read.text})));
   }
   answers.append(unread
-    ? answerButton("2", t("dismissUnread"), false, () => answerDifference(id, {do: "remove", token: id}))
+    ? answerButton("2", t("diffSkipLine"), false, () => answerDifference(id, {do: "remove", token: id}))
     : answerButton("2", keep, given === "typed", () => answerDifference(id, typed && read
       ? {do: "choose", token: id, choice_text: typed.text} : {do: "confirm", token: id})));
   answers.append(answerButton("3", t("diffTakeOther"), given === "other", () => {

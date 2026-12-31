@@ -214,3 +214,33 @@ def test_toolbar_counts_the_whole_book_without_signing_off_any_page():
       drawDifferencePrimary();
       assert.deepEqual($("marks").textContent, ["notCompared", 1]);
     """)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node runs the list's script")
+def test_unread_word_has_no_guessed_line_number_or_duplicate_ocr_fragment():
+    run(VIEW, 'globalThis.STRINGS = ' + json.dumps(STRINGS) + '; globalThis.t = ' + function('t') + r"""
+      state.language = "he";
+      globalThis.tokens = () => lines()[0].tokens;
+      globalThis.el = (tag, text, name) => ({
+        text, name, dataset: {}, children: [], classList: {toggle() {}},
+        setAttribute() {}, append(...children) {this.children.push(...children);}, prepend() {},
+      });
+      globalThis.bidiText = (_, text) => text;
+      globalThis.textDir = () => "rtl";
+      globalThis.button = text => el("button", text);
+      const extra = differences()[2];
+      tokens().splice(3, 0, {id: "fragment", text: "כפל", choices: [{readers: ["heocr"]}]});
+      const card = differenceCard(extra, 2);
+      assert.ok(card.children[0].text.includes("משוער"));
+      assert.ok(!card.children[0].text.includes("שורה 1"));
+      assert.ok(!card.children[1].children.join("").includes("כפל"));
+      assert.ok(card.children[1].children.join("").includes("מאוד"));
+      const ordinary = differenceCard(differences()[0], 0);
+      assert.ok(ordinary.children[0].text.includes("שורה 1"));
+      assert.ok(ordinary.children[1].children.join("").includes("כפל"));
+      assert.equal(t("diffSkipLine"), "לא להוסיף שורה");
+      assert.equal(t("diffAnswerTyped"), "נשאר כמו בקובץ");
+      state.language = "en";
+      assert.equal(t("diffAnswerTyped"), "Kept as typed");
+      assert.ok(t("diffNotRead").includes("approximate"));
+    """)

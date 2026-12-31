@@ -38,6 +38,11 @@ Fit to pane, Frank Ruhl Libre and Noto Serif Hebrew. Ctrl/Cmd+− and Ctrl/Cmd++
 change the transcription size. Fit chooses 18–24 points and lets lines that cannot
 fit at 18 points wrap. The working zoom and divider do not change with page layout.
 
+When OCR misses a typed word, the comparison shows its neighbours in the typed
+text and says that the position on the scan is approximate. A kept word is
+reported as kept. The choice for an unread line lets the proofreader leave
+the file alone even when there is print on the scan.
+
 When comparing a typed file, the choices show the words that will be kept,
 added, removed or substituted. Keys 1–3 and Undo work as before. The toolbar
 counts outstanding checks across the book, grouping repeated choices. Hidden

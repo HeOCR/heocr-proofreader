@@ -211,6 +211,7 @@ class Session:
         self._local: list[Reader] = list(self.parts.reading.local_readers())
         self._services: list[Reader] = list(self.parts.services.service_readers())
         self._started = now()  # this working session, for the history of finished pages
+        self._second_pass = store.second_pass()
         self._current = 0  # index of the page the proofreader looks at
         self._visible: str | None = None
         self._visible_weights = Weights()
@@ -280,7 +281,8 @@ class Session:
                 pages.append({**dump(record), **self._page_counts(record, count), "empty": self._read_and_empty(record)})
         # Reuse the authoritative states we just read. Listing a library never migrates a book.
         self.store.sync_progress()
-        return {**dump(book), "pages": pages, "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
+        return {**dump(book), "pages": pages, "second_pass": self._second_pass,
+                "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
                 "typed_file": self.store.has_typed_file(), "typed_match": self.typed_match(), "review": self.review_view(),
                 "reference": self.store.has_reference(), "other_texts": self._other_texts() if count else self._other_pages or [],
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
@@ -354,6 +356,40 @@ class Session:
             self._other_pages = found
             self._notify("other_texts", {"pages": found})
 
+    def _save_pass(self, pending: list[str]) -> None:
+        self.store.save_second_pass(pending)
+        self._second_pass = pending
+
+    def start_second_pass(self) -> list[str]:
+        """A fresh checklist for a finished book. Undo must not cross back into the first pass."""
+        with self._lock:
+            pages = self.store.book().pages
+            if not pages or self._second_pass or any(self.store.page(p).state != "done" for p in pages):
+                raise PartError("bad_change")
+            self._save_pass(pages)
+            for page in pages:
+                self._clear_undo(page)
+            return pages
+
+    def review_again(self, page: str, revision: int) -> list[str]:
+        """Leave an unchanged page alone, including its finished snapshot and donation."""
+        with self._lock:
+            pending = self._second_pass
+            if page not in pending:
+                raise PartError("stale_page")
+            text = self._text(page)
+            if revision != text.revision:
+                raise PartError("stale_page")
+            saved = self.store.done_text(page)
+            if self.store.page(page).state != "done":  # reopened by an older version
+                self._read_page(page, text, {"do": "read_page", "revision": revision})
+            elif saved and _keep_looked(text, replace(saved, revision=revision)) != text:
+                settled = editing.read_page(text)
+                self._save_edit(settled, {"do": "read_page", "source": "human"})
+                self._complete(page, settled, "done", corrected=True)
+            self._save_pass([p for p in pending if p != page])
+            return self._second_pass
+
     def completion(self) -> dict:
         """Completion figures for the open book."""
         donated = getattr(self.parts.donation, "donated_pages", None)
@@ -377,6 +413,8 @@ class Session:
             rendered = {"text": (_window_text(text) if compact else _full_text(text)) if text else None}
         blank = self._can_finish_blank(page, text)
         details = dump(record)
+        if self._second_pass:
+            rendered["second_pass"] = self._second_pass
         if blank:
             details["state"] = "ready"
         return {"page": details, "blank": blank, **rendered,
@@ -650,6 +688,11 @@ class Session:
             if word_patch:
                 change = {key: value for key, value in change.items() if key not in ("revision", "visits")}
             change = self._tag_change(page, text, change)
+            pending = self._second_pass
+            if pending and self.store.done_text(page) is None and self.store.page(page).state == "done":
+                self.store.keep_done(page)  # legacy book without a finished snapshot
+            if pending and page not in pending:  # also a replacement made from another page
+                self._save_pass([*pending, page])
             self._save_edit(new, change)
             if action != "undo":
                 self._remember(page, text, new.revision, keep_redo=action == "redo")
@@ -672,7 +715,7 @@ class Session:
                 self.store.change_page(page, state=finish.page.state)
                 self._wake.notify_all()
                 self._notify("page", {"page": page})
-            elif self.store.page(page).state != "open":
+            elif not pending and self.store.page(page).state != "open":
                 if self.store.page(page).state == "done":
                     self.parts.donation.page_reopened(self.store, page)
                 self.store.change_page(page, state="open")
@@ -1380,7 +1423,8 @@ class Session:
                 day[name] += value if type(value) is int and value >= 0 else 0
         return sorted(sessions.values(), key=lambda row: row["session"], reverse=True)
 
-    def _complete(self, page: str, text: PageText, before: str, finish: _FinishUndo | None = None) -> None:
+    def _complete(self, page: str, text: PageText, before: str, finish: _FinishUndo | None = None, *,
+                  corrected: bool = False) -> None:
         first = self.store.done_text(page) is None
         self.store.keep_done(page)
         self.store.change_page(page, state="done")
@@ -1398,7 +1442,7 @@ class Session:
             self._adjust_learning(page, learning, 1, check)
             if finish is not None:
                 finish.learning = learning
-        if before != "done":
+        if before != "done" or corrected:
             try:
                 self.store.add_history({"session": self._started, "page": page, **editing.page_stats(text)})
             except OSError:

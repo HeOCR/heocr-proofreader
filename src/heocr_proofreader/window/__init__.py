@@ -34,7 +34,7 @@ UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "related_word", "looked",
     "set_book", "set_page_print", "replace_words", "set_split", "read_all", "read_again", "paste", "completion", "history",
-    "reference_diff", "keep_text", "found_pictures",
+    "reference_diff", "keep_text", "found_pictures", "start_second_pass", "review_again",
 }
 REFERENCE_MAX_BYTES = 32 * 1024 * 1024
 
@@ -216,12 +216,14 @@ class Api:
         if isinstance(saved, dict) and saved.get("copy_explained") is True:
             book["copy_explained"] = True
         pages = book["pages"]
-        if (isinstance(saved, dict) and any(page["id"] == saved.get("page") for page in pages)
+        pending = set(book.get("second_pass", []))
+        if (isinstance(saved, dict) and (not pending or saved.get("page") in pending)
+                and any(page["id"] == saved.get("page") for page in pages)
                 and (saved.get("token") is None or isinstance(saved["token"], str))):
             book["position"] = {"page": saved["page"], "token": saved.get("token")}
             book["resumed"] = True
         else:
-            page = next((page for page in pages if page["state"] != "done"), pages[0] if pages else None)
+            page = next((page for page in pages if page["id"] in pending or page["state"] != "done"), pages[0] if pages else None)
             book["position"] = {"page": page["id"], "token": None} if page else None
         return book
 
@@ -780,6 +782,11 @@ class Api:
                     book = self._session.book_view()
                     self._page_ids = tuple(page["id"] for page in book["pages"])
                     return book
+                if name == "start_second_pass":
+                    pending = self._session.start_second_pass()
+                    self._undo_groups.clear()
+                    self._redo_groups.clear()
+                    return pending
                 if name == "edit":
                     page = args[0]
                     view = self._edit_page(*args)

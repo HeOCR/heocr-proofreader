@@ -247,7 +247,12 @@ function updatePageStatus(view) {
   $("undo").disabled = !view.undo;
   $("redo").disabled = !view.redo;
   $("note").disabled = $("next").disabled = !view.text;
-  $("done").disabled = !view.text || view.page.state === "done";
+  if (view.second_pass) state.book.second_pass = view.second_pass;
+  const again = state.book.second_pass?.length;
+  const label = $("done").querySelector("span");
+  label.dataset.t = again ? "reviewedAgain" : "done";
+  label.textContent = t(label.dataset.t);
+  $("done").disabled = !view.text || (again ? !state.book.second_pass.includes(state.page) : view.page.state === "done");
   $("page-print").value = view.page.print ?? state.book.print;
   $("page-print").disabled = view.page.state === "done";
   const twoPages = mayBeTwoPages(view.page);
@@ -508,7 +513,8 @@ function drawPrimary() {
     return;
   }
   const view = state.view;
-  const finished = view?.page.state === "done";
+  const again = state.book?.second_pass;
+  const finished = view?.page.state === "done" && !again?.includes(state.page);
   const waiting = !view?.text && !view?.blank;
   const pending = view?.review?.places ?? [];
   const places = trackedPlaces();
@@ -524,6 +530,9 @@ function drawPrimary() {
   if (state.savedMoment || finished || name === "allChecked") {
     marks.prepend(icon("check"));
     if (state.savedMoment) marks.lastChild.textContent = t("savedMoment", state.savedMoment);
+  }
+  if (again?.length && !band && !pending.length) {
+    marks.textContent = t("secondProgress", {count: state.book.pages.length - again.length, total: state.book.pages.length});
   }
   marks.classList.toggle("review-complete", Boolean(state.savedMoment || finished || !waiting && !pending.length && places.length));
   const track = $("place-track");
@@ -739,7 +748,7 @@ async function openBook(book, fresh = false) {
   state.book = book;
   state.savedPage = state.savedMoment = null;
   state.laying = null;
-  state.fullText = false;
+  state.fullText = Boolean(book.second_pass?.length);
   state.otherWord = null;
   state.overCap.clear();
   state.dirtyCards = new Set(book.pages.filter(page => page.counted === false).map(page => page.id));  // poll() asks for the ones in view
@@ -1132,6 +1141,7 @@ function drawStrip() {
   const active = pages.findIndex(page => page.id === state.page);
   if (active >= 0) $("image").alt = t("scanOfPage", {number: active + 1});
   const completed = pages.filter(page => page.state === "done").length;
+  $("menu-second-pass").hidden = Boolean(state.book.second_pass?.length) || completed !== pages.length;
   const position = t("position", {number: active + 1, total: pages.length});
   $("position").textContent = position;
   $("find-book").setAttribute("aria-label", `${position} · ${t("findBook")}`);
@@ -1761,7 +1771,21 @@ function exportCounts(undone, strong) {
   $("export-counts").replaceChildren(figure(undone, "unfinishedFigure"), figure(strong, "strongFigure"));
 }
 
-async function showBookComplete() {
+async function startSecondPass() {
+  if (keepUnsavedEdit()) return;
+  state.book.second_pass = await call("start_second_pass");
+  $("book-complete-dialog").close();
+  state.fullText = true;
+  state.savedPage = state.savedMoment = null;
+  await showPage(state.book.pages[0].id);
+  focusText();
+}
+
+async function showBookComplete(second = false) {
+  $("start-second-pass").hidden = second;
+  const title = $("book-complete-title").querySelector("span");
+  title.dataset.t = second ? "secondDone" : "bookDoneTitle";
+  title.textContent = t(title.dataset.t);
   const {pages, donated} = await call("completion");
   $("complete-counts").replaceChildren(figure(pages, "pages"), figure(donated, "donatedFigure"));
   $("book-complete-summary").textContent = t("bookDoneBody", {pages, title: `\u2068${state.book.title}\u2069`});
@@ -2540,6 +2564,7 @@ function drawSavedPage() {
 }
 
 async function finishPage(confirmed = false, blank = false) {
+  if (state.book.second_pass?.length && differencesShown()) return;
   await saveVisits(takeVisits());
   const input = $(otherWordUnsaved() ? "difference-input" : "editor-input");
   if (unsavedEdit()) {
@@ -2566,6 +2591,23 @@ async function finishPage(confirmed = false, blank = false) {
     return;
   }
   try {
+    if (state.book.second_pass?.length) {
+      const pending = await call("review_again", state.page, confirmed ? state.finishRevision : view.text.revision);
+      state.book.second_pass = pending;
+      closeEditor(false);
+      if (!pending.length) {
+        drawPage(await call("page_view", state.page));
+        await showBookComplete(true);
+        return;
+      }
+      const left = new Set(pending);
+      const pages = state.book.pages;
+      const index = pages.findIndex(page => page.id === state.page);
+      const next = pages.slice(index + 1).find(page => left.has(page.id)) ?? pages.find(page => left.has(page.id));
+      await showPage(next.id);
+      focusText();
+      return;
+    }
     const change = blank ? {do: "read_page", blank: true}
       : {do: "read_page", revision: confirmed ? state.finishRevision : view.text.revision};
     await changeText(change);
@@ -3006,7 +3048,7 @@ function keyboard(event) {
     };
   } else if (node === $("text") && key === "Enter") {
     handler = () => act(() => state.view.text && !state.view.review.places.length && !state.reviewAll &&
-      state.view.page.state !== "done" ? finishPage() : moveNext(false));
+      !$("done").disabled ? finishPage() : moveNext(false));
   }
   // With text typed in the editor, only what keeps or saves it: this word's Enter, a choice, the line's kind, back to the field.
   const keeps = kind || key === "F2" || editor?.choices?.[Number(key) - 1]
@@ -3050,6 +3092,7 @@ $("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
 $("key-help").onclick = showKeyboardHelp;
 $("guide-open").onclick = () => act(() => request("open_updates", "guide"));
 $("close-key-help").onclick = $("close-key-help-footer").onclick = () => $("keyboard-dialog").close();
+$("start-second-pass").onclick = $("menu-second-pass").onclick = () => act(startSecondPass);
 $("close-book-complete").onclick = () => $("book-complete-dialog").close();
 $("finished-library").onclick = () => {
   $("book-complete-dialog").close();

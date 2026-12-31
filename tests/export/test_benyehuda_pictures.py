@@ -441,3 +441,45 @@ def test_picture_width_is_a_share_of_its_own_column_independent_of_resolution(si
 def test_picture_without_column_evidence_keeps_pixel_size_and_tall_picture_fits():
     assert 'cx="952500" cy="952500"' in _benyehuda._drawing(1, (100, 100))
     assert 'cx="700000" cy="7000000"' in _benyehuda._drawing(1, (200, 2000), .5)
+
+
+@pytest.mark.parametrize('kind', ['mast', 'touching', 'mosaic', 'shaded', 'grid'])
+def test_framed_art_is_distinct_from_an_unread_grid(tmp_path, kind):
+    from heocr_proofreader import tables
+
+    frame = Image.new('L', (700, 560), 255)
+    pen = ImageDraw.Draw(frame)
+    pen.rectangle((0, 0, 699, 559), outline=0, width=6)
+    if kind in ('mast', 'touching'):
+        pen.polygon([(83, 391), (622, 391), (553, 475), (139, 475)], outline=0, width=8)
+        pen.line((340, 17 if kind == 'mast' else 6, 340, 390), fill=0, width=8)
+        pen.polygon([(357, 78), (357, 356), (595, 356)], outline=0, width=8)
+        pen.polygon([(319, 125), (319, 354), (116, 354)], outline=0, width=8)
+    else:
+        for y in range(55, 505, 50):
+            for x in range(50, 650, 50):
+                tone = 105 if kind == 'shaded' else 35 + (17 * (x - 50) + 13 * (y - 55)) % 152
+                pen.rectangle((x, y, x + 47, y + 47), fill=tone)
+        if kind == 'grid':
+            for x in range(50, 651, 50):
+                pen.line((x, 55, x, 505), fill=0, width=4)
+            for y in range(55, 506, 50):
+                pen.line((50, y, 650, y), fill=0, width=4)
+    tilted = frame.rotate(2, expand=True, resample=Image.Resampling.BICUBIC, fillcolor=255)
+    page = Image.new('L', (1120, 1480), 255)
+    page.paste(tilted, ((page.width - tilted.width) // 2, 329))
+    scan = tmp_path / 'page.jpg'
+    page.save(scan, quality=95)
+    with Image.open(scan) as image:
+        ruled = tables.find(image)
+    assert ruled
+    for cut in (False, True):
+        figure, = _benyehuda._page_figures(scan, PageText('p'), ruled, cut=cut, straighten=True)
+        assert figure.table == (kind not in ('mast', 'mosaic'))
+        if cut and not figure.table:
+            assert 702 <= figure.size[0] <= 706 and 562 <= figure.size[1] <= 566
+    if kind == 'mosaic':
+        # A word in a cell is stronger evidence than the tones.
+        text = PageText('p', [row('place', 'סכום', .4, (.4, .55))])
+        labelled = _benyehuda._page_figures(scan, text, ruled)
+        assert labelled and all(f.table for f in labelled)

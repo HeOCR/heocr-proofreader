@@ -135,9 +135,10 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
 - The proofreader can mark pictures on the scan (the button above it; `window/ui/pictures.js`): draw a box, move it, size it, take it away,
   or say that something the app found is no picture. What they said goes before what is found there (`pictures.py`), and the rows inside
   a marked picture are left out of every kind of export.
-- A drawing with long internal strokes can resemble a table. The export recovers the full frame only when it
-  encloses a large drawing with a sloping contour, a clear strip separates it from the drawing and no text overlaps the grid.
-  Uncertain grids, including shaded cells, keep the table treatment.
+- A drawing with long internal strokes can resemble a table. A clear strip of paper must separate the frame from
+  the drawing, even where a stroke comes close to a tilted rule. The export looks for a large sloping contour or a
+  dense field of separate patches in many shades of grey. Text in the grid, connected rulings and ambiguous shading
+  keep the table treatment.
 - A ruled table (rules in both directions; the sides can be open) is a Word table, as section 10 asks, its first column on the right. A
   cell over several columns or several rows is one cell: no rule parts it from the next. A rule that goes only from one upright rule to
   another counts, but a line under a word does not. In the text file a row is a line, with ` | ` between the

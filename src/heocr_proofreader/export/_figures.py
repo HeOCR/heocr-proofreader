@@ -99,6 +99,49 @@ def _framed_drawings(scan, lines, tables):
     return [box for table in candidates if (box := _framed(gray, table.box))]
 
 
+def _clear_inside(frame):
+    """Follow each sloping rule. A narrow strip of paper separates even a tall mast from the frame."""
+    import numpy as np
+
+    gap = max(4, round(.018 * min(frame.shape)))
+    for view in (frame, frame[::-1], frame.T, frame.T[::-1]):
+        margin = round(.1 * view.shape[1])
+        side = view[:, margin:-margin]
+        outside = side[:len(side) // 10]
+        if not outside.any(axis=0).all():
+            return False
+        edge = outside.argmax(axis=0)
+        x = np.arange(len(edge))
+        dx = x - x.mean()
+        slope = (dx * (edge - edge.mean())).sum() / (dx * dx).sum()
+        if abs(slope) > .1 or np.abs(edge - edge.mean() - slope * dx).max() > 2:
+            return False
+        if any(side[edge + offset, x].any() for offset in (gap, gap + 1, gap + 2)):
+            return False
+    return True
+
+
+def _tone_patches(gray):
+    """Many separate fields of different greys. Empty cells, solid fills and connected rulings do not qualify."""
+    import numpy as np
+
+    h, w = gray.shape
+    ink = gray < 210
+    if ink.mean() < .65:
+        return False
+    tones, area = [], 0
+    for x, y, r, b in _areas(ink):
+        width, height = r - x + 1, b - y + 1
+        if width > .3 * w or height > .3 * h:
+            return False
+        if min(width, height) >= 8 and .5 < width / height < 2:
+            patch = gray[y:b + 1, x:r + 1]
+            if (patch < 210).mean() > .8:
+                tones.append(np.median(patch))
+                area += patch.size
+    return len(tones) >= 20 and area > .6 * gray.size and np.std(tones) > 30
+
+
 def _framed(gray, box):
     import numpy as np
     from PIL import Image
@@ -113,8 +156,6 @@ def _framed(gray, box):
     piece.thumbnail((800, 800), Image.Resampling.BILINEAR)
     ink = np.asarray(piece) < 160
     # The outer component must surround the supposed table on all sides.
-    if ink.mean() > .3:
-        return None
     frames = [(x, y, r + 1, s + 1) for x, y, r, s in _areas(ink)
               if r - x > .83 * piece.width and s - y > .83 * piece.height]
     if len(frames) != 1:
@@ -123,14 +164,22 @@ def _framed(gray, box):
     if min(x, y, piece.width - r, piece.height - s) < 2:
         return None
     frame = ink[y:s, x:r]
-    # Require an empty band inside the frame. Even a sparse table or form
-    # normally has at least one rule crossing this band.
+    sx, sy = width / piece.width, height / piece.height
+    outline = ((a - pad + x * sx) / w, (b - pad + y * sy) / h,
+               (a - pad + r * sx) / w, (b - pad + s * sy) / h)
+    dy, dx = (round(.07 * length) for length in frame.shape)
+    if ink.mean() > .3:
+        inside = np.asarray(piece)[y + dy:s - dy, x + dx:r - dx]
+        return outline if _clear_inside(frame) and _tone_patches(inside) else None
+    # A ruling that joins the border crosses the clear band. When a stroke comes close,
+    # check along the actual slope of all four sides before rejecting the picture.
     for view in (frame, frame.T):
         n = round(.065 * len(view))
         m = round(.06 * view.shape[1])
         if view[n:n + 3, m:-m].any() or view[-n - 3:-n, m:-m].any():
-            return None
-    dy, dx = (round(.07 * length) for length in frame.shape)
+            if not _clear_inside(frame):
+                return None
+            break
     inner = frame[dy:-dy, dx:-dx]
     marks = [(r - l, b - t) for l, t, r, b in _areas(inner) if max(r - l, b - t) > 4]
     if not 1 <= len(marks) <= 8 or not any(u > .5 * inner.shape[1] and v > .45 * inner.shape[0] for u, v in marks):
@@ -144,9 +193,7 @@ def _framed(gray, box):
         delta = edge[step:] - edge[:-step]
         if any(((sign * delta > .3 * step) & (sign * delta < 2 * step)
                 & present[step:] & present[:-step]).sum() > .24 * len(side) for sign in (-1, 1)):
-            sx, sy = width / piece.width, height / piece.height
-            return ((a - pad + x * sx) / w, (b - pad + y * sy) / h,
-                    (a - pad + r * sx) / w, (b - pad + s * sy) / h)
+            return outline
     return None
 
 

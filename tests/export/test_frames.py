@@ -71,6 +71,72 @@ def test_word_frame_contains_editable_text_in_its_own_paragraph(tmp_path, alignm
             assert not cells
 
 
+def misread(i, top, by='draft'):
+    """A rule of the frame, read as letters."""
+    return TextLine(str(i), [Token(str(i), 'ווהוו', by=by)], box=(.15, top - .004, .85, top + .006), paragraph=i)
+
+
+@pytest.mark.parametrize('edges', [(.2,), (.35,), (.2, .35)])
+def test_a_rule_read_as_letters_is_no_text(tmp_path, edges):
+    store = Store.create(tmp_path, 'ספר בדיקה')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1', state='done'))
+    lines = [misread(90, .2)] if .2 in edges else []
+    lines += [row(1, .35, .65), row(2, .4, .6)] + ([misread(91, .35)] if .35 in edges else [])
+    store.save_text(PageText('p1', [row(-5, .1, .9), *lines, row(6, .1, .9)]))
+    scan(store.scan('p1'))
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    with ZipFile(tmp_path / 'out.docx') as archive:
+        doc = ET.fromstring(archive.read('word/document.xml'))
+    text = ''.join(doc.itertext())
+    assert 'ווהוו' not in text and text.count('מילים בשורה') == 4
+    cell, = doc.iter(W + 'tc')
+    assert ''.join(cell.itertext()).count('מילים בשורה') == 2
+
+
+@pytest.mark.parametrize('kind', ['crossing', 'touching', 'outside', 'user'])
+def test_letters_at_the_edge_are_never_taken_for_the_rule(tmp_path, kind):
+    path = tmp_path / 'page.png'
+    scan(path)
+    with Image.open(path) as image:
+        image.load()
+    draw, top = ImageDraw.Draw(image), {'crossing': 190, 'touching': 201, 'outside': 188}.get(kind)
+    for x in range(300, 480, 20) if top else ():
+        draw.line((x, top, x, top + 10), fill=60, width=3)
+    image.save(path)
+    line = misread(90, .2, 'user' if kind == 'user' else 'draft')
+    assert _frames.find(path, [line, row(1, .35, .65)], [], []) == []
+
+
+def test_a_row_of_text_close_to_the_rule_stays(tmp_path):
+    path = tmp_path / 'page.png'
+    scan(path)
+    with Image.open(path) as image:
+        image.load()
+    draw = ImageDraw.Draw(image)
+    for x in range(300, 500, 20):
+        draw.line((x, 209, x, 225), fill=0, width=3)
+    image.save(path)
+    near = TextLine('near', [Token('near', 'קרוב לקו')], box=(.37, .207, .62, .227), paragraph=1)
+    assert _frames.find(path, [near, row(1, .35, .65)], [], []) == [([0, 1], 'center', [])]
+    assert _frames.find(path, [misread(90, .2), near, row(1, .35, .65)], [], []) == [([1, 2], 'center', [0])]
+
+
+def test_full_rows_in_a_frame_are_one_paragraph(tmp_path):
+    store = Store.create(tmp_path, 'ספר בדיקה')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1', state='done'))
+    lines = [row(0, .2, .8), row(1, .2, .8), row(2, .4, .8)]
+    for number, line in enumerate(lines):
+        line.paragraph = number
+    store.save_text(PageText('p1', lines))
+    scan(store.scan('p1'))
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    with ZipFile(tmp_path / 'out.docx') as archive:
+        cell, = ET.fromstring(archive.read('word/document.xml')).iter(W + 'tc')
+    assert len(list(cell.iter(W + 'p'))) == 1 and ''.join(cell.itertext()).count('מילים בשורה') == 3
+
+
 def test_picture_or_table_takes_precedence(tmp_path):
     from types import SimpleNamespace
 

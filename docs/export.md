@@ -121,7 +121,8 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   Pass `straighten_pictures=False` to `export_docx` to turn this off. This does not affect placeholders or tables.
 - A complete rectangular rule around ordinary lines can become a single Word cell with editable text. Line ends inside the
   rule determine centre, right or justified alignment. The reader stores line boxes and no frame, so the export checks the
-  scan. It skips ambiguous alignment, overlapping pictures, partial rules and grids. Use `frame_text=False` in
+  scan. It skips ambiguous alignment, overlapping pictures, partial rules and grids. A row that was read from the frame's own rule is
+  left out when the scan shows nothing else there; when letters touch the rule there is no frame and all the text stays. Use `frame_text=False` in
   `export_docx` to disable this for library Word files.
 - The proofreader can mark pictures on the scan (the button above it; `window/ui/pictures.js`): draw a box, move it, size it, take it away,
   or say that something the app found is no picture. What they said goes before what is found there (`pictures.py`), and the rows inside

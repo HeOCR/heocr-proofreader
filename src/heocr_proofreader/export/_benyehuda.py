@@ -290,10 +290,10 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
             in_table[min(own)] = table, own
             skip.update(own)
     in_frame = {}
-    for rows, alignment in frames:
+    for rows, alignment, rules in frames:
         if not skip.intersection(rows):
             in_frame[rows[0]] = rows, alignment
-            skip.update(rows)
+            skip.update(rows, rules)
     waiting = []  # the pictures: the row each one goes before, and the rows of its caption
     for figure in figures:
         if not figure.table:  # what was read of a table is text
@@ -368,7 +368,8 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
             paragraphs = []
             for i in rows:
                 words = text_of(i, lines[i])
-                if paragraphs and lines[i].paragraph == lines[i - 1].paragraph and lines[i].starts is not True:
+                # Every justified row but the last is full, so they are one paragraph, also where the reader took each for its own.
+                if paragraphs and (alignment == 'both' or lines[i].paragraph == lines[i - 1].paragraph) and lines[i].starts is not True:
                     paragraphs[-1] = _ready.join(paragraphs[-1], words, broken=book)
                 else:
                     paragraphs.append(words)

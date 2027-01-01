@@ -259,8 +259,11 @@ INLINE_ICONS
     <input id="jump-number" type="number" min="1" required dir="ltr">
     <button type="submit" data-t="goToPage"></button>
   </form>
-  <button id="unfinished" type="button" data-t="unfinishedPages" aria-controls="unfinished-pages"></button>
-  <div id="unfinished-pages" class="inline-form" role="status"></div>
+  <div class="inline-form">
+    <button id="with-notes" type="button" data-t="pagesWithNotes" aria-controls="page-list"></button>
+    <button id="unfinished" type="button" data-t="unfinishedPages" aria-controls="page-list"></button>
+  </div>
+  <div id="page-list" class="inline-form" role="status"></div>
   <form id="find-form" class="fields">
     <label for="find-text" data-t="findText"></label>
     <input id="find-text" type="search" dir="auto" required>

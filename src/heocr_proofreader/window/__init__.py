@@ -269,13 +269,35 @@ class Api:
             self._positions = saved
         return None
 
-    def page_summaries(self, pages: list[str]) -> list[dict] | dict:
-        """Refresh a batch of page cards or comparison counts without locking the whole book."""
+    def _note_previews(self, pages: list[str]) -> list[dict] | dict:
+        """Only for Find. Never include private notes in the ordinary page cards or search index."""
+        rows = []
+        for page in pages:
+            try:
+                text = self._session.store.text(page)
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
+            if text is None:
+                continue
+            for note in text.notes:
+                words = note.text.split(maxsplit=7)
+                if words:
+                    start = " ".join(words[:7])
+                    preview = start[:64] + ("…" if len(words) > 7 or len(start) > 64 else "")
+                    rows.append({"page": page, "token": note.token, "preview": preview})
+        return rows
+
+    def page_summaries(self, pages: list[str], notes_for: str | None = None) -> list[dict] | dict:
+        """Read a batch of page cards, or only note previews for the requested book."""
         if not isinstance(pages, list) or len(pages) > 20 or not all(isinstance(page, str) for page in pages):
             return {"error": "bad_change"}
         with self._lock:
             if self._session is None:
                 return []
+            if notes_for is not None:
+                if notes_for != self._book_id or any(page not in self._page_ids for page in pages):
+                    return {"error": "bad_change"}
+                return self._note_previews(pages)
             rows = []
             for page in pages:
                 if page not in self._page_ids:

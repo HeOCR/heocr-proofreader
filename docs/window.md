@@ -110,6 +110,8 @@ The offline window embeds the approved Noto Sans Hebrew, JetBrains Mono, Frank R
 
 Run `python scripts/preview_window.py --home --pages 300` to try 300 already-read pages. Pages after the third repeat the invented poem. Search finds words in the available text with or without niqqud and opens the matching word.
 
+In Find, choose **Unfinished pages** to go to the first unfinished page or see up to five pages with the most remaining marks. Counts include both strong and soft marks. Ties keep page order. During a second pass the list uses the pages still to revisit.
+
 Five repetitions on an Apple silicon Mac in Chromium at 900 × 600 gave these medians. Opening and jumping were measured from the action through image load. The strip was measured for two animation frames after scrolling to page 250. The previous layout used the page card for the jump, and the new layout used the page-number form.
 
 | Action | Before | After |

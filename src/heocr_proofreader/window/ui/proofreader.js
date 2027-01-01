@@ -1672,6 +1672,48 @@ function pasteTarget() {
   return $("paste-form").elements.scope.value === "page" ? state.page : null;
 }
 
+// Ask only when requested. On reopening a book, zeros in the nearby strip may still mean "not counted".
+function unfinishedPages(book) {
+  const again = new Set(book.second_pass);
+  const pending = book.pages.filter(page => again.size ? again.has(page.id) : page.state !== "done");
+  const marks = page => page.strong + page.soft;
+  const most = pending.filter(page => page.counted !== false && marks(page) > 0)
+    .sort((a, b) => marks(b) - marks(a)).slice(0, 5);
+  return {first: pending[0], most};
+}
+
+let pageListRequest = 0;
+async function listUnfinished() {
+  const requestId = ++pageListRequest;
+  const list = $("unfinished-pages");
+  const live = () => requestId === pageListRequest && $("find-dialog").open;
+  list.replaceChildren(t("countingPages"));
+  try {
+    const book = await call("book_view");
+    if (!live() || book.id !== state.book?.id) return;
+    const {first, most} = unfinishedPages(book);
+    if (!first) {
+      list.replaceChildren(t("noUnfinished"));
+      return;
+    }
+    const jump = (page, key) => {
+      const number = book.pages.indexOf(page) + 1;
+      return button(t(key, {number, count: page.strong + page.soft}), () => {
+        const index = state.book.pages.findIndex(item => item.id === page.id);
+        if (index < 0 || state.busy) return;
+        $("find-dialog").close();
+        gotoPage(index);
+      });
+    };
+    const earliest = jump(first, "firstUnfinished");
+    list.replaceChildren(earliest);
+    if (most.length) list.append(el("span", t("mostMarks")), ...most.map(page => jump(page, "markedPage")));
+    if (document.activeElement === $("unfinished")) earliest.focus();
+  } catch (error) {
+    if (live()) list.replaceChildren(t(error.message));
+  }
+}
+
 function showFind() {
   if (state.editor && $("editor-input").value !== state.editor.text) {
     status("finishEditFirst");
@@ -1679,6 +1721,9 @@ function showFind() {
     return;
   }
   closeEditor(false);
+  pageListRequest++;
+  $("unfinished-pages").replaceChildren();
+  $("unfinished").hidden = state.book.pages.length < 2;
   $("jump-number").max = state.book.pages.length;
   $("jump-number").value = state.book.pages.findIndex(page => page.id === state.page) + 1;
   const selected = currentToken()?.text ?? "";
@@ -3508,6 +3553,7 @@ $('page-print').onchange = () => act(async () => {
   if (state.page === page) drawPage(view);
 });
 $("find-book").onclick = showFind;
+$("unfinished").onclick = listUnfinished;
 $("close-find").onclick = () => $("find-dialog").close();
 $("jump-form").onsubmit = event => {
   event.preventDefault();

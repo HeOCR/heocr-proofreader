@@ -1854,7 +1854,7 @@ class Session:
                       if value is not None and value > 0}
         return {"expected_folio": neighbours.pop()} if len(neighbours) == 1 else {}
 
-    def _draft(self, page: str, *, imported_now: bool = False) -> bool:
+    def _draft(self, page: str, *, imported_now: bool = False, read_now: bool = False) -> bool:
         good = self._good(page)
         state = self.store.page(page).state
         if state == "done" or not good and not imported_now:
@@ -1869,20 +1869,34 @@ class Session:
             current_words = None  # typed text on an image that nobody had read: nothing of it was decided
         else:
             current_words = current
-        anew = transcription is not None and not imported_now and current_words is not None and imported.untouched(current_words)
-        known = (None if anew else imported.held(current_words) if current_words and transcription is not None and not imported_now
-                 else current_words)
-        draft = (self.parts.deciding.decide(page, good, self._print(page), weights, known, **self._folio_hint(page)) if good
-                 else PageText(page))
+        if transcription is not None and (read_now or imported_now):
+            good = imported.column_readings(good, transcription[0])
+        draft = None
+        if read_now and transcription is not None and current_words:
+            separate = imported.separated_readings(current_words, good)
+            if separate:
+                # The other saved reader may still have the old, joined rows.
+                fresh = self.parts.deciding.decide(page, separate, self._print(page), weights, **self._folio_hint(page))
+                laid = imported.apply(fresh, transcription[0], integrity=transcription[1],
+                                      **self._small_marks(), readings=separate.values())
+                draft = imported.restore_answers(current_words, laid)
+                if draft is not None:
+                    good = separate
+        if draft is None:
+            anew = transcription is not None and not imported_now and current_words is not None and imported.untouched(current_words)
+            known = (None if anew else imported.held(current_words) if current_words and transcription is not None and not imported_now
+                     else current_words)
+            draft = (self.parts.deciding.decide(page, good, self._print(page), weights, known, **self._folio_hint(page)) if good
+                     else PageText(page))
+            if transcription is not None:
+                draft = imported.apply(draft, transcription[0], integrity=transcription[1],
+                                       **self._small_marks(), readings=good.values(),
+                                       before=None if imported_now or anew else current_words)
+                if anew:
+                    imported.seen_before(draft, current_words)
         if current:
             draft.revision = current.revision
         draft.readings = sorted(good)
-        if transcription is not None:
-            draft = imported.apply(draft, transcription[0], integrity=transcription[1],
-                                   **self._small_marks(), readings=good.values(),
-                                   before=None if imported_now or anew else current_words)
-            if anew:
-                imported.seen_before(draft, current_words)
         if page != self._visible:
             self._revotes.pop(page, None)
         if self.store.text_stamp(page) != stamp:
@@ -1915,7 +1929,7 @@ class Session:
             if reading.status != "ok":
                 self._tried.add((page, reading.reader))
 
-            self._draft(page)
+            self._draft(page, read_now=reading.status == "ok")
             if local and self._read_folio(page) != old_folio:
                 for i in (index-1, index+1):
                     if 0 <= i < len(pages) and self.store.page(pages[i]).state == "ready" and self._draft(pages[i]):

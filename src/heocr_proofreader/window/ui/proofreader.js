@@ -265,6 +265,7 @@ function updatePageStatus(view) {
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, compared: view.compared, reader_family_count: families};
   drawSavedPage();
   $("comparison-lost").hidden = !view.comparison_lost;
+  if (Boolean(previous?.comparison_lost) !== Boolean(view.comparison_lost)) drawReviewBanner();
   drawOtherText(view);
   state.dirtyCards.delete(state.page);
   drawStrip();
@@ -821,8 +822,8 @@ function drawReviewBanner() {
     return;
   }
   if (!review) return;
-  if (differencesShown()) {
-    banner.hidden = true;  // the list says it
+  if (differencesShown() || (review.state === "laid" && state.view?.comparison_lost)) {
+    banner.hidden = true;  // the list or the page warning says what to do
     return;
   }
   const key = {reading: "reviewReading", laid: "reviewLaid", failed: "reviewFailed"}[review.state] ?? "reviewLaid";
@@ -1353,7 +1354,10 @@ function drawReaderStatus() {
   const count = tokens().filter(token => token.mark).length;
   const single = view?.text && view.reader_family_count === 1;
   const readings = successfulReadings(view);
-  const key = result?.key ?? (single ? readings > 1 ? "sameFamilyReview" :
+  // Keep the reader action beside the page warning, without a second request to read the page.
+  const lost = view?.comparison_lost;
+  $("review-lost").hidden = !lost || !single || !!result || !tokens().length;
+  const key = result?.key ?? (single && !lost ? readings > 1 ? "sameFamilyReview" :
     count ? "oneReaderMarks" : "oneReaderNoMarks" : null);
   const reader = result?.reader ? `\u2068${t(result.reader)}\u2069` : "";
   const text = key ? t(key, {count, reader, readings}) : "";
@@ -3732,6 +3736,7 @@ function reviewFromStart() {
   selectWord(first.id, isUnread(first));
 }
 $("review-page").onclick = reviewFromStart;
+$("review-lost").onclick = reviewFromStart;
 $("show-full-text").onclick = () => showFullText(true);
 $("show-differences").onclick = () => showFullText(false);
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));

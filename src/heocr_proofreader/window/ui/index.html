@@ -208,7 +208,10 @@ INLINE_ICONS
         <span role="status" data-t="copyHint"></span>
         <button id="copy-save" type="button" data-t="saveCopy"></button>
       </div>
-      <p id="comparison-lost" class="review-banner" role="status" data-t="comparisonLost" hidden></p>
+      <p id="comparison-lost" class="review-banner" role="status" hidden>
+        <span data-t="comparisonLost"></span>
+        <button type="button" class="quiet-button" id="review-lost" data-t="reviewPage" hidden></button>
+      </p>
       <div id="differences" tabindex="-1" role="group" aria-labelledby="differences-title" hidden>
         <div class="differences-bar">
           <h2 id="differences-title"></h2>

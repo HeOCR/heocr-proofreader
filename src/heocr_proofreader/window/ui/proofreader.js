@@ -1685,9 +1685,41 @@ function unfinishedPages(book) {
 }
 
 let pageListRequest = 0;
+async function listNotes() {
+  const requestId = ++pageListRequest;
+  const list = $("page-list");
+  const {id, pages} = state.book;
+  const live = () => requestId === pageListRequest && $("find-dialog").open && id === state.book?.id;
+  const links = [];
+  list.replaceChildren(t("findingNotes"));
+  try {
+    for (let start = 0; start < pages.length; start += 20) {
+      const batch = pages.slice(start, start + 20).map(page => page.id);
+      const notes = await request("page_summaries", batch, id);
+      if (!live()) return;
+      for (const {page, token, preview} of notes) {
+        const number = start + batch.indexOf(page) + 1;
+        const link = button(t("pageShort", {number}), () => {
+          if (!live() || state.busy) return;
+          const index = state.book.pages.findIndex(item => item.id === page);
+          if (index < 0) return;
+          $("find-dialog").close();
+          gotoPage(index, token);
+        }, "note-link");
+        link.append(" · ", bidiText(el("bdi"), preview));
+        links.push(link);
+      }
+    }
+    list.replaceChildren(...(links.length ? links : [t("noNotes")]));
+    if (document.activeElement === $("with-notes")) links[0]?.focus();
+  } catch (error) {
+    if (live()) list.replaceChildren(t(error.message));
+  }
+}
+
 async function listUnfinished() {
   const requestId = ++pageListRequest;
-  const list = $("unfinished-pages");
+  const list = $("page-list");
   const live = () => requestId === pageListRequest && $("find-dialog").open;
   list.replaceChildren(t("countingPages"));
   try {
@@ -1724,7 +1756,7 @@ function showFind() {
   }
   closeEditor(false);
   pageListRequest++;
-  $("unfinished-pages").replaceChildren();
+  $("page-list").replaceChildren();
   $("unfinished").hidden = state.book.pages.length < 2;
   $("jump-number").max = state.book.pages.length;
   $("jump-number").value = state.book.pages.findIndex(page => page.id === state.page) + 1;
@@ -3588,6 +3620,10 @@ $('page-print').onchange = () => act(async () => {
 });
 $("find-book").onclick = showFind;
 $("unfinished").onclick = listUnfinished;
+$("with-notes").onclick = listNotes;
+$("find-dialog").addEventListener("close", () => {
+  if (!$("find-dialog").open) $("page-list").replaceChildren();
+});
 $("close-find").onclick = () => $("find-dialog").close();
 $("jump-form").onsubmit = event => {
   event.preventDefault();

@@ -112,6 +112,8 @@ Run `python scripts/preview_window.py --home --pages 300` to try 300 already-rea
 
 In Find, choose **Unfinished pages** to go to the first unfinished page or see up to five pages with the most remaining marks. Counts include both strong and soft marks. Ties keep page order. During a second pass the list uses the pages still to revisit.
 
+Choose **Pages with my notes** to see the first few words of each private note in page order, including finished pages. Choose a result to open its page or go straight to the marked word. Printed footnotes are part of the book and stay out of this list. The list is built on request and cleared when Find closes.
+
 Five repetitions on an Apple silicon Mac in Chromium at 900 × 600 gave these medians. Opening and jumping were measured from the action through image load. The strip was measured for two animation frames after scrolling to page 250. The previous layout used the page card for the jump, and the new layout used the page-number form.
 
 | Action | Before | After |

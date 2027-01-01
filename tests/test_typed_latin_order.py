@@ -99,3 +99,14 @@ def test_a_later_vote_preserves_a_correction_from_the_previous_order():
     out = imported.apply(draft, FILE, before=old, readings=ordered.values())
     assert [(t.id, t.text) for t in out.tokens() if t.by == "user"] == [(word.id, "lamps")]
     assert [t.text for t in out.tokens() if t.text] == FILE.replace("lanterns", "lamps").split()
+
+
+def test_moving_the_pieces_keeps_paragraph_breaks_at_both_ends():
+    lines = [piece("ערב אחד", .1, .9, .3), *pieces(), piece("לאורך השביל", .1, .9, .5)]
+    paragraphs = [2, 2, 3, 4, 4]
+    original = [replace(line, paragraph=n) for line, n in zip(lines, paragraphs)]
+    read = Reading("heocr", "heocr", lines=original)
+    ordered = imported.column_readings({"heocr": read}, FILE)["heocr"]
+    assert [line.text for line in ordered.lines] == [lines[i].text for i in (0, 3, 2, 1, 4)]
+    assert [line.paragraph for line in ordered.lines] == paragraphs
+    assert [line.paragraph for line in read.lines] == paragraphs

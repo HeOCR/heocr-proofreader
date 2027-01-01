@@ -117,7 +117,9 @@ def latin_rows(reading, follows, matches):
             # A separate column may have a piece on this row much later in the reading.
             centre = (max(line.box[1] for line in row) + min(line.box[3] for line in row)) / 2
             if not any(other.box and other.box[1] <= centre <= other.box[3] for other in lines[:start] + lines[end:]):
-                lines = lines[:start] + row[::-1] + lines[end:]
+                # Paragraph breaks belong to positions, including the join to the next row.
+                ordered = [replace(part, paragraph=slot.paragraph) for part, slot in zip(reversed(row), row)]
+                lines = lines[:start] + ordered + lines[end:]
         start = end
     return reading if lines is reading.lines else replace(reading, lines=lines)
 

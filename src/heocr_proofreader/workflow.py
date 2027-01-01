@@ -219,7 +219,6 @@ class Session:
         self._wake = threading.Condition(self._lock)
         self._closing = threading.Event()
         self._laying = threading.Lock()  # one typed file, or one way of marking it, is laid over the book at a time
-        self._strip_checks: dict[str, tuple] = {}  # fresh comparisons waiting for the last local reader
         self._remarks = 0
         self._to_lay: dict[str, bool] = dict.fromkeys(*store.laying())  # pages waiting for the typed text; True: imported now, False: marked anew
         if not self._to_lay and store.has_transcription() and store.laid_marks() != self._marks_now():
@@ -1186,8 +1185,6 @@ class Session:
                 if self._closing.is_set():
                     return changed
                 drawn = self._lay_now(page)
-            if imported_now and self._check_strips(page):
-                self._notify("page", {"page": page})
             if drawn:
                 changed.append(page)
             self._notify("laying", {"read": n, "pages": len(order)})
@@ -1912,52 +1909,9 @@ class Session:
             self.store.save_text(draft, check_revision=True)
         except StaleText:
             return False
-        if transcription is not None and (imported_now or read_now) and good and imported.passages(draft):
-            if (saved := self.store.text_stamp(page)) is not None:
-                self._strip_checks[page] = saved
         self._clear_undo(page)  # the undo steps belong to the previous draft
         if state in ("new", "reading"):
             self.store.change_page(page, state="ready")
-        return True
-
-    def _check_strips(self, page: str) -> bool:
-        """Claim once, read outside the book lock, and discard the answer if anyone touched the page."""
-        with self._lock:
-            if page not in self._strip_checks or self._closing.is_set():
-                return False
-            results = self.store.readings(page)
-            if any(r.id not in results and not self._not_ready(r) for r in self._local):
-                return False
-            stamp = self._strip_checks.pop(page)
-            if (self.store.text_stamp(page) != stamp or self.store.page(page).state == "done"
-                    or not any(r.family == "heocr" and r.status == "ok" for r in results.values())):
-                return False
-            text = self.store.text(page)
-            if not text or not (gaps := imported.passages(text)):
-                return False
-            job = PageJob(page, self.store.scan(page), self._print(page))
-        strips = list(dict.fromkeys(gap.strip for gap in gaps))
-        try:
-            answers = self.parts.reading.read_strips(job, strips, self._closing)
-        except Exception:  # noqa: BLE001 - an optional local read must never spoil the original comparison
-            return False
-        if len(answers) != len(strips):
-            return False
-        by_strip = dict(zip(strips, answers))
-        changed = False
-        for gap in gaps:
-            if gap.confirm(by_strip[gap.strip]):
-                changed = True
-        if not changed:
-            return False
-        with self._lock:
-            if (self._closing.is_set() or self.store.text_stamp(page) != stamp or self.store.page(page).state == "done"
-                    or job.print != self._print(page)):
-                return False
-            try:
-                self._save_with_undo_revision(text)
-            except StaleText:
-                return False
         return True
 
     def _save(self, page: str, reading: Reading, cut: int | None = None, *, expected_print: str | None = None) -> None:
@@ -1981,8 +1935,6 @@ class Session:
                 for i in (index-1, index+1):
                     if 0 <= i < len(pages) and self.store.page(pages[i]).state == "ready" and self._draft(pages[i]):
                         changed.append(pages[i])
-        if local:
-            self._check_strips(page)
         for updated in changed:
             self._notify("page", {"page": updated})
         if local and self._review_read is not None:

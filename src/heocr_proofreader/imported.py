@@ -17,12 +17,12 @@ import re
 import unicodedata
 from bisect import bisect_left, bisect_right
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Callable, Container, Iterable
 
 from heocr_proofreader import typed_words
 from heocr_proofreader.layout_columns import crosses_columns, in_file_order, latin_rows
-from heocr_proofreader.model import Box, Choice, PageText, Reading, TextLine, Token, Word, renumber
+from heocr_proofreader.model import Choice, PageText, Reading, TextLine, Token, renumber
 
 SKIP_KINDS = ("running_head", "page_number")
 READER = "transcript"
@@ -284,88 +284,6 @@ def lost_place(text: PageText) -> bool:
             if len(token.choices) == 1 or key == _key(token.choices[1].text):
                 found += 1
     return 2 * found < words
-
-
-@dataclass
-class Passage:
-    """Only the rectangle goes to the reader. Neighbours locate the gap within its answer."""
-
-    strip: Box
-    before: Token | None
-    missing: list[Token]
-    after: Token | None
-
-    def confirm(self, words: list[Word]) -> bool:
-        """Require the entire run, including points and punctuation, between the same printed neighbours."""
-        def anchor(token: Token | None, index: int) -> bool:
-            if token is None:
-                return index in (-1, len(words))
-            if not 0 <= index < len(words):
-                return False
-            word = words[index]
-            if not word.box or not token.box or _key(word.text) != _key(_read_there(token)):
-                return False
-            x, y, right, bottom = token.box
-            a, b, c, d = word.box
-            return x <= (a+c)/2 <= right and y <= (b+d)/2 <= bottom
-
-        def matches(word: Word, token: Token) -> bool:
-            if not word.exact or not word.box:
-                return False
-            x, y, right, bottom = word.box
-            if not (0 <= x < right <= 1 and self.strip[1] <= (y+bottom)/2 <= self.strip[3] and y < bottom):
-                return False
-            return unicodedata.normalize("NFC", word.text) == unicodedata.normalize("NFC", token.text)
-
-        size = len(self.missing)
-        hits = [i for i in range(len(words) - size + 1)
-                if anchor(self.before, i-1) and anchor(self.after, i+size)
-                and all(matches(w, t) for w, t in zip(words[i:i+size], self.missing))]
-        if len(hits) != 1:
-            return False
-        for token, word in zip(self.missing, words[hits[0]:]):
-            _put(token, token.text, token.text, "")
-            token.box, token.exact = word.box, word.exact
-        return True
-
-
-def passages(text: PageText) -> list[Passage]:
-    """Find gaps in a fresh comparison. A moved passage, an answer or a bad page match is never a candidate."""
-    if not any(t.why == "transcription_extra" for t in text.tokens()) or lost_place(text):
-        return []
-    row = [(line, t) for line in text.lines if line.kind not in SKIP_KINDS for t in line.tokens if _is_laid(t)]
-    result = []
-    i = 0
-    while i < len(row):
-        start = i
-        while i < len(row):
-            token = row[i][1]
-            if (token.by != "draft" or token.looked or not _put_in(token) or _read_there(token)
-                    or token.why not in ("transcription_extra", "transcription_small")):
-                break
-            i += 1
-        if i == start:
-            i += 1
-            continue
-        gap = [t for _, t in row[start:i]]
-        if sum(bool(_key(t.text)) for t in gap) < 4:
-            continue
-        left = row[start-1] if start else None
-        right = row[i] if i < len(row) else None
-        sides = [side for side in (left, right) if side]
-        if not sides or any(not line.box or not t.box or t.by == "user" or not _key(_read_there(t))
-                            for line, t in sides):
-            continue
-        first, last = sides[0][0].box, sides[-1][0].box
-        if first != last and (last[1] <= first[1] or min(first[2], last[2]) <= max(first[0], last[0])):
-            continue  # no strip through two columns
-        top, bottom = first[1] if left else 0., last[3] if right else 1.
-        pad = min(first[3]-first[1], last[3]-last[1]) / 3
-        if pad <= 0 or bottom <= top or bottom-top > .5:
-            continue
-        strip = (0., max(0., top-pad), 1., min(1., bottom+pad))
-        result.append(Passage(strip, left and left[1], gap, right and right[1]))
-    return result
 
 
 def _file_was_right(token: Token) -> bool:

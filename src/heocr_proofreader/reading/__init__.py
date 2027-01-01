@@ -1817,34 +1817,5 @@ class HeocrN2(Heocr):
         return _in_columns(job, read(), read)
 
 
-def read_strips(job: PageJob, strips: list[Box], cancel: threading.Event) -> list[list[Word]]:
-    """One local block read per strip, with word coordinates back on the scan. No transcription or services."""
-    from heocr.models import files_for
-    from heocr.ocr.tesseract import Tesseract, _temporary_models
-
-    cmd = tesseract()
-    if not cmd or cancel.is_set():
-        return []
-    answers = []
-    with boxed.readable(job.scan) as scan, Image.open(scan) as image, _temporary_models():
-        engine = Tesseract.find(cmd, model=files_for(PRINT_MODELS[job.print])[0])
-        width, height = image.size
-        for strip in strips:
-            if cancel.is_set():
-                return []
-            bounds = tuple(round(value * size) for value, size in zip(strip, image.size * 2))
-            x, y = bounds[:2]
-            with image.crop(bounds) as crop:
-                result = engine.recognize(crop, dpi=300, psm=6)
-            words = []
-            for line in result.lines:
-                for word in line.words:
-                    a, b, c, d = word.bbox
-                    box = ((x+a)/width, (y+b)/height, (x+c)/width, (y+d)/height)
-                    words.append(Word(word.text, box, exact=True))
-            answers.append(words)
-    return answers
-
-
 def local_readers() -> list[Reader]:
     return [HeocrN2(), Heocr()]

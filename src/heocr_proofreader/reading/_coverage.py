@@ -20,7 +20,13 @@ def _components(image):
     gray = np.asarray(image, dtype=np.int16)
     with image.filter(ImageFilter.BoxBlur(12)) as background:
         paper = np.asarray(background, dtype=np.int16)
-    mask = (gray < 210) & (paper - gray > 30)
+    return components((gray < 210) & (paper - gray > 30))
+
+
+def components(mask):
+    """Boxes and pixel counts for eight-connected runs of ink."""
+    import numpy as np
+
     edges = np.diff(mask, axis=1, prepend=False, append=False)
     rows, columns = np.nonzero(edges)
     parents, bounds = [], []

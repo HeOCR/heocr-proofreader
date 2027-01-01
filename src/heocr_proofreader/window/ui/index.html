@@ -252,6 +252,21 @@ INLINE_ICONS
     </section>
   </div>
 </main>
+<dialog id="stains" aria-labelledby="stain-title">
+  <h2 id="stain-title" data-t="possibleStains"></h2>
+  <p class="quiet" data-t="stainScope"></p>
+  <p id="stain-status" role="status"></p>
+  <div id="stain-detail" hidden>
+    <img id="stain-image" alt="" data-alt="stainCrop">
+    <div><span class="quiet" data-t="stainReading"></span><bdi id="stain-word" dir="auto"></bdi></div>
+  </div>
+  <div class="dialog-actions">
+    <button id="stain-keep" class="primary" hidden><span data-t="stainKeep"></span> <kbd>Enter</kbd></button>
+    <button id="stain-remove" hidden><span data-t="stainRemove"></span> <kbd>Delete</kbd></button>
+    <button id="stain-undo" data-t="undo" hidden></button>
+    <button id="stain-close" data-t="close"></button>
+  </div>
+</dialog>
 <dialog id="find-dialog" aria-labelledby="find-title">
   <h2 id="find-title" data-t="findBook"></h2>
   <form id="jump-form" class="inline-form">
@@ -260,6 +275,7 @@ INLINE_ICONS
     <button type="submit" data-t="goToPage"></button>
   </form>
   <div class="inline-form">
+    <button id="find-stains" type="button" data-t="possibleStains"></button>
     <button id="with-notes" type="button" data-t="pagesWithNotes" aria-controls="page-list"></button>
     <button id="unfinished" type="button" data-t="unfinishedPages" aria-controls="page-list"></button>
   </div>

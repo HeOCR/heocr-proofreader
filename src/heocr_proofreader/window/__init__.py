@@ -28,6 +28,7 @@ from heocr_proofreader.workflow import UNDO, Session, set_consent
 from .credits import catalog
 from .failure import describe
 from .search import BookSearch
+from .stains import Review
 from .word import read_word
 
 UI = Path(__file__).resolve().parent / "ui"
@@ -167,6 +168,7 @@ class Api:
         self._preview: dict | None = None
         self._page_ids: tuple[str, ...] = ()
         self._search = BookSearch()
+        self._stains = None
         self._undo_groups: dict[str, list[int]] = {}
         self._redo_groups: dict[str, list[int]] = {}  # the groups undo took back, last first out
         self._changed_transcripts: set[str] = set()
@@ -189,6 +191,7 @@ class Api:
         self._preview = None
         self._page_ids = ()
         self._search = BookSearch()
+        self._stains = None
         self._undo_groups.clear()
         self._redo_groups.clear()
         with self._event_lock:
@@ -286,6 +289,43 @@ class Api:
                     preview = start[:64] + ("…" if len(words) > 7 or len(start) > 64 else "")
                     rows.append({"page": page, "token": note.token, "preview": preview})
         return rows
+
+    def stains(self, book: str, action: str, ticket: str = "") -> dict:
+        """Each call consumes its ticket so an old window cannot act on a later word."""
+        with self._lock:
+            session = self._session
+            if not session or book != self._book_id or not isinstance(action, str):
+                return {"error": "bad_change"}
+            try:
+                if action == "start":
+                    session.whole_book()
+                    self._stains = Review(self._page_ids)
+                elif not self._stains or ticket != self._stains.ticket:
+                    return {"error": "stale_page"}
+                review = self._stains
+                if action == "close":
+                    self._stains = None
+                    return {}
+                if review.pages != self._page_ids:
+                    raise PartError("stale_page")
+                review.ticket = uuid4().hex
+                if action in ("start", "batch"):
+                    result = review.batch(session)
+                else:
+                    page = review.decide(action, self._edit_page)
+                    if action != "keep":
+                        self._search.invalidate(page)
+                        self._preview = None
+                    result = review.current(session)
+                    if action != "keep":
+                        result["changed"] = page
+                return {**result, "ticket": review.ticket}
+            except PartError as error:
+                self._stains = None
+                return {"error": error.code}
+            except (OSError, ValueError):
+                self._stains = None
+                return {"error": "unreadable"}
 
     def page_summaries(self, pages: list[str], notes_for: str | None = None) -> list[dict] | dict:
         """Read a batch of page cards, or only note previews for the requested book."""
@@ -693,8 +733,15 @@ class Api:
         if not redo:  # a new change: Session forgets what was undone before it, and so do the groups
             self._redo_groups.pop(page, None)
 
-    def _undo_edit(self, page: str) -> dict:
+    def _undo_edit(self, page: str, change: dict | None = None) -> dict:
         groups = self._undo_groups.get(page)
+        if change and "stain_revision" in change:
+            if not groups or groups[-1] != 1:
+                raise PartError("undo_changed")
+            view = self._session.edit(page, change)
+            groups.pop()
+            self._redo_groups.setdefault(page, []).append(1)
+            return self._page_with_undo(page, view)
         if groups is None:
             view = self._session.edit(page, {"do": "undo"})
             if view.get("redo"):
@@ -729,7 +776,7 @@ class Api:
         if not isinstance(change, dict):
             raise PartError("bad_change")
         if change.get("do") == "undo":
-            return self._undo_edit(page)
+            return self._undo_edit(page, change)
         if change.get("do") == "redo":
             return self._redo_edit(page)
         if change.get("do") != "kind" or "lines" not in change:

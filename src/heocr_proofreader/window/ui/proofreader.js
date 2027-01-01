@@ -3585,6 +3585,99 @@ $('page-print').onchange = () => act(async () => {
   if (state.page === page) drawPage(view);
 });
 $("find-book").onclick = showFind;
+let stainReview = null;
+
+async function reviewStain(action) {
+  const dialog = $("stains");
+  const run = stainReview;
+  if (!run || run.busy) return;
+  run.busy = true;
+  const live = () => dialog.open && stainReview === run && state.book?.id === run.book;
+  const keep = $("stain-keep"), remove = $("stain-remove"), undo = $("stain-undo");
+  keep.disabled = remove.disabled = undo.disabled = true;
+  const status = $("stain-status");
+  $("stain-close").disabled = action === "delete" || action === "undo";
+  try {
+    if (action === "start") await saveVisits(takeVisits());
+    while (live()) {
+      const result = await request("stains", run.book, action, run.ticket);
+      run.ticket = result.ticket;
+      if (!live()) break;
+      if (result.checked != null) {
+        status.textContent = t("stainProgress", {count: result.checked, total: state.book.pages.length});
+        action = "batch";
+        continue;
+      }
+      if (result.changed === state.page) drawPage(await call("page_view", state.page));
+      else if (result.changed) state.dirtyCards.add(result.changed);
+      $("stain-close").disabled = false;
+      if (!live()) break;
+      const image = $("stain-image");
+      $("stain-detail").hidden = keep.hidden = remove.hidden = !result.crop;
+      undo.hidden = !result.undo;
+      undo.disabled = !result.undo;
+      if (result.crop) {
+        image.src = result.crop;
+        await image.decode();
+        if (!live()) break;
+        $("stain-word").textContent = result.word;
+        status.textContent = t("stainPosition", {number: result.number, index: result.index + 1, count: result.count});
+        keep.disabled = remove.disabled = false;
+        keep.focus();
+      } else {
+        status.textContent = t(result.empty || (result.count ? "stainEnd" : "noStains"));
+        $("stain-close").focus();
+      }
+      break;
+    }
+  } catch (error) {
+    if (live()) {
+      $("stain-detail").hidden = keep.hidden = remove.hidden = undo.hidden = true;
+      status.textContent = t(error.message);
+      $("stain-close").disabled = false;
+      $("stain-close").focus();
+    }
+  } finally {
+    run.busy = false;
+    if (!live() && run.ticket) request("stains", run.book, "close", run.ticket).catch(() => {});
+  }
+}
+
+$("find-stains").onclick = () => {
+  $("find-dialog").close();
+  stainReview = {book: state.book.id, ticket: ""};
+  $("stain-detail").hidden = $("stain-keep").hidden = $("stain-remove").hidden = $("stain-undo").hidden = true;
+  $("stain-status").textContent = t("stainProgress", {count: 0, total: state.book.pages.length});
+  $("stains").showModal();
+  reviewStain("start");
+};
+$("stain-keep").onclick = () => reviewStain("keep");
+$("stain-remove").onclick = () => reviewStain("delete");
+$("stain-undo").onclick = () => reviewStain("undo");
+$("stain-close").onclick = () => $("stains").close();
+$("stains").oncancel = event => {
+  if ($("stain-close").disabled) event.preventDefault();
+};
+$("stains").onclose = () => {
+  const run = stainReview;
+  stainReview = null;
+  $("stain-image").removeAttribute("src");
+  $("stain-word").textContent = "";
+  if (run && !run.busy && run.ticket) request("stains", run.book, "close", run.ticket).catch(() => {});
+  $("find-book").focus();
+};
+$("stains").onkeydown = event => {
+  if (event.isComposing || event.altKey) return;
+  const mod = event.ctrlKey || event.metaKey;
+  if (mod && event.code === "KeyZ" && !event.shiftKey) {
+    event.preventDefault();
+    if (!event.repeat && !$("stain-undo").hidden) $("stain-undo").click();
+  } else if (!mod && ["Delete", "Backspace"].includes(event.key)) {
+    event.preventDefault();
+    if (!event.repeat && !$("stain-remove").hidden) $("stain-remove").click();
+  } else if (event.repeat && event.key === "Enter") event.preventDefault();
+};
+
 $("unfinished").onclick = listUnfinished;
 $("with-notes").onclick = listNotes;
 $("find-dialog").addEventListener("close", () => {

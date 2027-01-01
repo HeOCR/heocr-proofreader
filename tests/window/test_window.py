@@ -20,7 +20,7 @@ def test_only_expected_bridge_methods_are_public():
     assert {name for name, _ in inspect.getmembers(Api) if not name.startswith("_")} == {
         "library", "open_book", "new_book", "new_review", "delete_books", "library_folder", "call", "scan", "updates", "key", "preferences", "preference",
         "donation_status", "send_finished", "retry_donation", "donation_pages", "consent_seen", "import_reference", "import_transcription", "cancel_export",
-        "export_word", "export_text", "export_typed", "reveal_export", "credits", "open_credit_link", "paste_word", "remember", "page_summaries", "search",
+        "export_word", "export_text", "export_typed", "reveal_export", "credits", "open_credit_link", "paste_word", "remember", "page_summaries", "stains", "search",
         "new_version", "open_updates", "report_problem", "send_report", "book_download", "unsaved", "match_typed",
     }
 

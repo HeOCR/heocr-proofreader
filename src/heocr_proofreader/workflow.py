@@ -640,6 +640,16 @@ class Session:
                 return self.page_view(page)
             empty_too = action in ("insert_line", "undo", "redo") or action in ("picture", "no_picture") and self._can_finish_blank(page, None)
             text = self._whole_text(page) or PageText(page) if empty_too else self._text(page)
+            if "stain_revision" in change:
+                if (text.revision != change["stain_revision"] or self.store.page(page).state == "done"
+                        or self.store.changed_elsewhere(page) or action not in ("delete", "undo")):
+                    raise PartError("stale_page")
+                token = next((t for t in text.tokens() if t.id == change.get("token")), None)
+                if not token or action == "delete" and (token.by == "user" or self.store.transcription(page) is not None):
+                    raise PartError("stale_page")
+                if action == "undo" and (self._undo_revision.get(page) != text.revision or token.settled_by != "deleted"):
+                    raise PartError("undo_changed")
+                change = {"do": action, "token": token.id}
             finish = None
             if self.store.changed_elsewhere(page) and (page in self._undo_revision or page in self._redo_revision):
                 self._clear_undo(page)  # the steps belong to this computer's text, and would take the other one's words out

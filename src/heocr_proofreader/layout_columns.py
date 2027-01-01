@@ -1,5 +1,6 @@
 """Keep separate runs of short columns when the rest of the page spans them."""
 
+import re
 from dataclasses import replace
 
 
@@ -84,6 +85,43 @@ def _table_top(reading, follows):
                 return replace(reading, lines=lines[:i - len(rows)] + ordered + lines[end:])
         rows = []
     return reading
+
+
+def _latin_row(row, follows, matches):
+    """A single Latin line read in pieces, rightmost first. The whole line
+    must occur once in the file, with two or more unambiguous joins."""
+    if len(row) < 3 or any(line.kind != "text" or len(line.words) < 2 for line in row):
+        return False
+    if not all(re.fullmatch(r"[A-Za-z][A-Za-z.,'’-]*", w.text) for line in row for w in line.words):
+        return False
+    boxes = [line.box for line in row]
+    height = min(b[3] for b in boxes) - max(b[1] for b in boxes)
+    if height <= 0 or height < .7 * max(b[3] - b[1] for b in boxes):
+        return False
+    if any(b[0] >= b[2] for b in boxes) or any(not 0 <= a[0] - b[2] <= .04 for a, b in zip(boxes, boxes[1:])):
+        return False
+    return matches(row[::-1]) and all(follows(left, right) and not follows(right, left, unique=False)
+                                     for right, left in zip(row, row[1:]))
+
+
+def latin_rows(reading, follows, matches):
+    lines = reading.lines
+    start = 0
+    while start < len(lines):
+        first = lines[start].box
+        end = start + 1
+        while first and end < len(lines) and (box := lines[end].box) and min(first[3], box[3]) > max(first[1], box[1]):
+            end += 1
+        row = lines[start:end]
+        if _latin_row(row, follows, matches):
+            # A separate column may have a piece on this row much later in the reading.
+            centre = (max(line.box[1] for line in row) + min(line.box[3] for line in row)) / 2
+            if not any(other.box and other.box[1] <= centre <= other.box[3] for other in lines[:start] + lines[end:]):
+                # Paragraph breaks belong to positions, including the join to the next row.
+                ordered = [replace(part, paragraph=slot.paragraph) for part, slot in zip(reversed(row), row)]
+                lines = lines[:start] + ordered + lines[end:]
+        start = end
+    return reading if lines is reading.lines else replace(reading, lines=lines)
 
 
 def in_file_order(reading, follows):

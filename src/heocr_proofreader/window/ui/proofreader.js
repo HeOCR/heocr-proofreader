@@ -350,6 +350,13 @@ function opensParagraph(view, list, index) {
   return index ? line.paragraph !== list[index - 1].paragraph : ["text", "verse"].includes(line.kind);
 }
 
+// Each word is a separate button. Isolating the letters within a button
+// doesn't put the buttons of an English line in reading order.
+function wordDirection(words, line) {
+  const latin = line.tokens.every(token => settledEmpty(token) || /^[A-Za-z][A-Za-z.,'’-]*$/.test(token.text));
+  words.dir = latin ? "ltr" : "rtl";
+}
+
 function drawPage(view) {
   compareLabel();
   const active = document.activeElement;
@@ -393,6 +400,7 @@ function drawPage(view) {
     number.title = t("line", {number: index + 1});
     number.setAttribute("aria-label", t("lineWithKind", {number: index + 1, kind: t(line.kind)}));
     const words = el("div", "", "words");
+    wordDirection(words, line);
     for (const token of line.tokens) {
       if (settledEmpty(token)) continue;
       const word = button("", null, "word");
@@ -2087,6 +2095,7 @@ function drawConfirmation(result) {
     const word = wordNode(update.id);
     if (word) paintWord(word, token, text.notes.some(note => note.token === token.id));
     const line = tokenLines.get(update.id);
+    if (word && line && changedText) wordDirection(word.parentElement, line);
     if (line?.by === "user") {
       lineNode(line.id)?.closest(".line")?.classList.toggle("added-line", line.tokens.every(item => item.by === "user"));
     }
@@ -3148,7 +3157,8 @@ function keyboard(event) {
   } else if (word && (key === "F4" || event.altKey && event.code === "KeyL")) {
     handler = () => act(() => openLine(lines().find(line => line.tokens.some(token => token.id === word.dataset.token)).id, true));
   } else if (word && ["ArrowRight", "ArrowLeft"].includes(key)) {
-    handler = () => stepWord(word, key === "ArrowLeft" ? 1 : -1);
+    const forward = word.parentElement.dir === "ltr" ? "ArrowRight" : "ArrowLeft";
+    handler = () => stepWord(word, key === forward ? 1 : -1);
   } else if ((word || line && editor?.mode === "line") && !event.altKey && !event.ctrlKey && !event.metaKey && key.length === 1 && key !== " ") {
     handler = () => {
       if (word && (editor?.mode !== "word" || editor.id !== word.dataset.token)) selectWord(word.dataset.token);

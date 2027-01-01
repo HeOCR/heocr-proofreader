@@ -21,7 +21,7 @@ from dataclasses import replace
 from typing import Callable, Container, Iterable
 
 from heocr_proofreader import typed_words
-from heocr_proofreader.layout_columns import crosses_columns, in_file_order
+from heocr_proofreader.layout_columns import crosses_columns, in_file_order, latin_rows
 from heocr_proofreader.model import Choice, PageText, Reading, TextLine, Token, renumber
 
 SKIP_KINDS = ("running_head", "page_number")
@@ -476,15 +476,28 @@ def column_readings(readings: dict[str, Reading], transcription: str) -> dict[st
     """Only use word order as evidence when it agrees with measured columns."""
     words = None
 
-    def follows(a, b):
+    def file_words():
         nonlocal words
         if words is None:
             words = " " + " ".join(filter(None, map(_key, transcription.split()))) + " "
+        return words
+
+    def matches(row):
+        words = file_words()
+        phrase = " " + " ".join(_key(w.text) for line in row for w in line.words) + " "
+        at = words.find(phrase)
+        return at >= 0 and words.find(phrase, at + 1) < 0
+
+    def follows(a, b, *, unique=True):
         left = [key for w in a.words if (key := _key(w.text))][-4:]
         right = [key for w in b.words if (key := _key(w.text))][:3]
-        return min(len(left), len(right)) >= 2 and words.count(" " + " ".join(left + right) + " ") == 1
+        if min(len(left), len(right)) < 2:
+            return False
+        phrase = " " + " ".join(left + right) + " "
+        return file_words().count(phrase) == 1 if unique else phrase in file_words()
 
-    return {name: in_file_order(r, follows) if r.family == "heocr" else r for name, r in readings.items()}
+    return {name: latin_rows(in_file_order(r, follows), follows, matches) if r.family == "heocr" else r
+            for name, r in readings.items()}
 
 
 def separated_readings(before: PageText, readings: dict[str, Reading]) -> dict[str, Reading]:

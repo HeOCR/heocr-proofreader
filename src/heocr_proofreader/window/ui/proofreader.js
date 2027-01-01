@@ -1164,7 +1164,9 @@ function drawStrip() {
     const index = first + offset;
     const label = t("pageShort", {number: index + 1});
     const marks = page.strong + page.soft;
-    const count = page.counted === false || comparedOnly(page) ? "" : t(page.reader_family_count === 1 && !marks ? "compareWholePage" : "pageMarks", {count: marks});
+    const finished = page.state === "done" && !state.book.second_pass?.includes(page.id);
+    const count = page.counted === false || comparedOnly(page) || (finished && !marks) ? ""
+      : t(page.reader_family_count === 1 && !marks ? "compareWholePage" : "pageMarks", {count: marks});
     const summary = pageStatus(page);
     const item = button("", () => {
       $("find-dialog").close();

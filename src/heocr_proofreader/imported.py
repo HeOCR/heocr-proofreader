@@ -270,6 +270,22 @@ def compared(text: PageText) -> bool:
     return bool(text.readings) and any(_is_laid(token) for token in text.tokens())
 
 
+def lost_place(text: PageText) -> bool:
+    """Fewer than half the typed words match here. Count the original comparison, even after a decision."""
+    words = found = 0
+    for token in text.tokens():
+        if not _is_laid(token):
+            continue
+        if token.why == "transcription_unread":
+            return True
+        key = _key(token.choices[0].text)
+        if key:
+            words += 1
+            if len(token.choices) == 1 or key == _key(token.choices[1].text):
+                found += 1
+    return 2 * found < words
+
+
 def _file_was_right(token: Token) -> bool:
     """The proofreader looked at a difference here and left the transcription's word."""
     return (token.by == "user" and token.settled_by == "word" and _is_laid(token) and len(token.choices) > 1

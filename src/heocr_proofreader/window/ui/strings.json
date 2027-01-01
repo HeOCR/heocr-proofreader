@@ -830,6 +830,7 @@
     "typedEmptyImages": "מספר התמונות בלי טקסט מוקלד: {count}.",
     "typedLeftParts": "עמודים בקובץ שלא הונחו על תמונה: {count}.",
     "typed_finished": "ההזזה הזאת תחליף טקסט בעמוד שכבר סיימתם או תיקנתם. פתחו קודם את העמוד מחדש, ונסו שוב.",
+    "comparisonLost": "ההשוואה לא הצליחה כאן. נא לקרוא את העמוד כולו.",
     "transcription_unread": "התמונה הזאת לא נקראה, ולכן הטקסט המוקלד בעמוד לא הושווה אליה. השוו אותו בעצמכם.",
     "reviewFailed": "לא הצלחנו להניח את הקובץ המוקלד על העמודים: {error} אפשר לייבא אותו מהתפריט."
   },
@@ -1664,6 +1665,7 @@
     "typedEmptyImages": "Number of images with no typed text: {count}.",
     "typedLeftParts": "Pages of the file that are on no image: {count}.",
     "typed_finished": "This would replace text on a page you have finished or corrected. Reopen that page first, then try again.",
+    "comparisonLost": "The comparison didn’t work here. Please read this page yourself.",
     "transcription_unread": "This image could not be read, so the typed text on this page was not compared with it. Please compare it yourself.",
     "reviewFailed": "The typed file could not be laid over the pages: {error} You can import it from the menu."
   }

@@ -439,6 +439,7 @@ class Session:
             details["state"] = "ready"
         return {"page": details, "blank": blank, **rendered,
                 "reader_family_count": text.reader_family_count if text else 0, "compared": bool(text and imported.compared(text)),
+                "comparison_lost": bool(text and imported.lost_place(text)),
                 "pointed": bool(text and imported.pointed(text)),
                 "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
                 "review": editing.page_review(text), "stats": editing.page_stats(text),

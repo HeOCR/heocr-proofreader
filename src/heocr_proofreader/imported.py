@@ -290,12 +290,12 @@ _NIQQUD = re.compile(r"[\u05b0-\u05bd\u05bf\u05c1\u05c2\u05c7]")
 
 
 def points_only(token: Token) -> bool:
-    """A pending soft mark where removing just Hebrew points gives the exact typed word, signs included."""
+    """A pending soft mark on a word of Hebrew letters alone. Even attached punctuation warrants a look."""
     if (token.mark != "soft" or token.why != "transcription_small" or token.by == "user"
             or not _is_laid(token) or len(token.choices) < 2 or not token.text or token.text != token.choices[0].text):
         return False
     read = unicodedata.normalize("NFD", _read_there(token))
-    return (bool(re.search("[א-ת]", token.text) and _NIQQUD.search(read))
+    return (bool(re.fullmatch("[א-ת]+", token.text) and _NIQQUD.search(read))
             and _NIQQUD.sub("", read) == unicodedata.normalize("NFD", token.text))
 
 
@@ -303,6 +303,19 @@ def unpointed_page(text: PageText, typed: str) -> bool:
     """One point anywhere in the original page, even outside the aligned words, rules out the shortcut."""
     return (bool(typed.strip()) and not _NIQQUD.search(unicodedata.normalize("NFD", typed))
             and compared(text) and not lost_place(text))
+
+
+def skippable_points(text: PageText) -> set[str]:
+    """Keep both sides of a doubled word and words beside a detached sign or gap."""
+    words = list(text.tokens())
+    skip = set()
+    for i, token in enumerate(words):
+        if not points_only(token):
+            continue
+        neighbours = words[max(i - 1, 0):i] + words[i + 1:i + 2]
+        if all(_key(t.text) and _key(t.text) != _key(token.text) for t in neighbours):
+            skip.add(token.id)
+    return skip
 
 
 def _file_was_right(token: Token) -> bool:

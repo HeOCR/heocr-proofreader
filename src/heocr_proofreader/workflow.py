@@ -326,8 +326,10 @@ class Session:
 
     def _points_view(self, record: Page, text: PageText, *, pointed: bool | None = None) -> tuple[PageText, bool]:
         """Only change what needs a look. Keep the stored comparison, repeats and undo snapshots untouched."""
-        if (record.state == "done" or not any(map(imported.points_only, text.tokens()))
-                or not (imported.pointed(text) if pointed is None else pointed)):
+        if record.state == "done" or not (imported.pointed(text) if pointed is None else pointed):
+            return text, False
+        skip = imported.skippable_points(text)
+        if not skip:
             return text, False
         try:
             part = self.store.transcription(text.page)
@@ -337,7 +339,7 @@ class Session:
             return text, False
         if not self.keep_unpointed:
             return text, True
-        lines = [replace(line, tokens=[replace(t, mark="") if imported.points_only(t) else t for t in line.tokens])
+        lines = [replace(line, tokens=[replace(t, mark="") if t.id in skip else t for t in line.tokens])
                  for line in text.lines]
         return replace(text, lines=lines), True
 

@@ -78,16 +78,17 @@ function drawKinds(found) {
     const control = button(t(kind === "niqqud" ? "diffKindNiqqud" : "diffKindPunctuation", {count: count(kind) + notListed(kind)}),
                            () => act(() => toggleKind(kind)), "difference-kind");
     control.dataset.kind = kind;
-    control.setAttribute("aria-pressed", String(shown));
+    const partial = kind === "niqqud" && state.view.keep_unpointed && found.some(d => d.open && smallKind(d.token) === kind);
+    control.setAttribute("aria-pressed", partial ? "mixed" : String(shown));
     control.title = t(shown ? "diffKindHide" : "diffKindShow");
-    control.prepend(icon(shown ? "check" : "close"));
+    if (!partial) control.prepend(icon(shown ? "check" : "close"));
     return control;
   }));
   if (active) $("differences-kinds").querySelector(`[data-kind="${active}"]`)?.focus();
   const niqqud = notListed("niqqud"), punctuation = notListed("punctuation");
   const keep = state.view.keep_unpointed;
   $("book-points").hidden = !state.view.unpointed_offer || state.reviewNiqqud === "hide";
-  $("book-points").querySelector("span").textContent = t(keep ? "pointsKept" : "pointsOffer");
+  $("book-points").querySelector("span").textContent = t(keep ? "pointsKept" : "pointsOffer", {count: niqqud});
   $("toggle-book-points").textContent = t(keep ? "pointsRestore" : "pointsKeep");
   $("toggle-book-points").onclick = () => act(toggleBookPoints);
   const notes = [];

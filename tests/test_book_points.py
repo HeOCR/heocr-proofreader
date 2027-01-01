@@ -95,3 +95,12 @@ def test_unsaved_choice_does_not_hide_anything(tmp_path):
     assert api.remember(store.book().id, "a", None, False, True) == {"error": "positionNotSaved"}
     assert len(api.call("page_view", "a")["review"]["places"]) == 4
     api._stop()
+
+
+def test_an_attached_or_detached_sign_and_a_double_keep_their_checks():
+    for typed, read in [("ענן, לבן", "עָנָן, לָבָן"), ("ענן , לבן", "עָנָן , לָבָן"), ("ענן ענן לבן", "עָנָן לָבָן")]:
+        text = comparison("a", typed, read)
+        skip = imported.skippable_points(text)
+        assert all(t.id not in skip for t in text.tokens() if t.text.startswith("ענן"))
+        assert any(imported.points_only(t) for t in text.tokens() if t.text == "לבן")
+    assert len(imported.skippable_points(comparison("a", TYPED))) == 4

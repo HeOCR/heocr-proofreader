@@ -264,6 +264,7 @@ function updatePageStatus(view) {
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, compared: view.compared, reader_family_count: families};
   drawSavedPage();
+  $("comparison-lost").hidden = !view.comparison_lost;
   drawOtherText(view);
   state.dirtyCards.delete(state.page);
   drawStrip();

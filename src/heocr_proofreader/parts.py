@@ -18,7 +18,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Callable, Protocol, runtime_checkable
 
-from heocr_proofreader.model import Choice, Family, PageText, Print, Reading, Weights
+from heocr_proofreader.model import Box, Choice, Family, PageText, Print, Reading, Weights, Word
 from heocr_proofreader.settings import Settings
 from heocr_proofreader.store import Store
 
@@ -104,6 +104,9 @@ class Intake(Protocol):
 
 
 class Reading_(Protocol):
+    def read_strips(self, job: PageJob, strips: list[Box], cancel: threading.Event) -> list[list[Word]]:
+        """Read just these strips locally. Each answer gives the words in order with boxes on the page."""
+
     def local_readers(self) -> list[Reader]:
         """heocr's readers that this copy of the app has, the best first. Family "heocr", not paid, no network."""
 

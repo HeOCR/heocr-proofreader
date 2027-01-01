@@ -213,6 +213,10 @@ class Api:
         self._opened_at = now()
         self._page_ids = tuple(page["id"] for page in book["pages"])
         saved = self._positions.get(self._book_id)
+        if isinstance(saved, dict) and saved.get("keep_unpointed") is True:
+            self._session.set_unpointed(True)
+            for page in book["pages"]:
+                page["counted"] = False
         if isinstance(saved, dict) and saved.get("copy_explained") is True:
             book["copy_explained"] = True
         pages = book["pages"]
@@ -245,7 +249,8 @@ class Api:
             self._pending.clear()
             return events
 
-    def remember(self, book: str, page: str, token: str | None, copy_explained: bool = False) -> None | dict:
+    def remember(self, book: str, page: str, token: str | None, copy_explained: bool = False,
+                 keep_unpointed: bool | None = None) -> None | dict:
         """Keep the last place for each book in the window's app data."""
         if not isinstance(book, str) or not isinstance(page, str) or token is not None and not isinstance(token, str):
             return {"error": "bad_change"}
@@ -256,6 +261,10 @@ class Api:
             previous = self._positions.get(book)
             if copy_explained is True or isinstance(previous, dict) and previous.get("copy_explained") is True:
                 position["copy_explained"] = True
+            if keep_unpointed is not None and type(keep_unpointed) is not bool:
+                return {"error": "bad_change"}
+            if keep_unpointed is True or keep_unpointed is None and isinstance(previous, dict) and previous.get("keep_unpointed") is True:
+                position["keep_unpointed"] = True
             if previous == position:
                 return None
             saved = {**self._positions, book: position}
@@ -267,6 +276,8 @@ class Api:
             except OSError:
                 return {"error": "positionNotSaved"}
             self._positions = saved
+            if keep_unpointed is not None:
+                self._session.set_unpointed(keep_unpointed)
         return None
 
     def _note_previews(self, pages: list[str]) -> list[dict] | dict:

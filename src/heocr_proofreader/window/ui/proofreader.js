@@ -2086,9 +2086,10 @@ async function changeWord(change) {
   try {
     const result = await call("edit", state.page, {...change, revision,
       visits: batch?.page === state.page ? [...batch.tokens] : []}, true);
-    drawConfirmation(result);
+    if (result.patch) drawConfirmation(result);
+    else drawPage(result);  // a book filter can change which marks are shown beyond the word that changed
     if (queuedVisits?.page === state.page && queuedVisits.revision === revision) {
-      queuedVisits.revision = result.patch.revision;
+      queuedVisits.revision = state.view.text.revision;
     }
   } catch (error) {
     if (error.reason === "stale_page") throw new Error("stale_choice");

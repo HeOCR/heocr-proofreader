@@ -286,6 +286,25 @@ def lost_place(text: PageText) -> bool:
     return 2 * found < words
 
 
+_NIQQUD = re.compile(r"[\u05b0-\u05bd\u05bf\u05c1\u05c2\u05c7]")
+
+
+def points_only(token: Token) -> bool:
+    """A pending soft mark where removing just Hebrew points gives the exact typed word, signs included."""
+    if (token.mark != "soft" or token.why != "transcription_small" or token.by == "user"
+            or not _is_laid(token) or len(token.choices) < 2 or not token.text or token.text != token.choices[0].text):
+        return False
+    read = unicodedata.normalize("NFD", _read_there(token))
+    return (bool(re.search("[א-ת]", token.text) and _NIQQUD.search(read))
+            and _NIQQUD.sub("", read) == unicodedata.normalize("NFD", token.text))
+
+
+def unpointed_page(text: PageText, typed: str) -> bool:
+    """One point anywhere in the original page, even outside the aligned words, rules out the shortcut."""
+    return (bool(typed.strip()) and not _NIQQUD.search(unicodedata.normalize("NFD", typed))
+            and compared(text) and not lost_place(text))
+
+
 def _file_was_right(token: Token) -> bool:
     """The proofreader looked at a difference here and left the transcription's word."""
     return (token.by == "user" and token.settled_by == "word" and _is_laid(token) and len(token.choices) > 1

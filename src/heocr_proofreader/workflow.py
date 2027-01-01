@@ -252,6 +252,7 @@ class Session:
         self._repeat_sources: dict[str, dict[str, str]] | None = None
         self._related_sources: dict[str, dict[str, set[tuple[str, str]]]] = {}
         self._other_pages: list[str] | None = None  # pages that also have a text from another computer
+        self.keep_unpointed = False
         self._counts: dict[str, tuple] = {}  # what each page has to check, and what that was counted from
         self._exports: list[_ReviewExport] = []  # files being made that have not taken all their pages yet
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
@@ -318,6 +319,28 @@ class Session:
             self.store.settle_other_texts(page)
             return self.page_view(page)
 
+    def set_unpointed(self, keep: bool) -> None:
+        with self._lock:
+            self.keep_unpointed = keep
+            self._counts.clear()
+
+    def _points_view(self, record: Page, text: PageText, *, pointed: bool | None = None) -> tuple[PageText, bool]:
+        """Only change what needs a look. Keep the stored comparison, repeats and undo snapshots untouched."""
+        if (record.state == "done" or not any(map(imported.points_only, text.tokens()))
+                or not (imported.pointed(text) if pointed is None else pointed)):
+            return text, False
+        try:
+            part = self.store.transcription(text.page)
+        except (OSError, ValueError):
+            return text, False  # the original is unavailable, so keep every mark
+        if not part or not imported.unpointed_page(text, part[0]):
+            return text, False
+        if not self.keep_unpointed:
+            return text, True
+        lines = [replace(line, tokens=[replace(t, mark="") if imported.points_only(t) else t for t in line.tokens])
+                 for line in text.lines]
+        return replace(text, lines=lines), True
+
     def _page_counts(self, record: Page, count: bool = True) -> dict:
         """A page's places to check. Its text is read again only after it, or a repeated answer that settles a place in it, changed."""
         page, done = record.id, record.state == "done"
@@ -335,6 +358,8 @@ class Session:
         keys = frozenset() if done else frozenset(filter(None, (editing.repeat_key(t) for t in text.tokens() if t.mark and t.by != "user")))
         answers = self._answers_for(page, keys)
         editing.apply_repeats(text, answers)
+        if self.keep_unpointed:
+            text, _ = self._points_view(record, text)
         counts = {**editing.review_counts(text), "reader_family_count": text.reader_family_count, "compared": imported.compared(text)}
         self._counts[page] = (stamp, done), keys, answers, counts
         return counts
@@ -427,7 +452,11 @@ class Session:
         busy = [r for p, r in self._busy if p == page]
         readings = [{"reader": r.reader, "family": r.family, "status": r.status, "reason": r.reason,
                      "cost_usd": r.cost_usd, "seconds": r.seconds} for r in self.store.readings(page).values()]
-        if patch is not None:
+        pointed = bool(text and imported.pointed(text))
+        offer = False
+        if text and pointed:
+            text, offer = self._points_view(record, text, pointed=pointed)
+        if patch is not None and not self.keep_unpointed:
             rendered = {"patch": patch}
         else:
             rendered = {"text": (_window_text(text) if compact else _full_text(text)) if text else None}
@@ -440,7 +469,7 @@ class Session:
         return {"page": details, "blank": blank, **rendered,
                 "reader_family_count": text.reader_family_count if text else 0, "compared": bool(text and imported.compared(text)),
                 "comparison_lost": bool(text and imported.lost_place(text)),
-                "pointed": bool(text and imported.pointed(text)),
+                "pointed": pointed, "unpointed_offer": offer, "keep_unpointed": offer and self.keep_unpointed,
                 "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
                 "review": editing.page_review(text), "stats": editing.page_stats(text),
                 "continuation": self._continuation(page, text),
@@ -508,6 +537,8 @@ class Session:
             if accepted and compact:
                 if self.store.page(page).state != "done":
                     editing.apply_repeats(text, self._repeat_answers(page))
+                if self.keep_unpointed:
+                    text, _ = self._points_view(self.store.page(page), text)
                 return {"review": editing.page_review(text), "looked_revision": text.revision}
             return {**self.page_view(page), "looked_revision": text.revision if accepted else None}
 

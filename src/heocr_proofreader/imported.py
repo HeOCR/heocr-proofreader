@@ -515,7 +515,9 @@ def move_places(text: PageText) -> dict[str, dict[str, list[str]]]:
     """Recover both places from the saved choices. Only the window needs this, including for older books."""
     if not any(t.why == "transcription_moved" for t in text.tokens()):
         return {}
-    row = [t for line in text.lines if line.kind not in SKIP_KINDS for t in line.tokens if _is_laid(t)]
+    # A later heading classification can change a line's kind after the move.
+    # Its saved comparison slots still identify the original position.
+    row = [t for t in text.tokens() if _is_laid(t)]
     # _show_move leaves the printed words in empty slots and copies their boxes to the inserted words.
     typed = [t for t in row if _put_in(t) and not _read_there(t)]
     read = [t for t in row if not t.choices[0].text and _read_there(t) and not t.why]

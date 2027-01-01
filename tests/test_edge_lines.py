@@ -72,6 +72,9 @@ def test_move_card_links_the_whole_pair_back_to_reader_order(split):
     note = words[0].id
     places = {note: {"typed": [t.id for t in words], "read": ["2-1", "2-0"] if split else ["2-0", "2-1"]}}
     assert imported.move_places(out) == places
+    # The book-wide heading check may reclassify a line after comparison.
+    out.lines[1].kind = "running_head"
+    assert imported.move_places(out) == places
     words[0].by, words[0].mark = "user", ""
     assert imported.move_places(out) == places
 

@@ -21,6 +21,7 @@ from dataclasses import replace
 from typing import Callable, Container, Iterable
 
 from heocr_proofreader import typed_words
+from heocr_proofreader.layout_columns import crosses_columns, in_file_order
 from heocr_proofreader.model import Choice, PageText, Reading, TextLine, Token, renumber
 
 SKIP_KINDS = ("running_head", "page_number")
@@ -469,6 +470,103 @@ def remark(text: PageText, small: str, *, niqqud: str = "", integrity: bool = Fa
     for token in text.tokens():
         token.looked = token.looked and was[token.id][1] == token.why
     return text
+
+
+def column_readings(readings: dict[str, Reading], transcription: str) -> dict[str, Reading]:
+    """Only use word order as evidence when it agrees with measured columns."""
+    words = None
+
+    def follows(a, b):
+        nonlocal words
+        if words is None:
+            words = " " + " ".join(filter(None, map(_key, transcription.split()))) + " "
+        left = [key for w in a.words if (key := _key(w.text))][-4:]
+        right = [key for w in b.words if (key := _key(w.text))][:3]
+        return min(len(left), len(right)) >= 2 and words.count(" " + " ".join(left + right) + " ") == 1
+
+    return {name: in_file_order(r, follows) if r.family == "heocr" else r for name, r in readings.items()}
+
+
+def separated_readings(before: PageText, readings: dict[str, Reading]) -> dict[str, Reading]:
+    """New local readings that resolve a run of full-width rows with a stranded typed passage."""
+    if (before.shaped or any(line.by == "user" or line.starts is not None or line.frame for line in before.lines)
+            or not any(sum(_put_in(t) for t in line.tokens) >= 3 for line in before.lines)
+            or any(r.family != "heocr" for r in readings.values())):
+        return {}
+    bands = [line.box for line in before.lines if line.box]
+    return {name: r for name, r in readings.items()
+            if crosses_columns([line.box for line in r.lines if line.box and line.words], bands)}
+
+
+def restore_answers(before: PageText, fresh: PageText) -> PageText | None:
+    """Transfer by position in the original file, even for repeated, replaced or deleted words.
+
+    The old OCR order is unreliable here. If the file places themselves changed,
+    keep the usual redraw and its old lines instead of guessing at a match.
+    """
+    def typed(token):
+        return token.choices[0].text if _is_laid(token) else ""
+
+    old = [t for t in before.tokens() if typed(t)]
+    new = [t for t in fresh.tokens() if typed(t)]
+    if not old or [typed(t) for t in old] != [typed(t) for t in new]:
+        return None
+    if sum(_put_in(t) for t in new) >= sum(_put_in(t) for t in old):
+        return None
+    noted = {note.token for note in before.notes}
+    extras = {}
+    at = 0
+    for token in before.tokens():
+        if typed(token):
+            at += 1
+        elif token.by == "user" or token.id in noted or token.sup or token.review_source:
+            # A hand insertion or an answered empty place has no file word.
+            # Keep it beside the same file word. A changed header is ambiguous.
+            if token.choices and not _is_laid(token):
+                return None
+            extras.setdefault(at, []).append(deepcopy(token))
+
+    used = {t.id for t in before.tokens()}
+    # An answered OCR-only place may occur again at the same file boundary.
+    # Consume it once, or its old question would appear beside the answer.
+    answered = {t.id for group in extras.values() for t in group if _is_laid(t)}
+    at = 0
+    for line in fresh.lines:
+        tokens = []
+        for token in line.tokens:
+            if not typed(token):
+                if _is_laid(token):
+                    same = next((t for t in extras.get(at, ()) if t.id in answered
+                                 and _read_there(t) == _read_there(token)), None)
+                    if same:
+                        answered.remove(same.id)
+                        same.box, same.exact = token.box, token.exact
+                        continue
+                while token.id in used:
+                    token.id = "r-" + token.id
+                used.add(token.id)
+                tokens.append(token)
+                continue
+            if at == 0:
+                tokens.extend(extras.get(0, ()))
+            prior = old[at]
+            if prior.by == "user" or prior.review_source:
+                # A confirmed file word may now have a matching printed place.
+                # Keeping its old blank alternative would strand it again on the next vote.
+                answer = replace(deepcopy(prior), box=token.box, exact=token.exact)
+                if _file_was_right(prior) and len(token.choices) == 1:
+                    answer.choices = token.choices
+                token = answer
+            else:
+                token.id = prior.id
+                token.sup = deepcopy(prior.sup)
+                token.looked = prior.looked and (prior.text, prior.why) == (token.text, token.why)
+            tokens.append(token)
+            at += 1
+            tokens.extend(extras.get(at, ()))
+        line.tokens = tokens
+    return replace(fresh, notes=deepcopy(before.notes), pictures=deepcopy(before.pictures),
+                   repeat_answers=before.repeat_answers.copy())
 
 
 def untouched(text: PageText) -> bool:

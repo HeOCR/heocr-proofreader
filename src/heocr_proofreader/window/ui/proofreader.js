@@ -750,6 +750,7 @@ function showBookTitle(title) {
 }
 
 async function openBook(book, fresh = false) {
+  rememberMatch(null);
   state.copyExplained = Boolean(book.copy_explained);
   libraryRequest++; // A late list must never replace this view or steal focus.
   preparedPage = null;
@@ -948,6 +949,7 @@ async function showLibrary() {
   $("welcome-actions").append($("book-menu"));
   document.body.classList.remove("book-open");
   $("welcome").hidden = false;
+  rememberMatch(null);
   state.book = state.view = state.page = null;
   document.title = t("app");
   state.refresh = state.bookRefresh = false;
@@ -1769,6 +1771,7 @@ function showFind() {
   const selected = currentToken()?.text ?? "";
   $("find-text").value = targetWord(selected) || selected;
   $("find-scope").value = "page";
+  rememberMatch(null);
   $("find-replacement").value = "";
   currentFind = null;
   $("replace-all").disabled = true;
@@ -1784,6 +1787,29 @@ function showFind() {
 
 function findScope() {
   return $("find-scope").value === "page" ? state.page : null;
+}
+
+let lastMatch = null;
+function rememberMatch(match) {
+  lastMatch = match;
+  $("menu-next-match").hidden = !match;
+}
+
+function nextMatch() {
+  if (!lastMatch || keepUnsavedEdit()) return;
+  return act(async () => {
+    const {query, scope, page, token} = lastMatch;
+    const match = await request("search", query, scope, true, 0, [page, token]);
+    if (keepUnsavedEdit()) return;
+    if (!match.token) {
+      rememberMatch(null);
+      status("noMoreMatches");
+      return;
+    }
+    state.fullText = true;
+    await showPage(match.page, match.token, false);
+    rememberMatch({query, scope, page: match.page, token: match.token});
+  });
 }
 
 let currentFind = null;
@@ -1814,12 +1840,14 @@ async function runFind(append = false) {
     if (!scope) $("find-coverage").textContent = t("findCoverage", report);
     const key = !report.total ? "searchEmpty" : report.total > shown ? "wordSearchPartial" : "wordSearchFound";
     $("find-report").textContent = t(key, {count: report.total, shown});
+    if (report.total > 1) $("find-report").append(" ", t("nextMatchHint"));
     const numbers = new Map(state.book.pages.map((page, index) => [page.id, index]));
     $("find-results").append(...report.matches.map(match => {
       const row = el("li");
       const index = numbers.get(match.page);
       const result = button(t("pageShort", {number: index + 1}), () => {
         $("find-dialog").close();
+        rememberMatch({query, scope, page: match.page, token: match.token});
         gotoPage(index, match.token);
       });
       result.append(bidiText(el("bdi"), match.line));
@@ -3073,6 +3101,11 @@ function keyboard(event) {
     if (!state.busy) act(() => saveEditor(node.value));
     return;
   }
+  if (!state.busy && lastMatch && !event.shiftKey && shortcut(event, "g")) {
+    event.preventDefault();
+    nextMatch();
+    return;
+  }
   if (!state.busy && shortcut(event, "f")) {
     event.preventDefault();
     showFind();
@@ -3174,6 +3207,7 @@ $("open-folder").onclick = () => chooseFile("folder");
 $("open-review").onclick = () => chooseFile("review");
 $("open-review-folder").onclick = () => chooseFile("review-folder");
 $("library").onclick = () => act(showLibrary);
+$("menu-next-match").onclick = nextMatch;
 $("edit-book-title").onclick = $("book-details").onclick = showBookDetails;
 $("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
 $("key-help").onclick = showKeyboardHelp;

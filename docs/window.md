@@ -139,3 +139,7 @@ Use Ctrl+F or Cmd+F from the transcription, including its word editor. Save or c
 Whole-word comparisons ignore niqqud without changing the stored text. Selecting a single word finds it beside a maqaf or hyphen. Selecting a complete compound keeps its separator significant. Hover over a word or reading to identify dashes. The editor also shows the character names and code points as you type.
 
 The size menu changes the display font. Print type controls the local reread. To label a printed footnote, click the line number and choose **Footnote**. Page and word notes are separate editorial comments.
+
+## Checking the next search result
+
+Open a result to see its word beside the scan. Keep it or edit it as usual. Press **Ctrl+G** (**⌘G** on Mac) or choose **Next search result** in the book menu. This moves forward from the last result you opened, even after a correction removes that match. It visits each matching word box once, including a box containing several matches. It stops at the end of the chosen page or book. Open Find again for a new search. The search position lasts only in the open book.

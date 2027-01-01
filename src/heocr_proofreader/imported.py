@@ -448,6 +448,11 @@ def _short_moves(text: PageText) -> None:
         return Counter(pairwise(key(w) for w in words if w))
 
     printed = counts(_read_there(t) for t in row)
+    # At a page break a two-word fragment may belong to the adjoining page.
+    # Require typed context on both sides of the proposed move.
+    typed = [t for t in row if _is_laid(t) and t.text]
+    if len(typed) < 4:
+        return
     written = counts(t.text for t in row)
     pairs = [(a, b) for a, b in pairwise(row)
              if a.why == b.why and a.by == b.by == "draft" and _is_laid(a) and _is_laid(b)]
@@ -466,7 +471,7 @@ def _short_moves(text: PageText) -> None:
                 and printed[x, y] + printed[y, x] == 1 and written[x, y] == 1):
             sources[x, y] = [a, b]
     for a, b in pairs:
-        if a.why == b.why == "transcription_extra":
+        if a.why == b.why == "transcription_extra" and a is not typed[0] and b is not typed[-1]:
             source = sources.get((key(a.text), key(b.text)))
             if source and all(t.why == "transcription_missing" for t in source):
                 _show_move(source, [a, b])

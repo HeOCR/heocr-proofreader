@@ -90,3 +90,10 @@ def test_folio_and_untyped_heading_still_stay_outside_body():
     out = imported.apply(draft, "ענן לבן על הגן ירד הלילה לאט")
     assert out.lines[1].kind == "running_head"
     assert not marks(out)
+
+
+@pytest.mark.parametrize("typed", ["ענן לבן בערב עם חשכה עבר מעל עצי הגן", "בערב עם חשכה עבר מעל עצי הגן ענן לבן"])
+def test_short_phrase_at_a_page_break_keeps_both_checks(typed):
+    out = imported.apply(page("בערב עם חשכה ענן לבן עבר מעל עצי הגן"), typed)
+    assert [t.why for t in out.tokens() if t.mark].count("transcription_missing") == 2
+    assert [t.why for t in out.tokens() if t.mark].count("transcription_extra") == 2

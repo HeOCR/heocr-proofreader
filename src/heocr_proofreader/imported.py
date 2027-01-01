@@ -289,13 +289,14 @@ def lost_place(text: PageText) -> bool:
 _NIQQUD = re.compile(r"[\u05b0-\u05bd\u05bf\u05c1\u05c2\u05c7]")
 
 
-def points_only(token: Token) -> bool:
-    """A pending soft mark on a word of Hebrew letters alone. Even attached punctuation warrants a look."""
+def points_only(token: Token, *, final_sign: bool = False) -> bool:
+    """Only the points differ. Check words ending in a sign separately against both local readings."""
     if (token.mark != "soft" or token.why != "transcription_small" or token.by == "user"
             or not _is_laid(token) or len(token.choices) < 2 or not token.text or token.text != token.choices[0].text):
         return False
     read = unicodedata.normalize("NFD", _read_there(token))
-    return (bool(re.fullmatch("[א-ת]+", token.text) and _NIQQUD.search(read))
+    pattern = "[א-ת]+[.,!?:;]" if final_sign else "[א-ת]+"
+    return (bool(re.fullmatch(pattern, token.text) and _NIQQUD.search(read))
             and _NIQQUD.sub("", read) == unicodedata.normalize("NFD", token.text))
 
 
@@ -305,17 +306,38 @@ def unpointed_page(text: PageText, typed: str) -> bool:
             and compared(text) and not lost_place(text))
 
 
-def skippable_points(text: PageText) -> set[str]:
+def skippable_points(text: PageText, *, final_sign: bool = False) -> set[str]:
     """Keep both sides of a doubled word and words beside a detached sign or gap."""
     words = list(text.tokens())
     skip = set()
     for i, token in enumerate(words):
-        if not points_only(token):
+        if not points_only(token, final_sign=final_sign):
             continue
         neighbours = words[max(i - 1, 0):i] + words[i + 1:i + 2]
         if all(_key(t.text) and _key(t.text) != _key(token.text) for t in neighbours):
             skip.add(token.id)
     return skip
+
+
+def confirmed_endings(text: PageText, readings: dict[str, Reading]) -> set[str]:
+    """Both local readers must put the same letters and the very same sign in this word's box."""
+    candidates = skippable_points(text, final_sign=True)
+    for name in ("heocr", "heocr-n2"):
+        reading = readings.get(name)
+        if (not candidates or name not in text.readings or not reading or reading.status != "ok"
+                or reading.reason or reading.family != "heocr" or reading.reader != name
+                or reading.page and reading.page != text.page):
+            return set()
+        seen = set()
+        for line in reading.lines:
+            for word in line.words:
+                if word.box:
+                    left, top, right, bottom = word.box
+                    # A detached sign can inherit a whole word. Reject narrow, sign-sized boxes.
+                    if right - left >= bottom - top > 0:
+                        seen.add((word.box, _NIQQUD.sub("", unicodedata.normalize("NFD", word.text))))
+        candidates = {t.id for t in text.tokens() if t.id in candidates and len(t.choices) == 2 and (t.box, t.text) in seen}
+    return candidates
 
 
 def _file_was_right(token: Token) -> bool:

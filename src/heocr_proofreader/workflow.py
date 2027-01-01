@@ -324,7 +324,8 @@ class Session:
             self.keep_unpointed = keep
             self._counts.clear()
 
-    def _points_view(self, record: Page, text: PageText, *, pointed: bool | None = None) -> tuple[PageText, bool]:
+    def _points_view(self, record: Page, text: PageText, *, pointed: bool | None = None,
+                     readings: dict[str, Reading] | None = None) -> tuple[PageText, bool]:
         """Only change what needs a look. Keep the stored comparison, repeats and undo snapshots untouched."""
         if record.state == "done" or not (imported.pointed(text) if pointed is None else pointed):
             return text, False
@@ -339,6 +340,11 @@ class Session:
             return text, False
         if not self.keep_unpointed:
             return text, True
+        if "heocr" in text.readings and "heocr-n2" in text.readings:
+            try:
+                skip.update(imported.confirmed_endings(text, self.store.readings(text.page) if readings is None else readings))
+            except (OSError, ValueError):
+                pass  # without both readings, keep checks on words ending in a sign
         lines = [replace(line, tokens=[replace(t, mark="") if t.id in skip else t for t in line.tokens])
                  for line in text.lines]
         return replace(text, lines=lines), True
@@ -452,12 +458,13 @@ class Session:
     def _page_view(self, record: Page, text: PageText | None, compact: bool, *, patch: dict | None = None) -> dict:
         page = record.id
         busy = [r for p, r in self._busy if p == page]
+        results = self.store.readings(page)
         readings = [{"reader": r.reader, "family": r.family, "status": r.status, "reason": r.reason,
-                     "cost_usd": r.cost_usd, "seconds": r.seconds} for r in self.store.readings(page).values()]
+                     "cost_usd": r.cost_usd, "seconds": r.seconds} for r in results.values()]
         pointed = bool(text and imported.pointed(text))
         offer = False
         if text and pointed:
-            text, offer = self._points_view(record, text, pointed=pointed)
+            text, offer = self._points_view(record, text, pointed=pointed, readings=results)
         if patch is not None and not self.keep_unpointed:
             rendered = {"patch": patch}
         else:

@@ -431,7 +431,37 @@ def _show_move(lost: list[Token], extra: list[Token], near: bool = False) -> Non
         extra[0].mark, extra[0].why = "soft", "transcription_moved"
 
 
-def _short_moves(text: PageText) -> None:
+def _between_lines(text: PageText, source: list[Token], before: Token, after: Token, edges: set[int]) -> bool:
+    """A whole short line read near the head or foot, but printed between two matched body lines."""
+    rows = {t.id: i for i, line in enumerate(text.lines) for t in line.tokens}
+    here = {rows[t.id] for t in source}
+    a, b = rows[before.id], rows[after.id]
+    if not here & edges or a >= b or max(here | {a, b}) - min(here | {a, b}) > 4:
+        return False
+    if any(text.lines[i].by == "user" or text.lines[i].kind not in ("text", "verse") for i in here | {a, b}):
+        return False
+    if {t.id for i in here for t in text.lines[i].tokens} != {t.id for t in source}:
+        return False
+    if not all(t.by == "draft" and not t.why and _key(t.text) and _key(t.text) == _key(_read_there(t))
+               for t in (before, after)):
+        return False
+    right, left = source
+    if not all(t.exact and t.box for t in (before, right, left, after)):
+        return False
+    x, y = right.box, left.box
+    overlap = min(x[3], y[3]) - max(x[1], y[1])
+    if not (y[0] < y[2] <= x[0] < x[2] and overlap >= .5 * min(x[3] - x[1], y[3] - y[1]) > 0
+            and before.box[3] <= min(x[1], y[1]) < max(x[3], y[3]) <= after.box[1]):
+        return False
+    # A line at the same height in a neighbouring column is not enough.
+    for i in (a, b):
+        boxes = [t.box for t in text.lines[i].tokens if t.exact and t.box and t.text and _read_there(t)]
+        if not boxes or max(box[2] for box in boxes) <= y[0] or min(box[0] for box in boxes) >= x[2]:
+            return False
+    return True
+
+
+def _short_moves(text: PageText, edges: set[int] | None = None) -> None:
     """Two words are too few for the loose comparison. Require real neighbours, unique on both sides,
     with all their letters and signs. Even a single typed vowel makes the points count too."""
     row = list(text.tokens())
@@ -474,7 +504,48 @@ def _short_moves(text: PageText) -> None:
         if a.why == b.why == "transcription_extra" and a is not typed[0] and b is not typed[-1]:
             source = sources.get((key(a.text), key(b.text)))
             if source and all(t.why == "transcription_missing" for t in source):
+                if edges is not None:
+                    at = typed.index(a)
+                    if not _between_lines(text, source, typed[at - 1], typed[at + 2], edges):
+                        continue
                 _show_move(source, [a, b])
+
+
+def move_places(text: PageText) -> dict[str, dict[str, list[str]]]:
+    """Recover both places from the saved choices. Only the window needs this, including for older books."""
+    if not any(t.why == "transcription_moved" for t in text.tokens()):
+        return {}
+    row = [t for line in text.lines if line.kind not in SKIP_KINDS for t in line.tokens if _is_laid(t)]
+    # _show_move leaves the printed words in empty slots and copies their boxes to the inserted words.
+    typed = [t for t in row if _put_in(t) and not _read_there(t)]
+    read = [t for t in row if not t.choices[0].text and _read_there(t) and not t.why]
+    seen = [(w.box, loose(_read_there(w))) for w in read]
+    places = {}
+    for start, token in enumerate(typed):
+        if token.why != "transcription_moved":
+            continue
+        group = [token]
+        for word in typed[start + 1:]:
+            if word.why:
+                break
+            group.append(word)
+        keys = [(w.box, loose(w.choices[0].text)) for w in group]
+        # A misread word may separate two parts of one move. The endpoints still
+        # identify both places. Unboxed copies need a unique full sequence.
+        matches = [i for i in range(len(read) - len(group) + 1)
+                   if seen[i:i + len(group)] == keys or len(group) == 2 and seen[i:i + 2] == keys[::-1]]
+        if len(matches) == 1:
+            start_at = matches[0]
+            source = read[start_at:start_at + len(group)]
+        elif all(key[0] and seen.count(key) == 1 for key in keys):
+            positions = [seen.index(key) for key in keys]
+            if positions != sorted(positions):
+                continue
+            source = [read[i] for i in positions]
+        else:
+            continue
+        places[token.id] = {"typed": [w.id for w in group], "read": [w.id for w in source]}
+    return places
 
 
 def _read_there(token: Token) -> str:
@@ -818,7 +889,12 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
             ti += 1
             line.tokens.insert(ti, token)
     _moved(text)
-    _heads(text, [li for li, _, _ in slots])
+    # Once an unmatched margin line becomes a running head its words no longer
+    # participate in the comparison. Check its position against the typed neighbours first.
+    edges = set(rows[:2] + rows[-2:])
+    if any(t.why == "transcription_missing" for i in edges for t in text.lines[i].tokens):
+        _short_moves(text, edges)
+    _heads(text, rows)
     _short_moves(text)
     _same_convention(text)
     _slashes(text, readings, marks)

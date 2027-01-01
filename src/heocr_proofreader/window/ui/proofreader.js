@@ -587,7 +587,7 @@ function showLineStarts(right) {
 function markScan(scroll = false) {
   const token = currentToken();
   const box = state.editor ? bandBox() ?? token?.box
-    : token?.box ?? (differencesShown() ? tokenLines.get(token?.id)?.box : null);
+    : (differencesShown() && token && moveBox(token.id)) || token?.box || (differencesShown() ? tokenLines.get(token?.id)?.box : null);
   const mark = $("scan-mark");
   const row = $("scan-row");
   const image = $("image");

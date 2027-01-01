@@ -147,6 +147,34 @@ function differenceContext(token, approximate) {
   return row;
 }
 
+// Frame the whole passage on a single baseline. On several lines, point to its start.
+function moveBox(id) {
+  const move = state.view?.moves?.[id];
+  if (!move) return null;
+  const boxes = move.typed.map(key => tokenById(key)?.box);
+  if (boxes.some(box => !box) || Math.max(...boxes.map(b => b[1])) >= Math.min(...boxes.map(b => b[3]))) return null;
+  return [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])),
+          Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))];
+}
+
+// The two original orders, including the empty scan slots left by a move.
+// A line number on the overlaid draft alone would describe neither position.
+function moveContext(ids, fromFile) {
+  const words = lines().filter(line => !state.view.in_picture?.includes(line.id)).flatMap(line => line.tokens)
+    .filter(word => word.choices?.[0]?.readers?.[0] === "transcript")
+    .map(word => ({id: word.id, text: (fromFile ? word.choices[0] : word.choices[1] ?? word.choices[0]).text}))
+    .filter(word => word.text);
+  const first = words.findIndex(word => word.id === ids[0]);
+  const end = words.findIndex(word => word.id === ids.at(-1)) + 1;
+  const row = el("p", "", "difference-context");
+  row.dir = "rtl";
+  const part = (a, b) => words.slice(Math.max(a, 0), b).map(word => word.text).join(" ");
+  const label = el("div", t(fromFile ? "diffTyped" : "diffReaderOrder"), "difference-head");
+  row.append(first > NEAR ? "… " : "", part(first - NEAR, first), " ",
+             bidiText(el("mark"), part(first, end)), " ", part(end, end + NEAR), end + NEAR < words.length ? " …" : "");
+  return [label, row];
+}
+
 function differenceFact(label, text, other) {
   const fact = el("span", "", "difference-fact");
   const value = el("bdi", text ? "" : "—");
@@ -236,14 +264,17 @@ function differenceCard(difference, index) {
   if (id === state.selected) card.setAttribute("aria-current", "true");
   const label = differenceKind(difference);
   const approximate = label === "diffNotRead";
-  const location = approximate ? t(label) : `${t("line", {number})} · ${t(label)}`;
+  const move = state.view.moves?.[id];
+  const location = move ? t("diffCheckOrder") : approximate ? t(label) : `${t("line", {number})} · ${t(label)}`;
   const head = el("p", `${index + 1} · ${location}`, "difference-head");
   if (!open) {
     const said = el("span", t({read: token.difference === "niqqud" ? "diffAnswerNiqqud" : "diffAnswerRead", typed: "diffAnswerTyped", other: "diffAnswerOther"}[given]), "difference-said");
     said.prepend(icon("check"));
     head.append(said);
   }
-  card.append(head, differenceContext(token, approximate || unread));
+  card.append(head);
+  if (move) card.append(...moveContext(move.typed, true), ...moveContext(move.read, false));
+  else card.append(differenceContext(token, approximate || unread));
   const row = el("div", "", "difference-row");
   const facts = el("div", "", "difference-facts");
   // Read elsewhere on the page: to take the scan's side here would only remove the word.
@@ -259,9 +290,9 @@ function differenceCard(difference, index) {
   }
   answers.append(unread
     ? answerButton("2", t("diffSkipLine"), false, () => answerDifference(id, {do: "remove", token: id}))
-    : answerButton("2", keep, given === "typed", () => answerDifference(id, typed && read
+    : answerButton("2", move ? t("diffKeepOrder") : keep, given === "typed", () => answerDifference(id, typed && read
       ? {do: "choose", token: id, choice_text: typed.text} : {do: "confirm", token: id})));
-  answers.append(answerButton("3", t("diffTakeOther"), given === "other", () => {
+  answers.append(answerButton("3", t(move ? "diffEditFirst" : "diffTakeOther"), given === "other", () => {
     state.selected = id;
     openOtherWord(id, token.text);
   }));

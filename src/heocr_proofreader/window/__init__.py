@@ -327,8 +327,12 @@ class Api:
                              "reader_family_count": view["reader_family_count"], "compared": view.get("compared", False)})
             return rows
 
-    def search(self, query: str, page: str | None = None, whole_words: bool = False, offset: int = 0) -> dict:
+    def search(self, query: str, page: str | None = None, whole_words: bool = False, offset: int = 0,
+               after: list[str] | None = None) -> dict:
         if not isinstance(query, str) or not isinstance(whole_words, bool) or type(offset) is not int or offset < 0:
+            return {"error": "bad_change"}
+        if after is not None and (not whole_words or offset or not isinstance(after, list) or len(after) != 2
+                                  or not all(isinstance(key, str) and key for key in after)):
             return {"error": "bad_change"}
         if page is None:
             self._read_for_search()
@@ -339,8 +343,10 @@ class Api:
             try:
                 if page is not None and page not in self._page_ids:
                     return {"error": "no_such_place"}
-                return self._search.find(query, self._page_ids if page is None else (page,),
-                                         self._session.page_view, whole_words=whole_words, offset=offset)
+                pages = self._page_ids if page is None else (page,)
+                if after is not None:
+                    return self._search.next_word(query, pages, self._session.page_view, *after)
+                return self._search.find(query, pages, self._session.page_view, whole_words=whole_words, offset=offset)
             except (OSError, ValueError):
                 return {"error": "unreadable"}
 

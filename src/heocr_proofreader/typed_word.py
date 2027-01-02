@@ -17,10 +17,10 @@ from __future__ import annotations
 import difflib
 import html
 import io
+import itertools
 import re
 import zipfile
 from dataclasses import dataclass, field
-from itertools import groupby
 
 PARTS = ("word/document.xml", "word/footnotes.xml")
 Place = tuple[int, int, int]
@@ -344,7 +344,7 @@ def raise_word(places: list[Place | None], raised: list[list[int]]) -> list[Edit
     """What raises letters of a typed word and changes nothing else, run by run. A letter with no place is left alone."""
     edits: list[Edit] = []
     for start, stop in raised:
-        for (part, node), group in groupby([p for p in places[start:stop] if p is not None], key=lambda p: p[:2]):
+        for (part, node), group in itertools.groupby([p for p in places[start:stop] if p is not None], key=lambda p: p[:2]):
             letters = [p[2] for p in group]
             edits += [(part, node, letters[0], letters[0], RAISE), (part, node, letters[-1] + 1, letters[-1] + 1, LOWER)]
     return edits

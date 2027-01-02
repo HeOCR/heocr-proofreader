@@ -21,8 +21,8 @@ from typing import Callable
 
 from heocr_proofreader import editing, imported, pictures, typed_pages, typed_word, typed_words
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
-from heocr_proofreader.export._benyehuda import mixed
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
+from heocr_proofreader.export._benyehuda import mixed
 from heocr_proofreader.export._verse import printed_rows
 from heocr_proofreader.model import Book, Page, PageText, Reading, Token, Weights, dump, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Progress, Reader
@@ -370,9 +370,9 @@ class Session:
         editing.apply_repeats(text, answers)
         if self.keep_unpointed:
             text, _ = self._points_view(record, text)
-        counts = {**editing.review_counts(text), "reader_family_count": text.reader_family_count, "compared": imported.compared(text),
-                  "notes": len(text.notes)}
+        counts = {**editing.review_counts(text), "reader_family_count": text.reader_family_count, "compared": imported.compared(text)}
         self._counts[page] = (stamp, done), keys, answers, counts
+        counts["notes"] = len(text.notes)  # the proofreader's own
         return counts
 
     def _answers_for(self, page: str, keys: frozenset) -> dict[str, tuple[str, str]]:

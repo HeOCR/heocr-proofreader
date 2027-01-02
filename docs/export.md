@@ -71,7 +71,9 @@ a list of the changes (page, line, typed, after proofreading, decided by).
 
 - Nothing but the changed letters is written. The XML is changed as text, not rebuilt, so styles, tables, right-to-left and
   bidi runs, footnotes, comments and namespaces stay byte for byte; a new letter goes into the run of the letter it replaces
-  or follows. Code: `typed_word.py`, `export/_changes.py`.
+  or follows. The numbers that Word itself puts before a list's paragraphs are compared with
+  the print but are no letters of the file: a correction to one is in the list of changes, and the window says that it is left to do in
+  Word. Code: `typed_word.py`, `typed_numbers.py`, `export/_changes.py`.
 - Settings → "Reviewing a typed file": the corrected file is the typed file itself (default) or a new Ben-Yehuda file; the
   list of changes is Word (default), CSV (UTF-8 with a byte-order mark, for Excel) or text.
 - It is saved like the other files: every button works meanwhile, the dialog shows how far it is, and **Cancel saving** leaves both

@@ -1341,7 +1341,8 @@ class Session:
     def review_changes(self, source: _ReviewExport | None = None) -> dict:
         """Where the proofread text differs from the typed transcription laid over it, word by word, page by page:
         {"rows": [{"page", "line", "typed", "text", "by"}], "edits": what makes the typed Word file say the same (None
-        when the transcription was not a Word file), "pages": pages compared, "undone": of them not yet done}.
+        when the transcription was not a Word file), "pages": pages compared, "undone": of them not yet done,
+        "unwritten": corrections to numbers that Word itself puts before a list's paragraphs, which no letter in the file can take}.
 
         ``source``: the pages as an export took them, so that its file and this list say the same."""
         with self._lock:
@@ -1352,7 +1353,7 @@ class Session:
             source = self._export_source(None, None, "layout")
         rows: list[dict] = []
         edits: list | None = [] if word_file else None
-        compared = undone = 0
+        compared = undone = unwritten = 0
         for number, page in enumerate(source.book().pages, 1):
             text = source.text(page)  # as the window shows it, with the choices repeated from other pages
             with self._lock:
@@ -1381,21 +1382,25 @@ class Session:
                     continue
                 paired = min(i2 - i1, j2 - j1)
                 for k in range(paired):
-                    edits += typed_word.word_edits(where[i1 + k], typed_now[i1 + k], final[j1 + k][0])
+                    made = typed_word.word_edits(where[i1 + k], typed_now[i1 + k], final[j1 + k][0])
+                    unwritten += not made and typed_now[i1 + k] != final[j1 + k][0]
+                    edits += made
                 for i in range(i1 + paired, i2):
-                    edits += typed_word.delete_word(where[i], spaces[i])
+                    made = typed_word.delete_word(where[i], spaces[i])
+                    unwritten += not made
+                    edits += made
                 if j1 + paired < j2:
                     last = i1 + paired - 1
                     edits += typed_word.insert_words(where[last] if last >= 0 else None,
                                                      where[i2] if i2 < len(where) else None,
                                                      [w for w, _, _ in final[j1 + paired:j2]])
         source.complete()
-        return {"rows": rows, "edits": edits, "pages": compared, "undone": undone}
+        return {"rows": rows, "edits": edits, "pages": compared, "undone": undone, "unwritten": unwritten}
 
     def export_typed(self, target: str | Path | None, changes: str | Path | None, list_format: str = "word",
                      labels: dict | None = None, *, rebuilt: bool = False, pictures: str = 'mark', progress: Callable[[float], None] | None = None) -> dict:
         """The typed Word file with the proofreader's corrections in it (every other byte kept; ``rebuilt``: a new Ben-Yehuda file
-        instead), and/or the list of changes as Word, CSV or text. {"rows", "pages", "undone"}. ``pictures`` and ``progress`` as in
+        instead), and/or the list of changes as Word, CSV or text. {"rows", "pages", "undone", "unwritten"}. ``pictures`` and ``progress`` as in
         ``export``."""
         rebuilt = rebuilt and target is not None
         with self._lock:
@@ -1416,7 +1421,8 @@ class Session:
         if changes is not None:
             self.parts.export.export_changes(found["rows"], Path(changes), list_format, title=self.store.book().title,
                                              labels=labels)
-        return {"rows": len(found["rows"]), "pages": found["pages"], "undone": found["undone"]}
+        return {"rows": len(found["rows"]), "pages": found["pages"], "undone": found["undone"],
+                "unwritten": 0 if rebuilt or target is None else found["unwritten"]}
 
     def _ocr_words(self, pages: list[str]) -> list[list[str]]:
         """Each page's words as heocr read them, running heads and page numbers left out; [] for a page not read."""

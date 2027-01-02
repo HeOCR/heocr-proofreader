@@ -12,7 +12,8 @@ A page that the typist started (a page break, a section that starts on a new pag
 Where Word itself happened to turn the page (``w:lastRenderedPageBreak``) says nothing about the scan, and is not read.
 
 What Word doesn't show is not read: hidden text, and words that a tracked change deleted or moved away. A text box is a
-paragraph of its own after the one it hangs on, which it does not cut in two.
+paragraph of its own after the one it hangs on, which it does not cut in two. The number that Word itself puts before a paragraph of a
+list (``typed_numbers``) is in the text, with no place: it is compared with the print, and never written into the file.
 """
 
 from __future__ import annotations
@@ -24,13 +25,15 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 
+from heocr_proofreader.typed_numbers import Numbering
+
 PARTS = ("word/document.xml", "word/footnotes.xml", "word/endnotes.xml")
 Place = tuple[int, int, int]
 Edit = tuple[int, int, int, int, str]  # part, node, from letter, to letter, new text
 
 _TAG = re.compile(r"<(/?)(w:p|w:t|w:r|w:tab|w:br|w:cr|w:noBreakHyphen|w:softHyphen|w:footnoteReference|w:footnote"
                   r"|w:endnoteReference|w:endnote|w:highlight|w:vanish|w:rStyle|w:pStyle|w:txbxContent|w:pageBreakBefore"
-                  r"|w:sectPr|w:type|mc:Fallback|w:del|w:moveFrom|w:rPrChange|w:pPrChange)(?=[\s/>])([^>]*?)(/?)>")
+                  r"|w:sectPr|w:type|w:numId|w:ilvl|mc:Fallback|w:del|w:moveFrom|w:rPrChange|w:pPrChange)(?=[\s/>])([^>]*?)(/?)>")
 _NOT_SHOWN = ("mc:Fallback", "w:del", "w:moveFrom", "w:rPrChange", "w:pPrChange")  # a second copy, or what a tracked change took away
 _STYLE = re.compile(r"<w:style\b([^>]*)>(.*?)</w:style>", re.S)
 _ATTR = re.compile(r'([\w:]+)="([^"]*)"')
@@ -83,6 +86,8 @@ def _scan(xml: str, part: int, on_text, on_tag) -> list[_Node]:
         closing, name, raw, empty = m.group(1), m.group(2), m.group(3), m.group(4)
         at = m.end()
         if name in _NOT_SHOWN:
+            if empty and not unseen and name in ("w:del", "w:moveFrom"):
+                on_tag("w:del", closing, raw, True)  # the end of this paragraph was taken away
             unseen += 0 if empty else (-1 if closing else 1)
             continue
         if name == "w:t" and not closing:
@@ -129,8 +134,11 @@ def _hidden_styles(xml: str) -> set[str]:
 class _Reader:
     """Builds text and places, paragraph by paragraph, the way ``read_word`` joins them."""
 
-    def __init__(self, hidden_styles: set[str] = frozenset()) -> None:
+    def __init__(self, hidden_styles: set[str] = frozenset(), numbering: Numbering | None = None) -> None:
         self.hidden_styles = hidden_styles
+        self.numbering = numbering
+        self.numbered: dict | None = None  # what Word goes by for this paragraph's number, until it is given one
+        self.lead = 0  # the letters of that number
         self.hidden = self.hidden_paragraph = False  # the run's and its paragraph's
         self.outside: list[tuple] = []  # the paragraphs that the text boxes now being read hang on
         self.here = 0  # the paragraph being read, or the next one
@@ -150,17 +158,34 @@ class _Reader:
         self.end()
         self.open = True
         self.hidden_paragraph = False
+        self.hidden = False
+        self.numbered, self.lead = {"style": "", "ident": None, "level": None}, 0
         self.paragraphs.append(([], [], False, False))
 
     def end(self) -> None:
         if self.open:
+            if self.numbered is not None and not self.hidden and not self.numbered.get("gone"):
+                self.number()  # an empty paragraph of a list has a number too
             self.paragraphs[self.here] = (self.letters, self.places, bool(self.first), bool(self.last))
             self.here = len(self.paragraphs)
         self.letters, self.places, self.first, self.last, self.yellow, self.open = [], [], None, None, False, False
+        self.numbered = None
+
+    def number(self) -> None:
+        """Put the number that Word shows before this paragraph, once what stands in it is known."""
+        asked, self.numbered = self.numbered, None
+        if self.numbering is None or asked is None or self.hidden_paragraph:
+            return
+        text = self.numbering.next(asked["style"], asked["ident"], asked["level"])
+        self.letters += text
+        self.places += [None] * len(text)
+        self.lead = len(self.letters)
 
     def add(self, text: str, place: Place | None) -> None:
         if not self.open:
             self.start()
+        if self.numbered is not None and text and text != "\f":  # a page that the typist started there comes before the number
+            self.number()
         for k, letter in enumerate(text):
             self.letters.append(letter)
             self.places.append((place[0], place[1], place[2] + k) if place else None)
@@ -169,14 +194,15 @@ class _Reader:
         """A text box begins or ends inside a run: its paragraphs come after the one it hangs on, which goes on behind it."""
         if not closing:
             self.outside.append((self.open, self.here, self.letters, self.places, self.first, self.last, self.yellow, self.blue,
-                                 self.in_mark, self.hidden, self.hidden_paragraph))
+                                 self.in_mark, self.hidden, self.hidden_paragraph, self.numbered, self.lead))
+            self.numbered = None
             self.letters, self.places, self.open, self.here = [], [], False, len(self.paragraphs)
             self.first = self.last = None
             self.yellow = self.blue = self.in_mark = self.hidden = self.hidden_paragraph = False
         elif self.outside:
             self.end()
             (self.open, here, self.letters, self.places, self.first, self.last, self.yellow, self.blue,
-             self.in_mark, self.hidden, self.hidden_paragraph) = self.outside.pop()
+             self.in_mark, self.hidden, self.hidden_paragraph, self.numbered, self.lead) = self.outside.pop()
             self.here = here if self.open else len(self.paragraphs)
 
     def text(self, node: _Node, where: tuple[int, int]) -> None:
@@ -189,7 +215,8 @@ class _Reader:
             self.last = self.yellow
             if self.blue and not self.in_mark:
                 lead = len(node.text) - len(node.text.lstrip())
-                self.marks.append((self.here, len(self.letters) - len(node.text) + lead))
+                at = len(self.letters) - len(node.text) + lead
+                self.marks.append((self.here, 0 if at == self.lead else at))  # the page starts with the number
             self.in_mark = self.blue
 
     def tag(self, name: str, closing: str, raw: str, empty: bool) -> None:
@@ -208,6 +235,18 @@ class _Reader:
             self.hidden = self.hidden or _attrs(raw).get("w:val") in self.hidden_styles
         elif name == "w:pStyle":
             self.hidden_paragraph = _attrs(raw).get("w:val") in self.hidden_styles
+            if self.numbered is not None:
+                self.numbered["style"] = _attrs(raw).get("w:val", "")
+        elif name in ("w:numId", "w:ilvl"):
+            if self.numbered is not None:
+                value = _attrs(raw).get("w:val", "")
+                if name == "w:numId":
+                    self.numbered["ident"] = value
+                elif value.isdigit():
+                    self.numbered["level"] = int(value)
+        elif name == "w:del":
+            if self.numbered is not None:
+                self.numbered["gone"] = True
         elif name == "w:txbxContent":
             if not empty:
                 self.box(closing)
@@ -287,13 +326,14 @@ def read(data: bytes) -> Typed:
             if archive.getinfo(PARTS[0]).flag_bits & 1:
                 raise ValueError("encrypted")
             xml = [archive.read(name).decode("utf-8") if name in names else "" for name in PARTS]
-            styles = archive.read("word/styles.xml").decode("utf-8") if "word/styles.xml" in names else ""
+            styles, numbering = (archive.read(name).decode("utf-8") if name in names else ""
+                                 for name in ("word/styles.xml", "word/numbering.xml"))
     except (zipfile.BadZipFile, UnicodeDecodeError, OSError, KeyError) as error:
         raise ValueError("unreadable") from error
     for part in xml:
         _check(part)
     hidden = _hidden_styles(styles)
-    body = _Reader(hidden)
+    body = _Reader(hidden, Numbering(numbering, styles) if numbering else None)
     references: list[tuple[int, int, tuple[int, str]]] = []  # paragraph, letter in it, the note's part and id
 
     def body_tag(name, closing, raw, empty):
@@ -302,6 +342,8 @@ def read(data: bytes) -> Typed:
                 return
             if not body.open:
                 body.start()
+            if body.numbered is not None:
+                body.number()
             references.append((body.here, len(body.letters), (1 if name == "w:footnoteReference" else 2, _attrs(raw).get("w:id", ""))))
         else:
             body.tag(name, closing, raw, empty)

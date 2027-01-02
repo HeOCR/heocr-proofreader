@@ -3327,6 +3327,7 @@ async function writeExport() {
     $("export-counts").hidden = $("export-ready").hidden = true;
     $("close-export").classList.add("primary");
     showMessage($("export-result"), "typedSaved", {rows: result.rows}, "check");
+    if (result.unwritten) $("export-result").append(el("span", " " + t("typedNumbersLeft", {count: result.unwritten})));
     $("pair-summary").hidden = true;
     const paths = $("export-path");
     paths.replaceChildren();

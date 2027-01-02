@@ -88,7 +88,7 @@ def loose(word: str) -> str:
 
 _DASHES = dict.fromkeys(map(ord, "־‐‑‒–—―−"), "-")
 _CONVENTION = {**_DASHES, **dict.fromkeys(map(ord, "״“”„‟″"), '"'), **dict.fromkeys(map(ord, "׳’‘‚‛′"), "'"), ord("…"): "...",
-               **dict.fromkeys(map(ord, "\u00ad\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"))}
+               **dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2060\u2066\u2067\u2068\u2069\ufeff"))}
 _TOGETHER = 4  # so many words at most are one word, or a few others, in the other text
 
 

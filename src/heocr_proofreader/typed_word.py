@@ -5,11 +5,14 @@ Nothing here parses the XML into a tree and writes it back, which would rename n
 the text. The XML is read and changed as text: everything that is not a changed letter (styles, tables, right-to-left and
 bidi runs, footnotes, comments, fields, namespaces) stays byte for byte, and only the changed ``<w:t>`` elements are written.
 
-A place is ``(part, node, letter)``: the part (0 the body, 1 the footnotes), the ``<w:t>`` element counted from 0 in that
+A place is ``(part, node, letter)``: the part (0 the body, 1 the footnotes, 2 the endnotes), the ``<w:t>`` element counted from 0 in that
 part, and the letter in its text. A letter that is not in a ``<w:t>`` (a paragraph break, a tab, a no-break hyphen) has no place.
 
 A page that the typist started (a page break, a section that starts on a new page, "page break before") is a form feed in the text.
 Where Word itself happened to turn the page (``w:lastRenderedPageBreak``) says nothing about the scan, and is not read.
+
+What Word doesn't show is not read: hidden text, and words that a tracked change deleted or moved away. A text box is a
+paragraph of its own after the one it hangs on, which it does not cut in two.
 """
 
 from __future__ import annotations
@@ -21,12 +24,15 @@ import re
 import zipfile
 from dataclasses import dataclass, field
 
-PARTS = ("word/document.xml", "word/footnotes.xml")
+PARTS = ("word/document.xml", "word/footnotes.xml", "word/endnotes.xml")
 Place = tuple[int, int, int]
 Edit = tuple[int, int, int, int, str]  # part, node, from letter, to letter, new text
 
-_TAG = re.compile(r"<(/?)(w:p|w:t|w:r|w:tab|w:br|w:cr|w:noBreakHyphen|w:softHyphen|w:footnoteReference|w:footnote|w:highlight"
-                  r"|w:pageBreakBefore|w:sectPr|w:type|mc:Fallback)(?=[\s/>])([^>]*?)(/?)>")
+_TAG = re.compile(r"<(/?)(w:p|w:t|w:r|w:tab|w:br|w:cr|w:noBreakHyphen|w:softHyphen|w:footnoteReference|w:footnote"
+                  r"|w:endnoteReference|w:endnote|w:highlight|w:vanish|w:rStyle|w:pStyle|w:txbxContent|w:pageBreakBefore"
+                  r"|w:sectPr|w:type|mc:Fallback|w:del|w:moveFrom|w:rPrChange|w:pPrChange)(?=[\s/>])([^>]*?)(/?)>")
+_NOT_SHOWN = ("mc:Fallback", "w:del", "w:moveFrom", "w:rPrChange", "w:pPrChange")  # a second copy, or what a tracked change took away
+_STYLE = re.compile(r"<w:style\b([^>]*)>(.*?)</w:style>", re.S)
 _ATTR = re.compile(r'([\w:]+)="([^"]*)"')
 _NOTE_KINDS = ("separator", "continuationSeparator", "continuationNotice")
 _SIMPLE = {"w:tab": "\t", "w:cr": "\n", "w:noBreakHyphen": "\u2011", "w:softHyphen": "\u00ad"}
@@ -42,7 +48,7 @@ class Note:
 @dataclass
 class Typed:
     """The body text, paragraphs apart by a blank line as ``window.word.read_word`` gives it, with a place for each letter;
-    and the footnotes, each with where it is referred to."""
+    and the footnotes and endnotes, each with where it is referred to."""
 
     text: str
     places: list[Place | None]
@@ -69,15 +75,15 @@ def _check(xml: str) -> None:
 
 
 def _scan(xml: str, part: int, on_text, on_tag) -> list[_Node]:
-    """Every ``<w:t>`` in order (those in a ``mc:Fallback`` copy too, which are counted but not read)."""
+    """Every ``<w:t>`` in order (those that Word doesn't show too, which are counted but not read)."""
     nodes: list[_Node] = []
-    fallback = 0
+    unseen = 0
     at = 0
     while (m := _TAG.search(xml, at)) is not None:
         closing, name, raw, empty = m.group(1), m.group(2), m.group(3), m.group(4)
         at = m.end()
-        if name == "mc:Fallback":
-            fallback += 0 if empty else (-1 if closing else 1)
+        if name in _NOT_SHOWN:
+            unseen += 0 if empty else (-1 if closing else 1)
             continue
         if name == "w:t" and not closing:
             if empty:
@@ -87,18 +93,47 @@ def _scan(xml: str, part: int, on_text, on_tag) -> list[_Node]:
                 node = _Node(m.end(), end, m.start(), m.end(), html.unescape(xml[m.end():end]))
                 at = end + len("</w:t>")
             nodes.append(node)
-            if not fallback:
+            if not unseen:
                 on_text(node, (part, len(nodes) - 1))
             continue
-        if not fallback:
+        if not unseen:
             on_tag(name, closing, raw, bool(empty))
     return nodes
+
+
+def _on(raw: str) -> bool:
+    return _attrs(raw).get("w:val", "1") not in ("0", "false", "off")
+
+
+def _hidden_styles(xml: str) -> set[str]:
+    """The styles whose text is hidden, those based on them included."""
+    own: dict[str, bool | None] = {}
+    parent: dict[str, str] = {}
+    for m in _STYLE.finditer(xml):
+        ident = _attrs(m.group(1)).get("w:styleId", "")
+        found = re.search(r"<w:vanish(?=[\s/>])([^>]*)>", m.group(2))
+        own[ident] = _on(found.group(1)) if found else None
+        if based := re.search(r"<w:basedOn\b([^>]*)>", m.group(2)):
+            parent[ident] = _attrs(based.group(1)).get("w:val", "")
+    hidden = set()
+    for ident in own:
+        at, seen = ident, set()
+        while own.get(at) is None and at in parent and at not in seen:
+            seen.add(at)
+            at = parent[at]
+        if own.get(at):
+            hidden.add(ident)
+    return hidden
 
 
 class _Reader:
     """Builds text and places, paragraph by paragraph, the way ``read_word`` joins them."""
 
-    def __init__(self) -> None:
+    def __init__(self, hidden_styles: set[str] = frozenset()) -> None:
+        self.hidden_styles = hidden_styles
+        self.hidden = self.hidden_paragraph = False  # the run's and its paragraph's
+        self.outside: list[tuple] = []  # the paragraphs that the text boxes now being read hang on
+        self.here = 0  # the paragraph being read, or the next one
         self.paragraphs: list[tuple[list[str], list[Place | None], bool, bool]] = []
         self.letters: list[str] = []
         self.places: list[Place | None] = []
@@ -114,10 +149,13 @@ class _Reader:
     def start(self) -> None:
         self.end()
         self.open = True
+        self.hidden_paragraph = False
+        self.paragraphs.append(([], [], False, False))
 
     def end(self) -> None:
         if self.open:
-            self.paragraphs.append((self.letters, self.places, bool(self.first), bool(self.last)))
+            self.paragraphs[self.here] = (self.letters, self.places, bool(self.first), bool(self.last))
+            self.here = len(self.paragraphs)
         self.letters, self.places, self.first, self.last, self.yellow, self.open = [], [], None, None, False, False
 
     def add(self, text: str, place: Place | None) -> None:
@@ -127,7 +165,23 @@ class _Reader:
             self.letters.append(letter)
             self.places.append((place[0], place[1], place[2] + k) if place else None)
 
+    def box(self, closing: str) -> None:
+        """A text box begins or ends inside a run: its paragraphs come after the one it hangs on, which goes on behind it."""
+        if not closing:
+            self.outside.append((self.open, self.here, self.letters, self.places, self.first, self.last, self.yellow, self.blue,
+                                 self.in_mark, self.hidden, self.hidden_paragraph))
+            self.letters, self.places, self.open, self.here = [], [], False, len(self.paragraphs)
+            self.first = self.last = None
+            self.yellow = self.blue = self.in_mark = self.hidden = self.hidden_paragraph = False
+        elif self.outside:
+            self.end()
+            (self.open, here, self.letters, self.places, self.first, self.last, self.yellow, self.blue,
+             self.in_mark, self.hidden, self.hidden_paragraph) = self.outside.pop()
+            self.here = here if self.open else len(self.paragraphs)
+
     def text(self, node: _Node, where: tuple[int, int]) -> None:
+        if self.hidden or self.hidden_paragraph:
+            return
         self.add(node.text, (*where, 0))
         if node.text.strip():
             if self.first is None:
@@ -135,7 +189,7 @@ class _Reader:
             self.last = self.yellow
             if self.blue and not self.in_mark:
                 lead = len(node.text) - len(node.text.lstrip())
-                self.marks.append((len(self.paragraphs), len(self.letters) - len(node.text) + lead))
+                self.marks.append((self.here, len(self.letters) - len(node.text) + lead))
             self.in_mark = self.blue
 
     def tag(self, name: str, closing: str, raw: str, empty: bool) -> None:
@@ -147,7 +201,18 @@ class _Reader:
                 if empty:
                     self.end()
         elif name == "w:r" and not closing:
-            self.yellow = self.blue = False
+            self.yellow = self.blue = self.hidden = False
+        elif name == "w:vanish":
+            self.hidden = _on(raw)
+        elif name == "w:rStyle":
+            self.hidden = self.hidden or _attrs(raw).get("w:val") in self.hidden_styles
+        elif name == "w:pStyle":
+            self.hidden_paragraph = _attrs(raw).get("w:val") in self.hidden_styles
+        elif name == "w:txbxContent":
+            if not empty:
+                self.box(closing)
+        elif (self.hidden or self.hidden_paragraph) and name in ("w:br", *_SIMPLE):
+            pass
         elif name == "w:highlight":
             colour = _attrs(raw).get("w:val")
             self.yellow, self.blue = colour == "yellow", colour == "cyan"
@@ -155,13 +220,13 @@ class _Reader:
             if not empty:
                 self.in_section += -1 if closing else 1
             if not closing and self.in_section == (0 if empty else 1):  # not the older one kept in a tracked change
-                self.sections.append([len(self.paragraphs), "nextPage"])
+                self.sections.append([self.here, "nextPage"])
         elif name == "w:type":
             if self.in_section == 1:
                 self.sections[-1][1] = _attrs(raw).get("w:val", "nextPage")
         elif name == "w:pageBreakBefore":
-            if self.open and _attrs(raw).get("w:val", "1") not in ("0", "false", "off"):
-                self.new_page.add(len(self.paragraphs))
+            if self.open and _on(raw):
+                self.new_page.add(self.here)
         elif name == "w:br":
             self.add("\f" if _attrs(raw).get("w:type") == "page" else "\n", None)
         elif name in _SIMPLE and not ("w:val" in _attrs(raw) or "w:pos" in _attrs(raw)):  # not a tab stop
@@ -188,6 +253,30 @@ class _Reader:
         return "".join(letters), places, starts
 
 
+def _read_notes(xml: str, part: int, hidden: set[str]) -> dict[tuple[int, str], tuple[str, list[Place | None]]]:
+    """The footnotes or the endnotes: (part, id) -> a note's text and its places."""
+    found = {}
+    ident, reader = "", None
+
+    def tag(name, closing, raw, empty):
+        nonlocal ident, reader
+        if name in ("w:footnote", "w:endnote"):
+            if reader is not None and (closing or empty):
+                found[part, ident] = reader.joined(glue=False, apart="\n")[:2]
+                reader = None
+            elif not closing and _attrs(raw).get("w:type") not in _NOTE_KINDS:
+                ident, reader = _attrs(raw).get("w:id", ""), _Reader(hidden)
+        elif reader is not None:
+            reader.tag(name, closing, raw, empty)
+
+    def text(node, where):
+        if reader is not None:
+            reader.text(node, where)
+
+    _scan(xml, part, text, tag)
+    return found
+
+
 def read(data: bytes) -> Typed:
     """The typed file's text with the place of every letter. Raises ValueError when it is not a readable Word file."""
     try:
@@ -198,42 +287,31 @@ def read(data: bytes) -> Typed:
             if archive.getinfo(PARTS[0]).flag_bits & 1:
                 raise ValueError("encrypted")
             xml = [archive.read(name).decode("utf-8") if name in names else "" for name in PARTS]
+            styles = archive.read("word/styles.xml").decode("utf-8") if "word/styles.xml" in names else ""
     except (zipfile.BadZipFile, UnicodeDecodeError, OSError, KeyError) as error:
         raise ValueError("unreadable") from error
     for part in xml:
         _check(part)
-    body = _Reader()
-    references: list[tuple[int, int, str]] = []  # paragraph, letter in it, the note's id
+    hidden = _hidden_styles(styles)
+    body = _Reader(hidden)
+    references: list[tuple[int, int, tuple[int, str]]] = []  # paragraph, letter in it, the note's part and id
 
     def body_tag(name, closing, raw, empty):
-        if name == "w:footnoteReference":
+        if name in ("w:footnoteReference", "w:endnoteReference"):
+            if body.hidden or body.hidden_paragraph:
+                return
             if not body.open:
                 body.start()
-            references.append((len(body.paragraphs), len(body.letters), _attrs(raw).get("w:id", "")))
+            references.append((body.here, len(body.letters), (1 if name == "w:footnoteReference" else 2, _attrs(raw).get("w:id", ""))))
         else:
             body.tag(name, closing, raw, empty)
 
     _scan(xml[0], 0, body.text, body_tag)
     text, places, starts = body.joined()
-    found: dict[str, tuple[str, list[Place | None]]] = {}
-    if xml[1]:
-        current: list = [None, None]  # the note's id and its reader
-
-        def note_tag(name, closing, raw, empty):
-            if name == "w:footnote":
-                if current[1] is not None and (closing or empty):
-                    found[current[0]] = current[1].joined(glue=False, apart="\n")[:2]
-                    current[0] = current[1] = None
-                elif not closing and _attrs(raw).get("w:type") not in _NOTE_KINDS:
-                    current[0], current[1] = _attrs(raw).get("w:id", ""), _Reader()
-            elif current[1] is not None:
-                current[1].tag(name, closing, raw, empty)
-
-        def note_text(node, where):
-            if current[1] is not None:
-                current[1].text(node, where)
-
-        _scan(xml[1], 1, note_text, note_tag)
+    found: dict[tuple[int, str], tuple[str, list[Place | None]]] = {}
+    for part in (1, 2):
+        if xml[part]:
+            found |= _read_notes(xml[part], part, hidden)
     notes = [Note(starts[paragraph] + letter, *found[ident]) for paragraph, letter, ident in references
              if ident in found and paragraph < len(starts)]
     return Typed(text, places, notes, [starts[paragraph] + letter for paragraph, letter in body.marks])

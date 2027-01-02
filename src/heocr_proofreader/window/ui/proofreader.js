@@ -260,7 +260,9 @@ function updatePageStatus(view) {
   splitLabel.dataset.t = twoPages ? "splitTwoPages" : "splitScan";
   splitLabel.textContent = t(splitLabel.dataset.t);
   $("split").classList.toggle("suggested", twoPages);
-  $("two-pages").hidden = !twoPages;
+  const asked = twoPages ? onePageAnswers(state.book.pages, view.page) : 0;
+  $("two-pages").hidden = !twoPages || asked >= ONE_PAGE_ANSWERS;
+  $("two-pages-last").hidden = asked !== ONE_PAGE_ANSWERS - 1;
   drawReviewStatus();
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, compared: view.compared, reader_family_count: families};
@@ -2283,6 +2285,9 @@ function drawCurrentKind(kind) {
   for (const control of $("line-kind-buttons").children) {
     control.setAttribute("aria-pressed", String(control.dataset.kind === kind));
   }
+  const topic = {verse: "verse", footnote: "footnotes", caption: "pictures"}[kind];
+  $("kind-help").hidden = !topic;
+  if (topic) $("kind-help").dataset.help = topic;
 }
 
 function drawKindSelection() {
@@ -3271,6 +3276,7 @@ function showExportKind() {
   $("export-range").hidden = kind === "typed";  // the typed file is given back whole
   const hint = {ready: "exportHintReady", by: "exportHintBy", text: "exportHintText", textby: "exportHintText"}[kind];
   $("export-kind-hint").textContent = hint ? t(hint) : "";
+  $("export-help").hidden = !["by", "textby"].includes(kind);
   drawUnread();
 }
 $("more-save").onclick = () => {

@@ -66,7 +66,7 @@
     "skip": "הבא לבדיקה",
     "done": "קראתי את העמוד",
     "scan": "סריקה",
-    "transcription": "תמלול",
+    "textPane": "תמלול",
     "divider": "רוחב הסריקה",
     "zoomOut": "הקטנת סריקה",
     "zoomIn": "הגדלת סריקה",
@@ -849,7 +849,9 @@
     "helpNone": "לא נמצא נושא כזה. נסו מילה אחרת.",
     "helpKeys": "קיצורי מקשים",
     "helpHow": "איך עושים את זה?",
+    "helpProblem": "מה אפשר לנסות?",
     "twoPagesNotice": "לפני שמתחילים לתקן: נראה שבסריקה הזאת יש שני עמודים. כדאי לחתוך אותה עכשיו, כי אחרי התיקון הראשון אי אפשר.",
+    "twoPagesLast": "אם גם זה עמוד אחד, לא נשאל שוב בספר הזה. הכפתור שמעל הסריקה יישאר.",
     "twoPagesCut": "חיתוך לשני עמודים",
     "twoPagesOne": "זה עמוד אחד"
   },
@@ -920,7 +922,7 @@
     "skip": "Next place to check",
     "done": "I've read this page",
     "scan": "Scan",
-    "transcription": "Transcription",
+    "textPane": "Transcription",
     "divider": "Scan pane width",
     "zoomOut": "Zoom out",
     "zoomIn": "Zoom in",
@@ -1703,7 +1705,9 @@
     "helpNone": "No such topic. Try another word.",
     "helpKeys": "Keyboard shortcuts",
     "helpHow": "How do I do that?",
+    "helpProblem": "What can I try?",
     "twoPagesNotice": "Before you start correcting: this scan looks like two pages. Cut it now, because after the first correction you can't.",
+    "twoPagesLast": "If this is one page too, we won't ask again in this book. The button above the scan stays.",
     "twoPagesCut": "Cut into two pages",
     "twoPagesOne": "This is one page"
   }

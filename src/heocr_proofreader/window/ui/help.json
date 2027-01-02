@@ -23,5 +23,273 @@
       ],
       "more": "Is the scan lying on its side? Press “{turn}” first. Is it one wide page? Press “{keepWhole}”."
     }
+  },
+  {
+    "id": "frames",
+    "he": {
+      "title": "טקסט במסגרת",
+      "find": "מסגרות ריבוע תיבה קופסה גבול מוקף",
+      "lead": "מסגרת מודפסת שלמה סביב טקסט מזוהה בדרך כלל לבד, והיא מופיעה רק בקובץ ה־Word בפורמט פרויקט בן־יהודה. מסמנים בעצמכם רק מסגרת שחסרה בקובץ.",
+      "steps": [
+        "לוחצים על „{selectLines}” מעל הטקסט.",
+        "לוחצים על המספרים של כל השורות שבתוך המסגרת, ברצף ובלי לדלג.",
+        "ליד „{wordFrame}” בוחרים איך השורות מיושרות: „{frameRight}”, „{frameCenter}” או „{frameBoth}”.",
+        "לוחצים על „{frameAdd}”. בחלון יופיע קו סביב השורות."
+      ],
+      "more": "רק הכותרת שבמסגרת ממורכזת? אחרי שהוספתם את המסגרת, בוחרים רק את שורת הכותרת, בוחרים „{frameCenter}” ולוחצים שוב על „{frameAdd}”. כדי להוריד את הסימון, בוחרים את השורות ולוחצים על „{frameClear}”."
+    },
+    "en": {
+      "title": "Text in a frame",
+      "find": "box border boxed rectangle",
+      "lead": "A complete printed frame around text is usually found by itself, and it shows only in the Word file in the Project Ben-Yehuda format. Mark a frame yourself only when it is missing from that file.",
+      "steps": [
+        "Press “{selectLines}” above the text.",
+        "Press the numbers of all the lines inside the frame, one after the other, without skipping any.",
+        "Beside “{wordFrame}”, choose how the lines are aligned: “{frameRight}”, “{frameCenter}” or “{frameBoth}”.",
+        "Press “{frameAdd}”. A line appears around them in the window."
+      ],
+      "more": "Is only the title in the frame centred? After adding the frame, select just the title’s line, choose “{frameCenter}” and press “{frameAdd}” again. To take the marking off, select the lines and press “{frameClear}”."
+    }
+  },
+  {
+    "id": "pictures",
+    "he": {
+      "title": "תמונה והכיתוב שלה",
+      "find": "ציור איור צילום מפה תמונות כיתוב כותרת",
+      "lead": "מסמנים איפה התמונה, ומסמנים את השורה שמתחתיה ככיתוב. כך שתיהן יישארו יחד בקובץ.",
+      "steps": [
+        "לוחצים על „{markPictures}” מעל הסריקה. מסגרת מקווקוות מסביב לתמונה? התוכנה כבר מצאה אותה ואין צורך לסמן.",
+        "לא נמצאה? גוררים על הסריקה מפינה לפינה. את הכיתוב משאירים מחוץ לסימון, כי טקסט שבתוכו לא נכנס לקובץ.",
+        "לוחצים על „{picturesReady}”.",
+        "לוחצים על המספר של שורת הכיתוב ובוחרים „{caption}”. בכיתוב של כמה שורות עושים את זה לכל שורה."
+      ],
+      "more": "התוכנה סימנה כתם או קישוט? לוחצים על ה־× שעל הסימון, „{notPicture}”. אם התמונה עצמה תיכנס לקובץ או רק סימן במקומה, בוחרים בזמן הייצוא."
+    },
+    "en": {
+      "title": "A picture and its caption",
+      "find": "drawing photo illustration map figure image",
+      "lead": "Mark where the picture is, and mark the line under it as a caption. That keeps the two together in the file.",
+      "steps": [
+        "Press “{markPictures}” above the scan. Is there a dashed box around the picture? The app has found it, and there is nothing to mark.",
+        "Not found? Drag on the scan from corner to corner. Leave the caption outside the box, because text inside it does not go into the file.",
+        "Press “{picturesReady}”.",
+        "Press the number of the caption’s line and choose “{caption}”. If the caption has several lines, do this for each one."
+      ],
+      "more": "Did the app mark a stain or an ornament? Press the × on the box, “{notPicture}”. Whether the file gets the picture itself or only a mark in its place is chosen when you export."
+    }
+  },
+  {
+    "id": "ben-yehuda",
+    "he": {
+      "title": "ייצוא לפרויקט בן־יהודה",
+      "find": "בן יהודה וורד word שמירה קובץ פביי לשלוח",
+      "lead": "הקובץ נבנה לפי הכללים של פרויקט בן־יהודה: בלי כותרות רצות ומספרי עמוד, ועם הערות שוליים אמיתיות.",
+      "steps": [
+        "בתפריט „{bookMenu}” (שלוש הנקודות) בוחרים „{exportDocument}”.",
+        "ב„{exportKind}” בוחרים „{exportKindBy}”.",
+        "ב„{exportPages}” אפשר לדלג על השער ועל עמודים שלא שייכים ליצירה.",
+        "ב„{exportPictures}” בוחרים: „{exportPicturesMark}”, „{exportPicturesCut}” או „{exportPicturesNone}”.",
+        "לוחצים על „{chooseWordFile}”, בוחרים איפה לשמור ועוברים על הקובץ לפני ששולחים."
+      ],
+      "more": "החלון מראה כמה עמודים עוד לא הושלמו. אפשר לשמור גם באמצע העבודה ולשמור שוב בסוף. בקובץ, אותיות וסימנים חריגים מודגשים בצהוב כדי שתבדקו אותם."
+    },
+    "en": {
+      "title": "Export for Ben-Yehuda",
+      "find": "ben yehuda word save file send",
+      "lead": "The file follows the rules of Project Ben-Yehuda: no running heads or page numbers, and real footnotes.",
+      "steps": [
+        "In the “{bookMenu}” menu (the three dots), choose “{exportDocument}”.",
+        "Under “{exportKind}”, choose “{exportKindBy}”.",
+        "Under “{exportPages}” you can skip the title page and pages that are not part of the work.",
+        "Under “{exportPictures}”, choose “{exportPicturesMark}”, “{exportPicturesCut}” or “{exportPicturesNone}”.",
+        "Press “{chooseWordFile}”, pick a place, and look through the file before you send it."
+      ],
+      "more": "The window shows how many pages are not finished yet. You can save in the middle of the work and again at the end. In the file, unusual letters and signs are highlighted in yellow for you to check."
+    }
+  },
+  {
+    "id": "footnotes",
+    "he": {
+      "title": "הערות שוליים",
+      "find": "הערה הערות תחתית מספר קטן עילי כוכבית",
+      "lead": "הערה מודפסת הופכת להערת שוליים אמיתית ב־Word כשהסימן שלה בטקסט והסימן שבתחתית העמוד זהים.",
+      "steps": [
+        "לוחצים על המספר של שורת ההערה בתחתית העמוד ובוחרים „{footnote}”. בהערה של כמה שורות עושים את זה לכל שורה.",
+        "בודקים שבטקסט, צמוד למילה, מופיע אותו מספר שמופיע בתחילת ההערה.",
+        "המספר חסר בטקסט? לוחצים על המילה, לוחצים על „{markRaised}” וכותבים את המספר בין הסוגריים.",
+        "שומרים ב־Word ובודקים שההערה נמצאת במקומה."
+      ],
+      "more": "אותו מספר מופיע פעמיים באותו עמוד? התוכנה לא מנחשת, וההערה נשארת כטקסט רגיל במקום שבו הודפסה. הערה שלכם לעצמכם או לעורכים כותבים ב„{wordNote}” או ב„{pageNote}”."
+    },
+    "en": {
+      "title": "Footnotes",
+      "find": "note notes bottom small number raised asterisk",
+      "lead": "A printed note becomes a real Word footnote when its mark in the text and its mark at the foot of the page are the same.",
+      "steps": [
+        "Press the number of the note’s line at the foot of the page and choose “{footnote}”. If the note has several lines, do this for each one.",
+        "Check that the text has the same number, right after the word, as the one that opens the note.",
+        "Is the number missing from the text? Press the word, press “{markRaised}” and type the number between the braces.",
+        "Save to Word and check that the note is in its place."
+      ],
+      "more": "Does one number appear twice on a page? The app does not guess, and the note stays as ordinary text where it was printed. Your own remarks, for yourself or the editors, go in “{wordNote}” or “{pageNote}”."
+    }
+  },
+  {
+    "id": "stains",
+    "he": {
+      "title": "כתמים וסימנים מיותרים",
+      "find": "כתם לכלוך חותמת קשקוש מיותר למחוק שורה ריקה עמוד ריק",
+      "lead": "מוחקים רק מה שלא מודפס בספר. הסריקה עצמה לא משתנה.",
+      "steps": [
+        "כתם שנקרא כמילה: לוחצים על המילה ואז על „{removeWord}”.",
+        "כתם שנקרא כשורה שלמה: לוחצים על מספר השורה ואז על „{deleteLine}”.",
+        "התוכנה סימנה מקום שלא נקרא, ואין בו טקסט: לוחצים עליו ואז על „{dismissUnread}”.",
+        "העמוד כולו ריק: לוחצים על „{confirmBlank}”."
+      ],
+      "more": "מחקתם בטעות? „{undo}” מחזיר. כתם שמסתיר חלק ממילה לא מוחקים: מתקנים את המילה, ואם אי אפשר לקרוא אותה, כותבים על כך ב„{wordNote}”."
+    },
+    "en": {
+      "title": "Stains and stray marks",
+      "find": "stain dirt stamp scribble smudge remove delete blank empty",
+      "lead": "Delete only what is not printed in the book. The scan itself does not change.",
+      "steps": [
+        "A stain read as a word: press the word, then “{removeWord}”.",
+        "A stain read as a whole line: press the line’s number, then “{deleteLine}”.",
+        "The app marked an unread place that has no text: press it, then “{dismissUnread}”.",
+        "The whole page is blank: press “{confirmBlank}”."
+      ],
+      "more": "Deleted something by mistake? “{undo}” brings it back. Don’t delete a word that a stain partly hides: correct it, and if it can’t be read, say so in a “{wordNote}”."
+    }
+  },
+  {
+    "id": "split-word",
+    "he": {
+      "title": "מילה שנחתכה בין שורות",
+      "find": "מקף חצי מילה סוף שורה חיבור חלוקה",
+      "lead": "משאירים את שני החצאים כמו בדפוס. בשמירה התוכנה מחברת אותם למילה אחת.",
+      "steps": [
+        "בודקים שהחצי הראשון נמצא בסוף השורה, עם המקף שלו.",
+        "המקף חסר? לוחצים על חצי המילה ומוסיפים אותו.",
+        "את החצי השני משאירים בתחילת השורה הבאה."
+      ],
+      "more": "שם או מילה נדירה? כדאי לבדוק בקובץ ששמרתם שהחיבור נכון. שורה מודפסת אחת שהתוכנה חילקה לשתיים מחברים כך: לוחצים על מספר השורה הראשונה, פותחים „{lineStructure}” ולוחצים על „{joinNext}”."
+    },
+    "en": {
+      "title": "A word split between lines",
+      "find": "hyphen half word end of line join break",
+      "lead": "Leave the two halves as they are printed. When you save, the app joins them into one word.",
+      "steps": [
+        "Check that the first half is at the end of its line, with its hyphen.",
+        "Is the hyphen missing? Press the half word and add it.",
+        "Leave the second half at the start of the next line."
+      ],
+      "more": "A name or a rare word? Check in the saved file that it was joined correctly. To join one printed line that the app cut in two, press the number of the first line, open “{lineStructure}” and press “{joinNext}”."
+    }
+  },
+  {
+    "id": "verse",
+    "he": {
+      "title": "שירה",
+      "find": "שיר שירים בית בתים חרוז פזמון מחזה",
+      "lead": "מסמנים את שורות השיר כשירה, וכל שורה תישאר שורה גם בקובץ.",
+      "steps": [
+        "לוחצים על „{selectLines}” מעל הטקסט.",
+        "לוחצים על המספרים של כל שורות השיר, בלי השם שלו.",
+        "בוחרים „{verse}”.",
+        "מכבים את „{selectLines}”. לוחצים על מספר השורה הראשונה של כל בית ומסמנים „{paragraph}”, אם לא סומן כבר."
+      ],
+      "more": "את שם השיר מסמנים „{heading}”. סימנתם שורה בטעות? בוחרים לה „{text}”."
+    },
+    "en": {
+      "title": "Verse",
+      "find": "poem poetry stanza song rhyme play",
+      "lead": "Mark the poem’s lines as verse, and each of them stays a line of its own in the file.",
+      "steps": [
+        "Press “{selectLines}” above the text.",
+        "Press the numbers of all the poem’s lines, without its title.",
+        "Choose “{verse}”.",
+        "Turn “{selectLines}” off. Press the number of the first line of each stanza and tick “{paragraph}”, if it is not ticked yet."
+      ],
+      "more": "Mark the poem’s title as “{heading}”. Marked a line by mistake? Choose “{text}” for it."
+    }
+  },
+  {
+    "id": "search",
+    "he": {
+      "title": "חיפוש והחלפה",
+      "find": "למצוא מצא החלף כל המופעים טעות חוזרת מעבר לעמוד",
+      "lead": "מתאים לטעות שחוזרת בספר. לפני שמחליפים הכול, כדאי לבדוק כמה תוצאות מול הסריקה.",
+      "steps": [
+        "לוחצים על מספר העמוד בראש החלון, או על Ctrl+F (ב־Mac: ⌘F).",
+        "כותבים מה לחפש, בוחרים „{thisPage}” או „{wholeBook}” ולוחצים על „{search}”.",
+        "לוחצים על תוצאה כדי לראות אותה בעמוד, ליד הסריקה.",
+        "כותבים ב„{replacementWord}” את הנוסח הנכון, ולוחצים על „{replaceWord}” ליד תוצאה אחת או על „{replaceAllWords}”."
+      ],
+      "more": "החיפוש מוצא רק טקסט שכבר נקרא, ורק ביטוי שנמצא כולו בשורה אחת. אחרי החלפה בכל הספר, „{undo}” מבטל רק בעמוד שבו אתם נמצאים."
+    },
+    "en": {
+      "title": "Search and replace",
+      "find": "find change all repeated mistake go to page",
+      "lead": "Good for a mistake that repeats in the book. Before you replace everything, check a few results against the scan.",
+      "steps": [
+        "Press the page number at the top of the window, or Ctrl+F (⌘F on a Mac).",
+        "Type what to look for, choose “{thisPage}” or “{wholeBook}” and press “{search}”.",
+        "Press a result to see it on its page, beside the scan.",
+        "Type the right wording under “{replacementWord}”, and press “{replaceWord}” beside one result or “{replaceAllWords}”."
+      ],
+      "more": "The search finds only text that was already read, and only a phrase that stands on one line. After replacing in the whole book, “{undo}” works only on the page you are on."
+    }
+  },
+  {
+    "id": "second-pass",
+    "he": {
+      "title": "הגהה שנייה",
+      "find": "סיבוב שני קריאה נוספת שוב לבדוק הגהה סופית",
+      "lead": "אחרי שכל העמודים הושלמו, אפשר לעבור על הספר שוב מההתחלה. התיקונים מההגהה הראשונה נשארים.",
+      "steps": [
+        "בחלון „{bookDoneTitle}” לוחצים על „{startSecond}”. סגרתם אותו? הכפתור נמצא גם בתפריט „{bookMenu}” (שלוש הנקודות).",
+        "קוראים את העמוד מול הסריקה ומתקנים כרגיל.",
+        "לוחצים על „{reviewedAgain}” ועוברים לעמוד הבא, גם אם לא היה מה לתקן."
+      ],
+      "more": "אפשר לעצור באמצע ולהמשיך ביום אחר. „{undo}” לא מחזיר שינויים מההגהה הראשונה, אבל אפשר לתקן כל מילה שוב."
+    },
+    "en": {
+      "title": "Second proofreading",
+      "find": "second pass again reread final check",
+      "lead": "Once every page is finished, you can go through the book again from the start. The corrections of the first pass stay.",
+      "steps": [
+        "In the “{bookDoneTitle}” window, press “{startSecond}”. Closed it? The button is also in the “{bookMenu}” menu (the three dots).",
+        "Read the page against the scan and correct as usual.",
+        "Press “{reviewedAgain}” to go on to the next page, even if there was nothing to correct."
+      ],
+      "more": "You can stop in the middle and go on another day. “{undo}” does not bring back changes from the first pass, but you can correct any word again."
+    }
+  },
+  {
+    "id": "problem",
+    "he": {
+      "title": "מה עושים כשמשהו משתבש",
+      "find": "תקלה בעיה שגיאה נתקע לא עובד נעלם טעות עזרה דיווח",
+      "lead": "כל תיקון ששמרתם כבר שמור במחשב, גם אם התוכנה נסגרה.",
+      "steps": [
+        "תיקנתם או מחקתם בטעות? לוחצים על „{undo}”, שוב ושוב עד שהעמוד חוזר למה שהיה.",
+        "העמוד לא נקרא, או שיצא משובש? בתפריט „{bookMenu}” (שלוש הנקודות) בוחרים „{readers}” ולוחצים על החץ העגול ליד אחד הקוראים. תיקונים שכבר שמרתם נשארים.",
+        "משהו נתקע? סוגרים את התוכנה ופותחים שוב. הספר ייפתח במקום שבו עצרתם.",
+        "עדיין לא עובד? ב„{settings}” לוחצים על „{reportTitle}” וכותבים מה עשיתם, מה קרה ובאיזה עמוד."
+      ],
+      "more": "הסריקות והטקסט שלכם לא נשלחים עם הדיווח. רוצים תשובה? כותבים גם כתובת מייל."
+    },
+    "en": {
+      "title": "What to do when something goes wrong",
+      "find": "error problem stuck broken lost crash mistake help report",
+      "lead": "Every correction you saved is already stored on this computer, even if the app closed.",
+      "steps": [
+        "Corrected or deleted something by mistake? Press “{undo}” again and again until the page is back as it was.",
+        "Was the page not read, or did it come out garbled? In the “{bookMenu}” menu (the three dots), choose “{readers}” and press the round arrow beside one of the readers. Corrections you saved stay.",
+        "Is something stuck? Close the app and open it again. The book opens where you stopped.",
+        "Still not working? In “{settings}”, press “{reportTitle}” and write what you did, what happened and on which page."
+      ],
+      "more": "Your scans and text are not sent with the report. Would you like an answer? Add your email address."
+    }
   }
 ]

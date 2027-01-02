@@ -47,3 +47,9 @@ function readerStage(progress) {
 function mayBeTwoPages(page) {
   return page.side === "whole" && !page.one_page && page.height > 0 && page.width / page.height >= 1.18 && !["open", "done"].includes(page.state);
 }
+
+// After three scans that somebody said are one page each, a book of wide pages is not asked about again.
+const ONE_PAGE_ANSWERS = 3;
+function onePageAnswers(pages, current) {
+  return pages.filter(page => page.one_page && page.id !== current.id).length;
+}

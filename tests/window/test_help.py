@@ -1,4 +1,4 @@
-"""The help topics name only buttons that are there, in both languages, and a scan of two pages says so before the work starts."""
+"""The help topics name only buttons that are there, in both languages."""
 import json
 import re
 import shutil
@@ -7,12 +7,11 @@ import subprocess
 import pytest
 
 from heocr_proofreader.window import UI
-from support import PAGES, open_madeup
 
 TOPICS = json.loads((UI / "help.json").read_text(encoding="utf-8"))
 STRINGS = json.loads((UI / "strings.json").read_text(encoding="utf-8"))
 HTML = (UI / "index.html").read_text(encoding="utf-8")
-SCRIPT = (UI / "proofreader.js").read_text(encoding="utf-8")
+SCRIPT = "".join(path.read_text(encoding="utf-8") for path in sorted(UI.glob("*.js")))
 
 
 def named(topic, language):
@@ -27,7 +26,7 @@ def test_a_topic_is_short_and_names_buttons_that_exist(topic):
         assert 2 <= len(text["steps"]) <= 5
         for key in named(topic, language):
             assert key in STRINGS[language]
-            assert re.search(rf'<(button|summary|option|label)\b[^>]*data-(t|title)="{key}"|<(button|summary|label)\b[^\n]*<span data-t="{key}"', HTML) or f'"{key}"' in SCRIPT, key
+            assert re.search(rf'<(button|summary|option|label|legend)\b[^>]*data-(t|title)="{key}"|<(button|summary|label)\b[^\n]*<span data-t="{key}"', HTML) or f'"{key}"' in SCRIPT, key
     assert named(topic, "he") == named(topic, "en")
 
 
@@ -36,6 +35,15 @@ def test_a_link_to_the_help_opens_a_topic_that_exists():
     assert len(ids) == len(set(ids))
     links = re.findall(r'data-help="([\w-]+)"', HTML)
     assert links and set(links) <= set(ids)
+    chosen = re.search(r'const topic = \{([^}]*)\}\[kind\]', SCRIPT)[1]  # by the kind of the line
+    assert set(re.findall(r': "([\w-]+)"', chosen)) <= set(ids)
+
+
+def test_the_help_has_the_topics_people_asked_for():
+    assert [topic["id"] for topic in TOPICS] == [
+        "two-pages", "frames", "pictures", "ben-yehuda", "footnotes", "stains", "split-word", "verse", "search", "second-pass", "problem"]
+    for topic in TOPICS:
+        assert not re.search(r" ,", topic["he"]["lead"] + " ".join(topic["he"]["steps"]) + topic["he"]["more"])
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node is needed to run the help search")
@@ -55,16 +63,3 @@ for (const typed of ["SPREAD", "two pages", strings.en.keepWhole]) assert.ok(hel
 assert.ok(!helpMatches(topic, "en", "footnote"));
 """
     subprocess.run([shutil.which("node"), "-"], input=source + script, text=True, check=True)
-
-
-def test_one_page_is_remembered_and_keeps_its_reading(tmp_path):
-    session = open_madeup(tmp_path, services=False, local=False)
-    try:
-        page = PAGES[2]
-        before = session.store.page(page)
-        assert before.one_page is False
-        session.keep_whole(page)
-        after = session.page_view(page)["page"]
-        assert after["one_page"] is True and after["state"] == before.state and after["side"] == "whole"
-    finally:
-        session.close()

@@ -14,6 +14,10 @@ _CLOSING = '"\'”’״׳»)]}'
 _LIST_START = re.compile(r'^\s*(?:[–—―−]|--|[-*•▪]\s|\(?\d{1,3}[.)]\s|\([א-ת]\)\s|[א-ת][.)]\s)')
 
 
+_SPLIT_WORD = re.compile(r'[א-ת][\u0591-\u05c7]*[-‐‑־]$')
+_MARKS_AT_END = re.compile(r'(?:\*+|[⁰¹²³⁴⁵⁶⁷⁸⁹]+\)?|\^\{[^{}]*\}|\[\^[^\[\]\s]+\]|(?<=[.!?…:,])\d{1,3}\)?)$')
+
+
 def printed_body(lines: list[TextLine]) -> list[TextLine]:
     return [line for line in lines if line.kind not in MARGIN_KINDS and line.text.strip()]
 
@@ -95,8 +99,39 @@ def _ends_dialogue(last_text, last_words, opening):
     return not _INNER_DASH.search(' '.join(opening.split()[:8]))
 
 
+def page_body(lines: list[TextLine]) -> list[TextLine]:
+    """The lines of a page that a paragraph over the page break can belong to."""
+    from ._verse import printed_rows
+
+    return [line for line in printed_rows(printed_body(lines))[0] if line.kind != 'caption']
+
+
+def page_breaks(pages: list[list[TextLine]]) -> list[bool]:
+    """For each page (its lines), whether its first paragraph goes on from the page before it, or from the last one that has text.
+    The window's checkbox and every export ask here."""
+    from ._structure import structured
+
+    joins, before = [], []
+    for lines in structured(pages):
+        body = page_body(lines)
+        joins.append(continues_page(before, body))
+        before = body or before
+    return joins
+
+
+def _ending(line: TextLine) -> str:
+    """The line's text without the marks of notes and of bold at its end."""
+    text = line.text.rstrip()
+    last = next((token for token in reversed(line.tokens) if token.text.strip()), None)
+    if last and any(stop >= len(last.text.rstrip()) for _, stop in last.sup):
+        text = text[:len(text) - len(last.text.rstrip()) + min(start for start, stop in last.sup if stop >= len(last.text.rstrip()))]
+    while found := _MARKS_AT_END.search(text):
+        text = text[:found.start()].rstrip()
+    return text
+
+
 def continues_page(previous: list[TextLine], current: list[TextLine]) -> bool:
-    """The Word decision and the initial state of the window's checkbox."""
+    """What ``page_breaks`` says of one page break. What the proofreader said goes first."""
     if not previous or not current:
         return False
     last, first = previous[-1], current[0]
@@ -104,17 +139,19 @@ def continues_page(previous: list[TextLine], current: list[TextLine]) -> bool:
         return False
     if first.starts is not None:
         return first.starts is False
-    if first.kind != 'text' or not last.box or not first.box or _LIST_START.match(first.text):
+    opening = first.text.lstrip('* ') if first.text.startswith('**') else first.text
+    if first.kind != 'text' or _LIST_START.match(opening):
         return False
-
-    last_text = last.text.rstrip()
+    last_text = _ending(last)
+    if _SPLIT_WORD.search(last_text) and re.match(r'[א-ת]', opening):
+        return True  # the page ends in the middle of a word
     last_words = last_text.rstrip(_CLOSING).rstrip()
     if not last_words or last_words.endswith(':') or _ends_dialogue(last_text, last_words, first.text):
         return False
-    earlier = _column_rows(previous[:-1], last.box)
-    later = _column_rows(current[1:], first.box)
-    if not earlier or not later:
-        return False
+    earlier = _column_rows(previous[:-1], last.box) if last.box else []
+    later = _column_rows(current[1:], first.box) if first.box else []
+    if not earlier or not later:  # the margins tell nothing: a sentence that has not ended goes on
+        return not last_text.endswith((*_SENTENCE_END, *_CLOSING, ';'))
     tail, opening = earlier[-8:], later[:8]
     if _stanza_spacing(tail) or _stanza_spacing(opening):
         return False
@@ -132,19 +169,3 @@ def continues_page(previous: list[TextLine], current: list[TextLine]) -> bool:
     before_flush, before_indent = _indent_votes(previous, previous_left, previous_right)
     after_flush, after_indent = _indent_votes(current, current_left, current_right)
     return before_indent + after_indent > before_flush + after_flush
-
-
-def opens_page(previous: list[TextLine], current: list[TextLine]) -> bool:
-    """Whether the margins alone show a new paragraph at the top of the page: the last row stops short, and the first one is
-    indented. Then a comma, or a full stop that was not read, does not join them."""
-    if not previous or not current:
-        return False
-    last, first = previous[-1], current[0]
-    if last.kind != 'text' or first.kind != 'text' or not last.box or not first.box or first.starts is False:
-        return False
-    earlier, later = _column_rows(previous[:-1], last.box), _column_rows(current[1:], first.box)
-    if not earlier or not later:
-        return False
-    (last_left, last_right), (left, right) = _edges(earlier[-8:]), _edges(later[:8])
-    return (last.box[0] > last_left + .08 * (last_right - last_left)
-            and _tolerance(right - left) < right - first.box[2] < .3 * (right - left))

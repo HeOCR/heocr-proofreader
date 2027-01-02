@@ -82,8 +82,8 @@ def test_other_work_saved_on_a_full_disk_is_not_thrown_away_either(session, monk
     assert saved.revision > text.revision
     if not log and what != "superscript":  # the disk was too full for the log too; raised letters come from a typed file as well
         (session.store.page_folder(PAGE) / "log.jsonl").unlink()
-    session.set_split(session.store.page(PAGE).source_index, 0.5)  # the work is shared between the halves, and comes back
-    session.undo_split(PAGE + "r")
+    right, _ = session.set_split(session.store.page(PAGE).source_index, 0.5)  # the work is shared between the halves, and comes back
+    session.undo_split(right)
     assert session.store.text(PAGE) == saved
 
 

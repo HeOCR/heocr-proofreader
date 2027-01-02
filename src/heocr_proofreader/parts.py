@@ -178,6 +178,9 @@ class Export(Protocol):
         """What review changed in a typed file, one row a place ({"page", "line", "typed", "text", "by"}), as "word", "csv" or
         "text". Returns {"rows": n}."""
 
+    def untyped_block(self, first: int, last: int, text: PageText | None = None, *, done: bool = True, before: str = "") -> str:
+        """Word paragraphs for scan pages that the typed file does not have: a line that says so, and the ``text`` if there is one."""
+
     def write_file(self, target: Path, data: bytes) -> None:
         """``data`` at ``target``, whole or not at all; PartError("file_open") while a word processor has it open."""
 

@@ -89,6 +89,7 @@ class Page:
     """new: nothing read yet. reading: readers at work. ready: a draft is there. open: the proofreader changed something.
     done: "page done" was pressed (it can be opened again)."""
     print: Print | None = None  # when this page differs from the book
+    one_page: bool = False  # the proofreader said that this wide scan is one page
     schema: int = SCHEMA
 
 
@@ -197,7 +198,7 @@ class TextLine:
     """The proofreader's word on paragraphs: True, a new one (a stanza) starts here; False, it goes on from the line before. None: as the
     readings have it. On a page's opening body line it is about the page before. ``renumber`` turns it into ``paragraph``."""
     frame: str = ""  # adjacent lines with the same nonempty id share one editable border in the library Word export
-    frame_align: Literal["start", "center", "both"] = "start"
+    frame_align: Literal["start", "center", "both", "end"] = "start"  # an older version shows "end" as "start"
     newer: dict[str, Any] = field(default_factory=dict)  # what a newer version saved here under names this one doesn't know, as it was
 
     @property

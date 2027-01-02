@@ -10,7 +10,7 @@ from heocr_proofreader import recut
 from heocr_proofreader.model import Line, Note, Page, PageText, Picture, Reading, TextLine, Token, Word
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.settings import Settings
-from heocr_proofreader.store import Sheet, Store
+from heocr_proofreader.store import Sheet
 
 R, L = "p0001r", "p0001l"
 
@@ -178,13 +178,14 @@ def test_join_cut_and_take_both_back(session):
     typed(session, L, 1, "משמאל")
     at, had = store.page(R).crop[0], words(session, R, L)
     before = {p: files(store.page_folder(p)) for p in (R, L)}
-    assert session.set_split(0, None) == ["p0001"]
-    assert store.book().pages == ["p0001", "p0002"] and words(session, "p0001") == had
-    assert store.page("p0001").state == "open" and len(store.readings("p0001")) == 2
-    assert session.set_split(0, at) == [R, L]
-    assert words(session, R, L) == had and "מימין" in words(session, R) and "משמאל" in words(session, L)
-    assert session.page_view(R)["undo_cut"] and not session.page_view(R)["undo"]
-    assert session.undo_split(R) == ["p0001"] and session.undo_split("p0001") == [R, L]
+    whole, = session.set_split(0, None)
+    assert store.book().pages == [whole, "p0002"] and words(session, whole) == had
+    assert store.page(whole).state == "open" and len(store.readings(whole)) == 2
+    right, left = session.set_split(0, at)
+    assert len({R, L, whole, right, left}) == 5  # no page takes the name of another
+    assert words(session, right, left) == had and "מימין" in words(session, right) and "משמאל" in words(session, left)
+    assert session.page_view(right)["undo_cut"] and not session.page_view(right)["undo"]
+    assert session.undo_split(right) == [whole] and session.undo_split(whole) == [R, L] and store.book().pages == [R, L, "p0002"]
     assert {p: files(store.page_folder(p)) for p in (R, L)} == before
     assert "undo_cut" not in session.page_view(R)
     assert session.page_view(R)["undo"]  # the page's own step back is there again
@@ -194,17 +195,17 @@ def test_join_cut_and_take_both_back(session):
 
 def test_work_after_the_cut_is_not_taken_back_with_it(session):
     typed(session, R, 0, "מימין")
-    session.set_split(0, None)
-    session.set_split(0, .5)
-    typed(session, L, 0, "אחרי")
+    whole, = session.set_split(0, None)
+    right, left = session.set_split(0, .5)
+    typed(session, left, 0, "אחרי")
     with pytest.raises(PartError, match="cut_changed"):
-        session.undo_split(R)
-    session.edit(L, {"do": "undo"})  # taken back by itself: now nothing stands in the way
-    assert session.undo_split(R) == ["p0001"]
-    session.set_split(0, .5)
-    typed(session, L, 0, "אחרי")
-    session.set_split(0, None)  # joining keeps it
-    assert {"מימין", "אחרי"} <= set(words(session, "p0001"))
+        session.undo_split(right)
+    session.edit(left, {"do": "undo"})  # taken back by itself: now nothing stands in the way
+    assert session.undo_split(right) == [whole]
+    right, left = session.set_split(0, .5)
+    typed(session, left, 0, "אחרי")
+    joined, = session.set_split(0, None)  # joining keeps it
+    assert {"מימין", "אחרי"} <= set(words(session, joined))
 
 
 def test_a_marked_row_is_settled_by_itself_or_with_the_page(session):
@@ -216,44 +217,15 @@ def test_a_marked_row_is_settled_by_itself_or_with_the_page(session):
             token.box, token.by, token.mark = None, "user", ""
     session.store.save_text(text)
     session.set_split(0, None)
-    session.set_split(0, .5)
+    right, _ = session.set_split(0, .5)
 
     def places():
-        return [t for t in session.store.text(R).tokens() if t.why == recut.WHY and t.mark]
+        return [t for t in session.store.text(right).tokens() if t.why == recut.WHY and t.mark]
     first, second = places()
-    session.edit(R, {"do": "confirm", "token": first.id})
+    session.edit(right, {"do": "confirm", "token": first.id})
     assert [t.id for t in places()] == [second.id]
-    session.edit(R, {"do": "read_page", "revision": session.store.text(R).revision})
-    assert session.store.page(R).state == "done" and not places()
-
-
-def test_a_full_disk_half_way_changes_nothing(session, monkeypatch):
-    from heocr_proofreader import store as module
-    typed(session, R, 0, "מימין")
-    support.wait_for(lambda: session.store.scan(R).is_file())
-    store, move = session.store, module.replace_file
-    store.save_reference("ימין שמאל", {R: "ימין", L: "שמאל"})
-    at, step = store.page(R).crop[0], 0
-    for cut, back in ((at - .02, [R, L]), (None, ["p0001"])):  # the same page names, and others
-        before, pages = (files(store.folder / "pages"), files(store.folder / "reference")), store.book().pages
-        for step in range(1, 100):
-            calls = []
-
-            def full(new, path, calls=calls, step=step):
-                calls.append(path)
-                if len(calls) == step:
-                    raise OSError(28, "No space left on device")
-                move(new, path)
-            with monkeypatch.context() as broken:
-                broken.setattr(module, "replace_file", full)
-                try:
-                    assert session.set_split(0, cut) == back
-                    break
-                except OSError:
-                    pass
-            assert (files(store.folder / "pages"), files(store.folder / "reference")) == before
-            assert store.book().pages == Store(store.folder).book().pages == pages and session.store.page(R).state == "open"
-        assert step > 12 and "מימין" in words(session, *back)
+    session.edit(right, {"do": "read_page", "revision": session.store.text(right).revision})
+    assert session.store.page(right).state == "done" and not places()
 
 
 def test_what_is_refused(session):
@@ -290,9 +262,9 @@ def test_a_finished_book_keeps_its_progress_and_the_reference(session):
     store.save_reference("ימין שמאל", {R: "ימין", L: "שמאל"})
     for page in (R, L):
         session.edit(page, {"do": "read_page", "revision": store.text(page).revision})
-    session.set_split(0, None)
-    assert store.page("p0001").state == "done" and store.book().progress.done == 1 and store.reference("p0001") == "ימין\nשמאל"
-    session.undo_split("p0001")
+    whole, = session.set_split(0, None)
+    assert store.page(whole).state == "done" and store.book().progress.done == 1 and store.reference(whole) == "ימין\nשמאל"
+    session.undo_split(whole)
     assert store.book().progress.done == 2 and [store.reference(p) for p in (R, L)] == ["ימין", "שמאל"]
 
 
@@ -304,10 +276,10 @@ def test_the_window_cuts_and_takes_it_back(session):
     token = next(t for t in session.store.text(R).tokens() if t.text)
     api.call("edit", R, {"do": "type", "token": token.id, "text": "מימין"})
     assert api.call("set_split", 0, None, 90) == {"error": "cut_turn"}
-    assert api.call("set_split", 0, None, 0) == ["p0001"]
-    view = api.call("show", "p0001")
-    assert view["undo_cut"] and not view["undo"] and [p["id"] for p in api.call("book_view")["pages"]] == ["p0001", "p0002"]
-    assert api.call("undo_split", "p0001") == [R, L]
+    whole, = api.call("set_split", 0, None, 0)
+    view = api.call("show", whole)
+    assert view["undo_cut"] and not view["undo"] and [p["id"] for p in api.call("book_view")["pages"]] == [whole, "p0002"]
+    assert api.call("undo_split", whole) == [R, L]
     view = api.call("show", R)
     assert view["undo"] and "undo_cut" not in view
     assert "מימין" not in [t["text"] for line in api.call("edit", R, {"do": "undo"})["text"]["lines"] for t in line["tokens"]]

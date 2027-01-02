@@ -258,9 +258,14 @@ def corrected(store: Store, page: str) -> bool:
 
 
 def set_split(store: Store, source_index: int, at: float | None, rotation: int | None = None) -> list[str]:
+    with store.writing():  # no other window begins to correct the page between the look at it and the cut
+        return _set_split(store, source_index, at, rotation)
+
+
+def _set_split(store: Store, source_index: int, at: float | None, rotation: int | None) -> list[str]:
     book = store.book()
-    number = f'p{source_index + 1:04}'
-    old = [p for p in book.pages if p in (number, number + 'r', number + 'l')]
+    number = store.page_name(source_index)
+    old = [p for p in book.pages if store.page(p).source_index == source_index]
     pages = [store.page(p) for p in old]
     if any(p.state in ('open', 'done') or corrected(store, p.id) for p in pages):
         raise PartError('page_open')

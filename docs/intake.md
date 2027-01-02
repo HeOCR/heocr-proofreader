@@ -15,7 +15,10 @@ The window cuts such a page too (`recut.py`, `Session.set_split`), and nothing i
 - A finished page stays finished where nothing is marked, and is open again where something is.
 - **Keep whole** joins the halves, the right one's rows first, with all that was done since; a divided row is one row again. Another cut
   moves the rows that are now on the other side to their height there, and marks them.
-- **Undo** takes the cut back in one step, until something is corrected after it. The pages as they were are never deleted: they stay in
-  the book's `cuts` folder.
+- **Undo** takes the cut back in one step, until something is corrected after it. The pages as they were are never deleted or moved:
+  the new ones have names of their own (`p0001-2r`) and are whole on the disk before the book lists them. Only the replacing of `book.json`
+  makes the cut, so a stop or a full disk at any moment leaves the pages before it or those after it.
+- Windows that have the same book open write one at a time. The cut is made only if no file of the pages changed since they were read, and
+  else with what the other window saved. A window that still shows a page that was cut can't save in it, and says so (`cut_elsewhere`).
 - It is refused when the page is to be turned as well, in a book with a typed text, while the page has another text from another
   computer, and while one of two halves that are to be joined was not read yet.

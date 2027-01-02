@@ -102,6 +102,7 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 |---|---|
 | `{"do": "choose", "token", "choice"}` | take the choice with this number |
 | `{"do": "choose", "token", "choice_text"}` | take the displayed text after a reader refresh, or return `stale_choice` if it has disappeared |
+| `{"do": "choose_run", "tokens", "texts"}` | one answer for a run: words in a row that only the typed file has, or only the scan (`runs` in the page's view). `texts` is the whole run as typed, or as read. `stale_choice` when the run is another one now |
 | `{"do": "type", "token", "text"}` | type it (several words are fine) |
 | `{"do": "type_all", "token", "text"}` | type it here and apply it to matches on the same page, comparing Hebrew consonants independently of niqqud and keeping surrounding punctuation |
 | `{"do": "replace_word", "query", "text"}` | replace whole-word matches on a page. `token` and `occurrence` select one hit |
@@ -113,7 +114,7 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 | `{"do": "delete", "token"}` | a word or stray letter that isn't printed: unlike `remove`, no empty place is shown (`settled_by: "deleted"`) |
 | `{"do": "delete_line", "line"}` | a line that isn't printed (a smudge read as letters): all its words are deleted; undo brings it back |
 | `{"do": "kind", "line", "kind"}` | heading, verse, footnote, … |
-| `{"do": "frame", "lines", "align"}` | one editable border around consecutive lines for the library Word export. Use `start`, `center` or `both`, and an empty string to clear the mark |
+| `{"do": "frame", "lines", "align"}` | one editable border around consecutive lines for the library Word export. Use `start`, `center`, `both`, `end`, or `print` to take each line's side from its place on the scan, and an empty string to clear the mark |
 | `{"do": "paragraph", "line", "start"}` | a new paragraph (stanza) starts here, or not; on a page's first line: it goes on from the page before, or not |
 | `{"do": "insert_line", "line", "where", "text"}` | a line nobody read, `"above"` or `"below"` this one; with `"line": null` the page's first line, also when nothing was read |
 | `{"do": "split_line", "line", "after"}` | two lines, the second one begins after this token |
@@ -164,6 +165,7 @@ Parts never write sentences for the person. They give codes, and the window has 
 | `newer_page` | `Session.edit`, `Session.set_split` | a newer version saved the page with a higher `schema`; nothing was saved |
 | `page_open` | `intake.set_split` | a page was already worked on; `Session.set_split` shares its work between the halves instead |
 | `cut_turn`, `cut_typed`, `cut_other_text` | `Session.set_split` | a page that was worked on can't be turned; can't be cut in a book with a typed text, or while it also has a text from another computer |
+| `cut_elsewhere` | `Session.edit` | another window cut or joined the page; nothing was saved |
 | `cut_changed` | `Session.undo_split` | a page was worked on after the cut; joining keeps that work |
 | `file_open` | `export_docx` | the Word file can't be replaced: it's open somewhere |
 | `export_cancelled` | the window's exports | the person cancelled; no file was written |

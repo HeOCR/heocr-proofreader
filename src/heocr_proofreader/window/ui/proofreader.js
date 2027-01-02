@@ -11,12 +11,13 @@ const state = {
   stripPages: [], dirtyCards: new Set(),
   reviewAll: false,
   savedPage: null, finishRevision: null, track: new Map(), libraryBooks: [],
-  selectingLines: false, kindLines: new Set(),
+  selectingLines: false, framing: false, kindLines: new Set(),
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
-  "bad_change", "bad_key", "bug", "cut_changed", "cut_other_text", "cut_turn", "cut_typed", "typed_finished", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "newer_page", "file_missing", "file_open", "no_pages", "no_such_place",
-  "not_read_yet", "not_supported", "page_open", "read_first", "rights_question", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
+  "book_missing", "edit_denied", "edit_full", "edit_partial",
+  "bad_change", "bad_key", "bug", "cut_changed", "cut_elsewhere", "cut_other_text", "cut_turn", "cut_typed", "typed_finished", "typed_file_open", "typed_other_file", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "newer_page", "file_missing", "file_open", "no_pages", "no_such_place",
+  "word_changed", "word_gone", "not_read_yet", "not_supported", "page_open", "read_first", "rights_question", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
 const pageStateMark = {new: "○", reading: "…", ready: "●", open: "◐", done: "✓"};
@@ -260,6 +261,9 @@ function updatePageStatus(view) {
   splitLabel.dataset.t = twoPages ? "splitTwoPages" : "splitScan";
   splitLabel.textContent = t(splitLabel.dataset.t);
   $("split").classList.toggle("suggested", twoPages);
+  const asked = twoPages ? onePageAnswers(state.book.pages, view.page) : 0;
+  $("two-pages").hidden = !twoPages || asked >= ONE_PAGE_ANSWERS;
+  $("two-pages-last").hidden = asked !== ONE_PAGE_ANSWERS - 1;
   drawReviewStatus();
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, compared: view.compared, reader_family_count: families};
@@ -379,6 +383,7 @@ function drawPage(view) {
     if (line.frame) {
       row.classList.add("framed");
       row.classList.toggle("frame-centred", line.frame_align === "center");
+      row.classList.toggle("frame-end", line.frame_align === "end");
       row.classList.toggle("frame-first", list[index - 1]?.frame !== line.frame);
       row.classList.toggle("frame-last", list[index + 1]?.frame !== line.frame);
     }
@@ -497,9 +502,15 @@ function columnStarts(rows) {
   return columns;
 }
 
+// The words of each run after its first: a run is counted once, where it starts.
+function runFollowers() {
+  return new Map((state.view?.runs ?? []).flatMap(ids => ids.slice(1).map(id => [id, ids[0]])));
+}
+
 function trackedPlaces() {
+  const follow = runFollowers();
   const pending = new Map((state.view?.review?.places ?? []).map(place => [place.token, place.kind]));
-  return tokens().filter(token => state.track.has(token.id)).map(token => ({
+  return tokens().filter(token => state.track.has(token.id) && !follow.has(token.id)).map(token => ({
     token: token.id, kind: pending.get(token.id) ?? state.track.get(token.id), done: !pending.has(token.id),
   }));
 }
@@ -509,8 +520,8 @@ function reviewTag() {
     const found = differences(), at = found.findIndex(({token}) => token.id === state.selected);
     return at >= 0 ? `${at + 1}/${found.length}` : "";
   }
-  const places = trackedPlaces();
-  const index = places.findIndex(place => place.token === state.selected);
+  const places = trackedPlaces(), chosen = runFollowers().get(state.selected) ?? state.selected;
+  const index = places.findIndex(place => place.token === chosen);
   if (state.editor?.mode === "addLine") return "+";
   const line = editorLine();
   if (state.editor?.mode === "line" && line) return t("line", {number: lines().indexOf(line) + 1});
@@ -526,9 +537,10 @@ function drawPrimary() {
   const again = state.book?.second_pass;
   const finished = view?.page.state === "done" && !again?.includes(state.page);
   const waiting = !view?.text && !view?.blank;
-  const pending = view?.review?.places ?? [];
+  const follow = runFollowers();
+  const pending = (view?.review?.places ?? []).filter(place => !follow.has(place.token));
   const places = trackedPlaces();
-  const index = places.findIndex(place => place.token === state.selected);
+  const index = places.findIndex(place => place.token === (follow.get(state.selected) ?? state.selected));
   const band = Boolean(state.editor);
   const starting = !waiting && !finished && !band && (pending.length > 0 || state.reviewAll);
   const marks = $("marks");
@@ -594,8 +606,18 @@ function showLineStarts(right) {
   scan.scrollLeft += edge - (pane.left + scan.clientLeft + scan.clientWidth);
 }
 
+// A run is framed as far as its first line goes.
+function onScan(token) {
+  const run = token && differencesShown() && differenceOf(token.id)?.run;
+  if (!run) return token;
+  const boxes = run.filter(word => word.line === run[0].line).map(word => word.token.box);
+  if (boxes.some(box => !box)) return token;
+  const edge = (side, pick) => pick(...boxes.map(box => box[side]));
+  return {...token, box: [edge(0, Math.min), edge(1, Math.min), edge(2, Math.max), edge(3, Math.max)]};
+}
+
 function markScan(scroll = false) {
-  const token = currentToken();
+  const token = onScan(currentToken());
   const box = state.editor ? bandBox() ?? token?.box
     : (differencesShown() && token && moveBox(token.id)) || token?.box || (differencesShown() ? tokenLines.get(token?.id)?.box : null);
   const mark = $("scan-mark");
@@ -759,6 +781,8 @@ async function openBook(book, fresh = false) {
   state.book = book;
   state.savedPage = state.savedMoment = null;
   state.laying = null;
+  state.typedLoading = book.review?.state === "reading" ? {step: 0, done: 0, total: book.review.pages} : null;
+  $("typed-again-report").hidden = true;
   state.fullText = Boolean(book.second_pass?.length);
   state.otherWord = null;
   state.overCap.clear();
@@ -787,20 +811,76 @@ async function startReview() {
   state.startReview = false;
   if (state.page !== state.book.pages[0].id || state.selected || state.editor || state.fullText ||
       document.querySelector("dialog[open]") || state.book.typed_match?.look) return;
-  const first = state.book.pages.find(page => page.compared && page.strong + page.soft);
+  const compared = state.book.pages.filter(page => page.compared);  // a cover or a blank page before the text has nothing to compare
+  const first = compared.find(page => page.strong + page.soft) ?? compared[0];
   if (first && first.id !== state.page) await showPage(first.id);
   else if (differencesShown()) startDifferences();
 }
 
+// Until the typed file lies over the pages, the text side says what is happening and how far it is. What was read from the scan so
+// far is not shown there: it is easily taken for the typed text. The steps only go forward.
+const TYPED_STEPS = ["typedStepRead", "typedStepMatch", "typedStepMark"];
+
+function typedStep(before, review, laying) {
+  const reading = !laying && review.read < review.pages;
+  const found = reading ? {step: 0, done: review.read, total: review.pages}
+    : laying?.pages ? {step: 2, done: laying.read, total: laying.pages} : {step: 1, done: 0, total: 0};
+  if (found.step < before.step) return before;
+  return found.step === before.step && found.total === before.total && found.done < before.done ? before : found;
+}
+
+function drawTypedLoading() {
+  const review = state.book?.review;
+  if (state.typedLoading && review?.state === "reading") state.typedLoading = typedStep(state.typedLoading, review, state.laying);
+  if (!review || review.state === "failed") state.typedLoading = null;
+  const now = state.typedLoading;
+  document.body.classList.toggle("typed-loading", Boolean(now));
+  $("typed-loading").hidden = !now;
+  if (!now) return;
+  $("typed-loading-steps").replaceChildren(...TYPED_STEPS.map((name, step) => {
+    const row = el("li", "", step === now.step ? "now" : "");
+    row.append(icon(step < now.step ? "check" : step === now.step ? "spinner" : "info"), el("span", t(name)));
+    if (step !== now.step) return row;
+    const counted = now.done > 0;
+    if (now.total) row.append(el("span", t("typedStepPages", now), "quiet"));
+    const bar = el("div", "", "reader-progress");
+    bar.classList.toggle("uncounted", !counted);
+    bar.setAttribute("role", "progressbar");
+    bar.setAttribute("aria-label", t(name));
+    if (counted) {
+      bar.setAttribute("aria-valuemin", "0");
+      bar.setAttribute("aria-valuemax", now.total);
+      bar.setAttribute("aria-valuenow", now.done);
+    }
+    const full = el("i");
+    if (counted) full.style.inlineSize = `${100 * now.done / now.total}%`;
+    bar.append(full);
+    row.append(bar);
+    return row;
+  }));
+  const said = t(TYPED_STEPS[now.step]);  // a screen reader hears of each step once, not of every page
+  if ($("typed-loading-now").textContent !== said) $("typed-loading-now").textContent = said;
+}
+
+// The comparison is on the page: the text side can show it.
+function endTypedLoading() {
+  if (!state.typedLoading || state.book?.review?.state !== "laid") return;
+  state.typedLoading = null;
+  drawReviewBanner();
+  if (differencesShown() && !state.selected) startDifferences();
+  else focusText();
+}
+
 // A book opened for review says what the typed file is doing: waiting for the pages to be read, laid over, or not laid.
 function drawReviewBanner() {
+  drawTypedLoading();
   const review = state.book?.review;
   const banner = $("review-banner");
   $("transcription-file").disabled = Boolean(state.laying);
   const match = state.book?.typed_match;
   $("menu-typed-pages").hidden = !match || Boolean(match.waits);
   const waits = match?.waits;
-  banner.hidden = !review && !state.laying && !match?.look && !waits;
+  banner.hidden = Boolean(state.typedLoading) || !review && !state.laying && !match?.look && !waits;
   if (state.laying) {
     for (const place of [banner, $("transcription-progress")])
       showMessage(place, state.laying.pages ? "typedLaying" : "typedMatching", state.laying);
@@ -1280,6 +1360,15 @@ async function setCut(at, rotate = false) {
   await showPage(ids[0]);
   if (rotate) await drawSpread();
   else $("split-dialog").close();
+}
+
+// "This is one page": a scan that is whole already keeps its reading and its draft, and is not asked about again.
+async function keepWhole() {
+  if (state.view.page.side !== "whole") await setCut(null);
+  await call("keep_whole", state.page);
+  state.view.page.one_page = true;
+  updatePageStatus(state.view);
+  $("split-dialog").close();
 }
 
 function costLabel(amount) {
@@ -1808,6 +1897,7 @@ function nextMatch() {
   if (!lastMatch || keepUnsavedEdit()) return;
   return act(async () => {
     const {query, scope, page, token} = lastMatch;
+    if (state.correction) await state.correction;
     const match = await request("search", query, scope, true, 0, [page, token]);
     if (keepUnsavedEdit()) return;
     if (!match.token) {
@@ -1841,6 +1931,7 @@ async function runFind(append = false) {
     const query = $("find-text").value.trim();
     if (!query) return;
     const scope = findScope();
+    if (state.correction) await state.correction;
     const report = await request("search", query, scope, true, offset);
     if (query !== $("find-text").value.trim() || scope !== findScope()) return;
     currentFind = {query, scope, count: report.total};
@@ -1961,15 +2052,21 @@ function comparisonCounts(pages) {
 }
 
 function showCopySummary(book) {
-  const {left, skipped, done, pending} = comparisonCounts(book.pages);
+  const {left, skipped: unmatched, done, pending} = comparisonCounts(book.pages);
+  const untyped = pageNumbers(book.pages, page => page.untyped);
+  const skipped = unmatched - book.pages.filter(page => page.untyped && page.counted !== false && !page.compared).length;
   const match = book.typed_match;
   const summary = $("pair-summary");
   summary.replaceChildren();
   if (pending || match?.waits) summary.append(el("p", t("countPending"), "problem"));
   else {
+    if (untyped) {
+      summary.append(el("p", t("untypedPages", {pages: `\u2068${untyped}\u2069`}), "problem"));
+      if (state.reviewFile !== "ben-yehuda") summary.append(el("p", t("untypedCopy")));
+    }
     if (skipped) summary.append(el("p", t("notCompared", {n: skipped}), "problem"));
     if (match?.left) summary.append(el("p", t("unusedParts", {n: match.left}), "problem"));
-    if (skipped < book.pages.length) summary.append(el("strong", t(left ? "bookDiffLeft" : "noDiffLeft", {n: left})));
+    if (unmatched < book.pages.length) summary.append(el("strong", t(left ? "bookDiffLeft" : "noDiffLeft", {n: left})));
   }
   summary.append(el("p", t("wholePages", {n: done, total: book.pages.length}), "quiet"),
                  el("p", t(state.reviewFile === "ben-yehuda" ? "exportKindTypedRebuilt" : "copyNote")));
@@ -1992,10 +2089,10 @@ async function showExport() {
   $("export-kind").value = state.book.typed_file ? "typed" : "ready";
   $("more-save").hidden = !state.book.typed_file;
   $("save-format").hidden = state.book.typed_file;
-  showExportKind();
   $("export-first").max = $("export-last").max = pages.length;
   $("export-first").value = 1;
   $("export-last").value = pages.length;
+  showExportKind();
   drawUnread();
   $("export-dialog").showModal();
 }
@@ -2012,6 +2109,7 @@ function settledEmpty(token) {
 }
 
 function selectWord(id, showEditor = true, remember = true) {
+  if (state.typedLoading) return;  // the text it stands in is not shown
   if (differencesShown()) {
     selectDifference(id, remember);
     return;
@@ -2035,10 +2133,24 @@ function selectWord(id, showEditor = true, remember = true) {
   if (remember) rememberPosition();
 }
 
-async function changeText(change) {
+// A correction may still be waiting for lookedSave before it even reaches Python.
+async function trackCorrection(saving) {
+  state.correction = saving;
+  try {
+    return await saving;
+  } finally {
+    if (state.correction === saving) state.correction = null;
+  }
+}
+
+function changeText(change) {
   if (state.editor?.mode === "word" && ["choose", "type"].includes(change.do)) {
     return changeWord(change);
   }
+  return trackCorrection(saveChange(change));
+}
+
+async function saveChange(change) {
   await saveVisits(takeVisits());
   try {
     drawPage(await call("edit", state.page, change));
@@ -2132,7 +2244,11 @@ function drawConfirmation(result) {
   drawDifferences();
 }
 
-async function changeWord(change) {
+function changeWord(change) {
+  return trackCorrection(saveWord(change));
+}
+
+async function saveWord(change) {
   const batch = takeVisits();
   const linesBefore = state.view.text.lines;
   await lookedSave;
@@ -2208,6 +2324,7 @@ async function advanceAfterWord(change) {
 }
 
 async function moveNext(confirm) {
+  if (state.typedLoading) return;
   if (differencesShown()) {
     await nextDifference();
     return;
@@ -2284,6 +2401,9 @@ function drawCurrentKind(kind) {
   for (const control of $("line-kind-buttons").children) {
     control.setAttribute("aria-pressed", String(control.dataset.kind === kind));
   }
+  const topic = {verse: "verse", footnote: "footnotes", caption: "pictures"}[kind];
+  $("kind-help").hidden = !topic;
+  if (topic) $("kind-help").dataset.help = topic;
 }
 
 function drawKindSelection() {
@@ -2295,7 +2415,7 @@ function drawKindSelection() {
   $("bulk-kinds").hidden = !state.selectingLines;
   const count = state.kindLines.size;
   if (state.selectingLines) {
-    $("selected-lines").textContent = t(count ? "linesSelected" : "selectLinesHint", {count});
+    $("selected-lines").textContent = t(count > 1 || count && !state.framing ? "linesSelected" : state.framing ? "framePick" : "selectLinesHint", {count});
     for (const button of $("bulk-kind-buttons").children) button.disabled = !count;
     const selected = list.filter(line => state.kindLines.has(line.id));
     const adjacent = count && list.indexOf(selected[count - 1]) - list.indexOf(selected[0]) + 1 === count;
@@ -2304,9 +2424,9 @@ function drawKindSelection() {
     $("frame-add").disabled = $("frame-align").disabled = !allowed;
     $("frame-clear").disabled = !adjacent || !selected.some(line => line.frame);
     if (count && !allowed) $("selected-lines").textContent = t("frameConsecutive");
-    if (count && selected.every(line => line.frame_align === selected[0].frame_align)) {
-      $("frame-align").value = selected[0].frame_align || "start";
-    }
+    // A frame that is there shows its side. For a new one the app goes by the print.
+    const sides = new Set(selected.map(line => line.frame ? line.frame_align || "start" : "print"));
+    if (count) $("frame-align").value = sides.size === 1 ? [...sides][0] : "print";
   }
   for (const number of $("lines").querySelectorAll(".line-number")) {
     if (state.selectingLines) number.setAttribute("aria-pressed", String(state.kindLines.has(number.dataset.line)));
@@ -2346,7 +2466,7 @@ const segments = new Intl.Segmenter("he", {granularity: "grapheme"});
 // Beside a typed transcription the two sides are the typed text and the print (as HeOCR read it).
 function readerLabel(id, choices) {
   if (!choices.some(choice => choice.readers.includes("transcript"))) return id;
-  return id === "transcript" ? "typedChoice" : id.startsWith("heocr") ? "printChoice" : id;
+  return id === "transcript" ? "typedChoice" : id === "settled" ? "settledChoice" : id.startsWith("heocr") ? "printChoice" : id;
 }
 
 function drawChoices(choices) {
@@ -2648,6 +2768,10 @@ async function saveEditor(text) {
     return;
   }
   if (["note", "unread_line"].includes(mode) && !text.trim()) return;
+  if (mode === "word" && !tokenById(id)) {
+    status("word_gone");
+    return;
+  }
   const marked = mode === "word" && Boolean(currentToken()?.mark);
   if (marked && text.trim() === editor.text && currentToken()?.text === editor.text) {
     await moveNext(true);
@@ -2659,6 +2783,22 @@ async function saveEditor(text) {
   try {
     await changeText(change);
   } catch (error) {
+    if (mode === "word" && error.message === "stale_choice") {
+      // Reload the revision but never replay the edit over another window's correction.
+      const view = await call("page_view", state.page);
+      if (state.editor !== editor) return;
+      drawPage(view);
+      $("autosave").textContent = "";
+      const word = tokenById(id);
+      editor.choices = word?.choices?.slice(0, 4) ?? [];
+      drawChoices(editor.choices);
+      if (word) editor.text = word.text;
+      updateEditorInput();
+      $("editor-input").focus({preventScroll: true});
+      if (word) status("word_changed", {word: `\u2068${word.text}\u2069`});
+      else status("word_gone");
+      return;
+    }
     if (error.message !== "line_changed") throw error;
     drawPage(await call("page_view", state.page));  // the line as it is now, above what was typed
     const line = lines().find(line => line.id === id);
@@ -2698,6 +2838,7 @@ function drawSavedPage() {
 }
 
 async function finishPage(confirmed = false, blank = false) {
+  if (state.typedLoading) return;
   if (state.book.second_pass?.length && differencesShown()) return;
   await saveVisits(takeVisits());
   const input = $(otherWordUnsaved() ? "difference-input" : "editor-input");
@@ -3230,7 +3371,6 @@ $("library").onclick = () => act(showLibrary);
 $("menu-next-match").onclick = nextMatch;
 $("edit-book-title").onclick = $("book-details").onclick = showBookDetails;
 $("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
-$("key-help").onclick = showKeyboardHelp;
 $("guide-open").onclick = () => act(() => request("open_updates", "guide"));
 $("close-key-help").onclick = $("close-key-help-footer").onclick = () => $("keyboard-dialog").close();
 $("start-second-pass").onclick = $("menu-second-pass").onclick = () => act(startSecondPass);
@@ -3272,8 +3412,18 @@ function showExportKind() {
   $("marks-option").hidden = !["text", "textby"].includes(kind);
   $("export-range").hidden = kind === "typed";  // the typed file is given back whole
   const hint = {ready: "exportHintReady", by: "exportHintBy", text: "exportHintText", textby: "exportHintText"}[kind];
-  $("export-kind-hint").textContent = hint ? t(hint) : "";
+  const from = $("export-first").valueAsNumber || 1, to = $("export-last").valueAsNumber || state.book.pages.length;
+  const notes = notesLeftOut(state.book.pages, kind, $("export-layout").checked, from, to);
+  $("export-kind-hint").textContent = [hint && t(hint), notes && t("exportNotesOut", {n: notes})].filter(Boolean).join(" ");
+  $("export-help").hidden = !["by", "textby"].includes(kind);
   drawUnread();
+}
+
+// The proofreader's own notes are comments in the Word file with the printed layout. No other file has them.
+function notesLeftOut(pages, kind, layout, from, to) {
+  if (kind === "ready" && layout) return 0;
+  const chosen = kind === "typed" ? pages : pages.slice(from - 1, to);
+  return chosen.reduce((sum, page) => sum + (page.notes ?? 0), 0);
 }
 $("more-save").onclick = () => {
   $("more-save").hidden = true;
@@ -3284,7 +3434,7 @@ $("export-kind").onchange = showExportKind;
 $("export-pictures").onchange = event => act(async () => {
   state.byPictures = (await request("preference", "by_pictures", event.target.value)).by_pictures;
 });
-$("export-first").oninput = $("export-last").oninput = drawUnread;
+$("export-first").oninput = $("export-last").oninput = $("export-layout").onchange = showExportKind;
 $("export-read-all").onclick = () => act(async () => {
   await call("read_all", true);
   state.book = await call("book_view");
@@ -3339,6 +3489,7 @@ async function writeExport() {
     $("export-counts").hidden = $("export-ready").hidden = true;
     $("close-export").classList.add("primary");
     showMessage($("export-result"), "typedSaved", {rows: result.rows}, "check");
+    if (result.unwritten) $("export-result").append(el("span", " " + t("typedNumbersLeft", {count: result.unwritten})));
     $("pair-summary").hidden = true;
     const paths = $("export-path");
     paths.replaceChildren();
@@ -3348,6 +3499,7 @@ async function writeExport() {
       name.title = path;
       paths.append(el("strong", t(label)), name);
     }
+    if (result.untyped) paths.append(el("p", t("untypedSaved", {pages: `\u2068${result.untyped}\u2069`})));
     $("export-path").hidden = $("reveal-export").hidden = !result.path;
     $("close-export").focus();
     return result;
@@ -3582,6 +3734,11 @@ async function laidOver(report) {
   const line = el("p");
   line.append(icon("info"), document.createTextNode(t("transcriptionSuspects", {count: report.suspects})));
   box.append(line);
+  if (report.changed) {
+    const again = el("p");
+    again.append(icon("warning"), document.createTextNode(t("transcriptionChanged", {count: report.changed})));
+    box.append(again);
+  }
   box.append(...pagesWithoutText(report));
   if (!$("transcription-dialog").open) status("transcriptionSuspects", {count: report.suspects});
   state.refresh = true;  // poll() draws the page again
@@ -3706,7 +3863,9 @@ $("split").onclick = () => act(showSplit);
 $("cancel-split").onclick = () => $("split-dialog").close();
 $("cut-slider").oninput = updateCut;
 $("turn").onclick = () => act(() => setCut(sourcePages().find(page => page.side === "left")?.crop[2] ?? null, true));
-$("keep-whole").onclick = () => act(() => setCut(null));
+$("keep-whole").onclick = () => act(keepWhole);
+$("two-pages-cut").onclick = () => act(showSplit);
+$("two-pages-one").onclick = () => act(keepWhole);
 $("apply-cut").onclick = () => act(() => setCut(Number($("cut-slider").value) / 100));
 const sourceScan = $("source-scan");
 function dragCut(event) {
@@ -3797,6 +3956,45 @@ function reviewFromStart() {
 $("review-page").onclick = reviewFromStart;
 $("review-lost").onclick = reviewFromStart;
 $("show-full-text").onclick = () => showFullText(true);
+
+// The person corrected the typed file in Word, beside this window, and saved it: read it again and say what that settled.
+async function loadTypedAgain() {
+  if (state.busy || state.laying || keepUnsavedEdit()) return;
+  // Not in act(): over a long book this takes a while, and the person may go on reading; the banner says how far it is.
+  const id = state.book.id, again = $("load-typed-again"), said = $("typed-again-report");
+  again.disabled = true;
+  said.hidden = true;
+  try {
+    const report = await request("load_typed_again");
+    if (!report || state.book?.id !== id) return;
+    if (!report.same) {
+      const view = await call("book_view");
+      if (state.book?.id !== id) return;
+      state.book = view;
+      state.refresh = true;  // poll() draws the page again
+      drawReviewBanner();
+    }
+    sayTypedAgain(report);
+  } catch (error) {
+    if (state.book?.id !== id) return;
+    showMessage(said, error.message, {}, "warning");
+    said.hidden = false;
+  } finally {
+    again.disabled = false;
+  }
+}
+
+function sayTypedAgain(report) {
+  const said = $("typed-again-report");
+  const parts = report.same ? [t("typedAgainSame")] : [
+    t(report.corrected === 1 ? "typedAgainOne" : report.corrected ? "typedAgainMany" : "typedAgainNone", {count: report.corrected}),
+    t(report.left === 1 ? "typedAgainLeftOne" : report.left ? "typedAgainLeft" : "typedAgainLeftNone", {count: report.left}),
+    ...(report.changed ? [t("transcriptionChanged", {count: report.changed})] : [])];
+  showMessage(said, null, {}, "info");
+  said.append(el("span", parts.join(" ")));
+  said.hidden = false;
+}
+$("load-typed-again").onclick = loadTypedAgain;
 $("show-differences").onclick = () => showFullText(false);
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
 $("confirm-blank").onclick = () => act(() => finishPage(false, true));
@@ -3952,10 +4150,21 @@ $("editor-form").onsubmit = event => {
 };
 $("select-lines").onclick = () => {
   closeEditor(false);
+  state.framing = false;
   state.selectingLines = !state.selectingLines;
   state.kindLines.clear();
   drawKindSelection();
   if (state.selectingLines) $("lines").querySelector(".line-number")?.focus();
+};
+// From a line of the boxed text, where the person already is, to choosing the other lines.
+$("frame-start").onclick = () => {
+  const id = state.editor.id;
+  closeEditor(false);
+  state.selectingLines = state.framing = true;
+  state.kindLines.clear();
+  state.kindLines.add(id);
+  drawKindSelection();
+  $("lines").querySelector(`.line-number[data-line="${CSS.escape(id)}"]`)?.focus();
 };
 $("frame-add").onclick = () => act(() => changeText({do: "frame", lines: [...state.kindLines], align: $("frame-align").value}));
 $("frame-clear").onclick = () => act(() => changeText({do: "frame", lines: [...state.kindLines], align: ""}));
@@ -4099,6 +4308,7 @@ async function poll() {
           drawPage(view);
           state.refresh = false;
           if (state.startReview && state.book.review?.state === "laid") await act(startReview);
+          endTypedLoading();
         }
       }
       // A reopened book initially has unknown counts. In comparison view fill them in small batches,

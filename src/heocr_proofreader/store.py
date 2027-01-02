@@ -8,7 +8,8 @@
         pages/<page id>/readings/*.json model.Reading, one file a reader
         pages/<page id>/text.json       model.PageText
         pages/<page id>/log.jsonl       every change the proofreader made, in order
-        cuts/<n>/<page id>/             pages that were cut or joined after somebody had worked on them, as they were before
+        cuts/<n>.json                   which pages took the place of which when a page somebody had worked on was cut or joined. The
+                                        old ones stay in pages/ as they were; only book.json says which are the book's
         second-pass.json                optional list of pages still to check again
         weights.json                    model.Weights
         costs.jsonl                     one line a paid call
@@ -50,14 +51,14 @@ from typing import Any, Callable, Iterator
 from heocr_proofreader.model import SCHEMA, Book, LibraryProgress, Page, PageText, Reading, Source, Weights, dump, load
 
 SUFFIX = ".heocrbook"
-_REFERENCE = "reference.txt"  # a page's part of the reference text, while the page is out of the book
 REMOVED = ".removed"  # in a book the person removed, while some of its files cannot be deleted yet
 _READER = re.compile(r"[a-z0-9-]+")
 # How sync clients name the second of two texts: "text 2", "text (1)", "text (conflicted copy ...)"; OneDrive "text-<computer>";
 # Syncthing "text.sync-conflict-<when>-<device>".
 _OTHER_TEXT = re.compile(r"text(?: ?(?:\d+|\(.+\))|-.+|\.sync-conflict-.+)\.json")
 _PUT_ASIDE = re.compile(r"text\.json\.damaged(?:\d*|-lost)")
-_PAGE = re.compile(r"p(\d{4,})([rl]?)")  # a page's id: its place in the source, and which half of a spread
+# A page's id: its place in the source, "-2" and on for pages that took the place of others, and which half of a spread.
+_PAGE = re.compile(r"p(\d{4,})((?:-\d+)?)([rl]?)")
 
 
 def now() -> str:
@@ -120,6 +121,22 @@ def _clear(folder: Path) -> bool:
     return not folder.exists()
 
 
+def _settle(folder: Path) -> None:
+    """The names in a folder are on the disk, not only in memory: what is written after this is not there without them."""
+    if os.name == "nt" or not folder.is_dir():
+        return
+    try:
+        handle = os.open(folder, os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(handle)
+    except OSError:
+        pass  # a drive that can't
+    finally:
+        os.close(handle)
+
+
 @dataclass
 class Sheet:
     """All that is known of one page."""
@@ -134,6 +151,10 @@ class Sheet:
 
 class StaleText(Exception):
     """The page changed since the caller read its revision."""
+
+
+class PageGone(StaleText):
+    """Another window cut or joined the page: it is not in the book any more, and nothing saved in it would be seen."""
 
 
 class NewerText(StaleText):
@@ -170,6 +191,8 @@ class Store:
         self._waited_in_vain = float("-inf")  # when a damaged file was last waited for and did not change
         self._late_looked = float("-inf")  # when a damaged copy of book.json was last looked for
         self._book_parts: dict[Path, list] = {}  # damaged copies of book.json that were looked at: their size and time
+        self._writers = 0  # how deep this thread is in ``writing``
+        self._stamps: dict[str, dict] = {}  # the files of each page when ``sheet`` read it
 
     # -- making and finding books ------------------------------------------------------------------
 
@@ -483,8 +506,12 @@ class Store:
         the pages are here; only opening the book writes a new one (``as_found``)."""
         path = self.folder / "book.json"
         with self._lock:
+            late = time.monotonic() - self._late_looked >= .5 and path.with_name("book.json.damaged").exists()  # asked before it is read
             try:
-                return self._with_late_details(load(Book, self._arrived(path)))
+                book = self._with_late_details(load(Book, self._arrived(path)))
+                if late and not path.with_name("book.json.damaged").exists():  # this window or another brought the details back
+                    return load(Book, self._arrived(path))
+                return book
             except ValueError:
                 pass
             except FileNotFoundError:
@@ -577,25 +604,27 @@ class Store:
 
     def as_found(self) -> Book:
         """The book as its folder shows it, without book.json. Nothing is written."""
-        pages = sorted((p.name for p in (self.folder / "pages").glob("p*") if _PAGE.fullmatch(p.name)),
-                       key=lambda p: (int(p[1:].rstrip("rl")), p.endswith("l")))  # the right page of a spread comes first
+        away = {page for cut in self._cuts() for page in cut["old" if cut.get("made") else "new"]}
+        found = [match for p in (self.folder / "pages").glob("p*") if (match := _PAGE.fullmatch(p.name)) and p.name not in away]
+        found.sort(key=lambda m: (int(m[1]), -int(m[2] or 0), m[3] == "l"))  # the right page of a spread comes first
+        pages = [match[0] for match in found]
         files = sorted((p.name for p in self.source.glob("*") if p.is_file() and not p.name.startswith(".")),
                        key=lambda name: [int(part) if part.isdigit() else part.casefold() for part in re.split(r"(\d+)", name)])
         suffix = Path(files[0]).suffix.lower() if files else ""
         kind = suffix[1:] if suffix in (".pdf", ".docx") else "images" if len(files) > 1 else "image"
         if kind == "image" and pages:  # the pages of one picture file (TIFF)
-            files *= int(pages[-1][1:].rstrip("rl"))
+            files *= int(found[-1][1])
         return Book(id=secrets.token_hex(8), title=self.folder.name.removesuffix(SUFFIX), pages=pages, created=now(),
                     source=Source(kind=kind, files=files), progress=LibraryProgress())
 
     def save_book(self, book: Book) -> None:
-        with self._lock:
+        with self.writing():
             if book.progress is not None:
                 book.progress = LibraryProgress.from_pages(book.pages, book.progress.states)
             self._write(self.folder / "book.json", book)
 
     def change_book(self, **changes: Any) -> Book:
-        with self._lock:
+        with self.writing():  # another window's change, or its cut, must not be written over with what was there before
             book = self.book()
             for name, value in changes.items():
                 if not hasattr(book, name):
@@ -625,27 +654,32 @@ class Store:
         if state not in ("open", "done"):
             state = "open" if (self.page_folder(page) / "text.json").is_file() else "new"
         found = Page(page, int(match[1]) - 1, state=state)
-        if match[2]:
+        if match[3]:
             cut, rotation = 0.5, 0
             try:
-                other = load(Page, self._read(self.page_folder(page[:-1] + ("l" if match[2] == "r" else "r")) / "page.json"))
-                cut, rotation = other.crop[2 if match[2] == "r" else 0], other.rotation
+                other = load(Page, self._read(self.page_folder(page[:-1] + ("l" if match[3] == "r" else "r")) / "page.json"))
+                cut, rotation = other.crop[2 if match[3] == "r" else 0], other.rotation
             except (OSError, ValueError):
                 pass
-            found.side, found.rotation = "right" if match[2] == "r" else "left", rotation
-            found.crop = (cut, 0.0, 1.0, 1.0) if match[2] == "r" else (0.0, 0.0, cut, 1.0)
+            found.side, found.rotation = "right" if match[3] == "r" else "left", rotation
+            found.crop = (cut, 0.0, 1.0, 1.0) if match[3] == "r" else (0.0, 0.0, cut, 1.0)
         return found
 
     def sync_progress(self) -> None:
         """Repair an old or stale index using pages already read for the open book."""
         with self._lock:
             book = self.book()
-            if not all(p in self._seen for p in book.pages):
+            self._note_cuts(book)
+            if not all(p in self._seen for p in book.pages) or book.progress == LibraryProgress.from_pages(book.pages, self._seen):
                 return
-            progress = LibraryProgress.from_pages(book.pages, self._seen)
-            if book.progress != progress:
-                book.progress = progress
-                self._cache_progress(book)
+            try:
+                with self.writing():
+                    book = self.book()
+                    if all(p in self._seen for p in book.pages):
+                        book.progress = LibraryProgress.from_pages(book.pages, self._seen)
+                        self._cache_progress(book)
+            except OSError:
+                pass  # a book that can't be written to opens all the same
 
     def _cache_progress(self, book: Book) -> None:
         try:
@@ -656,7 +690,7 @@ class Store:
             pass
 
     def save_page(self, page: Page) -> None:
-        with self._lock:
+        with self.writing():
             path = self.page_folder(page.id) / "page.json"
             fresh = page.state == "new" and not path.exists()
             self._write(path, page)
@@ -675,11 +709,28 @@ class Store:
 
     # -- pages that take the place of others, with somebody's work in them (``recut.py``) -------------
 
+    # The new pages get names that no page of the book ever had, and are whole on the disk before the book lists them. The old ones
+    # are not touched. So one file, book.json, goes from the pages before to the pages after, and the book opens whole with either.
+
     def sheet(self, page: str) -> Sheet:
-        """All that is known of a page."""
+        """All that is known of a page. ``replace_pages`` and ``put_back`` refuse when any of it changed since."""
         with self._lock:
+            self._stamps[page] = self._stamp(page)  # first: a change while the rest is read shows as one
             return Sheet(self.page(page), self.text(page), self.done_text(page), self.readings(page),
                          self._rows(self.page_folder(page) / "log.jsonl"), self.reference(page))
+
+    def _stamp(self, page: str) -> dict[str, str]:
+        """What is in each file of a page, but for its picture, which is made from the source again."""
+        folder = self.page_folder(page)
+        found = {path.relative_to(folder).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest() for path in sorted(folder.rglob("*"))
+                 if path.is_file() and not path.name.startswith((".scan-", "scan.jpg")) and not path.name.endswith(".new")}
+        return {**found, "reference": self.reference(page) or ""}
+
+    def _unchanged(self, pages: list[str]) -> bool:
+        try:
+            return all(self._stamps[page] == self._stamp(page) for page in pages)
+        except FileNotFoundError:
+            return False  # this moment: another program is at it
 
     def log_size(self, page: str) -> int:
         """Grows with every change a proofreader makes."""
@@ -688,99 +739,137 @@ class Store:
         except OSError:
             return 0
 
-    def _free_cut(self) -> Path:
-        n = 1
-        while (self.folder / "cuts" / str(n)).exists():
-            n += 1
-        return self.folder / "cuts" / str(n)
-
-    def replace_pages(self, old: list[str], sheets: list[Sheet]) -> Path:
-        """Put pages in the place of others. The old pages' folders are never deleted: they move out of the book's way, to the
-        folder that is returned (``put_back``). All of it happens, or nothing does."""
-        with self._lock:
-            away = self._free_cut()
-            made = away / "new"
+    def _cuts(self) -> list[dict]:
+        """What ``replace_pages`` noted, the first first: {"old", "new": page ids, "made": the new ones are the book's}."""
+        found = []
+        for path in (self.folder / "cuts").glob("*.json"):
             try:
-                for sheet in sheets:
-                    folder = made / sheet.page.id
-                    self._write(folder / "page.json", sheet.page)
-                    for name, text in (("text.json", sheet.text), ("text.done.json", sheet.done)):
-                        if text is not None:
-                            self._write(folder / name, text, indent=None if name == "text.json" else 1)
-                    for reader, reading in sheet.readings.items():
-                        self._write(folder / "readings" / f"{reader}.json", reading)
-                    if sheet.log:
-                        self._write_bytes(folder / "log.jsonl", "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in sheet.log).encode("utf-8"))
-                    if sheet.reference is not None:
-                        self._write_bytes(folder / _REFERENCE, sheet.reference.encode("utf-8"))
-                self._take_places(old, {sheet.page.id: sheet.page.state for sheet in sheets}, made, away)
-            except BaseException:
-                shutil.rmtree(made, ignore_errors=True)
-                raise
-            shutil.rmtree(made, ignore_errors=True)
-            return away
+                cut = self._read(path)
+                if path.stem.isdigit() and all(isinstance(page, str) for name in ("old", "new") for page in cut[name]):
+                    found.append((int(path.stem), cut))
+            except (OSError, ValueError, TypeError, KeyError):
+                continue  # damaged: a book put together from its folder then lists both, and nothing is missing
+        return [cut for _, cut in sorted(found, key=lambda row: row[0])]
 
-    def put_back(self, now: list[str], old: list[str], away: Path) -> None:
-        """The pages that ``replace_pages`` moved to ``away``, as they were. Those that stand there now are kept aside in turn."""
-        with self._lock:
-            states = {page: self._read(away / page / "page.json")["state"] for page in old}
-            self._take_places(now, states, away, self._free_cut())
+    def _note_cuts(self, book: Book) -> None:
+        """Note which pages are the book's, for the day when book.json is lost. It is no loss when this fails."""
+        pages = set(book.pages)
+        for path in (self.folder / "cuts").glob("*.json"):
             try:
-                away.rmdir()  # empty now
-            except OSError:
-                pass
+                cut = self._read(path)
+                made = True if pages.issuperset(cut["new"]) else False if pages.issuperset(cut["old"]) else cut.get("made", False)
+                if made != cut.get("made", False):
+                    self._write(path, {**cut, "made": made})
+            except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                continue
 
-    def _take_places(self, old: list[str], states: dict[str, str], made: Path, away: Path) -> None:
-        moved: list[tuple[Path, Path]] = []
-
-        def move(path: Path, to: Path) -> None:
-            to.parent.mkdir(parents=True, exist_ok=True)
-            replace_file(path, to)
-            moved.append((path, to))
-
-        def enter(page: str) -> None:
-            move(made / page, self.page_folder(page))
-            if (self.page_folder(page) / _REFERENCE).is_file() and self.has_reference():
-                move(self.page_folder(page) / _REFERENCE, self._whole("reference") / "pages" / f"{page}.txt")
-
-        def leave(page: str) -> None:
-            reference = self._whole("reference") / "pages" / f"{page}.txt"
-            if reference.is_file():
-                move(reference, self.page_folder(page) / _REFERENCE)
-            move(self.page_folder(page), away / page)
-
-        before, changed = self.book(), False
+    def _gone(self, page: str) -> bool:
+        """The book has other pages of the same scan, and not this one. (A page that is being imported is not listed yet either.)"""
+        number = _PAGE.fullmatch(page)
+        if number is None:
+            return False
         try:
-            # The book lists only pages that are there: what comes is there before the list changes, and what goes leaves after it.
-            for page in states:
-                if self.page_folder(page).exists():
-                    leave(page)
-                enter(page)
+            pages = self.book().pages
+        except (OSError, ValueError):
+            return False
+        return page not in pages and any((other := _PAGE.fullmatch(p)) and other[1] == number[1] for p in pages)
+
+    def page_name(self, source_index: int) -> str:
+        """The name for the pages of a scan nobody worked on: "p0001", and another one when pages that were put aside have it."""
+        number = f"p{source_index + 1:04}"
+        taken = any(page.rstrip("rl").split("-")[0] == number for cut in self._cuts() for page in cut["old"] + cut["new"])
+        return self._fresh_name(source_index) if taken else number
+
+    def _fresh_name(self, source_index: int) -> str:
+        """One that no page of the book ever had."""
+        noted = {page.rstrip("rl") for cut in self._cuts() for page in cut["old"] + cut["new"]}
+        n = 2
+        while (name := f"p{source_index + 1:04}-{n}") in noted or any(self.page_folder(name + half).exists() for half in ("", "r", "l")):
+            n += 1
+        return name
+
+    def replace_pages(self, old: list[str], sheets: list[Sheet]) -> dict:
+        """Put new pages in the place of ``old``, which ``sheet`` read, and name them: the ids in ``sheets`` are changed. Returns what was
+        noted ("old", "new"). All of it happens, or nothing does. StaleText when another window changed an old page since,
+        or laid a typed text over the book, which knows its words by their page."""
+        with self.writing():
             book = self.book()
-            where = min((book.pages.index(page) for page in old), default=len(book.pages))
-            rest = [page for page in book.pages if page not in old]
-            book.pages = rest[:where] + list(states) + rest[where:]
-            if book.progress is not None:
-                book.progress.states |= states
-            changed = True
-            self.save_book(book)
-            for page in old:
-                if page not in states:
-                    leave(page)
-        except BaseException:
-            for path, to in reversed(moved):
-                replace_file(to, path)
-            if changed:
-                self.save_book(before)
-            raise
+            if not set(old) <= set(book.pages) or not self._unchanged(old) or self.has_transcription():
+                raise StaleText
+            name = self._fresh_name(sheets[0].page.source_index)
+            for sheet in sheets:
+                ident = name + {"right": "r", "left": "l"}.get(sheet.page.side, "")
+                sheet.page.id = ident
+                for part in (sheet.text, sheet.done, *sheet.readings.values()):
+                    if part is not None:
+                        part.page = ident
+            new = [sheet.page.id for sheet in sheets]
+            n = max((int(p.stem) for p in (self.folder / "cuts").glob("*.json") if p.stem.isdigit()), default=0) + 1
+            note, cut = self.folder / "cuts" / f"{n}.json", {"old": old, "new": new, "made": False}
+            parts = [self._whole("reference") / "pages" / f"{page}.txt" for page in new]
+            try:
+                self._write(note, cut)
+                for sheet, part in zip(sheets, parts, strict=True):
+                    self._write_sheet(sheet, part)
+                for folder in {note.parent, self.folder / "pages", self.folder}:
+                    _settle(folder)
+                self._list_instead(book, old, {sheet.page.id: sheet.page.state for sheet in sheets})
+            except BaseException:
+                if not set(new) <= set(self.book().pages):  # what can't be deleted does no harm: the book doesn't list it
+                    for page in new:
+                        shutil.rmtree(self.page_folder(page), ignore_errors=True)
+                    for path in (*parts, note):
+                        try:
+                            path.unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                raise
+            self._note_cuts(book)
+            return cut
+
+    def _write_sheet(self, sheet: Sheet, reference: Path) -> None:
+        folder = self.page_folder(sheet.page.id)
+        self._write(folder / "page.json", sheet.page)
+        for name, text in (("text.json", sheet.text), ("text.done.json", sheet.done)):
+            if text is not None:
+                self._write(folder / name, text, indent=None if name == "text.json" else 1)
+        for reader, reading in sheet.readings.items():
+            self._write(folder / "readings" / f"{reader}.json", reading)
+        if sheet.log:
+            self._write_bytes(folder / "log.jsonl", "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in sheet.log).encode("utf-8"))
+        if sheet.reference is not None:
+            self._write_bytes(reference, sheet.reference.encode("utf-8"))
+            _settle(reference.parent)
+        for inside in (folder / "readings", folder):
+            _settle(inside)
+
+    def put_back(self, now: list[str], old: list[str], cut: dict | None = None) -> None:
+        """The pages that ``replace_pages`` put others in the place of, as they were. StaleText when one of those was read by ``sheet`` and
+        changed since, or is not in the book."""
+        with self.writing():
+            book = self.book()
+            if not set(now) <= set(book.pages) or not self._unchanged([page for page in now if page in self._stamps]):
+                raise StaleText
+            self._list_instead(book, now, {page: self._read(self.page_folder(page) / "page.json")["state"] for page in old})
+            self._note_cuts(book)
+
+    def _list_instead(self, book: Book, old: list[str], states: dict[str, str]) -> None:
+        """The one step in which the book goes from some pages to others: book.json is written beside its place and moved over it."""
+        where = min(book.pages.index(page) for page in old)
+        rest = [page for page in book.pages if page not in old]
+        book.pages = rest[:where] + list(states) + rest[where:]
+        if book.progress is not None:
+            book.progress.states |= states
+        self.save_book(book)
         for page in {*old, *states}:
             self._seen.pop(page, None)
+            self._stamps.pop(page, None)
             self._text_written.pop(page, None)
             self._text_saves[page] = self._text_saves.get(page, 0) + 1
         self._seen.update(states)
 
     def change_page(self, page: str, **changes: Any) -> Page:
-        with self._lock:
+        with self.writing():
             found = self.page(page)
             for name, value in changes.items():
                 if not hasattr(found, name):
@@ -943,6 +1032,11 @@ class Store:
         except OSError:
             return False
 
+    def draft_lines(self, page: str) -> list[dict] | None:
+        """For Find, skip constructing every choice and box. None requires normal text recovery."""
+        value = self._if_there(self.page_folder(page) / "text.json")
+        return value.get("lines", []) if isinstance(value, dict) else None
+
     def repeat_answers(self, page: str) -> dict[str, str]:
         """Read the draft's repeat decisions without loading its lines and choices."""
         path = self.page_folder(page) / "text.json"
@@ -950,25 +1044,35 @@ class Store:
         return value.get("repeat_answers", {}) if isinstance(value, dict) else {}
 
     @contextmanager
-    def _text_writer(self):
-        """Serialize revision checks and writes even across app processes."""
-        with open(self.folder / ".text.lock", "a+b") as lock:
-            if os.name == "nt":
-                import msvcrt
+    def writing(self):
+        """One writer at a time in the whole book, also across windows and processes: for what is read, checked and written."""
+        with self._lock:
+            if self._writers:
+                yield
+                return
+            with open(self.folder / ".text.lock", "a+b") as lock:
+                if os.name == "nt":
+                    import msvcrt
 
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-            else:
-                import fcntl
+                    lock.seek(0)
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+                else:
+                    import fcntl
 
-                fcntl.flock(lock, fcntl.LOCK_EX)
-            yield  # Closing the descriptor releases either kind of lock.
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                self._writers += 1
+                try:
+                    yield  # Closing the descriptor releases either kind of lock.
+                finally:
+                    self._writers -= 1
 
     def save_text(self, text: PageText, change: dict | None = None, *, check_revision: bool = False) -> PageText:
         """Save a page's text and record a proofreader's change when supplied."""
         if text.schema > SCHEMA:
             raise NewerText
-        with self._lock, self._text_writer():
+        with self.writing():
+            if self._gone(text.page):
+                raise PageGone
             path = self.page_folder(text.page) / "text.json"
             if check_revision:
                 value = self._if_there(path)
@@ -990,7 +1094,29 @@ class Store:
     def second_pass(self) -> list[str]:
         """Page IDs still to check. Older versions ignore this optional file."""
         pending = self._if_there(self.folder / "second-pass.json")
-        return pending if isinstance(pending, list) and all(isinstance(p, str) for p in pending) else []
+        if not isinstance(pending, list) or not all(isinstance(p, str) for p in pending):
+            return []
+        cuts = self._cuts()
+        if not cuts:
+            return pending
+        pages = self.book().pages
+        return [*dict.fromkeys(now for page in pending for now in self._stand_for(page, pages, cuts))]
+
+    @staticmethod
+    def _stand_for(page: str, pages: list[str], cuts: list[dict]) -> list[str]:
+        """The page, or those that are in the book now in its place. One that was never there stays as it is."""
+        if page in pages:
+            return [page]
+        seen, groups = {page}, [[page]]
+        for group in groups:
+            for cut in cuts:
+                for here, there in ((cut["old"], cut["new"]), (cut["new"], cut["old"])):
+                    if set(group) & set(here) and not seen & set(there):
+                        if set(there) <= set(pages):
+                            return there
+                        seen |= set(there)
+                        groups.append(there)
+        return [page]
 
     def save_second_pass(self, pending: list[str]) -> None:
         self._write(self.folder / "second-pass.json", pending, indent=None)
@@ -1040,7 +1166,7 @@ class Store:
 
     def save_reference(self, text: str, pages: dict[str, str]) -> None:
         """Keep the reference file as it came and its part for each page; a new file replaces the old one entirely."""
-        with self._lock:
+        with self.writing():
             for page in pages:
                 self.page_folder(page)  # checks the id
             with self._whole_folder("reference") as folder:
@@ -1066,7 +1192,7 @@ class Store:
         """Keep the transcription as it came, its part for each page, and the option; a new one replaces the old. For a typed
         Word file, also the file itself and, for each page, where each word of its part is in the file (``typed_word``).
         ``match``: how it was cut to the images (``typed_match``)."""
-        with self._lock:
+        with self.writing():
             for page in {*pages, *(places or {})}:
                 self.page_folder(page)  # checks the id
             old = self._laid
@@ -1095,6 +1221,13 @@ class Store:
             return None
         options = self._read(folder / "options.json") if (folder / "options.json").is_file() else {}
         return part, bool((options or {}).get("integrity"))
+
+    def is_typed(self, page: str) -> bool:
+        """The transcription has words for this page. Cheap: they are not read."""
+        try:
+            return (self._laid / "pages" / f"{page}.txt").stat().st_size > 0
+        except OSError:
+            return False
 
     def typed_match(self) -> dict | None:
         """How the typed text was cut to the images: {"how", "few", "ways", "parts": [[from, to] in ``typed_text``], "match": the part on

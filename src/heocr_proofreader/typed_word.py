@@ -5,11 +5,15 @@ Nothing here parses the XML into a tree and writes it back, which would rename n
 the text. The XML is read and changed as text: everything that is not a changed letter (styles, tables, right-to-left and
 bidi runs, footnotes, comments, fields, namespaces) stays byte for byte, and only the changed ``<w:t>`` elements are written.
 
-A place is ``(part, node, letter)``: the part (0 the body, 1 the footnotes), the ``<w:t>`` element counted from 0 in that
+A place is ``(part, node, letter)``: the part (0 the body, 1 the footnotes, 2 the endnotes), the ``<w:t>`` element counted from 0 in that
 part, and the letter in its text. A letter that is not in a ``<w:t>`` (a paragraph break, a tab, a no-break hyphen) has no place.
 
 A page that the typist started (a page break, a section that starts on a new page, "page break before") is a form feed in the text.
 Where Word itself happened to turn the page (``w:lastRenderedPageBreak``) says nothing about the scan, and is not read.
+
+What Word doesn't show is not read: hidden text, and words that a tracked change deleted or moved away. A text box is a
+paragraph of its own after the one it hangs on, which it does not cut in two. The number that Word itself puts before a paragraph of a
+list (``typed_numbers``) is in the text, with no place: it is compared with the print, and never written into the file.
 """
 
 from __future__ import annotations
@@ -17,16 +21,24 @@ from __future__ import annotations
 import difflib
 import html
 import io
+import itertools
 import re
 import zipfile
+from bisect import bisect_right
 from dataclasses import dataclass, field
+from typing import Callable
 
-PARTS = ("word/document.xml", "word/footnotes.xml")
+from heocr_proofreader.typed_numbers import Numbering
+
+PARTS = ("word/document.xml", "word/footnotes.xml", "word/endnotes.xml")
 Place = tuple[int, int, int]
 Edit = tuple[int, int, int, int, str]  # part, node, from letter, to letter, new text
 
-_TAG = re.compile(r"<(/?)(w:p|w:t|w:r|w:tab|w:br|w:cr|w:noBreakHyphen|w:softHyphen|w:footnoteReference|w:footnote|w:highlight"
-                  r"|w:pageBreakBefore|w:sectPr|w:type|mc:Fallback)(?=[\s/>])([^>]*?)(/?)>")
+_TAG = re.compile(r"<(/?)(w:p|w:t|w:r|w:tab|w:br|w:cr|w:noBreakHyphen|w:softHyphen|w:footnoteReference|w:footnote"
+                  r"|w:endnoteReference|w:endnote|w:highlight|w:vanish|w:rStyle|w:pStyle|w:txbxContent|w:pageBreakBefore"
+                  r"|w:sectPr|w:type|w:numId|w:ilvl|mc:Fallback|w:del|w:moveFrom|w:rPrChange|w:pPrChange)(?=[\s/>])([^>]*?)(/?)>")
+_NOT_SHOWN = ("mc:Fallback", "w:del", "w:moveFrom", "w:rPrChange", "w:pPrChange")  # a second copy, or what a tracked change took away
+_STYLE = re.compile(r"<w:style\b([^>]*)>(.*?)</w:style>", re.S)
 _ATTR = re.compile(r'([\w:]+)="([^"]*)"')
 _NOTE_KINDS = ("separator", "continuationSeparator", "continuationNotice")
 _SIMPLE = {"w:tab": "\t", "w:cr": "\n", "w:noBreakHyphen": "\u2011", "w:softHyphen": "\u00ad"}
@@ -42,7 +54,7 @@ class Note:
 @dataclass
 class Typed:
     """The body text, paragraphs apart by a blank line as ``window.word.read_word`` gives it, with a place for each letter;
-    and the footnotes, each with where it is referred to."""
+    and the footnotes and endnotes, each with where it is referred to."""
 
     text: str
     places: list[Place | None]
@@ -69,15 +81,17 @@ def _check(xml: str) -> None:
 
 
 def _scan(xml: str, part: int, on_text, on_tag) -> list[_Node]:
-    """Every ``<w:t>`` in order (those in a ``mc:Fallback`` copy too, which are counted but not read)."""
+    """Every ``<w:t>`` in order (those that Word doesn't show too, which are counted but not read)."""
     nodes: list[_Node] = []
-    fallback = 0
+    unseen = 0
     at = 0
     while (m := _TAG.search(xml, at)) is not None:
         closing, name, raw, empty = m.group(1), m.group(2), m.group(3), m.group(4)
         at = m.end()
-        if name == "mc:Fallback":
-            fallback += 0 if empty else (-1 if closing else 1)
+        if name in _NOT_SHOWN:
+            if empty and not unseen and name in ("w:del", "w:moveFrom"):
+                on_tag("w:del", closing, raw, True)  # the end of this paragraph was taken away
+            unseen += 0 if empty else (-1 if closing else 1)
             continue
         if name == "w:t" and not closing:
             if empty:
@@ -87,18 +101,50 @@ def _scan(xml: str, part: int, on_text, on_tag) -> list[_Node]:
                 node = _Node(m.end(), end, m.start(), m.end(), html.unescape(xml[m.end():end]))
                 at = end + len("</w:t>")
             nodes.append(node)
-            if not fallback:
+            if not unseen:
                 on_text(node, (part, len(nodes) - 1))
             continue
-        if not fallback:
+        if not unseen:
             on_tag(name, closing, raw, bool(empty))
     return nodes
+
+
+def _on(raw: str) -> bool:
+    return _attrs(raw).get("w:val", "1") not in ("0", "false", "off")
+
+
+def _hidden_styles(xml: str) -> set[str]:
+    """The styles whose text is hidden, those based on them included."""
+    own: dict[str, bool | None] = {}
+    parent: dict[str, str] = {}
+    for m in _STYLE.finditer(xml):
+        ident = _attrs(m.group(1)).get("w:styleId", "")
+        found = re.search(r"<w:vanish(?=[\s/>])([^>]*)>", m.group(2))
+        own[ident] = _on(found.group(1)) if found else None
+        if based := re.search(r"<w:basedOn\b([^>]*)>", m.group(2)):
+            parent[ident] = _attrs(based.group(1)).get("w:val", "")
+    hidden = set()
+    for ident in own:
+        at, seen = ident, set()
+        while own.get(at) is None and at in parent and at not in seen:
+            seen.add(at)
+            at = parent[at]
+        if own.get(at):
+            hidden.add(ident)
+    return hidden
 
 
 class _Reader:
     """Builds text and places, paragraph by paragraph, the way ``read_word`` joins them."""
 
-    def __init__(self) -> None:
+    def __init__(self, hidden_styles: set[str] = frozenset(), numbering: Numbering | None = None) -> None:
+        self.hidden_styles = hidden_styles
+        self.numbering = numbering
+        self.numbered: dict | None = None  # what Word goes by for this paragraph's number, until it is given one
+        self.lead = 0  # the letters of that number
+        self.hidden = self.hidden_paragraph = False  # the run's and its paragraph's
+        self.outside: list[tuple] = []  # the paragraphs that the text boxes now being read hang on
+        self.here = 0  # the paragraph being read, or the next one
         self.paragraphs: list[tuple[list[str], list[Place | None], bool, bool]] = []
         self.letters: list[str] = []
         self.places: list[Place | None] = []
@@ -114,20 +160,57 @@ class _Reader:
     def start(self) -> None:
         self.end()
         self.open = True
+        self.hidden_paragraph = False
+        self.hidden = False
+        self.numbered, self.lead = {"style": "", "ident": None, "level": None}, 0
+        self.paragraphs.append(([], [], False, False))
 
     def end(self) -> None:
         if self.open:
-            self.paragraphs.append((self.letters, self.places, bool(self.first), bool(self.last)))
+            if self.numbered is not None and not self.hidden and not self.numbered.get("gone"):
+                self.number()  # an empty paragraph of a list has a number too
+            self.paragraphs[self.here] = (self.letters, self.places, bool(self.first), bool(self.last))
+            self.here = len(self.paragraphs)
         self.letters, self.places, self.first, self.last, self.yellow, self.open = [], [], None, None, False, False
+        self.numbered = None
+
+    def number(self) -> None:
+        """Put the number that Word shows before this paragraph, once what stands in it is known."""
+        asked, self.numbered = self.numbered, None
+        if self.numbering is None or asked is None or self.hidden_paragraph:
+            return
+        text = self.numbering.next(asked["style"], asked["ident"], asked["level"])
+        self.letters += text
+        self.places += [None] * len(text)
+        self.lead = len(self.letters)
 
     def add(self, text: str, place: Place | None) -> None:
         if not self.open:
             self.start()
+        if self.numbered is not None and text and text != "\f":  # a page that the typist started there comes before the number
+            self.number()
         for k, letter in enumerate(text):
             self.letters.append(letter)
             self.places.append((place[0], place[1], place[2] + k) if place else None)
 
+    def box(self, closing: str) -> None:
+        """A text box begins or ends inside a run: its paragraphs come after the one it hangs on, which goes on behind it."""
+        if not closing:
+            self.outside.append((self.open, self.here, self.letters, self.places, self.first, self.last, self.yellow, self.blue,
+                                 self.in_mark, self.hidden, self.hidden_paragraph, self.numbered, self.lead))
+            self.numbered = None
+            self.letters, self.places, self.open, self.here = [], [], False, len(self.paragraphs)
+            self.first = self.last = None
+            self.yellow = self.blue = self.in_mark = self.hidden = self.hidden_paragraph = False
+        elif self.outside:
+            self.end()
+            (self.open, here, self.letters, self.places, self.first, self.last, self.yellow, self.blue,
+             self.in_mark, self.hidden, self.hidden_paragraph, self.numbered, self.lead) = self.outside.pop()
+            self.here = here if self.open else len(self.paragraphs)
+
     def text(self, node: _Node, where: tuple[int, int]) -> None:
+        if self.hidden:
+            return
         self.add(node.text, (*where, 0))
         if node.text.strip():
             if self.first is None:
@@ -135,7 +218,8 @@ class _Reader:
             self.last = self.yellow
             if self.blue and not self.in_mark:
                 lead = len(node.text) - len(node.text.lstrip())
-                self.marks.append((len(self.paragraphs), len(self.letters) - len(node.text) + lead))
+                at = len(self.letters) - len(node.text) + lead
+                self.marks.append((self.here, 0 if at == self.lead else at))  # the page starts with the number
             self.in_mark = self.blue
 
     def tag(self, name: str, closing: str, raw: str, empty: bool) -> None:
@@ -148,6 +232,30 @@ class _Reader:
                     self.end()
         elif name == "w:r" and not closing:
             self.yellow = self.blue = False
+            self.hidden = self.hidden_paragraph  # direct run formatting may turn hiding off
+        elif name == "w:vanish":
+            self.hidden = _on(raw)
+        elif name == "w:rStyle":
+            self.hidden = self.hidden or _attrs(raw).get("w:val") in self.hidden_styles
+        elif name == "w:pStyle":
+            self.hidden_paragraph = _attrs(raw).get("w:val") in self.hidden_styles
+            if self.numbered is not None:
+                self.numbered["style"] = _attrs(raw).get("w:val", "")
+        elif name in ("w:numId", "w:ilvl"):
+            if self.numbered is not None:
+                value = _attrs(raw).get("w:val", "")
+                if name == "w:numId":
+                    self.numbered["ident"] = value
+                elif value.isdigit():
+                    self.numbered["level"] = int(value)
+        elif name == "w:del":
+            if self.numbered is not None:
+                self.numbered["gone"] = True
+        elif name == "w:txbxContent":
+            if not empty:
+                self.box(closing)
+        elif self.hidden and name in ("w:br", *_SIMPLE):
+            pass
         elif name == "w:highlight":
             colour = _attrs(raw).get("w:val")
             self.yellow, self.blue = colour == "yellow", colour == "cyan"
@@ -155,13 +263,13 @@ class _Reader:
             if not empty:
                 self.in_section += -1 if closing else 1
             if not closing and self.in_section == (0 if empty else 1):  # not the older one kept in a tracked change
-                self.sections.append([len(self.paragraphs), "nextPage"])
+                self.sections.append([self.here, "nextPage"])
         elif name == "w:type":
             if self.in_section == 1:
                 self.sections[-1][1] = _attrs(raw).get("w:val", "nextPage")
         elif name == "w:pageBreakBefore":
-            if self.open and _attrs(raw).get("w:val", "1") not in ("0", "false", "off"):
-                self.new_page.add(len(self.paragraphs))
+            if self.open and _on(raw):
+                self.new_page.add(self.here)
         elif name == "w:br":
             self.add("\f" if _attrs(raw).get("w:type") == "page" else "\n", None)
         elif name in _SIMPLE and not ("w:val" in _attrs(raw) or "w:pos" in _attrs(raw)):  # not a tab stop
@@ -188,6 +296,30 @@ class _Reader:
         return "".join(letters), places, starts
 
 
+def _read_notes(xml: str, part: int, hidden: set[str]) -> dict[tuple[int, str], tuple[str, list[Place | None]]]:
+    """The footnotes or the endnotes: (part, id) -> a note's text and its places."""
+    found = {}
+    ident, reader = "", None
+
+    def tag(name, closing, raw, empty):
+        nonlocal ident, reader
+        if name in ("w:footnote", "w:endnote"):
+            if reader is not None and (closing or empty):
+                found[part, ident] = reader.joined(glue=False, apart="\n")[:2]
+                reader = None
+            elif not closing and _attrs(raw).get("w:type") not in _NOTE_KINDS:
+                ident, reader = _attrs(raw).get("w:id", ""), _Reader(hidden)
+        elif reader is not None:
+            reader.tag(name, closing, raw, empty)
+
+    def text(node, where):
+        if reader is not None:
+            reader.text(node, where)
+
+    _scan(xml, part, text, tag)
+    return found
+
+
 def read(data: bytes) -> Typed:
     """The typed file's text with the place of every letter. Raises ValueError when it is not a readable Word file."""
     try:
@@ -198,42 +330,34 @@ def read(data: bytes) -> Typed:
             if archive.getinfo(PARTS[0]).flag_bits & 1:
                 raise ValueError("encrypted")
             xml = [archive.read(name).decode("utf-8") if name in names else "" for name in PARTS]
+            styles, numbering = (archive.read(name).decode("utf-8") if name in names else ""
+                                 for name in ("word/styles.xml", "word/numbering.xml"))
     except (zipfile.BadZipFile, UnicodeDecodeError, OSError, KeyError) as error:
         raise ValueError("unreadable") from error
     for part in xml:
         _check(part)
-    body = _Reader()
-    references: list[tuple[int, int, str]] = []  # paragraph, letter in it, the note's id
+    hidden = _hidden_styles(styles)
+    body = _Reader(hidden, Numbering(numbering, styles) if numbering else None)
+    references: list[tuple[int, int, tuple[int, str]]] = []  # paragraph, letter in it, the note's part and id
 
     def body_tag(name, closing, raw, empty):
-        if name == "w:footnoteReference":
+        if name in ("w:footnoteReference", "w:endnoteReference"):
+            if body.hidden or body.hidden_paragraph:
+                return
             if not body.open:
                 body.start()
-            references.append((len(body.paragraphs), len(body.letters), _attrs(raw).get("w:id", "")))
+            if body.numbered is not None:
+                body.number()
+            references.append((body.here, len(body.letters), (1 if name == "w:footnoteReference" else 2, _attrs(raw).get("w:id", ""))))
         else:
             body.tag(name, closing, raw, empty)
 
     _scan(xml[0], 0, body.text, body_tag)
     text, places, starts = body.joined()
-    found: dict[str, tuple[str, list[Place | None]]] = {}
-    if xml[1]:
-        current: list = [None, None]  # the note's id and its reader
-
-        def note_tag(name, closing, raw, empty):
-            if name == "w:footnote":
-                if current[1] is not None and (closing or empty):
-                    found[current[0]] = current[1].joined(glue=False, apart="\n")[:2]
-                    current[0] = current[1] = None
-                elif not closing and _attrs(raw).get("w:type") not in _NOTE_KINDS:
-                    current[0], current[1] = _attrs(raw).get("w:id", ""), _Reader()
-            elif current[1] is not None:
-                current[1].tag(name, closing, raw, empty)
-
-        def note_text(node, where):
-            if current[1] is not None:
-                current[1].text(node, where)
-
-        _scan(xml[1], 1, note_text, note_tag)
+    found: dict[tuple[int, str], tuple[str, list[Place | None]]] = {}
+    for part in (1, 2):
+        if xml[part]:
+            found |= _read_notes(xml[part], part, hidden)
     notes = [Note(starts[paragraph] + letter, *found[ident]) for paragraph, letter, ident in references
              if ident in found and paragraph < len(starts)]
     return Typed(text, places, notes, [starts[paragraph] + letter for paragraph, letter in body.marks])
@@ -265,15 +389,20 @@ def unpack(runs: list[list[int]]) -> list[Place | None]:
 
 # -- changing words -------------------------------------------------------------------------------------------------------
 
-def word_edits(places: list[Place | None], old: str, new: str) -> list[Edit]:
+def word_edits(places: list[Place | None], old: str, new: str, raised: list[list[int]] | None = None) -> list[Edit]:
     """What turns the typed word ``old`` (its letters at ``places``) into ``new``, letter by letter: each new letter goes into
     the run of the letter it replaces or follows, so a word typed across runs (bold, a bidi run, niqqud in a run of its own)
     keeps its runs. Letters with no place are left as they are."""
     edits: list[Edit] = []
     for tag, a1, a2, b1, b2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        # Match the letters before adding formatting. A marker at a run boundary can otherwise
+        # land in the preceding run, leaving both halves of the raised span unpaired.
+        high = [[max(a, b1) - b1, min(b, b2) - b1] for a, b in raised or () if a < b2 and b > b1 and b1 < b2]
         if tag == "equal":
+            if high:
+                edits += raise_word(places[a1:a2], high)
             continue
-        text = new[b1:b2]
+        text = marked(new[b1:b2], high)
         if a2 > a1:
             spans = [p for p in places[a1:a2] if p is not None]
             if not spans:
@@ -326,6 +455,50 @@ def insert_words(after: list[Place | None] | None, before: list[Place | None] | 
     return []
 
 
+RAISE, LOWER = "\U000f1f16", "\U000f1f17"  # in the new text of an edit: the letters between them are raised
+_VERT = re.compile(r"<w:vertAlign\b[^>]*/>")
+_AFTER_VERT = re.compile(r"<w:(?:rtl|cs|em|lang|eastAsianLayout|specVanish|oMath|rPrChange)(?=[\s/>])|</w:rPr>")
+_RUN = re.compile(r"(<w:r(?:\s[^>]*)?>)(<w:rPr>(?:.*?<w:rPrChange.*?</w:rPrChange>)?.*?</w:rPr>)?(.*)</w:r>", re.S)
+
+
+def marked(text: str, raised: list[list[int]]) -> str:
+    """The text with the marks around its raised letters."""
+    for start, stop in sorted(raised, reverse=True):
+        text = text[:start] + RAISE + text[start:stop] + LOWER + text[stop:]
+    return text
+
+
+def raise_word(places: list[Place | None], raised: list[list[int]]) -> list[Edit]:
+    """What raises letters of a typed word and changes nothing else, run by run. A letter with no place is left alone."""
+    edits: list[Edit] = []
+    for start, stop in raised:
+        for (part, node), group in itertools.groupby([p for p in places[start:stop] if p is not None], key=lambda p: p[:2]):
+            letters = [p[2] for p in group]
+            edits += [(part, node, letters[0], letters[0], RAISE), (part, node, letters[-1] + 1, letters[-1] + 1, LOWER)]
+    return edits
+
+
+def _raise(xml: str) -> str:
+    """Runs are cut at the marks. The raised letters keep everything else that their run has."""
+    preserved = '<w:t xml:space="preserve">'
+    while (at := xml.find(RAISE)) >= 0:
+        start, end = max(xml.rfind("<w:r>", 0, at), xml.rfind("<w:r ", 0, at)), xml.index("</w:r>", at) + len("</w:r>")
+        opening, props, inside = _RUN.fullmatch(xml[start:end]).groups(default="")
+        if inside.count(RAISE) != inside.count(LOWER) or 'w:val="superscript"' in "".join(_VERT.findall(props)):
+            xml = xml[:start] + xml[start:end].replace(RAISE, "").replace(LOWER, "") + xml[end:]
+            continue
+        high = _VERT.sub("", props or "<w:rPr></w:rPr>")
+        place = _AFTER_VERT.search(high).start()
+        high = high[:place] + '<w:vertAlign w:val="superscript"/>' + high[place:]
+        cut = "</w:t></w:r>" + opening
+        new = opening + props + inside.replace("<w:t>", preserved).replace(RAISE, cut + high + preserved).replace(LOWER, cut + props + preserved)
+        new = re.sub(r"<w:t(?:\s[^>]*)?></w:t>", "", new + "</w:r>")
+        for empty in (opening + props + "</w:r>", opening + high + "</w:r>"):
+            new = new.replace(empty, "")
+        xml = xml[:start] + new + xml[end:]
+    return xml.replace(LOWER, "")
+
+
 def _escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -358,7 +531,7 @@ def _apply(xml: str, part: int, edits: list[Edit]) -> str:
         pieces += [xml[at:node.open_start], opening, _escape(text), closing]
         at = node.end
     pieces.append(xml[at:])
-    return "".join(pieces)
+    return _raise("".join(pieces))
 
 
 def patched(data: bytes, edits: list[Edit]) -> bytes:
@@ -372,4 +545,60 @@ def patched(data: bytes, edits: list[Edit]) -> bytes:
                 _check(xml)
                 content = _apply(xml, PARTS.index(info.filename), edits).encode("utf-8")
             target.writestr(info, content)
+    return out.getvalue()
+
+
+# -- pages that were not typed ----------------------------------------------------------------------------------------------
+
+_ANY_TAG = re.compile(r"""<(/?)([\w:]+)((?:[^<>"']|"[^"]*"|'[^']*')*?)(/?)>""")
+
+
+def _blocks(xml: str) -> list[tuple[int, int]]:
+    """Where each paragraph and table that stands right in the body starts and ends."""
+    found, depth, begun = [], None, 0
+    for tag in _ANY_TAG.finditer(xml):
+        closing, name, empty = tag[1], tag[2], tag[4]
+        if depth is None:
+            depth = 0 if name == "w:body" and not closing and not empty else None
+            continue
+        if closing:
+            if depth == 0:
+                break  # </w:body>
+            depth -= 1
+        elif depth == 0:
+            begun = tag.start()
+        if depth == 0 and (closing or empty) and name != "w:sectPr":
+            found.append((begun, tag.end()))
+        if not closing and not empty:
+            depth += 1
+    return found
+
+
+def with_blocks(data: bytes, blocks: list[tuple[int | None, int | None, Callable[[bool], str]]]) -> bytes:
+    """The typed file with paragraphs added between the typed ones. Each of ``blocks``: the last ``<w:t>`` before the place and the
+    first one after it (None when there is none), and what makes the paragraphs. It is told whether both are in one paragraph or
+    table: that is not cut, and the new paragraphs come after it. Blocks for one place stay in their order."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        xml = archive.read(PARTS[0]).decode("utf-8")
+    _check(xml)
+    nodes = _scan(xml, 0, lambda node, where: None, lambda *args: None)
+    spans = _blocks(xml)
+    if not spans:
+        raise ValueError("no text in the file")
+    ends = [end for _, end in spans]
+
+    def block(node: int | None) -> int | None:
+        return None if node is None else min(bisect_right(ends, nodes[node].open_start), len(spans) - 1)
+
+    added: dict[int, str] = {}
+    for after, before, make in blocks:
+        last, following = block(after), block(before)
+        place = spans[last][1] if last is not None else spans[following][0] if following is not None else ends[-1]
+        added[place] = added.get(place, "") + make(last is not None and following is not None and following <= last)
+    for place in sorted(added, reverse=True):
+        xml = xml[:place] + added[place] + xml[place:]
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(out, "w") as target:
+        for info in source.infolist():
+            target.writestr(info, xml.encode("utf-8") if info.filename == PARTS[0] else source.read(info))
     return out.getvalue()

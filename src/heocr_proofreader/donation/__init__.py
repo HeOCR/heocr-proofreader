@@ -224,21 +224,30 @@ def _valid_id(ident: str) -> bool:
     return len(ident) == 32 and all(c in '0123456789abcdef' for c in ident)
 
 
+def _sent(book: str, page: str) -> bool:
+    try:
+        ident = _id_file(book, page).read_text(encoding='utf-8')
+    except (OSError, ValueError):
+        return False
+    return _valid_id(ident) and (app_folder() / 'donation-sent' / ident).is_file()
+
+
+def _sent_before(book: str, page: str, same_scan: dict[str, set[str]]) -> bool:
+    """The page's scan was sent, and was cut or joined since. The service replaces a page only by its own ID: under the new page's it
+    would have the same print twice. So what was sent stays, and the new page is not sent."""
+    return any(_sent(book, other) for other in same_scan.get(page, ()) if other != page)
+
+
 def donated_pages(store: Store) -> int:
     """Count successful uploads recorded on this computer for this book."""
-    book = store.book()
+    book, same_scan = store.book(), store.same_scan()
     sent = app_folder() / 'donation-sent'
     if not sent.is_dir():
         return 0
     total = 0
     with _lock:
-        for page in book.pages:
-            try:
-                ident = _id_file(book.id, page).read_text(encoding='utf-8')
-            except (OSError, ValueError):
-                continue
-            if _valid_id(ident):
-                total += (sent / ident).is_file()
+        for page in {*book.pages}.union(*(same_scan.get(page, ()) for page in book.pages)):
+            total += _sent(book.id, page)
     return total
 
 
@@ -260,7 +269,7 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
         if not _consented(settings) or book.public_domain != 'yes':
             return False
         text, meta = store.done_text(page) or store.text(page), store.page(page)
-        if text is None or meta.state != 'done':
+        if text is None or meta.state != 'done' or _sent_before(book.id, page, store.same_scan()):
             return False
 
         ident = _page_id(book.id, page)
@@ -462,10 +471,10 @@ def finished_pages(stores: Iterable[Store]) -> list[tuple[Store, str]]:
             book = store.book()
             if book.public_domain != 'yes':
                 continue
-            states = book.progress.states if book.progress else {}
+            states, same_scan = book.progress.states if book.progress else {}, store.same_scan()
             for page in book.pages:
                 if (states.get(page, 'done') == 'done' and store.page(page).state == 'done'
-                        and not _queued_or_sent(book.id, page)):
+                        and not _queued_or_sent(book.id, page) and not _sent_before(book.id, page, same_scan)):
                     found.append((store, page))
         except (OSError, ValueError, TypeError, AttributeError):
             continue  # a damaged or moved book is left out, never fatal
@@ -486,9 +495,9 @@ def pending_pages(stores: Iterable[Store], consent: bool = True) -> list[dict]:
             book = store.book()
             if book.public_domain != 'yes':
                 continue
-            states = book.progress.states if book.progress else {}
+            states, same_scan = book.progress.states if book.progress else {}, store.same_scan()
             for number, page in enumerate(book.pages, 1):
-                if states.get(page, 'done') != 'done' or store.page(page).state != 'done':
+                if states.get(page, 'done') != 'done' or store.page(page).state != 'done' or _sent_before(book.id, page, same_scan):
                     continue
                 try:
                     ident = _id_file(book.id, page).read_text(encoding='utf-8')

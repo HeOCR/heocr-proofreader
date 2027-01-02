@@ -751,6 +751,14 @@ class Store:
                 continue  # damaged: a book put together from its folder then lists both, and nothing is missing
         return [cut for _, cut in sorted(found, key=lambda row: row[0])]
 
+    def same_scan(self) -> dict[str, set[str]]:
+        """For each page that was cut or joined after somebody worked on it, or came of it: all those that ever stood for its scan."""
+        found: dict[str, set[str]] = {}
+        for cut in self._cuts():
+            pages = {*cut["old"], *cut["new"]}.union(*(found.get(page, ()) for page in cut["old"] + cut["new"]))
+            found.update(dict.fromkeys(pages, pages))
+        return found
+
     def _note_cuts(self, book: Book) -> None:
         """Note which pages are the book's, for the day when book.json is lost. It is no loss when this fails."""
         pages = set(book.pages)

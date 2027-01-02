@@ -6,6 +6,7 @@ from PIL import Image
 import pytest
 
 from heocr_proofreader import deciding, editing, imported
+from heocr_proofreader.layout_columns import crosses_columns
 from heocr_proofreader.model import Line, Note, Reading, Weights, Word, dump
 from heocr_proofreader.reading._coverage import _rebuild_bands
 from support import PAGES, open_madeup
@@ -184,3 +185,30 @@ def test_an_answered_missing_word_does_not_get_a_second_question():
     fixed = imported.restore_answers(answered, lay(lines))
     assert fixed and [l.text for l in fixed.lines] == [l.text for l in lines]
     assert not any(t.mark for t in fixed.tokens())
+
+
+def test_a_left_column_starting_in_the_margin_still_counts_as_a_column():
+    # The measured rows start where most of the page's text does. The left column of
+    # the short columns at the top begins a little further out, as in some magazines.
+    lines, bands = printed('CW')
+    top = [band for band in bands if band[1] < .34]
+    inset = [(.12, b, c, d) for _, b, c, d in top] + bands[len(top):]
+    assert all(line.box[0] < .12 - .03 for line in lines[6:11])
+    assert crosses_columns([line.box for line in lines], inset)
+    original = dump(Reading('heocr', 'heocr', lines=lines))
+    with Image.new('L', (600, 800), 255) as image:
+        assert _rebuild_bands(image, lines, inset, lambda crops: [''] * len(crops), Event()) == []
+    assert dump(Reading('heocr', 'heocr', lines=lines)) == original
+    typed = ' '.join(line.text for line in lines)
+    laid = imported.apply(deciding.decide('p', {'heocr': Reading('heocr', 'heocr', lines=lines)}, 'old', Weights()), typed)
+    assert [line.text for line in laid.lines] == [line.text for line in lines]
+    assert not [t for t in laid.tokens() if t.mark]
+
+
+def test_one_column_with_a_hanging_first_letter_is_not_two_columns():
+    # Pieces of one row, read right to left, are never a second run down the page.
+    lines = [row('מן השביל רואים את הרחוב', .40, .10 + .03 * i, .92) for i in range(6)]
+    lines += [row('ואת הגינה שליד הבית', .08, .10 + .03 * i, .36) for i in range(6)]
+    lines.sort(key=lambda line: (line.box[1], -line.box[2]))
+    bands = [(.12, line.box[1], .92, line.box[3]) for line in lines[::2]]
+    assert not crosses_columns([line.box for line in lines], bands)

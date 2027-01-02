@@ -21,11 +21,16 @@ function readerNotice(book, view, overCap = new Set()) {
 
 // The numbers of the pages from first to last that no reader has read: an export has nothing of them. As "2, 5–300".
 function unreadPages(pages, first, last) {
+  return pageNumbers(pages, (page, number) => number >= first && number <= last && ["new", "reading"].includes(page.state)
+    && !page.reader_family_count && !page.empty);
+}
+
+// The numbers of the pages that are so, those in a row as one: "2, 5–7".
+function pageNumbers(pages, so) {
   const runs = [];
   pages.forEach((page, index) => {
     const number = index + 1;
-    if (number < first || number > last || !["new", "reading"].includes(page.state)
-        || page.reader_family_count || page.empty) return;
+    if (!so(page, number)) return;
     if (runs.length && runs.at(-1)[1] === number - 1) runs.at(-1)[1] = number;
     else runs.push([number, number]);
   });
@@ -43,7 +48,13 @@ function readerStage(progress) {
   return {key: key ?? "readerBusy", values: {}, full: null};
 }
 
-// A scan as wide as an open book that was kept whole. Only while it can still be cut: not after somebody worked on its text.
+// A scan as wide as an open book that nobody said is one page. Only while it can still be cut: not after somebody worked on its text.
 function mayBeTwoPages(page) {
-  return page.side === "whole" && page.height > 0 && page.width / page.height >= 1.18 && !["open", "done"].includes(page.state);
+  return page.side === "whole" && !page.one_page && page.height > 0 && page.width / page.height >= 1.18 && !["open", "done"].includes(page.state);
+}
+
+// After three scans that somebody said are one page each, a book of wide pages is not asked about again.
+const ONE_PAGE_ANSWERS = 3;
+function onePageAnswers(pages, current) {
+  return pages.filter(page => page.one_page && page.id !== current.id).length;
 }

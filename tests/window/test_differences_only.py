@@ -269,3 +269,94 @@ def test_copy_note_at_first_fix_and_last_answer_only():
         await choose("missing", "");
         assert.equal(hint.hidden, false);
     """)
+
+
+# -- words in a row that only the typed file has, or only the scan: one row in the list
+
+MISSING = [word(f"m{n}", "", "", text, mark="strong", why="transcription_missing") for n, text in enumerate("ודגל ירוק – בראש".split())]
+MISSING[2] = word("m2", "", "", "–", why="transcription_small", difference="punctuation")
+LINES = [{"id": "l1", "tokens": [word("a", "ספינה", "ספינה"), *MISSING[:2]]},
+         {"id": "l2", "tokens": [*MISSING[2:], word("b", "תרנה", "תרנה"), word("c", "הר", "הר", "גשר", mark="strong", why="transcription")]}]
+IDS = [token["id"] for token in MISSING]
+RUNS = {**VIEW, "runs": [IDS], "text": {"lines": LINES}, "review": {"places": [
+    {"token": t, "kind": "strong", "line": "l1"} for t in ("m0", "m1", "m3", "c")]}}
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node runs the list's script")
+def test_a_run_is_one_row_until_its_words_are_asked_for():
+    run(RUNS, """
+      const ids = () => differences().map(d => d.token.id);
+      assert.deepEqual(ids(), ["m0", "c"]);
+      assert.deepEqual(differences()[0].run.map(w => [w.token.id, w.number]), [["m0", 1], ["m1", 1], ["m2", 2], ["m3", 2]]);
+      assert.equal(differenceOf("m3").token.id, "m0");  // a place inside it, opened from the page or a saved position
+      assert.equal(nextDifferenceAfter("m0").token.id, "c");
+      assert.equal(notListed("punctuation"), 0);  // its dash is not one more hidden difference
+      const chosen = [];
+      globalThis.keepUnsavedEdit = () => false;
+      selectDifference = id => chosen.push(id);
+      showWordByWord(state.view.runs[0], true);
+      assert.deepEqual(ids(), ["m0", "m1", "m3", "c"]);
+      state.page = "p2"; assert.deepEqual(ids(), ["m0", "c"]); state.page = "p1";  // only on this page
+      showWordByWord(state.view.runs[0], false);
+      assert.deepEqual(ids(), ["m0", "c"]);
+      assert.deepEqual(chosen, ["m0", "m0"]);
+      state.otherWord = {id: "m3", value: "ברא", was: "בראש"};  // read again while one of its words is being typed
+      assert(ids().includes("m3"));
+    """)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node runs the list's script")
+def test_one_answer_goes_for_all_of_it_and_the_next_difference_follows():
+    run(RUNS, """
+      const sent = [], went = [];
+      Object.assign(state.book, {typed_file: true});
+      globalThis.$ = () => ({hidden: true});
+      globalThis.changeText = async change => { sent.push(change); };
+      selectDifference = id => went.push(id);
+      const texts = side => differences()[0].run.map(w => w.token.choices[side].text);
+      await answerDifference("m0", {do: "choose_run", tokens: state.view.runs[0], texts: texts(1)});
+      assert.deepEqual(sent[0].texts, ["ודגל", "ירוק", "–", "בראש"]);
+      assert.equal(state.copyExplained, true);  // the file changed: say once where the corrections go
+      assert.deepEqual(went, ["c"]);
+    """)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node runs the list's script")
+def test_the_page_counts_a_run_once_in_the_full_text_too():
+    run(RUNS, function("runFollowers") + function("trackedPlaces") + """
+      globalThis.tokens = () => lines().flatMap(line => line.tokens);
+      state.track = new Map(state.view.review.places.map(place => [place.token, place.kind]));
+      assert.deepEqual(trackedPlaces().map(place => place.token), ["m0", "c"]);
+      assert.equal(runFollowers().get("m3"), "m0");
+    """)
+
+
+def test_the_texts_of_a_run_are_in_both_languages():
+    for name in ("diffRunInsert", "diffRunDelete", "diffRunKeep", "diffRunWords", "diffRunTogether", "diffRunNotTyped", "diffRunNotRead",
+                 "diffRunLines"):
+        assert STRINGS["he"][name] and STRINGS["en"][name]
+@pytest.mark.skipif(not shutil.which("node"), reason="Node runs the list's script")
+def test_a_word_corrected_in_word_after_it_was_settled_here_is_shown_with_both():
+    settled = {"text": "ספינח", "readers": ["settled"]}
+    token = {"id": "s", "text": "ספינה", "mark": "strong", "why": "transcription_changed",
+             "choices": [{"text": "ספינה", "readers": ["transcript"]}, settled]}
+    run({**VIEW, "text": {"lines": [{"id": "l1", "tokens": [token]}]}, "review": {"places": [{"token": "s", "kind": "strong", "line": "l1"}]}}, """
+      const [difference] = differences();
+      assert.equal(differenceKind(difference), "diffChangedInFile");
+      assert.deepEqual([difference.typed.text, difference.read.text, difference.open], ["ספינה", "ספינח", true]);
+      assert(!settledBefore({choices: [{text: "א", readers: ["transcript"]}, {text: "ב", readers: ["heocr"]}]}));
+    """)
+    for language in ("he", "en"):
+        for name in ("diffChangedInFile", "diffSettled", "diffAnswerSettled", "settledChoice", "transcription_changed", "transcriptionChanged"):
+            assert STRINGS[language][name]
+
+
+def test_the_button_to_load_the_corrected_file_is_only_for_a_book_with_a_word_file():
+    page = (UI / "index.html").read_text(encoding="utf-8")
+    assert 'id="load-typed-again"' in page and 'id="typed-again-report"' in page
+    script = (UI / "differences.js").read_text(encoding="utf-8")
+    assert '$("load-typed-again").hidden = !state.book.typed_file;' in script
+    for language in ("he", "en"):
+        for name in ("typedAgain", "typedAgainHelp", "typedAgainSame", "typedAgainNone", "typedAgainOne", "typedAgainMany",
+                     "typedAgainLeftNone", "typedAgainLeftOne", "typedAgainLeft", "typed_file_open", "typed_other_file"):
+            assert STRINGS[language][name]

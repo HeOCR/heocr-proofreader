@@ -1,6 +1,7 @@
 """Export proofread text as a small, self-contained Word document."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import re
 import tempfile
@@ -8,17 +9,19 @@ import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from heocr_proofreader.imported import strong_places
 from heocr_proofreader.model import TextLine, Token
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.pictures import shown
 from heocr_proofreader.store import Store
 
 from heocr_proofreader import marks as typed
-from ._notes import linked, note_mark, part_notes, without_label
+from ._notes import linked, note_mark, part_notes, raised as with_marks, without_label
 from ._structure import structured
 from . import _ready, _benyehuda, _emphasis
 from ._text import export_text  # noqa: F401
 from ._changes import export_changes, write_file  # noqa: F401
+from ._untyped import has_words, untyped_block, worked_on  # noqa: F401
 from ._paragraphs import BODY_KINDS, MARGIN_KINDS, continues_page, printed_body
 from ._speakers import inline_end, label_end, standalone
 from ._verse import printed_rows, stanza_breaks
@@ -72,7 +75,7 @@ def paragraph(content: str, kind: str = "text") -> str:
     style = f'<w:pStyle w:val="{heading}"/>' if heading else ''
     # The tab stop is measured from the right edge of the RTL text area.
     tabs = '<w:tabs><w:tab w:val="left" w:pos="4500"/></w:tabs>' if kind == 'verse' else ''
-    spacing = '<w:spacing w:after="200"/>' if kind == "verse" else ''
+    spacing = '<w:spacing w:after="200"/>' if kind in ("verse", "stanza") else ''
     return f'<w:p><w:pPr>{style}{tabs}<w:bidi/>{spacing}</w:pPr>{content}</w:p>'
 
 
@@ -107,18 +110,26 @@ def _verse_subtitle(title: TextLine, line: TextLine | None, following: TextLine 
 class Marking:
     """One page's typed marks (**bold**, ^{12}): whether they count, and bold still open."""
 
-    def __init__(self, lines=()):
-        self.on = typed.paired(token.text for line in lines for token in line.tokens)
-        self.bold = False
+    def __init__(self, lines=(), state: tuple[bool, bool] | None = None):
+        """``state``: the page's place among the others (``marks.across``)."""
+        self.on, self.bold = state or (typed.paired(token.text for line in lines for token in line.tokens), False)
+
+    @contextmanager
+    def aside(self, apart: bool):
+        """Bold that goes on over a page is not that of what stands between: notes, a running head, a page number."""
+        bold, self.bold = self.bold, self.bold and not apart
+        yield
+        if apart:
+            self.bold = bold
 
     def runs(self, found) -> list[str]:
         return [run(f'[^{piece.note}]', bold=piece.bold) if piece.note is not None else run(piece.text, piece.raised, piece.bold)
                 for piece in found]
 
-    def token(self, value: str) -> list[str]:
+    def token(self, value: str, then: str = '') -> list[str]:
         if not self.on or not (self.bold or typed.has_marks(value)):
             return [run(value)]
-        found, self.bold = typed.pieces(value, self.bold)
+        found, self.bold = typed.pieces(value, self.bold, then)
         return self.runs(found)
 
 
@@ -126,7 +137,8 @@ def _line_runs(line, text, comments, anchored, *, split=None, references=None, c
     refs = references or {}
     parts = []
     tokens = [token for token in line.tokens if token.text.strip()]
-    if cue and not refs and not (marking and marking.on and typed.has_marks(line.text)) and not any(note.token in {token.id for token in tokens} for note in text.notes):
+    if cue and not refs and not any(token.sup for token in tokens) and not (
+            marking and marking.on and (marking.bold or typed.has_marks(line.text))) and not any(note.token in {token.id for token in tokens} for note in text.notes):
         # A cue can span several tokens. Keep it in one run and keep the
         # exact separator before any stage direction or speech.
         parts.append(run(line.text[:cue]))
@@ -152,9 +164,11 @@ def _line_runs(line, text, comments, anchored, *, split=None, references=None, c
             if styles and token.id in styles and not refs and not marking.bold and not typed.has_marks(value):
                 bold, italic = styles[token.id]
                 return [run(value[start:stop], bold=bold, italic=italic)]
+            if token.sup and marking and marking.on and (marking.bold or '**' in value):
+                return marking.token(with_marks(token, start, stop), value[stop:])  # raised and bold
             if token.sup:
                 return _raised_runs(value[start:stop], [[a - start, b - start] for a, b in token.sup if start <= a and b <= stop])
-            return marking.token(value[start:stop]) if marking else [run(value[start:stop])]
+            return marking.token(value[start:stop], value[stop:]) if marking else [run(value[start:stop])]
 
         end = 0
         for start, stop, ident, shown_mark, raised in refs.get(index, ()):
@@ -203,13 +217,14 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, pre
     continued = [False] + [continues_page(before, after) for before, after in zip(bodies, bodies[1:])]
     previous_line = None
     open_parts = None  # the paragraph of the body that may go on
+    bold_over = typed.across([' '.join(token.text for line in lines for token in line.tokens) for lines, _, _ in layouts])
     for page_index, (page, text, layout) in enumerate(zip(book.pages, pages, layouts)):
         if store.page(page).state != "done":
             undone.append(page)
         if not text:
             previous_line = None
             continue
-        strong += sum(t.mark == "strong" for t in text.tokens())
+        strong += strong_places(text)
         lines, splits, markers = layout
         styles = _emphasis.styles(store.scan(page), lines)
         breaks = stanza_breaks(lines)
@@ -235,7 +250,7 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, pre
                     without_label(layouts[at][0][row], note.label) if note.typed and (at, row) == own[0] else layouts[at][0][row],
                     pages[at], comments, anchored_on[at], marking=note_marking)) for at, row in places))
             footnotes.append(f'<w:footnote w:id="{ident}">{paragraph(label + content[0])}{"".join(map(paragraph, content[1:]))}</w:footnote>')
-        marking = Marking(lines)
+        marking = Marking(state=bold_over[page_index])
         speakers = standalone(lines)
         body = bodies[page_index]
         first_body = body[0] if body else None
@@ -260,7 +275,8 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, pre
                 else:
                     note_parts = []
                     paragraphs.append((line.kind, note_parts))
-                note_parts.extend(_line_runs(line, text, comments, anchored, references={}, cue=0, marking=marking))
+                with marking.aside(not typed.has_marks(line.text)):
+                    note_parts.extend(_line_runs(line, text, comments, anchored, references={}, cue=0, marking=marking))
                 note_line, page_last = line, note_parts
                 continue
             following = lines[line_index + 1] if line_index + 1 < len(lines) else None
@@ -290,9 +306,10 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, pre
                 parts.append(TAB)
             cue = (label_end(line.text) if line.id in speakers else inline_end(line.text)
                    if line.kind == 'text' and line.id not in splits else 0)
-            parts.extend(_line_runs(line, text, comments, anchored, split=splits.get(line.id),
-                                    references={col: sorted(spans) for col, spans in references.get(line_index, {}).items()},
-                                    cue=cue, marking=marking, styles=styles))
+            with marking.aside(line.kind in MARGIN_KINDS and not typed.has_marks(line.text)):
+                parts.extend(_line_runs(line, text, comments, anchored, split=splits.get(line.id),
+                                        references={col: sorted(spans) for col, spans in references.get(line_index, {}).items()},
+                                        cue=cue, marking=marking, styles=styles))
             previous_line, page_last = line, parts
             before_body = before_body and line is not first_body
             after_body = after_body or line is last_body

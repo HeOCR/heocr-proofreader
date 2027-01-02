@@ -823,6 +823,11 @@ class Store:
         except OSError:
             return False
 
+    def draft_lines(self, page: str) -> list[dict] | None:
+        """For Find, skip constructing every choice and box. None requires normal text recovery."""
+        value = self._if_there(self.page_folder(page) / "text.json")
+        return value.get("lines", []) if isinstance(value, dict) else None
+
     def repeat_answers(self, page: str) -> dict[str, str]:
         """Read the draft's repeat decisions without loading its lines and choices."""
         path = self.page_folder(page) / "text.json"
@@ -975,6 +980,13 @@ class Store:
             return None
         options = self._read(folder / "options.json") if (folder / "options.json").is_file() else {}
         return part, bool((options or {}).get("integrity"))
+
+    def is_typed(self, page: str) -> bool:
+        """The transcription has words for this page. Cheap: they are not read."""
+        try:
+            return (self._laid / "pages" / f"{page}.txt").stat().st_size > 0
+        except OSError:
+            return False
 
     def typed_match(self) -> dict | None:
         """How the typed text was cut to the images: {"how", "few", "ways", "parts": [[from, to] in ``typed_text``], "match": the part on

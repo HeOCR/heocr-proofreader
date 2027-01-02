@@ -16,9 +16,44 @@ function smallKind(token) {
   return token.difference ?? (token.why === "unclosed" ? "punctuation" : "letters");
 }
 
-// The page's differences: those still open, and those a person answered (here, or once for the whole book). Each kind is in
-// reading order.
+// Words in a row that only the file has, or only the scan, are one difference with one answer (``imported.runs``), until the
+// person asks for its words one by one. The words of the runs that were opened so, on this page:
+let wordByWord = {page: null, words: new Set()};
+
+function openedRun(ids) {
+  if (ids.includes(state.otherWord?.id)) return true;  // one of them is being typed
+  return wordByWord.page === state.page && ids.some(id => wordByWord.words.has(id));
+}
+
 function differences() {
+  const found = eachDifference(), at = new Map(found.map(difference => [difference.token.id, difference]));
+  const inside = new Set();
+  for (const ids of state.view?.runs ?? []) {
+    const first = at.get(ids[0]);
+    if (!first || openedRun(ids)) continue;
+    const words = new Set(ids);
+    first.run = lines().flatMap((line, index) => line.tokens.filter(token => words.has(token.id))
+      .map(token => ({token, line, number: index + 1})));
+    for (const id of ids.slice(1)) inside.add(id);
+  }
+  return found.filter(({token}) => !inside.has(token.id));
+}
+
+// The difference a word belongs to: its own, or that of its run.
+function differenceOf(id, found = differences()) {
+  return found.find(({token, run}) => token.id === id || run?.some(word => word.token.id === id));
+}
+
+function showWordByWord(ids, on) {
+  if (keepUnsavedEdit()) return;
+  if (wordByWord.page !== state.page) wordByWord = {page: state.page, words: new Set()};
+  for (const id of ids) on ? wordByWord.words.add(id) : wordByWord.words.delete(id);
+  selectDifference(ids[0]);
+}
+
+// The page's differences, word by word: those still open, and those a person answered (here, or once for the whole book). Each kind is in
+// reading order.
+function eachDifference() {
   const open = new Map((state.view?.review?.places ?? []).map(place => [place.token, place.kind]));
   const hidden = new Set(state.view?.in_picture ?? []);
   return lines().flatMap((line, index) => hidden.has(line.id) ? [] : line.tokens.flatMap(token => {
@@ -34,7 +69,8 @@ function differences() {
 // The places of a kind that is not listed now.
 function notListed(kind) {
   // Of the lines: ``tokens()`` leaves out a mark that only the scan has once it isn't marked.
-  return lines().flatMap(line => line.tokens).filter(token => token.why === "transcription_small" && !token.mark && token.by !== "user" && token.difference === kind).length;
+  const inRun = new Set((state.view.runs ?? []).flat());  // a dash between two words of a run is listed with them
+  return lines().flatMap(line => line.tokens).filter(token => !inRun.has(token.id) && token.why === "transcription_small" && !token.mark && token.by !== "user" && token.difference === kind).length;
 }
 
 function kindShown(kind) {
@@ -135,8 +171,14 @@ function paintWordPictures() {
   }
 }
 
+// A newer typed file has another word than the one a person settled here: its two sides are the file and their word.
+function settledBefore(token) {
+  return Boolean(token.choices?.[1]?.readers?.includes("settled"));
+}
+
 function differenceKind({token, kind, typed, read}) {
   if (kind === "unread_line") return "unread_line";
+  if (settledBefore(token)) return "diffChangedInFile";
   if (!typed || !read) return token.why || "strong";
   if (!typed.text) return "diffNotTyped";
   if (!read.text) return token.why === "transcription_moved" ? token.why : "diffNotRead";
@@ -307,7 +349,57 @@ function goneWordCard() {
   return card;
 }
 
+const SHOWN = 24;  // words of a run that the list shows in full
+
+function runContext(run) {
+  const first = run[0].token, last = run.at(-1).token, all = lines().flatMap(line => line.tokens);
+  const near = (from, to) => all.slice(from, to).filter(word => word.text).map(word => word.text);
+  const before = near(0, all.indexOf(first)), after = near(all.indexOf(last) + 1);
+  const words = run.map(({token}) => token.choices[0].text || token.choices[1].text);
+  const text = words.length > SHOWN ? `${words.slice(0, SHOWN - 6).join(" ")} … ${words.slice(-5).join(" ")}` : words.join(" ");
+  const row = el("p", "", "difference-context");
+  row.dir = "rtl";
+  row.append(before.length > NEAR ? "… " : "", before.slice(-NEAR).join(" "), before.length ? " " : "", bidiText(el("mark"), text),
+             after.length ? " " : "", after.slice(0, NEAR).join(" "), after.length > NEAR ? " …" : "");
+  return row;
+}
+
+function runCard(difference, index) {
+  const {token, number, open, run, typed} = difference;
+  const id = token.id, given = differenceAnswer(difference), last = run.at(-1).number;
+  const count = run.filter(word => /[\p{L}\p{N}]/u.test(word.token.choices.map(choice => choice.text).join(""))).length;
+  const card = el("li", "", "difference-card");
+  card.dataset.difference = id;
+  card.tabIndex = id === state.selected || !state.selected && !index ? 0 : -1;
+  card.classList.toggle("answered", !open);
+  card.classList.toggle("current", id === state.selected);
+  if (id === state.selected) card.setAttribute("aria-current", "true");
+  const place = last === number ? t("line", {number}) : t("diffRunLines", {first: number, last});
+  const head = el("p", `${index + 1} · ${typed.text ? "" : `${place} · `}${t(typed.text ? "diffRunNotRead" : "diffRunNotTyped", {count})}`, "difference-head");
+  if (!open) {
+    const said = el("span", t(given === "read" ? "diffAnswerRead" : "diffAnswerTyped"), "difference-said");
+    said.prepend(icon("check"));
+    head.append(said);
+  }
+  const answers = el("div", "", "difference-answers");
+  const take = side => () => answerDifference(id, {do: "choose_run", tokens: run.map(word => word.token.id),
+                                                   texts: run.map(word => word.token.choices[side].text)});
+  answers.append(answerButton("1", t(typed.text ? "diffRunDelete" : "diffRunInsert", {count}), given === "read", take(1)),
+                 answerButton("2", t(typed.text ? "diffRunKeep" : "diffDoNotAdd"), given === "typed", take(0)),
+                 answerButton("3", t("diffRunWords"), false, () => showWordByWord(run.map(word => word.token.id), true)));
+  const row = el("div", "", "difference-row");
+  row.append(answers);
+  card.append(head, runContext(run), row);
+  card.onclick = event => {
+    if (event.target.closest("button") || state.busy || window.getSelection()?.toString()) return;
+    if (id !== state.selected && keepUnsavedEdit()) return;
+    selectDifference(id);
+  };
+  return card;
+}
+
 function differenceCard(difference, index) {
+  if (difference.run) return runCard(difference, index);
   const {token, line, number, open, kind, typed, read} = difference;
   const id = token.id, given = differenceAnswer(difference), unread = kind === "unread_line";
   const card = el("li", "", "difference-card");
@@ -322,7 +414,7 @@ function differenceCard(difference, index) {
   const location = move ? t("diffCheckOrder") : approximate ? t(label) : `${t("line", {number})} · ${t(label)}`;
   const head = el("p", `${index + 1} · ${location}`, "difference-head");
   if (!open && read) {
-    const said = el("span", t({read: token.difference === "niqqud" ? "diffAnswerNiqqud" : "diffAnswerRead", typed: "diffAnswerTyped", other: "diffAnswerOther"}[given]), "difference-said");
+    const said = el("span", t({read: settledBefore(token) ? "diffAnswerSettled" : token.difference === "niqqud" ? "diffAnswerNiqqud" : "diffAnswerRead", typed: "diffAnswerTyped", other: "diffAnswerOther"}[given]), "difference-said");
     said.prepend(icon("check"));
     head.append(said);
   }
@@ -333,7 +425,7 @@ function differenceCard(difference, index) {
   const facts = el("div", "", "difference-facts");
   // Read elsewhere on the page: to take the scan's side here would only remove the word.
   const moved = token.why === "transcription_moved";
-  if (typed && read && !moved) facts.append(differenceFact("diffTyped", typed.text, read.text), differenceFact("diffRead", read.text, typed.text));
+  if (typed && read && !moved) facts.append(differenceFact("diffTyped", typed.text, read.text), differenceFact(settledBefore(token) ? "diffSettled" : "diffRead", read.text, typed.text));
   const niqqud = token.difference === "niqqud", picture = niqqud && wordPicture(token);
   if (picture) row.append(picture);
   const answers = el("div", "", "difference-answers");
@@ -352,6 +444,8 @@ function differenceCard(difference, index) {
   }));
   row.append(facts, answers);
   card.append(row);
+  const words = state.view.runs?.find(ids => ids[0] === id);
+  if (words) answers.append(button(t("diffRunTogether"), () => act(() => showWordByWord(words, false)), "quiet-button"));
   if (state.otherWord?.id === id) card.append(otherWordForm(id, unread && line.id));
   card.onclick = event => {
     if (event.target.closest("button, input") || state.busy || window.getSelection()?.toString()) return;
@@ -373,6 +467,8 @@ function drawDifferences() {
   if (!shown) $("copy-hint").hidden = true;
   $("show-differences").hidden = shown || !comparedPage();
   if (!shown) return;
+  $("load-typed-again").hidden = !state.book.typed_file;
+  $("load-typed-again").disabled = Boolean(state.laying);
   const found = differences();
   if (state.otherWord) {
     state.otherWord.gone = !found.some(({token}) => token.id === state.otherWord.id);
@@ -432,7 +528,9 @@ function focusDifference() {
 }
 
 function selectDifference(id, remember = true) {
-  if (!differences().some(({token}) => token.id === id)) return;
+  const chosen = differenceOf(id);
+  if (!chosen) return;
+  id = chosen.token.id;
   closeEditor(false);
   if (state.otherWord && state.otherWord.id !== id) closeOtherWord();
   state.selected = id;
@@ -440,14 +538,14 @@ function selectDifference(id, remember = true) {
   paintSelection();
   focusDifference();
   markScan(true);
-  reportLooked(id);
+  for (const word of chosen.run ?? [chosen]) reportLooked(word.token.id);
   if (remember) rememberPosition();
 }
 
 // The page was opened: at the place asked for, or at its first open difference.
 function startDifferences(selected) {
   const found = differences();
-  const start = found.find(({token}) => token.id === selected) ?? found.find(({open}) => open);
+  const start = differenceOf(selected, found) ?? found.find(({open}) => open);
   state.selected = null;
   if (start) selectDifference(start.token.id);
   else {
@@ -471,7 +569,9 @@ async function answerDifference(id, change) {
   }
   if (before) {
     const answer = change.do === "choose" ? change.choice_text : change.text;
-    const firstFix = !state.copyExplained && typeof answer === "string" && answer !== original;
+    const fixed = before.run ? before.run.some(({token}, n) => change.texts[n] !== token.choices[0].text)
+      : typeof answer === "string" && answer !== original;
+    const firstFix = !state.copyExplained && fixed;
     const last = before.open && !differences().some(item => item.open) && !differencesElsewhere();
     $("copy-hint").hidden = !(firstFix || last);
     if (firstFix || last) state.copyExplained = true;

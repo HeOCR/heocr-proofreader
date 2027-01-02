@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+from contextlib import nullcontext
 from unittest.mock import Mock
 
 import pytest
@@ -20,7 +21,8 @@ def test_next_match_survives_a_correction_and_crosses_result_batches(tmp_path):
         words = page_words.get(page, ["גן"])
         return {"text": {"lines": [{"tokens": [{"id": str(i), "text": word} for i, word in enumerate(words)]}]}}
 
-    api._session.page_view.side_effect = view
+    api._session.search_view.side_effect = view
+    api._session.searching = nullcontext
 
     def following(page, token="0", scope=None, query="גן"):
         return api.search(query, scope, True, after=[page, token])
@@ -63,7 +65,13 @@ const status = key => { notice = key; };
   await nextMatch();
   assert.equal(result, undefined);
   dirty = false;
+  let finish;
+  state.correction = new Promise(resolve => { finish = resolve; });
   const waiting = nextMatch();
+  assert.equal(result, undefined);
+  finish();
+  await state.correction;
+  state.correction = null;
   dirty = true;
   result({page: "p2", token: "b"});
   await waiting;

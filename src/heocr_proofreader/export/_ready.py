@@ -14,6 +14,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 
+from heocr_proofreader import marks as typed
+from heocr_proofreader.imported import strong_places
 from heocr_proofreader.pictures import shown
 
 from ._structure import structured
@@ -39,6 +41,7 @@ _AFTER_OPEN = re.compile(r'\([ \t ]+')
 class Block:
     kind: str  # 'text', 'heading', 'verse', 'footnote' or 'marker'
     text: str
+    last: bool = False  # the last line of a stanza, with another stanza under it
 
 
 def known(word: str) -> bool:
@@ -129,12 +132,25 @@ def join(before: str, after: str, *, broken: bool | BookWords = False) -> str:
     return before + ' ' + after
 
 
-def tidy(text: str) -> str:
-    """Letter-spaced emphasis becomes one bold word; the spaces before ? ! : ; . , ) and after ( go. Hebrew words are joined by a
-    maqaf, which the readers often give as a hyphen, and a long dash is the one dash of Hebrew."""
+def _spaced_bold(text: str) -> str:
+    """Letter-spaced emphasis is one bold word. Inside bold that the proofreader typed it is bold already."""
+    if not typed.paired([text]):
+        return text
+    parts = typed.split_bold(text)
+    for i, part in enumerate(parts):
+        mark = '' if i % 2 else '**'
+        parts[i] = _SPACED.sub(lambda m: mark + re.sub(r'[ \u00a0]', '', m.group()) + mark, part)
+    return '**'.join(parts)
+
+
+def tidy(text: str, *, bold: bool = True) -> str:
+    """Letter-spaced emphasis becomes one bold word (not without ``bold``: the page's stars are plain text); the spaces
+    before ? ! : ; . , ) and after ( go. Hebrew words are joined by a maqaf, which the readers often give as a hyphen, and a long dash
+    is the one dash of Hebrew."""
     text = _HYPHEN.sub(lambda m: m.group()[:-1] + '־', text)
     text = re.sub('[—―]', '–', text)
-    text = _SPACED.sub(lambda m: '**' + re.sub(r'[  ]', '', m.group()) + '**', text)
+    if bold:
+        text = _spaced_bold(text)
     return _AFTER_OPEN.sub('(', _BEFORE.sub('', text))
 
 
@@ -146,16 +162,20 @@ def page_blocks(lines) -> list[Block]:
     for line in lines:
         if line.kind in _SKIP:
             continue
-        same = (previous is not None and line.kind in ('text', 'footnote') and previous.kind == line.kind
+        same = (previous is not None and line.kind in ('text', 'footnote', 'caption') and previous.kind == line.kind
                 and line.starts is not True and previous.paragraph == line.paragraph)
         text = line.text.strip()
         if same:
             blocks[-1].text = join(blocks[-1].text, text)
         else:
+            if (previous is not None and previous.kind == line.kind == 'verse'
+                    and (line.starts is True or previous.paragraph != line.paragraph)):
+                blocks[-1].last = True
             blocks.append(Block('text' if line.kind == 'caption' else line.kind, text))
         previous = line
+    bold = typed.paired(block.text for block in blocks)
     for block in blocks:
-        block.text = tidy(block.text)
+        block.text = tidy(block.text, bold=bold)
     numbers = [line.text.strip() for line in lines if line.kind == 'page_number']
     if numbers:
         blocks.append(Block('marker', f'[עמ׳ {" ".join(numbers)}]'))
@@ -170,13 +190,13 @@ def ready_pages(store, notes: list[tuple[str, str]] | None = None) -> tuple[list
     for page, text in zip(book.pages, texts):
         if store.page(page).state != 'done':
             undone.append(page)
-        strong += sum(t.mark == 'strong' for t in text.tokens()) if text else 0
+        strong += strong_places(text) if text else 0
     rows = [[line for line in text.lines if line.text.strip()] if text else [] for text in texts]
-    if notes is None:
-        rows = structured(rows)
-    else:
-        from ._notes import linked, note_mark, note_text, part_notes
+    from ._notes import linked, note_mark, note_text, part_notes, with_raised
 
+    if notes is None:
+        rows = [[with_raised(line) for line in lines] for lines in structured(rows)]
+    else:
         rows = structured([part_notes(lines) for lines in rows])
         found = linked(rows)
         notes.extend((note_mark(note, rows), note_text(note, rows)) for note in found)
@@ -220,21 +240,24 @@ def ready_paragraphs(pages, notes) -> tuple[list[tuple[str, str]], list[str]]:
         return Marking([SimpleNamespace(tokens=[SimpleNamespace(text=text) for text in texts])])
 
     out = []
-    for blocks in pages:
-        marking = marking_of(block.text for block in blocks)
+    for blocks, state in zip(pages, typed.across([' '.join(block.text for block in blocks) for blocks in pages])):
+        marking = Marking(state=state)
         for block in blocks:
+            if block.kind in ('marker', 'footnote') and not typed.has_marks(block.text):  # bold that goes on over the page is not theirs
+                out.append(('text', ''.join(Marking().token(block.text))))
+                continue
             content, at = [], 0
             for ref in _REF.finditer(block.text):
                 if ref.start() > at:
-                    content += marking.token(block.text[at:ref.start()])
+                    content += marking.token(block.text[at:ref.start()], block.text[ref.start():])
                 content.append(footnote_reference(int(ref[1]), ref[3], bool(ref[2])))
                 at = ref.end()
             if at < len(block.text) or not content:
                 content += marking.token(block.text[at:])
-            out.append(('heading' if block.kind == 'heading' else 'text', ''.join(content)))
+            out.append(('heading' if block.kind == 'heading' else 'stanza' if block.last else 'text', ''.join(content)))
     footnotes = []
     for ident, (mark, text) in enumerate(notes, 1):
-        parts = [tidy(part) for part in text.split('\n')]
+        parts = [tidy(part, bold=typed.paired([text])) for part in text.split('\n')]
         marking = marking_of(parts)
         first, *more = [''.join(marking.token(part)) for part in parts]
         label = (f'<w:bookmarkStart w:id="{2 * ident - 1}" w:name="ProofreaderFootnote_{ident}"/>'

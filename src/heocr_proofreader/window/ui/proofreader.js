@@ -497,9 +497,15 @@ function columnStarts(rows) {
   return columns;
 }
 
+// The words of each run after its first: a run is counted once, where it starts.
+function runFollowers() {
+  return new Map((state.view?.runs ?? []).flatMap(ids => ids.slice(1).map(id => [id, ids[0]])));
+}
+
 function trackedPlaces() {
+  const follow = runFollowers();
   const pending = new Map((state.view?.review?.places ?? []).map(place => [place.token, place.kind]));
-  return tokens().filter(token => state.track.has(token.id)).map(token => ({
+  return tokens().filter(token => state.track.has(token.id) && !follow.has(token.id)).map(token => ({
     token: token.id, kind: pending.get(token.id) ?? state.track.get(token.id), done: !pending.has(token.id),
   }));
 }
@@ -509,8 +515,8 @@ function reviewTag() {
     const found = differences(), at = found.findIndex(({token}) => token.id === state.selected);
     return at >= 0 ? `${at + 1}/${found.length}` : "";
   }
-  const places = trackedPlaces();
-  const index = places.findIndex(place => place.token === state.selected);
+  const places = trackedPlaces(), chosen = runFollowers().get(state.selected) ?? state.selected;
+  const index = places.findIndex(place => place.token === chosen);
   if (state.editor?.mode === "addLine") return "+";
   const line = editorLine();
   if (state.editor?.mode === "line" && line) return t("line", {number: lines().indexOf(line) + 1});
@@ -526,9 +532,10 @@ function drawPrimary() {
   const again = state.book?.second_pass;
   const finished = view?.page.state === "done" && !again?.includes(state.page);
   const waiting = !view?.text && !view?.blank;
-  const pending = view?.review?.places ?? [];
+  const follow = runFollowers();
+  const pending = (view?.review?.places ?? []).filter(place => !follow.has(place.token));
   const places = trackedPlaces();
-  const index = places.findIndex(place => place.token === state.selected);
+  const index = places.findIndex(place => place.token === (follow.get(state.selected) ?? state.selected));
   const band = Boolean(state.editor);
   const starting = !waiting && !finished && !band && (pending.length > 0 || state.reviewAll);
   const marks = $("marks");
@@ -594,8 +601,18 @@ function showLineStarts(right) {
   scan.scrollLeft += edge - (pane.left + scan.clientLeft + scan.clientWidth);
 }
 
+// A run is framed as far as its first line goes.
+function onScan(token) {
+  const run = token && differencesShown() && differenceOf(token.id)?.run;
+  if (!run) return token;
+  const boxes = run.filter(word => word.line === run[0].line).map(word => word.token.box);
+  if (boxes.some(box => !box)) return token;
+  const edge = (side, pick) => pick(...boxes.map(box => box[side]));
+  return {...token, box: [edge(0, Math.min), edge(1, Math.min), edge(2, Math.max), edge(3, Math.max)]};
+}
+
 function markScan(scroll = false) {
-  const token = currentToken();
+  const token = onScan(currentToken());
   const box = state.editor ? bandBox() ?? token?.box
     : (differencesShown() && token && moveBox(token.id)) || token?.box || (differencesShown() ? tokenLines.get(token?.id)?.box : null);
   const mark = $("scan-mark");

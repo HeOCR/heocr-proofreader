@@ -97,6 +97,7 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 |---|---|
 | `{"do": "choose", "token", "choice"}` | take the choice with this number |
 | `{"do": "choose", "token", "choice_text"}` | take the displayed text after a reader refresh, or return `stale_choice` if it has disappeared |
+| `{"do": "choose_run", "tokens", "texts"}` | one answer for a run: words in a row that only the typed file has, or only the scan (`runs` in the page's view). `texts` is the whole run as typed, or as read. `stale_choice` when the run is another one now |
 | `{"do": "type", "token", "text"}` | type it (several words are fine) |
 | `{"do": "type_all", "token", "text"}` | type it here and apply it to matches on the same page, comparing Hebrew consonants independently of niqqud and keeping surrounding punctuation |
 | `{"do": "replace_word", "query", "text"}` | replace whole-word matches on a page. `token` and `occurrence` select one hit |

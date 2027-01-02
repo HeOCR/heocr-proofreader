@@ -8,6 +8,7 @@ import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from heocr_proofreader.imported import strong_places
 from heocr_proofreader.model import TextLine, Token
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.pictures import shown
@@ -209,7 +210,7 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, pre
         if not text:
             previous_line = None
             continue
-        strong += sum(t.mark == "strong" for t in text.tokens())
+        strong += strong_places(text)
         lines, splits, markers = layout
         styles = _emphasis.styles(store.scan(page), lines)
         breaks = stanza_breaks(lines)

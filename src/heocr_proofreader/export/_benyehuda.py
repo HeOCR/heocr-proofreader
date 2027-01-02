@@ -33,6 +33,7 @@ from xml.sax.saxutils import escape
 
 from heocr_proofreader import marks as typed
 from heocr_proofreader.deciding._margin import folio_value
+from heocr_proofreader.imported import strong_places
 from heocr_proofreader.model import another_block
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.pictures import found_apart, marked, shown
@@ -762,7 +763,7 @@ def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_
             undone.append(page)
         if not text:
             continue
-        strong += sum(t.mark == 'strong' for t in text.tokens())
+        strong += strong_places(text)
         scan = store.scan(page)
         tables = _page_tables(scan)
         figures = _page_figures(scan, text, tables, cut=pictures == 'picture', straighten=straighten_pictures)

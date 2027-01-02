@@ -485,6 +485,7 @@ class Session:
                 "review": editing.page_review(text), "stats": editing.page_stats(text),
                 "continuation": self._continuation(page, text),
                 "repeated_places": editing.repeated_places(text) if text else [],
+                "runs": imported.runs(pictures.shown(text)) if text else [],
                 "in_picture": [line.id for line in text.lines if pictures.inside(line, text)] if text else [],
                 "readings": readings, "busy": busy,
                 "progress": {reader: told for reader in busy if (told := self._progress.get((page, reader)))}, "undo": bool(self._undo.get(page)),
@@ -814,6 +815,8 @@ class Session:
             chosen = next((item for item in options if item.text == change["text"]), None)
             if chosen is None:
                 raise PartError("stale_choice")
+        if change["do"] == "choose_run":
+            return {**change, "source": "reader"}
         source = "human" if chosen is None else "gemini" if chosen.readers and all(
             reader in ("gemini", PASTED) for reader in chosen.readers) else "reader"
         return {**change, "source": source}
@@ -960,8 +963,7 @@ class Session:
         with self._laying_over():
             cut, order, lay, read = self._keep_transcription(text, integrity, typed, typed_file)
             self._redraw(lay, imported_now=True)
-            suspects = sum(1 for p in order if (t := self.store.text(p)) is not None
-                           for tok in t.tokens() if tok.mark == "strong" and tok.why.startswith("transcription"))
+            suspects = sum(imported.strong_places(t, "transcription") for p in order if (t := self.store.text(p)) is not None)
         self._match_again()  # the last page may have been read meanwhile
         return {"pages": list(cut.found), "left": cut.left, "unsure": cut.unsure, "suspects": suspects,
                 **self._without_reading(order, read), "match": self.typed_match()}

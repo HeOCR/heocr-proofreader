@@ -272,6 +272,63 @@ def compared(text: PageText) -> bool:
     return bool(text.readings) and any(_is_laid(token) for token in text.tokens())
 
 
+ONE_SIDED = ("transcription_missing", "transcription_extra")
+
+
+def _answer(token: Token) -> str:
+    """Where a one-sided place stands: "open", the side a person took ("typed" or "read"), or "" for anything else they did."""
+    if token.by != "user":
+        return "" if token.review_source else "open"
+    if token.settled_by != "word":
+        return token.settled_by if token.settled_by == "page" else ""
+    return {token.choices[1].text: "read", token.choices[0].text: "typed"}.get(token.text, "")
+
+
+def runs(text: PageText) -> list[list[str]]:
+    """Words in a row that only the file has, or only the scan, and that stand alike: all open, or all answered the same way. Each run
+    is one difference. It may go on over the end of a line. A dash or dots between two of its words belong to it. Worked out from the
+    places themselves, so it also holds for older books and after a page is read again."""
+    found: list[list[str]] = []
+    run: list[str] = []
+    between: list[str] = []
+    now = None
+    size = 0
+
+    def close() -> None:
+        if size > 1:
+            found.append(run)
+
+    for line in text.lines:
+        if line.kind in SKIP_KINDS:
+            continue
+        for token in line.tokens:
+            if not token.text and not any(choice.text for choice in token.choices) and not token.mark:
+                continue  # nothing is here, in the file or on the scan
+            lone = _is_laid(token) and len(token.choices) == 2 and bool(token.choices[0].text) != bool(token.choices[1].text)
+            side = (bool(token.choices[0].text), _answer(token)) if lone else None
+            if lone and token.why in ONE_SIDED and side[1]:
+                if side == now:
+                    run += [*between, token.id]
+                    size += 1
+                else:
+                    close()
+                    run, now, size = [token.id], side, 1
+                between = []
+            elif lone and now and side == now and not _key(token.choices[0].text or token.choices[1].text):
+                between.append(token.id)
+            else:
+                close()
+                run, between, now, size = [], [], None, 0
+    close()
+    return found
+
+
+def strong_places(text: PageText, why: str = "") -> int:
+    """The places that ask for a decision (``why``: of these kinds only). A run asks for one."""
+    strong = {token.id for token in text.tokens() if token.mark == "strong" and token.why.startswith(why)}
+    return len(strong) - sum(max(0, len(strong.intersection(run)) - 1) for run in runs(text))
+
+
 def lost_place(text: PageText) -> bool:
     """Fewer than half the typed words match here. Count the original comparison, even after a decision."""
     words = found = 0

@@ -14,7 +14,7 @@ from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import replace
 
-from heocr_proofreader import pictures
+from heocr_proofreader import imported, pictures
 from heocr_proofreader.model import Box, LineKind, Note, PageText, TextLine, Token, renumber
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import now
@@ -70,6 +70,11 @@ def required_review(token: Token) -> str | None:
     return None
 
 
+def _followers(text: PageText | None) -> set[str]:
+    """The words of each run after its first one (``imported.runs``): a run is counted once, where it starts."""
+    return {ident for run in imported.runs(pictures.shown(text)) for ident in run[1:]} if text is not None else set()
+
+
 def page_review(text: PageText | None) -> dict:
     places = []
     if text is not None:
@@ -79,7 +84,8 @@ def page_review(text: PageText | None) -> dict:
                 if required or token.mark:
                     places.append({"line": line.id, "token": token.id, "kind": required or token.mark,
                                    "looked": token.looked, "required": bool(required)})
-    return {"places": places, "unseen": sum(not place["looked"] for place in places),
+    follow = _followers(text)
+    return {"places": places, "unseen": sum(not place["looked"] and place["token"] not in follow for place in places),
             "required": sum(place["required"] for place in places)}
 
 
@@ -266,9 +272,13 @@ def page_stats(text: PageText | None) -> dict[str, int]:
 
     flagged: places the draft marked. fixed: of those, the proofreader changed. kept: settled as the draft had them.
     left: still marked. unflagged: words the proofreader changed, removed or added where nothing was marked.
+    Words in a row that only the typed file has, or only the scan, are one place.
     """
     stats = dict.fromkeys(STATS, 0)
+    follow = _followers(text)
     for token in pictures.shown(text).tokens() if text else ():
+        if token.id in follow:
+            continue
         drafted = bool(token.choices) or bool(token.why) or token.by == "draft"
         was = token.flagged or bool(token.mark) or bool(token.review_source)
         if not drafted:  # a word the proofreader wrote; "flagged" here: in place of others, which are counted themselves
@@ -336,8 +346,12 @@ def repeated_places(text: PageText) -> list[list[str]]:
 def review_groups(text: PageText) -> dict[str, list[list[str]]]:
     """Review actions, with all member token IDs available for inspection."""
     groups: dict[str, dict[tuple, list[str]]] = {"strong": {}, "soft": {}}
+    run_of = {ident: run[0] for run in imported.runs(pictures.shown(text)) for ident in run}
     for token in pictures.shown(text).tokens():
         if not token.mark:
+            continue
+        if token.id in run_of:  # a dash in it may be marked softly
+            groups["strong"].setdefault(("run", run_of[token.id]), []).append(token.id)
             continue
         key = repeat_key(token)
         if token.mark == "soft" and (token.review_cause or token.why) == "points":
@@ -520,6 +534,19 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
         key = repeat_key(token)
         if key and do in ("choose", "confirm") and change.get("scope") != "word":
             text.repeat_answers[key] = _repeat_form(token.text)
+    elif do == "choose_run":  # one answer for words in a row that only the typed file has, or only the scan
+        ids, chosen = change.get("tokens"), change.get("texts")
+        if not all(isinstance(part, list) and all(isinstance(one, str) for one in part) for part in (ids, chosen)):
+            raise PartError("bad_change", "a run is two lists of text")
+        if len(ids) != len(chosen) or ids not in imported.runs(pictures.shown(text)):
+            raise PartError("stale_choice")
+        places = {token.id: token for token in text.tokens()}
+        run = [places[ident] for ident in ids]
+        if not any(chosen == [token.choices[side].text for token in run] for side in (0, 1)):
+            raise PartError("stale_choice")
+        for token, one in zip(run, chosen):
+            _settle(token, one)
+        text.shaped = True
     elif do == "confirm_rest":
         kind = change.get("kind")
         if kind not in (None, "points"):

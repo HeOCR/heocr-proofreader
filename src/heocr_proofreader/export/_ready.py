@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 
+from heocr_proofreader.imported import strong_places
 from heocr_proofreader.pictures import shown
 
 from ._structure import structured
@@ -170,7 +171,7 @@ def ready_pages(store, notes: list[tuple[str, str]] | None = None) -> tuple[list
     for page, text in zip(book.pages, texts):
         if store.page(page).state != 'done':
             undone.append(page)
-        strong += sum(t.mark == 'strong' for t in text.tokens()) if text else 0
+        strong += strong_places(text) if text else 0
     rows = [[line for line in text.lines if line.text.strip()] if text else [] for text in texts]
     if notes is None:
         rows = structured(rows)

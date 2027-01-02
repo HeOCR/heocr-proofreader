@@ -2335,7 +2335,7 @@ const segments = new Intl.Segmenter("he", {granularity: "grapheme"});
 // Beside a typed transcription the two sides are the typed text and the print (as HeOCR read it).
 function readerLabel(id, choices) {
   if (!choices.some(choice => choice.readers.includes("transcript"))) return id;
-  return id === "transcript" ? "typedChoice" : id.startsWith("heocr") ? "printChoice" : id;
+  return id === "transcript" ? "typedChoice" : id === "settled" ? "settledChoice" : id.startsWith("heocr") ? "printChoice" : id;
 }
 
 function drawChoices(choices) {
@@ -3571,6 +3571,11 @@ async function laidOver(report) {
   const line = el("p");
   line.append(icon("info"), document.createTextNode(t("transcriptionSuspects", {count: report.suspects})));
   box.append(line);
+  if (report.changed) {
+    const again = el("p");
+    again.append(icon("warning"), document.createTextNode(t("transcriptionChanged", {count: report.changed})));
+    box.append(again);
+  }
   box.append(...pagesWithoutText(report));
   if (!$("transcription-dialog").open) status("transcriptionSuspects", {count: report.suspects});
   state.refresh = true;  // poll() draws the page again

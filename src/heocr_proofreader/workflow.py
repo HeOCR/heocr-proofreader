@@ -973,10 +973,11 @@ class Session:
         with self._laying_over():
             cut, order, lay, read = self._keep_transcription(text, integrity, typed, typed_file)
             self._redraw(lay, imported_now=True)
-            suspects = sum(1 for p in order if (t := self.store.text(p)) is not None
-                           for tok in t.tokens() if tok.mark == "strong" and tok.why.startswith("transcription"))
+            marks = [tok.why for p in order if (t := self.store.text(p)) is not None
+                     for tok in t.tokens() if tok.mark == "strong" and tok.why.startswith("transcription")]
         self._match_again()  # the last page may have been read meanwhile
-        return {"pages": list(cut.found), "left": cut.left, "unsure": cut.unsure, "suspects": suspects,
+        return {"pages": list(cut.found), "left": cut.left, "unsure": cut.unsure, "suspects": len(marks),
+                "changed": marks.count(imported.CHANGED),
                 **self._without_reading(order, read), "match": self.typed_match()}
 
     def _keep_transcription(self, text, integrity, typed, typed_file, *, how="", match=None, starts=None, unsure=(), again=False,
@@ -1039,11 +1040,26 @@ class Session:
                         cut.record["look"] = True  # the words at its edges may stand twice now, or nowhere
                         if cut.record["how"] == "text":
                             cut.record["unsure"] = sorted({*cut.record.get("unsure", []), book.pages.index(p)})
+                else:
+                    self._reopen_changed(lay, found)
                 self.store.save_transcription(clean, found, integrity, places=places,
                                               typed=typed_file if typed is not None else None,
                                               match={**cut.record, "seen": False})
                 self._leave_to_lay(lay, True)
                 return cut, book.pages, lay, read
+
+    def _reopen_changed(self, pages: list[str], found: dict[str, str]) -> None:
+        """Open the finished pages whose words in a newer typed file are neither those of the file before it nor those of the page:
+        else what was corrected in the file would be lost, and given back as it was."""
+        for page in pages:
+            old, text = self.store.transcription(page), self.store.text(page)
+            if old is None or text is None or self.store.page(page).state != "done":
+                continue
+            words = found.get(page, "").split()
+            shown = [word for line in text.lines if line.kind not in imported.SKIP_KINDS for token in line.tokens for word in token.text.split()]
+            if words not in (old[0].split(), shown):
+                self.parts.donation.page_reopened(self.store, page)
+                self.store.change_page(page, state="open")
 
     def _not_to_move(self, page: str) -> bool:
         """The proofreader finished the page, or corrected typed text on an image that nobody could read: these are their words."""
@@ -1949,7 +1965,9 @@ class Session:
                      else current_words)
             draft = (self.parts.deciding.decide(page, good, self._print(page), weights, known, **self._folio_hint(page)) if good
                      else PageText(page))
-            if transcription is not None:
+            if transcription is not None and not good and imported_now and current_words and not current_words.readings:
+                draft = imported.unread_again(current_words, transcription[0])
+            elif transcription is not None:
                 draft = imported.apply(draft, transcription[0], integrity=transcription[1],
                                        **self._small_marks(), readings=good.values(),
                                        before=None if imported_now or anew else current_words)

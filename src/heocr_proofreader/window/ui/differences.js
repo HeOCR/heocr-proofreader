@@ -135,8 +135,14 @@ function paintWordPictures() {
   }
 }
 
+// A newer typed file has another word than the one a person settled here: its two sides are the file and their word.
+function settledBefore(token) {
+  return Boolean(token.choices?.[1]?.readers?.includes("settled"));
+}
+
 function differenceKind({token, kind, typed, read}) {
   if (kind === "unread_line") return "unread_line";
+  if (settledBefore(token)) return "diffChangedInFile";
   if (!typed || !read) return token.why || "strong";
   if (!typed.text) return "diffNotTyped";
   if (!read.text) return token.why === "transcription_moved" ? token.why : "diffNotRead";
@@ -322,7 +328,7 @@ function differenceCard(difference, index) {
   const location = move ? t("diffCheckOrder") : approximate ? t(label) : `${t("line", {number})} · ${t(label)}`;
   const head = el("p", `${index + 1} · ${location}`, "difference-head");
   if (!open && read) {
-    const said = el("span", t({read: token.difference === "niqqud" ? "diffAnswerNiqqud" : "diffAnswerRead", typed: "diffAnswerTyped", other: "diffAnswerOther"}[given]), "difference-said");
+    const said = el("span", t({read: settledBefore(token) ? "diffAnswerSettled" : token.difference === "niqqud" ? "diffAnswerNiqqud" : "diffAnswerRead", typed: "diffAnswerTyped", other: "diffAnswerOther"}[given]), "difference-said");
     said.prepend(icon("check"));
     head.append(said);
   }
@@ -333,7 +339,7 @@ function differenceCard(difference, index) {
   const facts = el("div", "", "difference-facts");
   // Read elsewhere on the page: to take the scan's side here would only remove the word.
   const moved = token.why === "transcription_moved";
-  if (typed && read && !moved) facts.append(differenceFact("diffTyped", typed.text, read.text), differenceFact("diffRead", read.text, typed.text));
+  if (typed && read && !moved) facts.append(differenceFact("diffTyped", typed.text, read.text), differenceFact(settledBefore(token) ? "diffSettled" : "diffRead", read.text, typed.text));
   const niqqud = token.difference === "niqqud", picture = niqqud && wordPicture(token);
   if (picture) row.append(picture);
   const answers = el("div", "", "difference-answers");

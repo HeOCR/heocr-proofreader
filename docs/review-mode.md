@@ -110,4 +110,8 @@ The scan can be a PDF, a choice of image files, or a folder of images (in the or
    lines: they are typed, or the reviewer's. The new reading only changes the other choice and the marks, and a word that
    nobody had read before is a suspect. "The file is right" stays an answer, unless another word is read at that place now: then
    the file's word stays and the place is asked again. The typed file is matched to a page only once.
+   A newer copy of the file can be imported over it. What was settled stays, and a place that was corrected in the file the
+   same way is done. Where the file now has another word than the one settled here, the place is open again with both, and
+   the page says what the file says until someone chooses. A finished page is opened again only when its words changed in
+   the file, and are not those of the page.
 4. Export → "The typed file, corrected", and the list of changes beside it (`docs/export.md`).

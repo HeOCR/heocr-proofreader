@@ -269,3 +269,19 @@ def test_copy_note_at_first_fix_and_last_answer_only():
         await choose("missing", "");
         assert.equal(hint.hidden, false);
     """)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node runs the list's script")
+def test_a_word_corrected_in_word_after_it_was_settled_here_is_shown_with_both():
+    settled = {"text": "ספינח", "readers": ["settled"]}
+    token = {"id": "s", "text": "ספינה", "mark": "strong", "why": "transcription_changed",
+             "choices": [{"text": "ספינה", "readers": ["transcript"]}, settled]}
+    run({**VIEW, "text": {"lines": [{"id": "l1", "tokens": [token]}]}, "review": {"places": [{"token": "s", "kind": "strong", "line": "l1"}]}}, """
+      const [difference] = differences();
+      assert.equal(differenceKind(difference), "diffChangedInFile");
+      assert.deepEqual([difference.typed.text, difference.read.text, difference.open], ["ספינה", "ספינח", true]);
+      assert(!settledBefore({choices: [{text: "א", readers: ["transcript"]}, {text: "ב", readers: ["heocr"]}]}));
+    """)
+    for language in ("he", "en"):
+        for name in ("diffChangedInFile", "diffSettled", "diffAnswerSettled", "settledChoice", "transcription_changed", "transcriptionChanged"):
+            assert STRINGS[language][name]

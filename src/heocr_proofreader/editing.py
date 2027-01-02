@@ -14,7 +14,7 @@ from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import replace
 
-from heocr_proofreader import pictures
+from heocr_proofreader import imported, pictures
 from heocr_proofreader.model import Box, LineKind, Note, PageText, TextLine, Token, renumber
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import now
@@ -289,7 +289,9 @@ def _repeat_form(text: str) -> str:
 
 
 def repeat_key(token: Token) -> str | None:
-    """An exact set of alternatives. Empty readings can depend on the layout."""
+    """An exact set of alternatives. Empty readings can depend on the layout, and what a person settled before is theirs at one place."""
+    if any(imported.SETTLED in choice.readers for choice in token.choices):
+        return None
     values = {_repeat_form(choice.text) for choice in token.choices if choice.readers}
     if len(values) >= 2 and all(any(c.isalnum() for c in value) for value in values):
         return json.dumps(sorted(values), ensure_ascii=False)

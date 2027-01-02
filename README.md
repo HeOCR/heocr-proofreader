@@ -10,7 +10,7 @@ For volunteers who proofread scanned Hebrew books and journals. It gives them a 
 - **Keeps what is printed**, with its old spelling and its printing errors.
 - **Saves** the whole book as Word.
 
-For macOS and Windows, free, Apache-2.0.
+For macOS 13 or later (Apple silicon and Intel) and Windows, free, Apache-2.0.
 
 > **Beta.** Download the current Mac or Windows installer from [heocr.org](https://heocr.org/en/proofreader.html), or see [all releases](https://github.com/HeOCR/heocr-proofreader/releases).
 

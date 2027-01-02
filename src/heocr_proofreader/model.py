@@ -1,7 +1,8 @@
 """The data model: what a book is on disk and what the parts pass to each other. docs/ARCHITECTURE.md explains it.
 
 Plain dataclasses, saved as JSON. Everything that may be missing in an older or newer file has a default, and ``load`` ignores
-names it does not know, so a book opens in both versions. Nothing here imports anything outside the standard library.
+names it does not know, so a book opens in both versions. In a page's text it keeps them in ``newer``, and ``dump`` writes them
+back: a page that an older version saves loses nothing that a newer one put there. Nothing here imports anything outside the standard library.
 """
 
 from __future__ import annotations
@@ -150,6 +151,7 @@ class Choice:
 
     text: str  # "" is a choice too: these readers have nothing here
     readers: list[str] = field(default_factory=list)
+    newer: dict[str, Any] = field(default_factory=dict)  # what a newer version saved here under names this one doesn't know, as it was
 
 
 @dataclass
@@ -174,6 +176,7 @@ class Token:
     letter). The proofreader marks them; they go with the text and are cleared when the word's letters change."""
     """The draft marked this place before the proofreader settled it. On a word the proofreader wrote in place of other
     words: those words are counted instead (``editing.page_stats``)."""
+    newer: dict[str, Any] = field(default_factory=dict)  # what a newer version saved here under names this one doesn't know, as it was
 
     def __post_init__(self) -> None:
         if self.by == "user" and not self.settled_by:
@@ -195,6 +198,7 @@ class TextLine:
     readings have it. On a page's opening body line it is about the page before. ``renumber`` turns it into ``paragraph``."""
     frame: str = ""  # adjacent lines with the same nonempty id share one editable border in the library Word export
     frame_align: Literal["start", "center", "both", "end"] = "start"  # an older version shows "end" as "start"
+    newer: dict[str, Any] = field(default_factory=dict)  # what a newer version saved here under names this one doesn't know, as it was
 
     @property
     def text(self) -> str:
@@ -209,6 +213,7 @@ class Note:
     text: str
     token: str | None = None  # None: about the whole page
     created: str = ""
+    newer: dict[str, Any] = field(default_factory=dict)  # what a newer version saved here under names this one doesn't know, as it was
 
 
 @dataclass
@@ -218,6 +223,7 @@ class Picture:
     id: str
     box: Box
     kind: Literal["picture", "none"] = "picture"
+    newer: dict[str, Any] = field(default_factory=dict)  # what a newer version saved here under names this one doesn't know, as it was
 
 
 @dataclass
@@ -234,6 +240,7 @@ class PageText:
     reader_families: list[Family] | None = None  # None: saved by a version that only recorded reader IDs
     repeat_answers: dict[str, str] = field(default_factory=dict)
     pictures: list[Picture] = field(default_factory=list)  # marked by hand; the rows inside one do not count (``pictures.shown``)
+    newer: dict[str, Any] = field(default_factory=dict)  # what a newer version saved here under names this one doesn't know, as it was
 
     @property
     def reader_family_count(self) -> int:
@@ -308,7 +315,10 @@ def dump(value: Any) -> Any:
     if kind in (str, int, bool, type(None)):
         return value
     if dataclasses.is_dataclass(value):
-        return {name: dump(getattr(value, name)) for name in _field_names(kind)}
+        data = {name: dump(getattr(value, name)) for name in _field_names(kind)}
+        if newer := getattr(value, "newer", None):
+            data |= {name: kept for name, kept in newer.items() if name not in data}  # not rounded or changed in any way
+        return data
     if isinstance(value, (list, tuple)):
         return [dump(v) for v in value]
     if isinstance(value, dict):
@@ -318,7 +328,8 @@ def dump(value: Any) -> Any:
 
 @cache
 def _field_names(cls: type) -> tuple[str, ...]:
-    return tuple(field.name for field in dataclasses.fields(cls))
+    """The names in the file. ``newer`` is not one: what it holds is saved beside the others."""
+    return tuple(field.name for field in dataclasses.fields(cls) if field.name != "newer")
 
 
 def _unchanged(data):
@@ -331,7 +342,16 @@ def _loader(cls: Any):
         hints = typing.get_type_hints(cls)
         # Resolve nested model loaders when called, so recursive models still work.
         fields = [(name, hints[name]) for name in _field_names(cls)]
-        return lambda data: cls(**{name: _loader(kind)(data[name]) for name, kind in fields if name in data})
+        if "newer" not in hints:
+            return lambda data: cls(**{name: _loader(kind)(data[name]) for name, kind in fields if name in data})
+        known = frozenset(hints) - {"newer"}
+
+        def keeping(data):
+            made = cls(**{name: _loader(kind)(data[name]) for name, kind in fields if name in data})
+            if not known.issuperset(data):
+                made.newer = {name: value for name, value in data.items() if name not in known}
+            return made
+        return keeping
     origin, args = typing.get_origin(cls), typing.get_args(cls)
     if origin in (typing.Union, types.UnionType):
         member = _loader(next(arg for arg in args if arg is not type(None)))
@@ -348,8 +368,47 @@ def _loader(cls: Any):
 
 
 def load(cls: Any, data: Any) -> Any:
-    """``dump`` the other way round. Unknown names are ignored, missing ones get their default."""
+    """``dump`` the other way round. Unknown names are ignored, or kept in ``newer`` where there is one. Missing ones get their default."""
     return _loader(cls)(data)
+
+
+def keep_newer(text: PageText, before: PageText) -> bool:
+    """Carry what ``before`` has in ``newer`` over to the same page made again: to the page, and to each line, place, note and picture
+    of the same id, and each choice of the same text. What a line held goes with its words when the line is gone. False when a place
+    that held something is no longer there, so that it can't be kept."""
+    def give(new: Any, old: Any) -> None:
+        if old.newer:
+            new.newer = {**old.newer, **new.newer}
+
+    give(text, before)
+    whole = True
+    for now, was in ((text.notes, before.notes), (text.pictures, before.pictures)):
+        known = {one.id: one for one in now}
+        for old in was:
+            if old.id in known:
+                give(known[old.id], old)
+    lines = {line.id: line for line in text.lines}
+    places = {token.id: (token, line) for line in text.lines for token in line.tokens}
+    for line in before.lines:
+        if line.newer:
+            there = lines.get(line.id) or next((places[token.id][1] for token in line.tokens if token.id in places), None)
+            if there is None:
+                whole = False
+            else:
+                give(there, line)
+        for old in line.tokens:
+            if not old.newer and not any(choice.newer for choice in old.choices):
+                continue
+            if old.id not in places:
+                whole = False
+                continue
+            token = places[old.id][0]
+            give(token, old)
+            for choice in old.choices:
+                for same in token.choices:
+                    if same.text == choice.text:
+                        give(same, choice)
+    return whole
 
 
 def another_block(before: Box, box: Box) -> bool:

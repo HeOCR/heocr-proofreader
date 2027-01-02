@@ -3,6 +3,7 @@ dialog::backdrop { background: rgb(246 247 252 / 78%) }
 #reader-status:not([hidden]) {
   display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 7px 12px; font-size: 13.5px;
 }
+#reading-left-out { margin: 0; padding: .12rem .65rem; border-bottom: 1px solid var(--line) }
 #notice-message { display: flex; align-items: center; gap: 7px; min-width: 0 }
 #notice-message span { overflow: hidden; text-overflow: ellipsis }
 #notice-message .ico, .problem .ico, .result-line .ico { width: 16px; height: 16px }

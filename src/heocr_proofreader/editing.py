@@ -428,6 +428,7 @@ def _join_line(text: PageText, at: int) -> None:
             break
         after.paragraph = line.paragraph  # the rest of the second line's paragraph comes along
     line.tokens += second.tokens
+    line.newer = {**second.newer, **line.newer}
     line.box = _around([line.box, second.box])
 
 

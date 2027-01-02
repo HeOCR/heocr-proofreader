@@ -9,6 +9,8 @@ A place is ``(part, node, letter)``: the part (0 the body, 1 the footnotes, 2 th
 part, and the letter in its text. A letter that is not in a ``<w:t>`` (a paragraph break, a tab, a no-break hyphen) has no place.
 
 A page that the typist started (a page break, a section that starts on a new page, "page break before") is a form feed in the text.
+Space that the typist left (an empty line, or a paragraph set further from the one before it than the file's paragraphs usually are) is at
+least three line ends in a row.
 Where Word itself happened to turn the page (``w:lastRenderedPageBreak``) says nothing about the scan, and is not read.
 
 What Word doesn't show is not read: hidden text, and words that a tracked change deleted or moved away. A text box is a
@@ -25,6 +27,7 @@ import itertools
 import re
 import zipfile
 from bisect import bisect_right
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -36,9 +39,12 @@ Edit = tuple[int, int, int, int, str]  # part, node, from letter, to letter, new
 
 _TAG = re.compile(r"<(/?)(w:p|w:t|w:r|w:tab|w:br|w:cr|w:noBreakHyphen|w:softHyphen|w:footnoteReference|w:footnote"
                   r"|w:endnoteReference|w:endnote|w:highlight|w:vanish|w:rStyle|w:pStyle|w:txbxContent|w:pageBreakBefore"
-                  r"|w:sectPr|w:type|w:numId|w:ilvl|mc:Fallback|w:del|w:moveFrom|w:rPrChange|w:pPrChange)(?=[\s/>])([^>]*?)(/?)>")
+                  r"|w:sectPr|w:type|w:numId|w:ilvl|w:spacing|mc:Fallback|w:del|w:moveFrom|w:rPrChange|w:pPrChange)(?=[\s/>])([^>]*?)(/?)>")
 _NOT_SHOWN = ("mc:Fallback", "w:del", "w:moveFrom", "w:rPrChange", "w:pPrChange")  # a second copy, or what a tracked change took away
 _STYLE = re.compile(r"<w:style\b([^>]*)>(.*?)</w:style>", re.S)
+_SPACING = re.compile(r"<w:spacing\b([^>]*)>")
+_TEXT_STYLE = re.compile(r"<w:rPr>.*?</w:rPr>", re.S)  # there, it is the space between letters
+MORE = 100  # five points more than usual between two paragraphs are seen as a space
 _ATTR = re.compile(r'([\w:]+)="([^"]*)"')
 _NOTE_KINDS = ("separator", "continuationSeparator", "continuationNotice")
 _SIMPLE = {"w:tab": "\t", "w:cr": "\n", "w:noBreakHyphen": "\u2011", "w:softHyphen": "\u00ad"}
@@ -134,11 +140,48 @@ def _hidden_styles(xml: str) -> set[str]:
     return hidden
 
 
+def _spaces(styles: str) -> dict[str, tuple[int, int]]:
+    """Each paragraph style's space before and after, in twentieths of a point; "" is a paragraph that names no style."""
+    def own(xml: str) -> tuple[int | None, int | None]:
+        return _space(found[1]) if (found := _SPACING.search(_TEXT_STYLE.sub("", xml))) else (None, None)
+
+    defaults = re.search(r"<w:pPrDefault>(.*?)</w:pPrDefault>", styles, re.S)
+    first = tuple(value or 0 for value in own(defaults[1] if defaults else ""))
+    based: dict[str, tuple[str, tuple[int | None, int | None]]] = {}
+    usual = ""
+    for raw, xml in _STYLE.findall(styles):
+        attrs = _attrs(raw)
+        if attrs.get("w:type", "paragraph") == "paragraph":
+            above = re.search(r'<w:basedOn\b[^>]*w:val="([^"]*)"', xml)
+            based[attrs.get("w:styleId", "")] = (above[1] if above else "", own(xml))
+            if attrs.get("w:default") in ("1", "true", "on"):
+                usual = attrs.get("w:styleId", "")
+
+    def whole(name: str) -> tuple[int, int]:
+        before = after = None
+        seen: set[str] = set()
+        while name in based and name not in seen:
+            seen.add(name)
+            above, (b, a) = based[name]
+            before, after, name = b if before is None else before, a if after is None else after, above
+        return first[0] if before is None else before, first[1] if after is None else after
+
+    return {name: whole(name) for name in based} | {"": whole(usual)}
+
+
+def _space(raw: str) -> tuple[int | None, int | None]:
+    attrs = _attrs(raw)
+    return tuple(int(value) if (value := attrs.get(name, "")).isdigit() else None for name in ("w:before", "w:after"))
+
+
 class _Reader:
     """Builds text and places, paragraph by paragraph, the way ``read_word`` joins them."""
 
-    def __init__(self, hidden_styles: set[str] = frozenset(), numbering: Numbering | None = None) -> None:
+    def __init__(self, hidden_styles: set[str] = frozenset(), numbering: Numbering | None = None,
+                 spaces: dict[str, tuple[int, int]] | None = None) -> None:
         self.hidden_styles = hidden_styles
+        self.spaces = spaces or {"": (0, 0)}
+        self.space: list[list[int]] = []  # before and after each paragraph
         self.numbering = numbering
         self.numbered: dict | None = None  # what Word goes by for this paragraph's number, until it is given one
         self.lead = 0  # the letters of that number
@@ -164,6 +207,7 @@ class _Reader:
         self.hidden = False
         self.numbered, self.lead = {"style": "", "ident": None, "level": None}, 0
         self.paragraphs.append(([], [], False, False))
+        self.space.append(list(self.spaces[""]))
 
     def end(self) -> None:
         if self.open:
@@ -239,8 +283,13 @@ class _Reader:
             self.hidden = self.hidden or _attrs(raw).get("w:val") in self.hidden_styles
         elif name == "w:pStyle":
             self.hidden_paragraph = _attrs(raw).get("w:val") in self.hidden_styles
+            if self.open:
+                self.space[self.here] = list(self.spaces.get(_attrs(raw).get("w:val", ""), self.spaces[""]))
             if self.numbered is not None:
                 self.numbered["style"] = _attrs(raw).get("w:val", "")
+        elif name == "w:spacing":  # a run's own, between letters, has neither
+            if self.open:
+                self.space[self.here] = [now if said is None else said for now, said in zip(self.space[self.here], _space(raw))]
         elif name in ("w:numId", "w:ilvl"):
             if self.numbered is not None:
                 value = _attrs(raw).get("w:val", "")
@@ -271,7 +320,8 @@ class _Reader:
             if self.open and _on(raw):
                 self.new_page.add(self.here)
         elif name == "w:br":
-            self.add("\f" if _attrs(raw).get("w:type") == "page" else "\n", None)
+            turned = _attrs(raw).get("w:type") == "page"
+            self.add("\f" if turned else "\n\n" if "".join(self.letters[-9:]).rstrip(" \t\u00a0").endswith("\n") else "\n", None)
         elif name in _SIMPLE and not ("w:val" in _attrs(raw) or "w:pos" in _attrs(raw)):  # not a tab stop
             self.add(_SIMPLE[name], None)
 
@@ -284,9 +334,12 @@ class _Reader:
         letters: list[str] = []
         places: list[Place | None] = []
         starts: list[int] = []
+        between = [above[1] + below[0] for above, below in zip(self.space, self.space[1:])]
+        usual = Counter(between).most_common(1)[0][0] if between else 0
         for k, (text, where, first, _) in enumerate(self.paragraphs):
             if k:
                 gap = " " if glue and self.paragraphs[k - 1][3] and first else apart
+                gap += "\n" if gap == "\n\n" and between[k - 1] >= usual + MORE else ""
                 gap += "\f" if k in pages else ""
                 letters += gap
                 places += [None] * len(gap)
@@ -337,7 +390,7 @@ def read(data: bytes) -> Typed:
     for part in xml:
         _check(part)
     hidden = _hidden_styles(styles)
-    body = _Reader(hidden, Numbering(numbering, styles) if numbering else None)
+    body = _Reader(hidden, Numbering(numbering, styles) if numbering else None, _spaces(styles))
     references: list[tuple[int, int, tuple[int, str]]] = []  # paragraph, letter in it, the note's part and id
 
     def body_tag(name, closing, raw, empty):

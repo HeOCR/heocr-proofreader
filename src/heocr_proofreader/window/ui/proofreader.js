@@ -702,7 +702,7 @@ async function showPage(page, selected = null, showChoices = true) {
   state.page = page;
   state.track.clear();
   state.selected = selected;
-  $("reader-status").hidden = true;
+  $("reader-status").hidden = $("reading-left-out").hidden = true;
   state.reviewAll = false;
   state.selectingLines = false;
   state.kindLines.clear();
@@ -1363,6 +1363,7 @@ function drawReaderStatus() {
   const line = $("reader-status");
   const action = $("notice-action");
   const notice = $("notice-message");
+  $("reading-left-out").hidden = !view?.reading_left_out;
   const count = tokens().filter(token => token.mark).length;
   const single = view?.text && view.reader_family_count === 1;
   const readings = successfulReadings(view);

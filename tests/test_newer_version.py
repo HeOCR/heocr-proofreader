@@ -128,8 +128,29 @@ def _without_its_line(session, line):
 def test_a_reading_that_has_no_place_for_it_leaves_the_page_as_it_is(session):
     line, token = newer(session)
     before = read(session)
+    assert not session.page_view(PAGE)["reading_left_out"]
     session._save(PAGE, _without_its_line(session, line))
     assert read(session) == before
+    assert session.page_view(PAGE)["reading_left_out"]
+    session._save(PAGE, canned("heocr", PAGE))  # this one has a place for everything
+    assert not session.page_view(PAGE)["reading_left_out"]
+
+
+def test_a_page_still_says_so_when_the_book_is_opened_again(session):
+    line, _ = newer(session)
+    missing = _without_its_line(session, line)
+    session._save(PAGE, missing)
+    missing.reader = "heocr-n2"
+    session.store.save_reading(PAGE, missing)
+    session._left_out.clear()  # as in a new session: only the files tell
+    assert session.page_view(PAGE)["reading_left_out"]
+    session.store.change_page(PAGE, state="done")
+    assert not session.page_view(PAGE)["reading_left_out"]
+
+
+def test_another_page_says_nothing(session):
+    session._save(PAGE, canned("heocr-n2", PAGE))
+    assert not session.page_view(PAGE)["reading_left_out"]
 
 
 def test_a_typed_text_that_has_no_place_for_it_leaves_the_page_beside_it(session):
@@ -173,10 +194,11 @@ def test_a_page_of_a_form_this_version_would_break_is_shown_and_never_saved(sess
     session.looked(PAGE, [another(session, line)])
     session._save(PAGE, canned("heocr-n2", PAGE))
     assert path(session).read_bytes() == before
+    assert session.page_view(PAGE)["reading_left_out"]
     assert session.store.page(PAGE).state == "open"
 
 
 @pytest.mark.parametrize("language", ["he", "en"])
 def test_the_window_says_so_in_both_languages(language):
     strings = json.loads((Path(heocr_proofreader.__file__).parent / "window/ui/strings.json").read_text("utf-8"))
-    assert strings[language]["newer_page"]
+    assert strings[language]["newer_page"] and strings[language]["readingLeftOut"]

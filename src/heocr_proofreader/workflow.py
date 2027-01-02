@@ -242,6 +242,7 @@ class Session:
         self._busy: set[tuple[str, str]] = set()  # (page, reader) being read now
         self._progress: dict[tuple[str, str], dict] = {}  # and how far each of them is, once it has said so
         self._held = 0.0  # dollars of the paid readings being made now
+        self._left_out: set[str] = set()  # pages a newer version saved, where a reading of this session found no place (``_draft``)
         self._tried: set[tuple[str, str]] = set()  # failed in this session: asked again only by read_again
         self._undo: dict[str, list[tuple[PageText, _FinishUndo | None]]] = {}
         self._undo_votes: dict[str, PageText] = {}
@@ -487,7 +488,15 @@ class Session:
                 "readings": readings, "busy": busy,
                 "progress": {reader: told for reader in busy if (told := self._progress.get((page, reader)))}, "undo": bool(self._undo.get(page)),
                 "redo": bool(self._redo.get(page)), "line_edits": True,
-                "other_text": self.store.other_text(page) is not None}
+                "other_text": self.store.other_text(page) is not None, "reading_left_out": self._reading_left_out(record, text)}
+
+    def _reading_left_out(self, record: Page, text: PageText | None) -> bool:
+        """A reading of this page is saved and not in its text, because a newer version saved the text (``_draft``)."""
+        if text is None or record.state == "done":
+            return False
+        # No line to put anything in: false when a line or a word holds something from a newer version.
+        held = text.schema > SCHEMA or not keep_newer(PageText(text.page), text)
+        return held and (record.id in self._left_out or not self._good(record.id).keys() <= set(text.readings))
 
     def _review_text(self, text: PageText | None, record: Page) -> PageText | None:
         if text and record.state != "done":
@@ -1917,6 +1926,10 @@ class Session:
             current_words = current
         if transcription is not None and (read_now or imported_now):
             good = imported.column_readings(good, transcription[0])
+        if current and current.schema > SCHEMA:
+            if read_now:
+                self._left_out.add(page)
+            return False
         draft = None
         if read_now and transcription is not None and current_words:
             separate = imported.separated_readings(current_words, good)
@@ -1944,8 +1957,11 @@ class Session:
             draft.revision = current.revision
             if not keep_newer(draft, current):
                 if not imported_now:
+                    if read_now:
+                        self._left_out.add(page)
                     return False  # the page stays as it is: the newer version will put this reading into it
                 self.store.keep_other_text(page, current)  # the person brought another text: what was here stays beside it
+        self._left_out.discard(page)
         draft.readings = sorted(good)
         if page != self._visible:
             self._revotes.pop(page, None)

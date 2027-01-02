@@ -71,7 +71,7 @@ With three families the majority decides, and the place is marked softly. The st
 
 **The folder** of a book is described at the top of `store.py`.
 
-**A page from a newer version.** `text.json` may hold names this version doesn't know, on the page, a line, a word, a choice, a note or a picture. They are kept in `newer` as they came and written back with every save, also when a draft is made again or an edit is undone (`model.keep_newer`). If a new reading would leave no place for one of them, the page stays as it is. If a typed text is brought in and has no place for one, the page as it was is kept beside it and offered like another computer's text. So a version that adds a name needs no more than that, with two rules:
+**A page from a newer version.** `text.json` may hold names this version doesn't know, on the page, a line, a word, a choice, a note or a picture. They are kept in `newer` as they came and written back with every save, also when a draft is made again or an edit is undone (`model.keep_newer`). If a new reading would leave no place for one of them, the page stays as it is, and one quiet line on it says so (`reading_left_out` in the page's view). If a typed text is brought in and has no place for one, the page as it was is kept beside it and offered like another computer's text. So a version that adds a name needs no more than that, with two rules:
 
 - A name that says something about a word's letters must be checked against the letters when it is read: an older version may have changed the word and left the name.
 - A change to what a known name means, or to the form of its value, counts `model.SCHEMA` up. An older version then shows the page and refuses to save it (`newer_page`).

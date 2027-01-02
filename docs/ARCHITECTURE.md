@@ -108,7 +108,7 @@ A paid reader estimates the maximum cost of its initial request. The Session ski
 | `{"do": "delete", "token"}` | a word or stray letter that isn't printed: unlike `remove`, no empty place is shown (`settled_by: "deleted"`) |
 | `{"do": "delete_line", "line"}` | a line that isn't printed (a smudge read as letters): all its words are deleted; undo brings it back |
 | `{"do": "kind", "line", "kind"}` | heading, verse, footnote, … |
-| `{"do": "frame", "lines", "align"}` | one editable border around consecutive lines for the library Word export. Use `start`, `center` or `both`, and an empty string to clear the mark |
+| `{"do": "frame", "lines", "align"}` | one editable border around consecutive lines for the library Word export. Use `start`, `center`, `both`, `end`, or `print` to take each line's side from its place on the scan, and an empty string to clear the mark |
 | `{"do": "paragraph", "line", "start"}` | a new paragraph (stanza) starts here, or not; on a page's first line: it goes on from the page before, or not |
 | `{"do": "insert_line", "line", "where", "text"}` | a line nobody read, `"above"` or `"below"` this one; with `"line": null` the page's first line, also when nothing was read |
 | `{"do": "split_line", "line", "after"}` | two lines, the second one begins after this token |

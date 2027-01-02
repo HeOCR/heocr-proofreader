@@ -126,12 +126,15 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   A short gap is allowed when the surviving portions of the edge agree, with support near both ends.
   An unclear frame, a drawing outside it or too little margin leaves the usual crop in place. The scan is unchanged.
   Pass `straighten_pictures=False` to `export_docx` to turn this off. This does not affect placeholders or tables.
-- A complete rectangular rule around ordinary lines can become a single Word cell with editable text. Line ends inside the
-  rule determine centre, right or justified alignment. Centred frames keep each printed line separate,
-  including lines read as verse. The reader stores line boxes and no frame, so the export checks the
-  scan. It skips ambiguous alignment, overlapping pictures, partial rules and grids. A row that was read from the frame's own rule is
-  left out when the scan shows nothing else there; when letters touch the rule there is no frame and all the text stays. Use `frame_text=False` in
-  `export_docx` to disable this for library Word files.
+- A complete rectangular rule around ordinary lines becomes a border around editable text in Word. The reader stores line boxes and no
+  frame, so the export checks the scan, each time. The frame can be tilted, thick, have a small gap or round corners (`_frames.py`).
+  Every row stands on its own side as in print (`framed.py`): a centred heading, an address on the right, a signature on the left. Full
+  rows that run on are one paragraph, and centred frames keep each printed line separate, including lines read as verse. A list in two
+  columns is two cells side by side without a rule between them, whether the reader read it in pairs, a column at a time or across.
+  There is no frame when a side is open, when a rule, a picture or unread ink is inside, when a line goes through a side, around a
+  ruled table, around a whole page, or when it isn't clear how the rows stand. A row that was read from the frame's own rule is left
+  out when the scan shows nothing else there; when letters touch the rule there is no frame and all the text stays. Use
+  `frame_text=False` in `export_docx` to disable this for library Word files.
 - The proofreader can mark pictures on the scan (the button above it; `window/ui/pictures.js`): draw a box, move it, size it, take it away,
   or say that something the app found is no picture. What they said goes before what is found there (`pictures.py`), and the rows inside
   a marked picture are left out of every kind of export.
@@ -153,4 +156,4 @@ Look-alike letters of other scripts inside a Hebrew word (an Arabic waw for a va
 
 ### Mark a passage for the Ben-Yehuda Word export
 
-Choose **Select lines**, then the numbers of consecutive lines on one page. Choose an alignment and **Frame selection**. Each line stays editable in a single bordered Word cell. To centre just the title, select that line within the frame and apply its alignment. **Clear marking** returns the selected lines to automatic detection. Undo restores the previous selection's formatting. This mark does not change the words, line kinds or other export formats.
+Click the number of a line in the boxed text and choose **Frame…**, or choose **Select lines** above the text. Then choose the numbers of all its lines, consecutive and on one page, and **Frame selection**. **As printed** takes each line's side from its place on the scan; right, centre, justified and left can be chosen too. Each line stays editable in a single bordered Word cell. To centre just the title, select that line within the frame and apply its alignment. **Clear marking** returns the selected lines to automatic detection. Undo restores the previous selection's formatting. This mark does not change the words, line kinds or other export formats.

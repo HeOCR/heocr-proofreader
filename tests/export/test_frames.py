@@ -216,3 +216,187 @@ def test_frame_alone_on_a_page_keeps_bold_across_centred_rows(tmp_path, kind):
     assert [''.join(p.itertext()) for p in paragraphs] == ['מחר בחצר', 'נפתח שער', 'כולם מוזמנים']
     assert all(p.find('.//' + W + 'jc').get(W + 'val') == 'center' for p in paragraphs)
     assert [''.join(r.itertext()) for r in cell.iter(W + 'r') if r.find(f'{W}rPr/{W}b') is not None] == ['בחצר', 'נפתח']
+
+
+def boxed(path, *, tilt=0., thick=4, kind='telegram'):
+    """A page of 1200 by 1600 with body text above and below a printed frame, and its lines. ``tilt`` in degrees."""
+    import math
+
+    image = Image.new('L', (1200, 1600), 245)
+    draw = ImageDraw.Draw(image)
+    lines = []
+
+    def put(text, left, top, right, kind='text', words=False):
+        tokens = []
+        names = text.split()
+        at = right
+        for n, word in enumerate(names):  # from the right, each word a few upright strokes
+            size = (right - left - 12 * (len(names) - 1)) / len(names)
+            for x in range(int(at - size), int(at) - 3, 9):
+                draw.line((x, top, x, top + 24), fill=40, width=3)
+            tokens.append(Token(f'{len(lines)}-{n}', word, box=(at - size, top, at, top + 24), exact=words))
+            at -= size + 12
+        lines.append(TextLine(f'l{len(lines)}', tokens, kind=kind, box=(left, top, right, top + 24), paragraph=len(lines)))
+
+    for n in range(4):
+        put(f'שורת גוף {n}', 120, 150 + 45 * n, 1080)
+    if kind == 'telegram':
+        frame = 200, 400, 1000, 830
+        put('דחוף מאוד', 470, 425, 730, kind='heading')
+        put('מנהל הגינה', 780, 480, 970)
+        put('רחוב האלה', 790, 525, 970)
+        put('נא להשקות את העצים', 230, 580, 930)
+        put('ואת הפרחים שליד השער', 230, 625, 970)
+        put('עוד היום', 800, 670, 970)
+        put('דודה רבקה', 240, 760, 420)
+    else:
+        frame = 200, 400, 1000, 760
+        put('הודעה על הטיול', 420, 425, 780)
+        put('נצא בבוקר אל הגבעה', 230, 480, 930)
+        put('ונחזור לפנות ערב', 600, 525, 970)
+        pairs = [('דנה מדריכה', 'אורי חובש'), ('גיל נהג', 'נעמה צלמת'), ('טל מלווה', 'רון טבח')]
+        places = [(right, left, 590 + 50 * n) for n, (right, left) in enumerate(pairs)]
+        if kind == 'pairs':
+            for right, left, top in places:
+                put(right, 740, top, 970)
+                put(left, 300, top, 520)
+        elif kind == 'columns':
+            for right, _, top in places:
+                put(right, 740, top, 970)
+            for _, left, top in places:
+                put(left, 300, top, 520)
+        else:  # read across
+            for right, left, top in places:
+                put(right, 740, top, 970, words=True)
+                put(left, 300, top, 520, words=True)
+                second, first = lines.pop(), lines.pop()
+                first.tokens += [Token(f'x{top}{n}', token.text, box=token.box, exact=True) for n, token in enumerate(second.tokens)]
+                first.box = 300, top, 970, top + 24
+                lines.append(first)
+    inside = list(range(4, len(lines)))
+    draw.rectangle(frame, outline=40, width=thick)
+    for n in range(4):
+        put(f'המשך הגוף {n}', 120, 900 + 45 * n, 1080)
+    image.rotate(tilt, fillcolor=245, resample=Image.Resampling.BICUBIC).save(path)
+    turn = math.radians(tilt)
+
+    def placed(box):
+        corners = [(x - 600, y - 800) for x in box[::2] for y in box[1::2]]
+        xs = [600 + x * math.cos(turn) + y * math.sin(turn) for x, y in corners]
+        ys = [800 - x * math.sin(turn) + y * math.cos(turn) for x, y in corners]
+        return min(xs) / 1200, min(ys) / 1600, max(xs) / 1200, max(ys) / 1600
+
+    for line in lines:
+        line.box = placed(line.box)
+        for token in line.tokens:
+            token.box = placed(token.box)
+    return lines, inside
+
+
+def frames_in(path):
+    """Of each frame of a Word file its rows, of each row its cells, of each cell its paragraphs as (side, text)."""
+    with ZipFile(path) as archive:
+        doc = ET.fromstring(archive.read('word/document.xml'))
+    return [[[[(p.find(f'{W}pPr/{W}jc').get(W + 'val'), ''.join(t.text for t in p.iter(W + 't'))) for p in cell.findall(W + 'p') if ''.join(p.itertext())]
+              for cell in row.findall(W + 'tc')] for row in table.findall(W + 'tr')] for table in doc.iter(W + 'tbl')]
+
+
+def saved(tmp_path, **how):
+    store = Store.create(tmp_path, 'ספר בדיקה')
+    store.change_book(pages=['p1'])
+    store.save_page(Page('p1', state='done'))
+    lines, inside = boxed(store.scan('p1'), **how)
+    store.save_text(PageText('p1', lines))
+    return store, lines, inside
+
+
+TELEGRAM = [[[('center', 'דחוף מאוד'), ('start', 'מנהל הגינה'), ('start', 'רחוב האלה'),
+              ('both', 'נא להשקות את העצים ואת הפרחים שליד השער עוד היום'), ('end', 'דודה רבקה')]]]
+NOTICE = [[[('center', 'הודעה על הטיול'), ('both', 'נצא בבוקר אל הגבעה ונחזור לפנות ערב')]],
+          [[('start', 'דנה מדריכה')], [('start', 'אורי חובש')]],
+          [[('start', 'גיל נהג')], [('start', 'נעמה צלמת')]],
+          [[('start', 'טל מלווה')], [('start', 'רון טבח')]]]
+
+
+@pytest.mark.parametrize('how', [{}, {'tilt': .6}, {'tilt': -1.2}, {'thick': 9}])
+def test_rows_on_different_sides_keep_them_in_one_frame(tmp_path, how):
+    store, _, _ = saved(tmp_path, **how)
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    assert frames_in(tmp_path / 'out.docx') == [TELEGRAM]
+
+
+@pytest.mark.parametrize('how', [{'kind': 'pairs'}, {'kind': 'columns'}, {'kind': 'across'}, {'kind': 'pairs', 'tilt': .6}])
+def test_a_list_in_two_columns_stands_side_by_side(tmp_path, how):
+    store, lines, _ = saved(tmp_path, **how)
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    assert frames_in(tmp_path / 'out.docx') == [NOTICE]
+    with ZipFile(tmp_path / 'out.docx') as archive:
+        doc = ET.fromstring(archive.read('word/document.xml'))
+    assert sorted(' '.join(t.text for t in doc.iter(W + 't')).split()) == sorted(' '.join(line.text for line in lines).split())
+    rules = doc.find('.//' + W + 'tblBorders')
+    assert rules.find(W + 'insideV') is None and rules.find(W + 'insideH') is None
+
+
+@pytest.mark.parametrize('kind,expected', [('telegram', TELEGRAM), ('pairs', NOTICE), ('columns', NOTICE)])
+def test_a_frame_marked_as_printed_needs_no_rule_on_the_scan(tmp_path, kind, expected):
+    from heocr_proofreader import editing
+
+    store, lines, inside = saved(tmp_path, kind=kind)
+    Image.new('L', (1200, 1600), 245).save(store.scan('p1'))
+    text = editing.apply(store.text('p1'), {'do': 'frame', 'lines': [lines[i].id for i in inside], 'align': 'print'})
+    store.save_text(text)
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    assert frames_in(tmp_path / 'out.docx') == [expected]
+
+
+@pytest.mark.parametrize('mark', ['2.', '.2', '(ב)', "ב'.", '–'])
+def test_the_items_of_a_list_are_not_one_paragraph(mark):
+    from heocr_proofreader import framed
+
+    def item(n, text, left):
+        return TextLine(str(n), [Token(str(n), text)], box=(left, .2 + .03 * n, .8, .22 + .03 * n), paragraph=n)
+
+    lines = [item(0, '1. להביא מים לכל הדרך', .2), item(1, f'{mark} להביא כובע', .2), item(2, 'ומשקפת', .6)]
+    (cell,), = framed.layout(lines, [0, 1, 2], .18, .82)
+    assert [[piece.row for piece in part.pieces] for part in cell] == [[0], [1, 2]]
+
+
+def test_the_side_a_person_chose_goes_before_the_print(tmp_path):
+    from heocr_proofreader import editing
+
+    store, lines, inside = saved(tmp_path)
+    ids = [lines[i].id for i in inside]
+    text = editing.apply(store.text('p1'), {'do': 'frame', 'lines': ids, 'align': 'print'})
+    store.save_text(editing.apply(text, {'do': 'frame', 'lines': ids[-1:], 'align': 'center'}))
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    (((*_, last),),), = frames_in(tmp_path / 'out.docx')
+    assert last == ('center', 'דודה רבקה')
+
+
+@pytest.mark.parametrize('kind', ['drawing', 'unread row', 'line through the side', 'rule inside', 'open side', 'page border', 'heading alone'])
+def test_doubt_makes_no_frame_of_rows_on_different_sides(tmp_path, kind):
+    path = tmp_path / 'page.png'
+    lines, inside = boxed(path)
+    with Image.open(path) as image:
+        image.load()
+    draw = ImageDraw.Draw(image)
+    if kind == 'drawing':
+        draw.ellipse((450, 700, 650, 810), outline=40, width=4)
+    if kind == 'unread row':
+        for x in range(500, 900, 9):
+            draw.line((x, 720, x, 744), fill=40, width=3)
+    if kind == 'line through the side':
+        line = lines[inside[2]]
+        line.box = (line.box[0], line.box[1], .95, line.box[3])
+    if kind == 'rule inside':
+        draw.line((200, 710, 1000, 710), fill=40, width=4)
+    if kind == 'open side':
+        draw.rectangle((190, 480, 210, 700), fill=245)
+    if kind == 'page border':
+        draw.rectangle((190, 390, 1010, 840), outline=245, width=14)
+        draw.rectangle((60, 100, 1140, 1100), outline=40, width=4)
+    if kind == 'heading alone':
+        for i in inside:
+            lines[i].kind = 'heading'
+    image.save(path)
+    assert _frames.find(path, lines, [], []) == []

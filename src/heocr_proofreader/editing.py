@@ -14,7 +14,7 @@ from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import replace
 
-from heocr_proofreader import pictures
+from heocr_proofreader import framed, pictures
 from heocr_proofreader.model import Box, LineKind, Note, PageText, TextLine, Token, renumber
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.store import now
@@ -564,7 +564,7 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
     elif do == "frame":
         ids, align = change.get("lines"), change.get("align")
         if (not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids)
-                or align not in ("start", "center", "both", "")):
+                or align not in ("start", "center", "both", "end", "print", "")):
             raise PartError("bad_change")
         wanted = set(ids)
         rows = [i for i, line in enumerate(text.lines) if line.id in wanted]
@@ -577,8 +577,10 @@ def apply(text: PageText, change: dict, answers: dict[str, tuple[str, str]] | No
         frame = selected[0].frame
         if not frame or any(line.frame != frame for line in selected):
             frame = new_id("f")
-        for line in selected:
-            line.frame, line.frame_align = (frame, align) if align else ("", "start")
+        whole = [i for i, line in enumerate(text.lines) if line.frame == frame] if selected[0].frame == frame else rows
+        printed = framed.sides(text.lines, whole) or {} if align == "print" else {}
+        for row, line in zip(rows, selected):
+            line.frame, line.frame_align = (frame, printed.get(row, "start") if align == "print" else align) if align else ("", "start")
     elif do == "kind":
         if change["kind"] not in KINDS:
             raise PartError("bad_change", "no such kind")

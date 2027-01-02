@@ -254,6 +254,7 @@ html[dir=rtl] #picture-bar { direction: rtl }
 #frame-options { align-items: center }
 .line.framed { border-inline: 1px solid var(--control-line); padding-inline: 4px }
 .line.frame-centred .words { text-align: center; text-indent: 0; padding-inline-start: 0 }
+.line.frame-end .words { text-align: end; text-indent: 0; padding-inline-start: 0 }
 .line.frame-first { border-top: 1px solid var(--control-line) }
 .line.frame-last { border-bottom: 1px solid var(--control-line) }
 .kind-panel p, .kind-hint { margin: 0 0 .2rem }

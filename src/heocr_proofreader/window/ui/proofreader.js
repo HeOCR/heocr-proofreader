@@ -11,7 +11,7 @@ const state = {
   stripPages: [], dirtyCards: new Set(),
   reviewAll: false,
   savedPage: null, finishRevision: null, track: new Map(), libraryBooks: [],
-  selectingLines: false, kindLines: new Set(),
+  selectingLines: false, framing: false, kindLines: new Set(),
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
@@ -379,6 +379,7 @@ function drawPage(view) {
     if (line.frame) {
       row.classList.add("framed");
       row.classList.toggle("frame-centred", line.frame_align === "center");
+      row.classList.toggle("frame-end", line.frame_align === "end");
       row.classList.toggle("frame-first", list[index - 1]?.frame !== line.frame);
       row.classList.toggle("frame-last", list[index + 1]?.frame !== line.frame);
     }
@@ -2283,7 +2284,7 @@ function drawKindSelection() {
   $("bulk-kinds").hidden = !state.selectingLines;
   const count = state.kindLines.size;
   if (state.selectingLines) {
-    $("selected-lines").textContent = t(count ? "linesSelected" : "selectLinesHint", {count});
+    $("selected-lines").textContent = t(count > 1 || count && !state.framing ? "linesSelected" : state.framing ? "framePick" : "selectLinesHint", {count});
     for (const button of $("bulk-kind-buttons").children) button.disabled = !count;
     const selected = list.filter(line => state.kindLines.has(line.id));
     const adjacent = count && list.indexOf(selected[count - 1]) - list.indexOf(selected[0]) + 1 === count;
@@ -2292,9 +2293,9 @@ function drawKindSelection() {
     $("frame-add").disabled = $("frame-align").disabled = !allowed;
     $("frame-clear").disabled = !adjacent || !selected.some(line => line.frame);
     if (count && !allowed) $("selected-lines").textContent = t("frameConsecutive");
-    if (count && selected.every(line => line.frame_align === selected[0].frame_align)) {
-      $("frame-align").value = selected[0].frame_align || "start";
-    }
+    // A frame that is there shows its side. For a new one the app goes by the print.
+    const sides = new Set(selected.map(line => line.frame ? line.frame_align || "start" : "print"));
+    if (count) $("frame-align").value = sides.size === 1 ? [...sides][0] : "print";
   }
   for (const number of $("lines").querySelectorAll(".line-number")) {
     if (state.selectingLines) number.setAttribute("aria-pressed", String(state.kindLines.has(number.dataset.line)));
@@ -3940,10 +3941,21 @@ $("editor-form").onsubmit = event => {
 };
 $("select-lines").onclick = () => {
   closeEditor(false);
+  state.framing = false;
   state.selectingLines = !state.selectingLines;
   state.kindLines.clear();
   drawKindSelection();
   if (state.selectingLines) $("lines").querySelector(".line-number")?.focus();
+};
+// From a line of the boxed text, where the person already is, to choosing the other lines.
+$("frame-start").onclick = () => {
+  const id = state.editor.id;
+  closeEditor(false);
+  state.selectingLines = state.framing = true;
+  state.kindLines.clear();
+  state.kindLines.add(id);
+  drawKindSelection();
+  $("lines").querySelector(`.line-number[data-line="${CSS.escape(id)}"]`)?.focus();
 };
 $("frame-add").onclick = () => act(() => changeText({do: "frame", lines: [...state.kindLines], align: $("frame-align").value}));
 $("frame-clear").onclick = () => act(() => changeText({do: "frame", lines: [...state.kindLines], align: ""}));

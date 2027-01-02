@@ -241,9 +241,11 @@ INLINE_ICONS
         <div id="frame-options" class="kind-buttons">
           <label><span data-t="wordFrame"></span>
             <select id="frame-align">
+              <option value="print" data-t="framePrint"></option>
               <option value="start" data-t="frameRight"></option>
               <option value="center" data-t="frameCenter"></option>
               <option value="both" data-t="frameBoth"></option>
+              <option value="end" data-t="frameLeft"></option>
             </select>
           </label>
           <button id="frame-add" type="button" data-t="frameAdd"></button>
@@ -311,6 +313,7 @@ INLINE_ICONS
       <div id="line-kind-buttons" class="kind-buttons" role="group" data-label="lineKind"></div>
       <p class="quiet kind-hint" data-t="kindKeys"></p>
       <label><input type="checkbox" id="paragraph"> <span id="paragraph-label" data-t="paragraph"></span></label>
+      <button id="frame-start" type="button" data-t="frameStart" data-title="frameStartHelp"></button>
     </div>
     <details id="line-structure" hidden>
       <summary data-t="lineStructure"></summary>

@@ -19,7 +19,7 @@ from PIL import Image
 from heocr_proofreader import __version__, net, pictures, settings as app_settings
 from heocr_proofreader.marks import MARKUP_VERSION, has_marks
 from heocr_proofreader.settings import Settings, app_folder
-from heocr_proofreader.store import Store
+from heocr_proofreader.store import REMOVED, Store
 
 HOST = 'donate.heocr.org'
 CONSENT_VERSION = 4
@@ -274,11 +274,13 @@ def _remember_book(path: Path, folder: Path, book: str, page: str) -> None:
 
 def _standing(path: Path) -> str:
     """Whether a waiting page may be sent, asked of its book each time, for the app can have stopped between a change of the book and
-    that of the queue: "send"; "gone", when it is no longer a page of the book or its scan was sent already; or "wait", when the book
+    that of the queue: "send"; "gone", when the book was removed, it is no longer a page of the book or its scan was sent already; or "wait", when the book
     can't be read now or doesn't say that it is in the public domain."""
     try:
         origin = json.loads(path.with_suffix('.book').read_text(encoding='utf-8'))
         store, page = Store(origin['folder']), origin['page']
+        if (store.folder / REMOVED).exists():
+            return 'gone'
         if store.cloud_only() or store.without_details():
             return 'wait'
         book = store.book()
@@ -312,6 +314,32 @@ def _find_books(paths: list[Path], settings: Settings) -> None:
                             _remember_book(path, folder, book.id, page)
         except (OSError, ValueError, TypeError, AttributeError):
             continue
+
+
+def unsent(folder: Path, settings: Settings) -> int:
+    """How many pages of the book in ``folder`` wait to be sent. The book itself is not read."""
+    _find_books(list(_folder().glob(_prefix() + '*.page')), settings)
+    return len(_of_book(folder))
+
+
+def book_removed(folder: Path) -> None:
+    """The person removed the book: its pages that were not sent don't leave this computer any more. One whose text is on its way
+    at this moment can still arrive; between its image and its text it is stopped."""
+    with _lock:
+        for path in _of_book(folder):
+            _take_out(path)
+
+
+def _of_book(folder: Path) -> list[Path]:
+    found = []
+    for path in _folder().glob(_prefix() + '*.page'):
+        try:
+            origin = json.loads(path.with_suffix('.book').read_text(encoding='utf-8'))
+            if os.path.normcase(origin['folder']) == os.path.normcase(folder.absolute()):
+                found.append(path)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return found
 
 
 def _has_book(path: Path) -> bool:

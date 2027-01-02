@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
 import webbrowser
 from dataclasses import replace
 from pathlib import Path
@@ -589,6 +590,22 @@ class Api:
             except (OSError, ValueError) as problem:
                 return {"error": file_problem(problem)}
 
+    def unsent_pages(self, names: list[str]) -> dict:
+        """{"count"}: pages of these books that wait to be donated, and are not sent any more once the books are removed."""
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            return {"error": "bad_change"}
+        folder, donation = Path(self._settings.library_folder), self._donation()
+        try:
+            return {"count": sum(donation.unsent(folder / name, self._settings) for name in names)}
+        except OSError as problem:
+            return {"error": file_problem(problem)}
+
+    def _forget_unsent(self, folder: Path) -> None:
+        try:
+            self._donation().book_removed(folder)
+        except OSError:  # held by another program: the book is marked as removed, and the sender sees that
+            traceback.print_exc()
+
     def delete_books(self, names: list[str]) -> dict:
         """Remove books from the library: their scans, readings and edits. Files the person exported are not touched.
 
@@ -610,7 +627,7 @@ class Api:
                 except (OSError, ValueError):
                     ident = path.name
                 try:
-                    Store.remove(path)
+                    Store.remove(path, lambda path=path: self._forget_unsent(path))
                 except OSError:
                     continue  # the others can go
                 self._keep_typed_file(ident, None)

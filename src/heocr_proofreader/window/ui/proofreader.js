@@ -1014,7 +1014,14 @@ function askRemove(books) {
       loadLibrary();  // also after a failure: some of the books may be gone. Not awaited: a library still coming from iCloud must not hold the actions
     }
   });
+  $("remove-unsent").hidden = true;
+  $("remove-confirm").disabled = true;  // until it is known whether pages that were not sent yet go with the books
   $("remove-dialog").showModal();
+  request("unsent_pages", books.map(book => book.id)).then(found => {
+    if (!found?.count) return;
+    $("remove-unsent").textContent = t(found.count === 1 ? "removeOneUnsent" : "removeUnsent", {count: found.count});
+    $("remove-unsent").hidden = false;
+  }).catch(() => {}).finally(() => { $("remove-confirm").disabled = false; });
 }
 $("remove-cancel").onclick = () => $("remove-dialog").close();
 $("remove-all-books").onclick = () => askRemove(state.libraryBooks);

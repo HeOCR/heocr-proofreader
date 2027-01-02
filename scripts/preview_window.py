@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from support import SCANS, all_read, parts, wait_for
 
 METHODS = {"library", "open_book", "new_book", "call", "scan", "updates", "key",
-           "preferences", "preference", "donation_status", "send_finished", "donation_pages", "consent_seen", "import_reference", "credits", "open_credit_link", "export_word", "export_text", "delete_books", "library_folder", "reveal_export", "paste_word", "remember", "page_summaries", "search", "replace_words",
+           "preferences", "preference", "donation_status", "send_finished", "donation_pages", "consent_seen", "import_reference", "credits", "open_credit_link", "export_word", "export_text", "delete_books", "unsent_pages", "library_folder", "reveal_export", "paste_word", "remember", "page_summaries", "search", "replace_words",
            "new_version", "open_updates", "book_download"}
 BRIDGE = """
 window.pywebview = {api: Object.fromEntries(METHODS.map(name => [name, async (...args) => {
@@ -51,7 +51,7 @@ class Preview(Api):
                    for number, (page, reason) in enumerate(zip(store.book().pages, ("finished", "queued", "refused")), 1)]
         donation = SimpleNamespace(page_done=lambda *_: False, page_reopened=lambda *_: None,
                                    send_waiting=lambda *_: 0, forget=lambda: None, finished_pages=lambda _: [],
-                                   queue_finished=lambda *_: 0, pending_pages=lambda _: waiting,
+                                   queue_finished=lambda *_: 0, pending_pages=lambda _: waiting, unsent=lambda *_: 2, book_removed=lambda _: None,
                                    status=lambda: {"sent": 3, "waiting": 1, "last_sent": "2026-12-17T19:24:34+00:00"})
         fixture = parts(donation=donation)
         if store.folder == self._large_book:

@@ -226,16 +226,17 @@ class Store:
         return sorted(found, key=lambda p: (p / "book.json" if (p / "book.json").is_file() else p).stat().st_mtime, reverse=True)
 
     @staticmethod
-    def remove(folder: str | os.PathLike[str]) -> bool:
+    def remove(folder: str | os.PathLike[str], marked: Callable[[], None] = lambda: None) -> bool:
         """Remove a book. True when nothing of it is left on the disk.
 
         On Windows a file that another program holds open cannot be deleted. The book is marked first, so that it leaves the
         library whole and never stays there with half its files; ``clear_removed`` deletes what is left. OSError when the book
-        cannot be marked: then nothing of it was touched."""
+        cannot be marked: then nothing of it was touched. ``marked`` is called when it is certain that the book goes."""
         folder = Path(folder)
         if folder.is_symlink():
             raise OSError(errno.EINVAL, "a link, not a book")
         (folder / REMOVED).touch()
+        marked()
         return _clear(folder)
 
     @staticmethod

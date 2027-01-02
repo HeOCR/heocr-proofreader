@@ -14,7 +14,9 @@ The app skips lines without text. Since consent version 3 (beta.11) a page carri
 
 A page that is cut or joined after it was sent is another page with another ID, so the service would have the same print twice. The first donation stays as it is, and the new pages are not sent, also when they are finished again. A page that only waits to be sent leaves the queue, and its halves take its place.
 
-Before the image and before the text of a page are sent, the app asks the book whether it still has that page. A page that is no longer in its book is not sent and leaves the queue. While the book can't be read (its drive is not connected, it is only in iCloud, it was deleted or is damaged) or is not marked as public domain, its pages wait. Where each book is stands beside the queued page, on this computer only.
+Before the image and before the text of a page are sent, the app asks the book whether it still has that page. A page that is no longer in its book is not sent and leaves the queue. While the book can't be read (its drive is not connected, it is only in iCloud or it is damaged) or is not marked as public domain, its pages wait. Where each book is stands beside the queued page, on this computer only.
+
+Removing a book from the library also takes its waiting pages out of the queue, and the question before it says how many there are. Pages already sent stay with HeOCR. A page that is being sent at that moment is stopped between its image and its text; a text already on its way can still arrive.
 
 The app removes JPEG application metadata and comments. Donated scans are capped at 2.5 MB and 3,000 pixels on the long side. Scans already within both limits keep their JPEG encoding. Larger scans use quality 90 or 85, with lower quality or further resizing if needed to fit.
 

@@ -46,8 +46,26 @@ def pieces(text: str, bold: bool = False) -> tuple[list[Piece], bool]:
 
 
 def paired(texts) -> bool:
-    """Every ** has its partner: with an odd number the stars on the page are plain text (an unpaired mark is never lost)."""
-    return sum(t.count('**') for t in texts) % 2 == 0
+    """Every ** has its partner: with an odd number the stars on the page are plain text (an unpaired mark is never lost). So are
+    the stars behind a word that are the mark of a printed note ("הסירה** יצאה"): nothing opens there."""
+    stars = list(re.finditer(r'(\w[\u0591-\u05c7]*)?\*\*(?=(\W|$)?)', ' '.join(texts)))
+    return len(stars) % 2 == 0 and not any(star[1] and star[2] is not None for star in stars[::2])
+
+
+def plain(pages: list[str]) -> list[str]:
+    """``strip_marks`` for an export, each text on its own: a mark that has no partner there is text, and stays."""
+    notes = {match[1] for page in pages for line in page.split('\n') if (match := NOTE_LINE.match(line))}
+    out = []
+    for page in pages:
+        keep = {} if paired([page]) else {'**': '\ue012'}
+        keep |= {match[0]: f'\ue013{match[2]}\ue014' for match in _TOKEN.finditer(page) if match[2] is not None and match[2] not in notes}
+        for mark, held in keep.items():
+            page = page.replace(mark, held)
+        page = strip_marks(page)
+        for mark, held in keep.items():
+            page = page.replace(held, mark)
+        out.append(page)
+    return out
 
 
 def strip_marks(text: str) -> str:

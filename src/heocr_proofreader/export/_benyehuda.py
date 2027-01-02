@@ -289,7 +289,9 @@ def _frame_paragraphs(values):
         return values
     result, bold = [], False
     for words in values:
-        words = ('**' if bold else '') + words
+        number = _NUMBER.match(words) if bold else None  # of a line of verse: it stands before the bold
+        at = number.end() if number else 0
+        words = words[:at] + ('**' if bold else '') + words[at:]
         bold = words.count('**') % 2 == 1
         result.append(words + ('**' if bold else ''))
     return result
@@ -469,6 +471,9 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
             blocks[-1].printed.extend((token.text, styles.get(token.id)) for token in line.tokens if token.text.strip())
         previous, previous_row = line, row
     place(len(lines))
+    prose = [block for block in blocks if block.kind not in ('figure', 'table')]
+    for block, words in zip(prose, _frame_paragraphs([block.text for block in prose])):
+        block.text = words  # bold that goes on in the next paragraph
     for index, block in enumerate(blocks):
         if block.kind == 'text' and block.rows > 1:
             block.beside = False  # the short row turned out to open a paragraph
@@ -1168,7 +1173,7 @@ def export_text(store, target: Path, *, keep_marks: bool = True, pictures: str =
     pages, undone, strong, notes = pages_of(store, 'none' if pictures == 'none' else 'mark')
     body = text_of(paragraphs(pages), notes)
     if not keep_marks:
-        body = typed.strip_marks(body)
+        body = '\n'.join(typed.plain(body.split('\n')))
     fd, temp = tempfile.mkstemp(prefix='.' + target.name + '.', suffix='.tmp', dir=target.parent)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as handle:

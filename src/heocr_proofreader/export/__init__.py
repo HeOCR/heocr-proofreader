@@ -14,7 +14,7 @@ from heocr_proofreader.pictures import shown
 from heocr_proofreader.store import Store
 
 from heocr_proofreader import marks as typed
-from ._notes import linked, note_mark, part_notes, without_label
+from ._notes import linked, note_mark, part_notes, raised as with_marks, without_label
 from ._structure import structured
 from . import _ready, _benyehuda, _emphasis
 from ._text import export_text  # noqa: F401
@@ -72,7 +72,7 @@ def paragraph(content: str, kind: str = "text") -> str:
     style = f'<w:pStyle w:val="{heading}"/>' if heading else ''
     # The tab stop is measured from the right edge of the RTL text area.
     tabs = '<w:tabs><w:tab w:val="left" w:pos="4500"/></w:tabs>' if kind == 'verse' else ''
-    spacing = '<w:spacing w:after="200"/>' if kind == "verse" else ''
+    spacing = '<w:spacing w:after="200"/>' if kind in ("verse", "stanza") else ''
     return f'<w:p><w:pPr>{style}{tabs}<w:bidi/>{spacing}</w:pPr>{content}</w:p>'
 
 
@@ -126,7 +126,8 @@ def _line_runs(line, text, comments, anchored, *, split=None, references=None, c
     refs = references or {}
     parts = []
     tokens = [token for token in line.tokens if token.text.strip()]
-    if cue and not refs and not (marking and marking.on and typed.has_marks(line.text)) and not any(note.token in {token.id for token in tokens} for note in text.notes):
+    if cue and not refs and not any(token.sup for token in tokens) and not (
+            marking and marking.on and (marking.bold or typed.has_marks(line.text))) and not any(note.token in {token.id for token in tokens} for note in text.notes):
         # A cue can span several tokens. Keep it in one run and keep the
         # exact separator before any stage direction or speech.
         parts.append(run(line.text[:cue]))
@@ -152,6 +153,8 @@ def _line_runs(line, text, comments, anchored, *, split=None, references=None, c
             if styles and token.id in styles and not refs and not marking.bold and not typed.has_marks(value):
                 bold, italic = styles[token.id]
                 return [run(value[start:stop], bold=bold, italic=italic)]
+            if token.sup and marking and marking.on and (marking.bold or '**' in value):
+                return marking.token(with_marks(token, start, stop))  # raised and bold
             if token.sup:
                 return _raised_runs(value[start:stop], [[a - start, b - start] for a, b in token.sup if start <= a and b <= stop])
             return marking.token(value[start:stop]) if marking else [run(value[start:stop])]

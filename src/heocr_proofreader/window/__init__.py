@@ -213,6 +213,10 @@ class Api:
         self._opened_at = now()
         self._page_ids = tuple(page["id"] for page in book["pages"])
         saved = self._positions.get(self._book_id)
+        if isinstance(saved, dict) and saved.get("keep_unpointed") is True:
+            self._session.set_unpointed(True)
+            for page in book["pages"]:
+                page["counted"] = False
         if isinstance(saved, dict) and saved.get("copy_explained") is True:
             book["copy_explained"] = True
         pages = book["pages"]
@@ -245,7 +249,8 @@ class Api:
             self._pending.clear()
             return events
 
-    def remember(self, book: str, page: str, token: str | None, copy_explained: bool = False) -> None | dict:
+    def remember(self, book: str, page: str, token: str | None, copy_explained: bool = False,
+                 keep_unpointed: bool | None = None) -> None | dict:
         """Keep the last place for each book in the window's app data."""
         if not isinstance(book, str) or not isinstance(page, str) or token is not None and not isinstance(token, str):
             return {"error": "bad_change"}
@@ -256,6 +261,10 @@ class Api:
             previous = self._positions.get(book)
             if copy_explained is True or isinstance(previous, dict) and previous.get("copy_explained") is True:
                 position["copy_explained"] = True
+            if keep_unpointed is not None and type(keep_unpointed) is not bool:
+                return {"error": "bad_change"}
+            if keep_unpointed is True or keep_unpointed is None and isinstance(previous, dict) and previous.get("keep_unpointed") is True:
+                position["keep_unpointed"] = True
             if previous == position:
                 return None
             saved = {**self._positions, book: position}
@@ -267,15 +276,39 @@ class Api:
             except OSError:
                 return {"error": "positionNotSaved"}
             self._positions = saved
+            if keep_unpointed is not None:
+                self._session.set_unpointed(keep_unpointed)
         return None
 
-    def page_summaries(self, pages: list[str]) -> list[dict] | dict:
-        """Refresh a batch of page cards or comparison counts without locking the whole book."""
+    def _note_previews(self, pages: list[str]) -> list[dict] | dict:
+        """Only for Find. Never include private notes in the ordinary page cards or search index."""
+        rows = []
+        for page in pages:
+            try:
+                text = self._session.store.text(page)
+            except (OSError, ValueError):
+                return {"error": "unreadable"}
+            if text is None:
+                continue
+            for note in text.notes:
+                words = note.text.split(maxsplit=7)
+                if words:
+                    start = " ".join(words[:7])
+                    preview = start[:64] + ("…" if len(words) > 7 or len(start) > 64 else "")
+                    rows.append({"page": page, "token": note.token, "preview": preview})
+        return rows
+
+    def page_summaries(self, pages: list[str], notes_for: str | None = None) -> list[dict] | dict:
+        """Read a batch of page cards, or only note previews for the requested book."""
         if not isinstance(pages, list) or len(pages) > 20 or not all(isinstance(page, str) for page in pages):
             return {"error": "bad_change"}
         with self._lock:
             if self._session is None:
                 return []
+            if notes_for is not None:
+                if notes_for != self._book_id or any(page not in self._page_ids for page in pages):
+                    return {"error": "bad_change"}
+                return self._note_previews(pages)
             rows = []
             for page in pages:
                 if page not in self._page_ids:
@@ -294,8 +327,12 @@ class Api:
                              "reader_family_count": view["reader_family_count"], "compared": view.get("compared", False)})
             return rows
 
-    def search(self, query: str, page: str | None = None, whole_words: bool = False, offset: int = 0) -> dict:
+    def search(self, query: str, page: str | None = None, whole_words: bool = False, offset: int = 0,
+               after: list[str] | None = None) -> dict:
         if not isinstance(query, str) or not isinstance(whole_words, bool) or type(offset) is not int or offset < 0:
+            return {"error": "bad_change"}
+        if after is not None and (not whole_words or offset or not isinstance(after, list) or len(after) != 2
+                                  or not all(isinstance(key, str) and key for key in after)):
             return {"error": "bad_change"}
         if page is None:
             self._read_for_search()
@@ -306,8 +343,10 @@ class Api:
             try:
                 if page is not None and page not in self._page_ids:
                     return {"error": "no_such_place"}
-                return self._search.find(query, self._page_ids if page is None else (page,),
-                                         self._session.page_view, whole_words=whole_words, offset=offset)
+                pages = self._page_ids if page is None else (page,)
+                if after is not None:
+                    return self._search.next_word(query, pages, self._session.page_view, *after)
+                return self._search.find(query, pages, self._session.page_view, whole_words=whole_words, offset=offset)
             except (OSError, ValueError):
                 return {"error": "unreadable"}
 

@@ -50,6 +50,7 @@ INLINE_ICONS
       <summary class="icon-button" data-title="bookMenu"><svg class="ico" aria-hidden="true"><use href="#icon-more"/></svg></summary>
       <div class="menu-panel">
         <button id="library" class="of-book"><svg class="ico" aria-hidden="true"><use href="#icon-library"/></svg><span data-t="library"></span></button>
+        <button id="menu-next-match" class="of-book" hidden aria-keyshortcuts="Control+G Meta+G" data-t="nextMatch"></button>
         <button id="menu-second-pass" class="of-book" hidden><svg class="ico" aria-hidden="true"><use href="#icon-check"/></svg><span data-t="startSecond"></span></button>
         <button id="book-details" class="of-book"><svg class="ico" aria-hidden="true"><use href="#icon-book"/></svg><span data-t="bookDetails"></span></button>
         <button id="menu-readers" class="of-book"><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span data-t="readers"></span></button>
@@ -188,32 +189,42 @@ INLINE_ICONS
         <button id="review-page" type="button" data-t="reviewPage" hidden></button>
         <button id="show-differences" type="button" data-t="diffOnly" hidden></button>
         <button id="select-lines" class="icon-button" type="button" aria-pressed="false" data-title="selectLines"><svg class="ico" aria-hidden="true"><use href="#icon-select-lines"/></svg></button>
-        <button id="text-smaller" class="icon-button" type="button" data-title="smallerText" aria-controls="text"><span class="letter small" aria-hidden="true">א</span></button>
-        <details id="size-menu">
-          <summary id="size-summary" class="icon-button" data-title="fontMenu"><span id="size-value"></span><span data-t="pointsUnit"></span><svg class="ico" aria-hidden="true"><use href="#icon-expand"/></svg></summary>
-          <div class="size-panel">
-            <h3 data-t="textSize"></h3>
-            <div id="text-steps"></div>
-            <button id="text-fit" type="button" data-t="fitPane" aria-controls="text" aria-pressed="true"></button>
-            <h3 data-t="textFont"></h3>
-            <div class="face-choices">
-              <button type="button" data-face="frank" data-t="frankFace"></button>
-              <button type="button" data-face="noto" data-t="notoFace"></button>
+        <div class="size-controls">
+          <button id="text-smaller" class="icon-button" type="button" data-title="smallerText" aria-controls="text"><span class="letter small" aria-hidden="true">א</span></button>
+          <details id="size-menu">
+            <summary id="size-summary" class="icon-button" data-title="fontMenu"><span id="size-value"></span><span data-t="pointsUnit"></span><svg class="ico" aria-hidden="true"><use href="#icon-expand"/></svg></summary>
+            <div class="size-panel">
+              <h3 data-t="textSize"></h3>
+              <div id="text-steps"></div>
+              <button id="text-fit" type="button" data-t="fitPane" aria-controls="text" aria-pressed="true"></button>
+              <h3 data-t="textFont"></h3>
+              <div class="face-choices">
+                <button type="button" data-face="frank" data-t="frankFace"></button>
+                <button type="button" data-face="noto" data-t="notoFace"></button>
+              </div>
             </div>
-          </div>
-        </details>
-        <button id="text-larger" class="icon-button" type="button" data-title="largerText" aria-controls="text"><span class="letter large" aria-hidden="true">א</span></button>
+          </details>
+          <button id="text-larger" class="icon-button" type="button" data-title="largerText" aria-controls="text"><span class="letter large" aria-hidden="true">א</span></button>
+        </div>
       </div>
       <div id="copy-hint" hidden>
         <span role="status" data-t="copyHint"></span>
         <button id="copy-save" type="button" data-t="saveCopy"></button>
       </div>
+      <p id="comparison-lost" class="review-banner" role="status" hidden>
+        <span data-t="comparisonLost"></span>
+        <button type="button" class="quiet-button" id="review-lost" data-t="reviewPage" hidden></button>
+      </p>
       <div id="differences" tabindex="-1" role="group" aria-labelledby="differences-title" hidden>
         <div class="differences-bar">
           <h2 id="differences-title"></h2>
           <button id="show-full-text" type="button" data-t="diffFullText"></button>
         </div>
         <div id="differences-kinds" role="group" data-label="diffKinds"></div>
+        <p id="book-points" class="review-banner" hidden>
+          <span></span>
+          <button id="toggle-book-points" type="button" class="quiet-button"></button>
+        </p>
         <p id="differences-hidden" class="quiet" hidden></p>
         <p id="differences-none" class="quiet" hidden></p>
         <ol id="differences-list"></ol>
@@ -259,6 +270,11 @@ INLINE_ICONS
     <input id="jump-number" type="number" min="1" required dir="ltr">
     <button type="submit" data-t="goToPage"></button>
   </form>
+  <div class="inline-form">
+    <button id="with-notes" type="button" data-t="pagesWithNotes" aria-controls="page-list"></button>
+    <button id="unfinished" type="button" data-t="unfinishedPages" aria-controls="page-list"></button>
+  </div>
+  <div id="page-list" class="inline-form" role="status"></div>
   <form id="find-form" class="fields">
     <label for="find-text" data-t="findText"></label>
     <input id="find-text" type="search" dir="auto" required>

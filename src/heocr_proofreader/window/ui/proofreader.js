@@ -15,7 +15,7 @@ const state = {
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
-  "bad_change", "bad_key", "bug", "typed_finished", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "file_missing", "file_open", "no_pages", "no_such_place",
+  "bad_change", "bad_key", "bug", "typed_finished", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "newer_page", "file_missing", "file_open", "no_pages", "no_such_place",
   "not_read_yet", "not_supported", "page_open", "read_first", "rights_question", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
@@ -702,7 +702,7 @@ async function showPage(page, selected = null, showChoices = true) {
   state.page = page;
   state.track.clear();
   state.selected = selected;
-  $("reader-status").hidden = true;
+  $("reader-status").hidden = $("reading-left-out").hidden = true;
   state.reviewAll = false;
   state.selectingLines = false;
   state.kindLines.clear();
@@ -1363,6 +1363,7 @@ function drawReaderStatus() {
   const line = $("reader-status");
   const action = $("notice-action");
   const notice = $("notice-message");
+  $("reading-left-out").hidden = !view?.reading_left_out;
   const count = tokens().filter(token => token.mark).length;
   const single = view?.text && view.reader_family_count === 1;
   const readings = successfulReadings(view);

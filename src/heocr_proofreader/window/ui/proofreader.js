@@ -1176,7 +1176,9 @@ function drawStrip() {
     const index = first + offset;
     const label = t("pageShort", {number: index + 1});
     const marks = page.strong + page.soft;
-    const count = page.counted === false || comparedOnly(page) ? "" : t(page.reader_family_count === 1 && !marks ? "compareWholePage" : "pageMarks", {count: marks});
+    const finished = page.state === "done" && !state.book.second_pass?.includes(page.id);
+    const count = page.counted === false || comparedOnly(page) || (finished && !marks) ? ""
+      : t(page.reader_family_count === 1 && !marks ? "compareWholePage" : "pageMarks", {count: marks});
     const summary = pageStatus(page);
     const item = button("", () => {
       $("find-dialog").close();
@@ -1370,7 +1372,10 @@ function drawReaderStatus() {
   const key = result?.key ?? (single && !lost ? readings > 1 ? "sameFamilyReview" :
     count ? "oneReaderMarks" : "oneReaderNoMarks" : null);
   const reader = result?.reader ? `\u2068${t(result.reader)}\u2069` : "";
-  const text = key ? t(key, {count, reader, readings}) : "";
+  // Keep the source and the review button, without telling someone to read a finished page again.
+  const finished = view?.page?.state === "done" && !state.book.second_pass?.includes(state.page);
+  const label = key && !result && !count && finished ? (readings > 1 ? "sameFamilyShort" : "oneReaderShort") : key;
+  const text = label ? t(label, {count, reader, readings}) : "";
   const busy = key === "noticeReading";
   const problem = result && !busy;
   if (notice.textContent !== text) notice.replaceChildren(icon(busy ? "spinner" : problem ? "warning" : "info"), el("span", text));

@@ -288,6 +288,12 @@ class Session:
         if self._laying.acquire(timeout=max(0.0, until - time.monotonic())):  # a page being laid is finished; the rest waits on disk
             self._laying.release()
 
+    def _rest(self, seconds: float | None = None) -> None:
+        """Wait, with ``_wake`` held, until something changes. Not when the book is closing already: its call may have come just before
+        the lock was taken, no other follows, and ``close`` would wait in vain for this thread."""
+        if not self._closing.is_set():
+            self._wake.wait(seconds)
+
     # -- what the window shows ---------------------------------------------------------------------
 
     def book_view(self, count: bool = True) -> dict:
@@ -1916,12 +1922,12 @@ class Session:
                 visible = self._visible
                 following = self._current + 1
                 if visible is None or following >= len(pages) or not self.store.scan(visible).is_file():
-                    self._wake.wait()
+                    self._rest()
                     continue
                 page = pages[following]
                 key = page, self._cut.get(page, 0)
                 if key in attempted or self.store.scan(page).is_file():
-                    self._wake.wait()
+                    self._rest()
                     continue
             with self._scans:
                 with self._wake:
@@ -1970,10 +1976,10 @@ class Session:
                     job = self._next_job(readers)
                 except Exception:  # noqa: BLE001 - a file that cannot be read now (in iCloud, held by another program): look again soon
                     traceback.print_exc()
-                    self._wake.wait(RETRY)
+                    self._rest(RETRY)
                     continue
                 if job is None:
-                    self._wake.wait(30)
+                    self._rest(30)
                     continue
                 self._busy.add((job[0], job[1].id))
                 cut = self._cut.get(job[0], 0)
@@ -1986,7 +1992,7 @@ class Session:
                 except Exception:  # noqa: BLE001 - nothing could be written (a full disk): this reader waits, and is not lost
                     traceback.print_exc()
                     with self._wake:
-                        self._wake.wait(RETRY)
+                        self._rest(RETRY)
             finally:
                 with self._wake:
                     self._busy.discard((job[0], job[1].id))
@@ -2254,7 +2260,7 @@ class Session:
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             with self._wake:
-                self._wake.wait(60)
+                self._rest(60)
 
 
 @dataclass

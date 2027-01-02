@@ -110,3 +110,10 @@ def test_characters_nobody_sees_make_no_difference():
     text = imported.apply(page("פתח דבר קצר", "מאת סופר שלא היה", WHOLE, "כך נגמר הסיפור", "ואין לו המשך"),
                           f"פתח דבר קצר מאת סופר שלא היה שומר המג\u200dד\u200bלור\ufeff ירד\u2060{AFTER} כך נגמר הסיפור ואין לו המשך")
     assert not [token.text for token in text.tokens() if token.mark]
+
+
+def test_direct_visibility_overrides_a_hidden_paragraph_for_one_run():
+    styles = '<w:style w:type="paragraph" w:styleId="Aside"><w:rPr><w:vanish/></w:rPr></w:style>'
+    shown = hidden("האור בחלון", '<w:vanish w:val="0"/>')
+    body = f'<w:p><w:pPr><w:pStyle w:val="Aside"/></w:pPr>{run("סוד")}{shown}{run("נסתר")}</w:p>'
+    assert typed_word.read(word_file(body, styles=styles)).text == "האור בחלון"

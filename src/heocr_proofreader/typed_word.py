@@ -180,7 +180,7 @@ class _Reader:
             self.here = here if self.open else len(self.paragraphs)
 
     def text(self, node: _Node, where: tuple[int, int]) -> None:
-        if self.hidden or self.hidden_paragraph:
+        if self.hidden:
             return
         self.add(node.text, (*where, 0))
         if node.text.strip():
@@ -201,7 +201,8 @@ class _Reader:
                 if empty:
                     self.end()
         elif name == "w:r" and not closing:
-            self.yellow = self.blue = self.hidden = False
+            self.yellow = self.blue = False
+            self.hidden = self.hidden_paragraph  # direct run formatting may turn hiding off
         elif name == "w:vanish":
             self.hidden = _on(raw)
         elif name == "w:rStyle":
@@ -211,7 +212,7 @@ class _Reader:
         elif name == "w:txbxContent":
             if not empty:
                 self.box(closing)
-        elif (self.hidden or self.hidden_paragraph) and name in ("w:br", *_SIMPLE):
+        elif self.hidden and name in ("w:br", *_SIMPLE):
             pass
         elif name == "w:highlight":
             colour = _attrs(raw).get("w:val")

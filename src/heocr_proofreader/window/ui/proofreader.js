@@ -1960,15 +1960,21 @@ function comparisonCounts(pages) {
 }
 
 function showCopySummary(book) {
-  const {left, skipped, done, pending} = comparisonCounts(book.pages);
+  const {left, skipped: unmatched, done, pending} = comparisonCounts(book.pages);
+  const untyped = pageNumbers(book.pages, page => page.untyped);
+  const skipped = unmatched - book.pages.filter(page => page.untyped && page.counted !== false && !page.compared).length;
   const match = book.typed_match;
   const summary = $("pair-summary");
   summary.replaceChildren();
   if (pending || match?.waits) summary.append(el("p", t("countPending"), "problem"));
   else {
+    if (untyped) {
+      summary.append(el("p", t("untypedPages", {pages: `\u2068${untyped}\u2069`}), "problem"));
+      if (state.reviewFile !== "ben-yehuda") summary.append(el("p", t("untypedCopy")));
+    }
     if (skipped) summary.append(el("p", t("notCompared", {n: skipped}), "problem"));
     if (match?.left) summary.append(el("p", t("unusedParts", {n: match.left}), "problem"));
-    if (skipped < book.pages.length) summary.append(el("strong", t(left ? "bookDiffLeft" : "noDiffLeft", {n: left})));
+    if (unmatched < book.pages.length) summary.append(el("strong", t(left ? "bookDiffLeft" : "noDiffLeft", {n: left})));
   }
   summary.append(el("p", t("wholePages", {n: done, total: book.pages.length}), "quiet"),
                  el("p", t(state.reviewFile === "ben-yehuda" ? "exportKindTypedRebuilt" : "copyNote")));
@@ -3337,6 +3343,7 @@ async function writeExport() {
       name.title = path;
       paths.append(el("strong", t(label)), name);
     }
+    if (result.untyped) paths.append(el("p", t("untypedSaved", {pages: `\u2068${result.untyped}\u2069`})));
     $("export-path").hidden = $("reveal-export").hidden = !result.path;
     $("close-export").focus();
     return result;

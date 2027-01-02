@@ -85,6 +85,19 @@ Page numbers and running heads that were typed too stay on their own image, by t
 printed together, or a footnote that goes on at the foot of the next page. A note too short to be found goes with the notes
 around it.
 
+**A page that the typist left out** (`export/_untyped.py`, `typed_word.with_blocks`) has words on its image, or was not read yet, and has
+no typed text. A blank page is not one. It is told three times:
+
+- The window for saving the corrected copy gives the numbers of these pages.
+- In the corrected file, between the typed paragraphs where it belongs, stands the page's text as the proofreader left it, between two
+  grey lines in square brackets that give its number, when they finished the page or settled something on it. Otherwise there is one
+  grey line that the page is missing, and one for several such pages in a row: text that nobody checked never enters the typed file.
+  A typed paragraph or table is not cut: when the page belongs inside one, it comes after it, and the line gives the words before
+  which it belongs.
+- The list of changes has a row for it, which says what became of its text. These rows are not in the number of changes.
+
+A new Ben-Yehuda file is made from the pages themselves, so it has their text as it is on the screen, and only the list tells them.
+
 An image that can't be read shows its typed text with one mark, which asks to compare the whole page by eye. A move never
 replaces the text of a page that is finished, or that the proofreader corrected on an image that can't be read: it is refused.
 On any other page a correction stays on its image, because it says what is printed there.

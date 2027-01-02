@@ -976,6 +976,13 @@ class Store:
         options = self._read(folder / "options.json") if (folder / "options.json").is_file() else {}
         return part, bool((options or {}).get("integrity"))
 
+    def is_typed(self, page: str) -> bool:
+        """The transcription has words for this page. Cheap: they are not read."""
+        try:
+            return (self._laid / "pages" / f"{page}.txt").stat().st_size > 0
+        except OSError:
+            return False
+
     def typed_match(self) -> dict | None:
         """How the typed text was cut to the images: {"how", "few", "ways", "parts": [[from, to] in ``typed_text``], "match": the part on
         each image, "doubt", "look", "seen"}; None for a text laid by a version that did not keep it."""

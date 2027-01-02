@@ -1334,7 +1334,8 @@ class Api:
             return {"error": "docx_extension"}
         kind = self._settings.review_list
         names = {"page": "changesPage", "line": "changesLine", "typed": "changesTyped", "text": "changesText", "by": "changesBy",
-                 "proofreader": "changesByProofreader", "heocr": "changesByHeocr"}
+                 "proofreader": "changesByProofreader", "heocr": "changesByHeocr", "untyped": "changesUntyped",
+                 "added": "changesPageAdded", "marked": "changesPageMarked", "read": "changesPageRead", "absent": "changesPageAbsent"}
         headers = {key: labels[name] for key, name in names.items()}
         rebuilt = self._settings.review_file == "ben-yehuda"
         pictures = self._settings.by_pictures

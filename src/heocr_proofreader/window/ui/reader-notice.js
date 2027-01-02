@@ -21,11 +21,16 @@ function readerNotice(book, view, overCap = new Set()) {
 
 // The numbers of the pages from first to last that no reader has read: an export has nothing of them. As "2, 5–300".
 function unreadPages(pages, first, last) {
+  return pageNumbers(pages, (page, number) => number >= first && number <= last && ["new", "reading"].includes(page.state)
+    && !page.reader_family_count && !page.empty);
+}
+
+// The numbers of the pages that are so, those in a row as one: "2, 5–7".
+function pageNumbers(pages, so) {
   const runs = [];
   pages.forEach((page, index) => {
     const number = index + 1;
-    if (number < first || number > last || !["new", "reading"].includes(page.state)
-        || page.reader_family_count || page.empty) return;
+    if (!so(page, number)) return;
     if (runs.length && runs.at(-1)[1] === number - 1) runs.at(-1)[1] = number;
     else runs.push([number, number]);
   });

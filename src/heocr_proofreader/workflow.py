@@ -21,6 +21,7 @@ from typing import Callable
 
 from heocr_proofreader import editing, imported, pictures, typed_pages, typed_word, typed_words
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
+from heocr_proofreader.export._untyped import has_words, numbers, worked_on
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
 from heocr_proofreader.model import SCHEMA, Book, Page, PageText, Reading, Token, Weights, dump, keep_newer, reading_from_text
@@ -291,16 +292,20 @@ class Session:
         Without ``count`` no page's text is read: a page not counted yet has "counted": False and zeros. Texts from another
         computer are not looked for either: the window is told of them a moment later (``_look_for_other_texts``)."""
         book = self.store.book()
-        pages = []
+        pages, match = [], self.typed_match()
+        laid = self.store.has_transcription() and not (match and match["waits"])
         for page in book.pages:
             with self._lock:
                 record = self.store.page(page)
-                pages.append({**dump(record), **self._page_counts(record, count), "empty": self._read_and_empty(record)})
+                counts, empty = dict(self._page_counts(record, count)), self._read_and_empty(record)
+                words = counts.pop("words", not empty and record.state != "done")  # a page with no draft: not read yet
+                untyped = laid and words and not self.store.is_typed(page)
+                pages.append({**dump(record), **counts, "empty": empty, "untyped": untyped})
         # Reuse the authoritative states we just read. Listing a library never migrates a book.
         self.store.sync_progress()
         return {**dump(book), "pages": pages, "second_pass": self._second_pass,
                 "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
-                "typed_file": self.store.has_typed_file(), "typed_match": self.typed_match(), "review": self.review_view(),
+                "typed_file": self.store.has_typed_file(), "typed_match": match, "review": self.review_view(),
                 "reference": self.store.has_reference(), "other_texts": self._other_texts() if count else self._other_pages or [],
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
 
@@ -369,7 +374,8 @@ class Session:
         editing.apply_repeats(text, answers)
         if self.keep_unpointed:
             text, _ = self._points_view(record, text)
-        counts = {**editing.review_counts(text), "reader_family_count": text.reader_family_count, "compared": imported.compared(text)}
+        counts = {**editing.review_counts(text), "reader_family_count": text.reader_family_count, "compared": imported.compared(text),
+                  "words": has_words(text)}
         self._counts[page] = (stamp, done), keys, answers, counts
         return counts
 
@@ -1354,7 +1360,9 @@ class Session:
     def review_changes(self, source: _ReviewExport | None = None) -> dict:
         """Where the proofread text differs from the typed transcription laid over it, word by word, page by page:
         {"rows": [{"page", "line", "typed", "text", "by"}], "edits": what makes the typed Word file say the same (None
-        when the transcription was not a Word file), "pages": pages compared, "undone": of them not yet done}.
+        when the transcription was not a Word file), "pages": pages compared, "undone": of them not yet done, "untyped": the
+        pages with something on them that the typed text does not have: {"page", "text", "state", "worked", "after", "before":
+        the places in the typed file it belongs between, "next": the words typed after it}}.
 
         ``source``: the pages as an export took them, so that its file and this list say the same."""
         with self._lock:
@@ -1366,12 +1374,26 @@ class Session:
         rows: list[dict] = []
         edits: list | None = [] if word_file else None
         compared = undone = 0
+        untyped: list[dict] = []
+        behind = None  # the last place in the typed file's body so far
         for number, page in enumerate(source.book().pages, 1):
             text = source.text(page)  # as the window shows it, with the choices repeated from other pages
             with self._lock:
                 part = self.store.transcription(page)
                 packed = self.store.transcription_places(page) if word_file else None
-            if part is None or text is None:
+                empty = self._read_and_empty(source.page(page))
+            if part is None or not part[0].strip():
+                state = source.page(page).state
+                if has_words(text) or text is None and not empty and state != "done":
+                    untyped.append({"page": number, "text": text, "state": state, "worked": worked_on(source.page(page), text),
+                                    "after": behind, "before": None, "next": ""})
+                continue
+            if isinstance(packed, list) and (body := [run[1] for word in packed for run in word[0] if run[0] == 0]):
+                for left in untyped:
+                    if left["before"] is None and not left["next"]:
+                        left["before"], left["next"] = min(body), " ".join(part[0].split()[:4])
+                behind = max(body)
+            if text is None:
                 continue
             compared += 1
             undone += source.page(page).state != "done"
@@ -1403,12 +1425,26 @@ class Session:
                                                      where[i2] if i2 < len(where) else None,
                                                      [w for w, _, _ in final[j1 + paired:j2]])
         source.complete()
-        return {"rows": rows, "edits": edits, "pages": compared, "undone": undone}
+        return {"rows": rows, "edits": edits, "pages": compared, "undone": undone, "untyped": untyped}
+
+    def _untyped_runs(self, untyped: list[dict], rebuilt: bool) -> list[dict]:
+        """The pages that were not typed, those in a row that have the same told of them as one: {"first", "last", "untyped": what
+        became of their text, and of the first page "text", "state", "after", "before", "next"}."""
+        out: list[dict] = []
+        for page in untyped:
+            how = ("added" if page["worked"] else "read" if rebuilt and page["text"] else "absent" if rebuilt else "marked")
+            if out and how != "added" and out[-1]["untyped"] == how and out[-1]["last"] == page["page"] - 1:
+                out[-1]["last"] = page["page"]
+            else:
+                out.append({**page, "first": page["page"], "last": page["page"], "untyped": how})
+        return out
 
     def export_typed(self, target: str | Path | None, changes: str | Path | None, list_format: str = "word",
                      labels: dict | None = None, *, rebuilt: bool = False, pictures: str = 'mark', progress: Callable[[float], None] | None = None) -> dict:
         """The typed Word file with the proofreader's corrections in it (every other byte kept; ``rebuilt``: a new Ben-Yehuda file
-        instead), and/or the list of changes as Word, CSV or text. {"rows", "pages", "undone"}. ``pictures`` and ``progress`` as in
+        instead), and/or the list of changes as Word, CSV or text. A page of the scan that the typist left out is told in both: where it
+        belongs stands its text, if the proofreader worked on it, or a line that it is missing. {"rows", "pages", "undone", "untyped": the
+        numbers of those pages}. ``pictures`` and ``progress`` as in
         ``export``."""
         rebuilt = rebuilt and target is not None
         with self._lock:
@@ -1420,16 +1456,28 @@ class Session:
         found = self.review_changes(source)
         if self.store.transcription_stamp() != laid:
             raise PartError("bad_change")  # another typed text came meanwhile: the list and the places are not this one's
+        left_out = self._untyped_runs(found["untyped"], rebuilt)
         if rebuilt:
             self.parts.export.export_docx(source, Path(target), preset="ben-yehuda", pictures=pictures)
         elif target is not None:
             if data is None or found["edits"] is None:
                 raise PartError("no_typed_file")
-            self.parts.export.write_file(Path(target), typed_word.patched(data, found["edits"]))
+            data = typed_word.patched(data, found["edits"])
+            if left_out:
+                data = typed_word.with_blocks(data, [(run["after"], run["before"], self._untyped_block(run)) for run in left_out])
+            self.parts.export.write_file(Path(target), data)
         if changes is not None:
-            self.parts.export.export_changes(found["rows"], Path(changes), list_format, title=self.store.book().title,
+            rows = [(run["first"], {"page": numbers(run["first"], run["last"]), "untyped": run["untyped"]}) for run in left_out]
+            rows = [row for _, row in sorted([(row["page"], row) for row in found["rows"]] + rows, key=lambda one: one[0])]
+            self.parts.export.export_changes(rows, Path(changes), list_format, title=self.store.book().title,
                                              labels=labels)
-        return {"rows": len(found["rows"]), "pages": found["pages"], "undone": found["undone"]}
+        return {"rows": len(found["rows"]), "pages": found["pages"], "undone": found["undone"],
+                "untyped": ", ".join(numbers(run["first"], run["last"]) for run in left_out)}
+
+    def _untyped_block(self, run: dict) -> Callable[[bool], str]:
+        text = run["text"] if run["untyped"] == "added" else None
+        return lambda inside: self.parts.export.untyped_block(run["first"], run["last"], text, done=run["state"] == "done",
+                                                              before=run["next"] if inside else "")
 
     def _ocr_words(self, pages: list[str]) -> list[list[str]]:
         """Each page's words as heocr read them, running heads and page numbers left out; [] for a page not read."""

@@ -14,7 +14,9 @@ from heocr_proofreader.parts import PartError
 
 FORMATS = ("word", "csv", "text")
 HEADERS = {"page": "עמוד", "line": "שורה", "typed": "בקובץ המוקלד", "text": "אחרי ההגהה", "by": "הוכרע",
-           "proofreader": "המגיה", "heocr": "HeOCR"}
+           "proofreader": "המגיה", "heocr": "HeOCR", "untyped": "העמוד לא היה בקובץ", "added": "הטקסט שלו נוסף לקובץ",
+           "marked": "הטקסט שלו לא נוסף; שורה בקובץ מסמנת את מקומו", "read": "הטקסט שבקובץ נקרא מהסריקה ולא נבדק",
+           "absent": "העמוד לא נקרא, ואין לו טקסט בקובץ"}
 _W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 _P = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -43,6 +45,8 @@ def write_file(target: Path, data: bytes) -> None:
 
 
 def _cells(row: dict, labels: dict) -> list[str]:
+    if "untyped" in row:  # a whole page, or pages in a row, that the typist left out
+        return [str(row["page"]), "", labels["untyped"], labels[row["untyped"]], ""]
     return [str(row["page"]), str(row["line"]), row["typed"], row["text"], labels.get(row["by"], row["by"])]
 
 
@@ -81,7 +85,7 @@ def _word(rows: list[dict], labels: dict, title: str) -> bytes:
 
 def export_changes(rows: list[dict], target: Path, list_format: str = "word", *, title: str = "",
                    labels: dict | None = None) -> dict:
-    """``rows`` ({"page", "line", "typed", "text", "by"}) at ``target`` as ``list_format``: "word", "csv" (UTF-8 with a
+    """``rows`` ({"page", "line", "typed", "text", "by"}, or {"page", "untyped"} for pages that were not typed) at ``target`` as ``list_format``: "word", "csv" (UTF-8 with a
     byte-order mark, so a spreadsheet reads Hebrew) or "text" (one row a line, tab apart)."""
     if list_format not in FORMATS:
         raise PartError("bad_change")

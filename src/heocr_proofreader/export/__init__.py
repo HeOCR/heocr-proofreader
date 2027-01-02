@@ -19,6 +19,7 @@ from ._structure import structured
 from . import _ready, _benyehuda, _emphasis
 from ._text import export_text  # noqa: F401
 from ._changes import export_changes, write_file  # noqa: F401
+from ._untyped import has_words, untyped_block, worked_on  # noqa: F401
 from ._paragraphs import BODY_KINDS, MARGIN_KINDS, continues_page, printed_body
 from ._speakers import inline_end, label_end, standalone
 from ._verse import printed_rows, stanza_breaks

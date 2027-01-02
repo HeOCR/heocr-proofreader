@@ -19,7 +19,9 @@ import html
 import io
 import re
 import zipfile
+from bisect import bisect_right
 from dataclasses import dataclass, field
+from typing import Callable
 
 PARTS = ("word/document.xml", "word/footnotes.xml")
 Place = tuple[int, int, int]
@@ -372,4 +374,60 @@ def patched(data: bytes, edits: list[Edit]) -> bytes:
                 _check(xml)
                 content = _apply(xml, PARTS.index(info.filename), edits).encode("utf-8")
             target.writestr(info, content)
+    return out.getvalue()
+
+
+# -- pages that were not typed ----------------------------------------------------------------------------------------------
+
+_ANY_TAG = re.compile(r"""<(/?)([\w:]+)((?:[^<>"']|"[^"]*"|'[^']*')*?)(/?)>""")
+
+
+def _blocks(xml: str) -> list[tuple[int, int]]:
+    """Where each paragraph and table that stands right in the body starts and ends."""
+    found, depth, begun = [], None, 0
+    for tag in _ANY_TAG.finditer(xml):
+        closing, name, empty = tag[1], tag[2], tag[4]
+        if depth is None:
+            depth = 0 if name == "w:body" and not closing and not empty else None
+            continue
+        if closing:
+            if depth == 0:
+                break  # </w:body>
+            depth -= 1
+        elif depth == 0:
+            begun = tag.start()
+        if depth == 0 and (closing or empty) and name != "w:sectPr":
+            found.append((begun, tag.end()))
+        if not closing and not empty:
+            depth += 1
+    return found
+
+
+def with_blocks(data: bytes, blocks: list[tuple[int | None, int | None, Callable[[bool], str]]]) -> bytes:
+    """The typed file with paragraphs added between the typed ones. Each of ``blocks``: the last ``<w:t>`` before the place and the
+    first one after it (None when there is none), and what makes the paragraphs. It is told whether both are in one paragraph or
+    table: that is not cut, and the new paragraphs come after it. Blocks for one place stay in their order."""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        xml = archive.read(PARTS[0]).decode("utf-8")
+    _check(xml)
+    nodes = _scan(xml, 0, lambda node, where: None, lambda *args: None)
+    spans = _blocks(xml)
+    if not spans:
+        raise ValueError("no text in the file")
+    ends = [end for _, end in spans]
+
+    def block(node: int | None) -> int | None:
+        return None if node is None else min(bisect_right(ends, nodes[node].open_start), len(spans) - 1)
+
+    added: dict[int, str] = {}
+    for after, before, make in blocks:
+        last, following = block(after), block(before)
+        place = spans[last][1] if last is not None else spans[following][0] if following is not None else ends[-1]
+        added[place] = added.get(place, "") + make(last is not None and following is not None and following <= last)
+    for place in sorted(added, reverse=True):
+        xml = xml[:place] + added[place] + xml[place:]
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as source, zipfile.ZipFile(out, "w") as target:
+        for info in source.infolist():
+            target.writestr(info, xml.encode("utf-8") if info.filename == PARTS[0] else source.read(info))
     return out.getvalue()

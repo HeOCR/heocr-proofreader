@@ -21,9 +21,8 @@ from typing import Callable
 
 from heocr_proofreader import editing, imported, pictures, typed_pages, typed_word, typed_words
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
-from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
+from heocr_proofreader.export._paragraphs import BODY_KINDS, page_body, page_breaks
 from heocr_proofreader.export._benyehuda import mixed
-from heocr_proofreader.export._verse import printed_rows
 from heocr_proofreader.model import Book, Page, PageText, Reading, Token, Weights, dump, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Progress, Reader
 from heocr_proofreader.settings import CONSENT_VERSION, Settings
@@ -519,17 +518,22 @@ class Session:
         return {"unread": [p for p in pages if p not in read and p not in blank], "blank": blank}
 
     def _continuation(self, page: str, text: PageText | None) -> dict | None:
-        current, _, _ = printed_rows(printed_body(pictures.shown(text).lines if text else []))
+        lines = [line for line in pictures.shown(text).lines if line.text.strip()] if text else []
+        current = page_body(lines)
         if not current or current[0].kind not in BODY_KINDS:
             return None
         pages = self.store.book().pages
         index = pages.index(page)
         if not index:
             return None
-        previous = self._reviewed(pages[index-1])
-        before, _, _ = printed_rows(printed_body(pictures.shown(previous).lines if previous else []))
-        return {"line": current[0].id, "joins": continues_page(before, current),
-                "enabled": bool(before and before[-1].kind == current[0].kind)}
+        before, body = [], []
+        for other in reversed(pages[:index]):  # an empty page between them parts nothing
+            previous = self._reviewed(other)
+            before = [line for line in pictures.shown(previous).lines if line.text.strip()] if previous else []
+            if body := page_body(before):
+                break
+        return {"line": current[0].id, "joins": page_breaks([before, lines])[1],
+                "enabled": bool(body and body[-1].kind == current[0].kind)}
 
     def looked(self, page: str, tokens: list[str], revision: int | None = None, compact: bool = False) -> dict:
         """Remember places seen on screen without settling them or adding an undo step."""

@@ -40,7 +40,7 @@ from heocr_proofreader.pictures import found_apart, marked, shown
 from . import _emphasis, _frames, _ready
 from ._verse import stanza_breaks
 from ._notes import linked, note_text, part_notes, raised
-from ._paragraphs import continues_page, opens_page, picture_fraction, printed_body
+from ._paragraphs import page_breaks, picture_fraction
 from ._structure import structured
 from ._tables import cells_of
 
@@ -72,7 +72,7 @@ class Blk:
     kind: str  # 'text', 'heading', 'verse', 'caption', 'figure' or 'table'
     text: str
     starts: bool | None = None  # the line opened a paragraph (printed indent), when the draft knows
-    joins: bool | None = None  # a page's first text: it goes on from the page before, or not, when the margins or the person tell
+    joins: bool | None = None  # a page's first text: whether it goes on from the page before (``page_breaks``)
     stanza: int = 0
     beside: bool = False  # a picture's caption or a caption's picture: nothing stands between it and the block before
     note: bool = False  # a note at the foot of its page that has no place in the text
@@ -795,7 +795,7 @@ def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_
     found = linked(rows)
     seen = _ready.BookWords(line.text for lines in rows for line in lines)
     notes = [note_text(note, rows) for note in found]
-    before: list = []
+    joins = page_breaks(rows)
     for index, (page, text, lines) in enumerate(zip(book.pages, texts, rows)):
         if store.page(page).state != 'done':
             undone.append(page)
@@ -823,10 +823,8 @@ def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_
         for block in blocks:
             if block.kind == 'figure':
                 block.text = (TABLE_MARK if block.table else PICTURE_MARK).format(page=_book_page(store, page, block), file=file)
-        body = [line for line in printed_body(lines) if line.kind != 'caption']
         if first := next((block for block in blocks if block.kind not in ('figure', 'caption') and not block.note), None):
-            first.joins = True if continues_page(before, body) else False if opens_page(before, body) else None
-        before = body or before
+            first.joins = joins[index]
         if blocks:
             pages.append(blocks)
     if complete := getattr(store, 'complete', None):  # a book that can change while the pictures are looked for
@@ -855,8 +853,11 @@ def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
     for index, blocks in enumerate(pages):
         before = next((block for block in reversed(out) if block.kind not in beside and not block.note), None)
         first = next((block for block in blocks if block.kind not in beside and not block.note), None)
-        goes_on = (before and first and before.kind == first.kind == 'text' and first.starts is not True and not first.beside and not before.beside
-                   and (first.joins or first.joins is None and _open(before.text)))
+        goes_on = before and first and before.kind == first.kind == 'text' and (
+            first.joins if first.joins is not None else _open(before.text)) and (
+            first.starts is False or not (first.beside or before.beside))  # a short row at a picture may be its caption
+        if before and first and before.kind == first.kind == 'verse' and first.joins:
+            before.last = False  # one stanza on two pages
         for block in blocks:
             if goes_on and block is first:
                 if index in opened and before.text.endswith('**') and block.text.startswith('**'):  # one paragraph, one bold

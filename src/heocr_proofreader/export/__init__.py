@@ -20,7 +20,7 @@ from ._structure import structured
 from . import _ready, _benyehuda, _emphasis
 from ._text import export_text  # noqa: F401
 from ._changes import export_changes, write_file  # noqa: F401
-from ._paragraphs import BODY_KINDS, MARGIN_KINDS, continues_page, printed_body
+from ._paragraphs import BODY_KINDS, MARGIN_KINDS, page_breaks, printed_body
 from ._speakers import inline_end, label_end, standalone
 from ._verse import printed_rows, stanza_breaks
 
@@ -212,7 +212,9 @@ def export_docx(store: Store, target: Path, *, preserve_lines: bool = False, pre
     notes = linked([lines for lines, _, _ in layouts])
     anchored_on = [set() for _ in pages]
     bodies = [printed_body(lines) for lines, _, _ in layouts]
-    continued = [False] + [continues_page(before, after) for before, after in zip(bodies, bodies[1:])]
+    # The printed order stays here: a caption at either end of the page, or an empty page, parts the two halves.
+    continued = [joins and bool(at and bodies[at - 1] and bodies[at]) and bodies[at - 1][-1].kind == bodies[at][0].kind
+                 for at, joins in enumerate(page_breaks(rows))]
     previous_line = None
     open_parts = None  # the paragraph of the body that may go on
     bold_over = typed.across([' '.join(token.text for line in lines for token in line.tokens) for lines, _, _ in layouts])

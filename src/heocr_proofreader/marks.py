@@ -26,11 +26,34 @@ def has_marks(text: str) -> bool:
     return bool(_TOKEN.search(text))
 
 
-def pieces(text: str, bold: bool = False) -> tuple[list[Piece], bool]:
-    """The text cut into pieces, and whether bold is still open at its end (it may go on in the next word or line)."""
+# No bold opens at the end of a word or before a space: these are the stars of a printed note ("הסירה** יצאה", "** שם.").
+_NOT_OPENING = re.compile(r'\*\*(?=\s|$)|(?<=[\w\u0591-\u05c7])\*\*(?=\W)')
+
+
+def stars(text: str, bold: bool = False) -> list[int]:
+    """Where the ** that open and close bold are in the text. The others are plain text."""
+    out = []
+    for match in re.finditer(r'\*\*', text):
+        if bold or not _NOT_OPENING.match(text, match.start()):
+            out.append(match.start())
+            bold = not bold
+    return out
+
+
+def split_bold(text: str) -> list[str]:
+    """The text cut at the stars of bold: plain, bold, plain and so on."""
+    cuts = stars(text)
+    return [text[a:b] for a, b in zip([0, *(at + 2 for at in cuts)], [*cuts, len(text)])]
+
+
+def pieces(text: str, bold: bool = False, then: str = '') -> tuple[list[Piece], bool]:
+    """The text cut into pieces, and whether bold is still open at its end (it may go on in the next word or line). ``then``: what
+    stands right behind the text, when it is part of a word."""
     out: list[Piece] = []
-    at = 0
+    at, real = 0, set(stars(text + then, bold))
     for match in _TOKEN.finditer(text):
+        if match.group() == '**' and match.start() not in real:
+            continue
         if match.start() > at:
             out.append(Piece(text[at:match.start()], bold))
         if match.group() == '**':
@@ -46,10 +69,8 @@ def pieces(text: str, bold: bool = False) -> tuple[list[Piece], bool]:
 
 
 def paired(texts) -> bool:
-    """Every ** has its partner: with an odd number the stars on the page are plain text (an unpaired mark is never lost). So are
-    the stars behind a word that are the mark of a printed note ("הסירה** יצאה"): nothing opens there."""
-    stars = list(re.finditer(r'(\w[\u0591-\u05c7]*)?\*\*(?=(\W|$)?)', ' '.join(texts)))
-    return len(stars) % 2 == 0 and not any(star[1] and star[2] is not None for star in stars[::2])
+    """Every ** of bold has its partner: with an odd number the stars on the page are plain text (an unpaired mark is never lost)."""
+    return len(stars(' '.join(texts))) % 2 == 0
 
 
 def plain(pages: list[str]) -> list[str]:
@@ -57,14 +78,13 @@ def plain(pages: list[str]) -> list[str]:
     notes = {match[1] for page in pages for line in page.split('\n') if (match := NOTE_LINE.match(line))}
     out = []
     for page in pages:
-        keep = {} if paired([page]) else {'**': '\ue012'}
-        keep |= {match[0]: f'\ue013{match[2]}\ue014' for match in _TOKEN.finditer(page) if match[2] is not None and match[2] not in notes}
-        for mark, held in keep.items():
-            page = page.replace(mark, held)
+        if paired([page]):
+            page = ''.join(part.replace('**', '\ue012') for part in split_bold(page))
+        else:
+            page = page.replace('**', '\ue012')
+        page = _TOKEN.sub(lambda m: m[0] if m[2] is None or m[2] in notes else f'\ue013{m[2]}\ue014', page)
         page = strip_marks(page)
-        for mark, held in keep.items():
-            page = page.replace(held, mark)
-        out.append(page)
+        out.append(page.replace('\ue012', '**').replace('\ue013', '[^').replace('\ue014', ']'))
     return out
 
 

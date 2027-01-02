@@ -122,3 +122,12 @@ def test_stanzas_are_set_apart_in_the_ready_files(tmp_path):
 def test_a_caption_of_two_rows_is_one_paragraph_in_the_ready_files(tmp_path):
     rows = [line('a', 'איור של סירה', 'caption'), line('b', 'בים הגדול', 'caption')]
     assert text(tmp_path, READY, *rows) == 'איור של סירה בים הגדול\n'
+
+
+@pytest.mark.parametrize('preset', PRESETS)
+def test_the_stars_of_notes_leave_the_bold_of_the_page_bold(tmp_path, preset):
+    rows = [line('a', 'הסירה** יצאה מן **הנמל הגדול** לדרך'), line('b', 'היא **שבה** בערב', paragraph=2), line('c', '** ראו שם.', paragraph=3)]
+    found = word(tmp_path / 'w', preset, *rows)[0]
+    assert found == [('הסירה** יצאה מן הנמל הגדול לדרך', 'הנמלהגדול', ''), ('היא שבה בערב', 'שבה', ''), ('** ראו שם.', '', '')]
+    assert ' '.join(text(tmp_path / 't', preset, *rows, keep_marks=False).split()) == (
+        'הסירה** יצאה מן הנמל הגדול לדרך היא שבה בערב ** ראו שם.')

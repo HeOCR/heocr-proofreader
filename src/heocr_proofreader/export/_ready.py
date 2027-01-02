@@ -135,7 +135,7 @@ def _spaced_bold(text: str) -> str:
     """Letter-spaced emphasis is one bold word. Inside bold that the proofreader typed it is bold already."""
     if not typed.paired([text]):
         return text
-    parts = text.split('**')
+    parts = typed.split_bold(text)
     for i, part in enumerate(parts):
         mark = '' if i % 2 else '**'
         parts[i] = _SPACED.sub(lambda m: mark + re.sub(r'[ \u00a0]', '', m.group()) + mark, part)
@@ -245,7 +245,7 @@ def ready_paragraphs(pages, notes) -> tuple[list[tuple[str, str]], list[str]]:
             content, at = [], 0
             for ref in _REF.finditer(block.text):
                 if ref.start() > at:
-                    content += marking.token(block.text[at:ref.start()])
+                    content += marking.token(block.text[at:ref.start()], block.text[ref.start():])
                 content.append(footnote_reference(int(ref[1]), ref[3], bool(ref[2])))
                 at = ref.end()
             if at < len(block.text) or not content:

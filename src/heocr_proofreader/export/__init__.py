@@ -115,10 +115,10 @@ class Marking:
         return [run(f'[^{piece.note}]', bold=piece.bold) if piece.note is not None else run(piece.text, piece.raised, piece.bold)
                 for piece in found]
 
-    def token(self, value: str) -> list[str]:
+    def token(self, value: str, then: str = '') -> list[str]:
         if not self.on or not (self.bold or typed.has_marks(value)):
             return [run(value)]
-        found, self.bold = typed.pieces(value, self.bold)
+        found, self.bold = typed.pieces(value, self.bold, then)
         return self.runs(found)
 
 
@@ -154,10 +154,10 @@ def _line_runs(line, text, comments, anchored, *, split=None, references=None, c
                 bold, italic = styles[token.id]
                 return [run(value[start:stop], bold=bold, italic=italic)]
             if token.sup and marking and marking.on and (marking.bold or '**' in value):
-                return marking.token(with_marks(token, start, stop))  # raised and bold
+                return marking.token(with_marks(token, start, stop), value[stop:])  # raised and bold
             if token.sup:
                 return _raised_runs(value[start:stop], [[a - start, b - start] for a, b in token.sup if start <= a and b <= stop])
-            return marking.token(value[start:stop]) if marking else [run(value[start:stop])]
+            return marking.token(value[start:stop], value[stop:]) if marking else [run(value[start:stop])]
 
         end = 0
         for start, stop, ident, shown_mark, raised in refs.get(index, ()):

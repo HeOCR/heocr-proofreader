@@ -221,7 +221,7 @@ def _spaced_bold(text: str) -> str:
     """Letter-spaced emphasis (מ ו ד ג ש) is one bold word, the Ben-Yehuda way of giving it. Already bold stays as it is."""
     if not typed.paired([text]):
         return text
-    parts = text.split('**')
+    parts = typed.split_bold(text)
     for i, part in enumerate(parts):
         mark = '' if i % 2 else '**'
         parts[i] = _SPACED.sub(lambda m: mark + m.group().replace(' ', '') + mark, part)
@@ -289,10 +289,13 @@ def _frame_paragraphs(values):
         return values
     result, bold = [], False
     for words in values:
-        number = _NUMBER.match(words) if bold else None  # of a line of verse: it stands before the bold
-        at = number.end() if number else 0
+        if not words.strip():
+            result.append(words)
+            continue
+        number = _NUMBER.match(words)  # of a line of verse: it stands before the bold
+        at = number.end() if number else len(words) - len(words.lstrip())
         words = words[:at] + ('**' if bold else '') + words[at:]
-        bold = words.count('**') % 2 == 1
+        bold = not typed.paired([words])
         result.append(words + ('**' if bold else ''))
     return result
 
@@ -907,14 +910,15 @@ def _printed(text, block, used):
 
 def _inline(text: str, notes_in: list, *, italic=False, bold=False) -> str:
     """A paragraph's runs: bold, superscript and Rashi script from the typed marks, and the footnote references."""
-    out, rashi, at = '', False, 0
-    paired = typed.paired([text])
+    out, rashi, at, begin = '', False, 0, 0
+    real = set(typed.stars(text)) if typed.paired([text]) else set()
     pieces = re.split(f'({REF_OPEN}\\d+{REF_CLOSE})', text)
     for piece in pieces:
         if found := _REF.fullmatch(piece):
             number = int(found.group(1))
             notes_in.append(number)
             out += f'<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/><w:rtl/></w:rPr><w:footnoteReference w:id="{number}"/></w:r>'
+            begin += len(piece)
             continue
         at = 0
         for match in _MARKS.finditer(piece):
@@ -922,7 +926,7 @@ def _inline(text: str, notes_in: list, *, italic=False, bold=False) -> str:
                 out += _runs(piece[at:match.start()], bold=bold, rashi=rashi, italic=italic)
             token = match.group()
             if token == '**':
-                if paired:
+                if begin + match.start() in real:
                     bold = not bold
                 else:
                     out += _runs(token, bold=bold, rashi=rashi, italic=italic)
@@ -935,6 +939,7 @@ def _inline(text: str, notes_in: list, *, italic=False, bold=False) -> str:
             at = match.end()
         if at < len(piece):
             out += _runs(piece[at:], bold=bold, rashi=rashi, italic=italic)
+        begin += len(piece)
     return out
 
 

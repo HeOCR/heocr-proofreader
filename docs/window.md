@@ -110,6 +110,10 @@ The offline window embeds the approved Noto Sans Hebrew, JetBrains Mono, Frank R
 
 Run `python scripts/preview_window.py --home --pages 300` to try 300 already-read pages. Pages after the third repeat the invented poem. Search finds words in the available text with or without niqqud and opens the matching word.
 
+In Find, choose **Unfinished pages** to go to the first unfinished page or see up to five pages with the most remaining marks. Counts include both strong and soft marks. Ties keep page order. During a second pass the list uses the pages still to revisit.
+
+Choose **Pages with my notes** to see the first few words of each private note in page order, including finished pages. Choose a result to open its page or go straight to the marked word. Printed footnotes are part of the book and stay out of this list. The list is built on request and cleared when Find closes.
+
 Five repetitions on an Apple silicon Mac in Chromium at 900 × 600 gave these medians. Opening and jumping were measured from the action through image load. The strip was measured for two animation frames after scrolling to page 250. The previous layout used the page card for the jump, and the new layout used the page-number form.
 
 | Action | Before | After |
@@ -135,3 +139,7 @@ Use Ctrl+F or Cmd+F from the transcription, including its word editor. Save or c
 Whole-word comparisons ignore niqqud without changing the stored text. Selecting a single word finds it beside a maqaf or hyphen. Selecting a complete compound keeps its separator significant. Hover over a word or reading to identify dashes. The editor also shows the character names and code points as you type.
 
 The size menu changes the display font. Print type controls the local reread. To label a printed footnote, click the line number and choose **Footnote**. Page and word notes are separate editorial comments.
+
+## Checking the next search result
+
+Open a result to see its word beside the scan. Keep it or edit it as usual. Press **Ctrl+G** (**⌘G** on Mac) or choose **Next search result** in the book menu. This moves forward from the last result you opened, even after a correction removes that match. It visits each matching word box once, including a box containing several matches. It stops at the end of the chosen page or book. Open Find again for a new search. The search position lasts only in the open book.

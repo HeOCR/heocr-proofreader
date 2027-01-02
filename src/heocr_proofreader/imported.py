@@ -23,6 +23,7 @@ from itertools import pairwise
 from typing import Callable, Container, Iterable
 
 from heocr_proofreader import typed_words
+from heocr_proofreader.layout_columns import crosses_columns, in_file_order, latin_rows
 from heocr_proofreader.model import Choice, PageText, Reading, TextLine, Token, renumber
 
 SKIP_KINDS = ("running_head", "page_number")
@@ -271,6 +272,76 @@ def compared(text: PageText) -> bool:
     return bool(text.readings) and any(_is_laid(token) for token in text.tokens())
 
 
+def lost_place(text: PageText) -> bool:
+    """Fewer than half the typed words match here. Count the original comparison, even after a decision."""
+    words = found = 0
+    for token in text.tokens():
+        if not _is_laid(token):
+            continue
+        if token.why == "transcription_unread":
+            return True
+        key = _key(token.choices[0].text)
+        if key:
+            words += 1
+            if len(token.choices) == 1 or key == _key(token.choices[1].text):
+                found += 1
+    return 2 * found < words
+
+
+_NIQQUD = re.compile(r"[\u05b0-\u05bd\u05bf\u05c1\u05c2\u05c7]")
+
+
+def points_only(token: Token, *, final_sign: bool = False) -> bool:
+    """Only the points differ. Check words ending in a sign separately against both local readings."""
+    if (token.mark != "soft" or token.why != "transcription_small" or token.by == "user"
+            or not _is_laid(token) or len(token.choices) < 2 or not token.text or token.text != token.choices[0].text):
+        return False
+    read = unicodedata.normalize("NFD", _read_there(token))
+    pattern = "[א-ת]+[.,!?:;]" if final_sign else "[א-ת]+"
+    return (bool(re.fullmatch(pattern, token.text) and _NIQQUD.search(read))
+            and _NIQQUD.sub("", read) == unicodedata.normalize("NFD", token.text))
+
+
+def unpointed_page(text: PageText, typed: str) -> bool:
+    """One point anywhere in the original page, even outside the aligned words, rules out the shortcut."""
+    return (bool(typed.strip()) and not _NIQQUD.search(unicodedata.normalize("NFD", typed))
+            and compared(text) and not lost_place(text))
+
+
+def skippable_points(text: PageText, *, final_sign: bool = False) -> set[str]:
+    """Keep both sides of a doubled word and words beside a detached sign or gap."""
+    words = list(text.tokens())
+    skip = set()
+    for i, token in enumerate(words):
+        if not points_only(token, final_sign=final_sign):
+            continue
+        neighbours = words[max(i - 1, 0):i] + words[i + 1:i + 2]
+        if all(_key(t.text) and _key(t.text) != _key(token.text) for t in neighbours):
+            skip.add(token.id)
+    return skip
+
+
+def confirmed_endings(text: PageText, readings: dict[str, Reading]) -> set[str]:
+    """Both local readers must put the same letters and the very same sign in this word's box."""
+    candidates = skippable_points(text, final_sign=True)
+    for name in ("heocr", "heocr-n2"):
+        reading = readings.get(name)
+        if (not candidates or name not in text.readings or not reading or reading.status != "ok"
+                or reading.reason or reading.family != "heocr" or reading.reader != name
+                or reading.page and reading.page != text.page):
+            return set()
+        seen = set()
+        for line in reading.lines:
+            for word in line.words:
+                if word.box:
+                    left, top, right, bottom = word.box
+                    # A detached sign can inherit a whole word. Reject narrow, sign-sized boxes.
+                    if right - left >= bottom - top > 0:
+                        seen.add((word.box, _NIQQUD.sub("", unicodedata.normalize("NFD", word.text))))
+        candidates = {t.id for t in text.tokens() if t.id in candidates and len(t.choices) == 2 and (t.box, t.text) in seen}
+    return candidates
+
+
 def _file_was_right(token: Token) -> bool:
     """The proofreader looked at a difference here and left the transcription's word."""
     return (token.by == "user" and token.settled_by == "word" and _is_laid(token) and len(token.choices) > 1
@@ -400,6 +471,75 @@ def _put_in(token: Token) -> bool:
     return token.id.startswith("tx-") and len(token.choices) > 1
 
 
+def _between_lines(text: PageText, source: list[Token], before: Token, after: Token, edges: set[int]) -> bool:
+    """A whole short line read near the head or foot, but printed between two matched body lines."""
+    rows = {t.id: i for i, line in enumerate(text.lines) for t in line.tokens}
+    here = {rows[t.id] for t in source}
+    a, b = rows[before.id], rows[after.id]
+    if not here & edges or a >= b or max(here | {a, b}) - min(here | {a, b}) > 4:
+        return False
+    if any(text.lines[i].by == "user" or text.lines[i].kind not in ("text", "verse") for i in here | {a, b}):
+        return False
+    if {t.id for i in here for t in text.lines[i].tokens} != {t.id for t in source}:
+        return False
+    if not all(t.by == "draft" and not t.why and _key(t.text) and _key(t.text) == _key(_read_there(t))
+               for t in (before, after)):
+        return False
+    right, left = source
+    if not all(t.exact and t.box for t in (before, right, left, after)):
+        return False
+    x, y = right.box, left.box
+    overlap = min(x[3], y[3]) - max(x[1], y[1])
+    if not (y[0] < y[2] <= x[0] < x[2] and overlap >= .5 * min(x[3] - x[1], y[3] - y[1]) > 0
+            and before.box[3] <= min(x[1], y[1]) < max(x[3], y[3]) <= after.box[1]):
+        return False
+    # A line at the same height in a neighbouring column is not enough.
+    for i in (a, b):
+        boxes = [t.box for t in text.lines[i].tokens if t.exact and t.box and t.text and _read_there(t)]
+        if not boxes or max(box[2] for box in boxes) <= y[0] or min(box[0] for box in boxes) >= x[2]:
+            return False
+    return True
+
+
+def move_places(text: PageText) -> dict[str, dict[str, list[str]]]:
+    """Recover both places from the saved choices. Only the window needs this, including for older books."""
+    if not any(t.why == "transcription_moved" for t in text.tokens()):
+        return {}
+    # A later heading classification can change a line's kind after the move.
+    # Its saved comparison slots still identify the original position.
+    row = [t for t in text.tokens() if _is_laid(t)]
+    # _show_move leaves the printed words in empty slots and copies their boxes to the inserted words.
+    typed = [t for t in row if _put_in(t) and not _read_there(t)]
+    read = [t for t in row if not t.choices[0].text and _read_there(t) and not t.why]
+    seen = [(w.box, loose(_read_there(w))) for w in read]
+    places = {}
+    for start, token in enumerate(typed):
+        if token.why != "transcription_moved":
+            continue
+        group = [token]
+        for word in typed[start + 1:]:
+            if word.why:
+                break
+            group.append(word)
+        keys = [(w.box, loose(w.choices[0].text)) for w in group]
+        # A misread word may separate two parts of one move. The endpoints still
+        # identify both places. Unboxed copies need a unique full sequence.
+        matches = [i for i in range(len(read) - len(group) + 1)
+                   if seen[i:i + len(group)] == keys or len(group) == 2 and seen[i:i + 2] == keys[::-1]]
+        if len(matches) == 1:
+            start_at = matches[0]
+            source = read[start_at:start_at + len(group)]
+        elif all(key[0] and seen.count(key) == 1 for key in keys):
+            positions = [seen.index(key) for key in keys]
+            if positions != sorted(positions):
+                continue
+            source = [read[i] for i in positions]
+        else:
+            continue
+        places[token.id] = {"typed": [w.id for w in group], "read": [w.id for w in source]}
+    return places
+
+
 def _moved(text: PageText) -> None:
     """A passage that was read in one place and typed in another is not missing. Mostly the page was read across two columns; the
     typist may also have put a paragraph in the wrong place, so its first word has a soft mark."""
@@ -431,37 +571,7 @@ def _show_move(lost: list[Token], extra: list[Token], near: bool = False) -> Non
         extra[0].mark, extra[0].why = "soft", "transcription_moved"
 
 
-def _between_lines(text: PageText, source: list[Token], before: Token, after: Token, edges: set[int]) -> bool:
-    """A whole short line read near the head or foot, but printed between two matched body lines."""
-    rows = {t.id: i for i, line in enumerate(text.lines) for t in line.tokens}
-    here = {rows[t.id] for t in source}
-    a, b = rows[before.id], rows[after.id]
-    if not here & edges or a >= b or max(here | {a, b}) - min(here | {a, b}) > 4:
-        return False
-    if any(text.lines[i].by == "user" or text.lines[i].kind not in ("text", "verse") for i in here | {a, b}):
-        return False
-    if {t.id for i in here for t in text.lines[i].tokens} != {t.id for t in source}:
-        return False
-    if not all(t.by == "draft" and not t.why and _key(t.text) and _key(t.text) == _key(_read_there(t))
-               for t in (before, after)):
-        return False
-    right, left = source
-    if not all(t.exact and t.box for t in (before, right, left, after)):
-        return False
-    x, y = right.box, left.box
-    overlap = min(x[3], y[3]) - max(x[1], y[1])
-    if not (y[0] < y[2] <= x[0] < x[2] and overlap >= .5 * min(x[3] - x[1], y[3] - y[1]) > 0
-            and before.box[3] <= min(x[1], y[1]) < max(x[3], y[3]) <= after.box[1]):
-        return False
-    # A line at the same height in a neighbouring column is not enough.
-    for i in (a, b):
-        boxes = [t.box for t in text.lines[i].tokens if t.exact and t.box and t.text and _read_there(t)]
-        if not boxes or max(box[2] for box in boxes) <= y[0] or min(box[0] for box in boxes) >= x[2]:
-            return False
-    return True
-
-
-def _short_moves(text: PageText, edges: set[int] | None = None) -> None:
+def _short_moves(text: PageText, accept: Callable[[list[Token], Token, Token], bool] | None = None) -> None:
     """Two words are too few for the loose comparison. Require real neighbours, unique on both sides,
     with all their letters and signs. Even a single typed vowel makes the points count too."""
     row = list(text.tokens())
@@ -504,50 +614,11 @@ def _short_moves(text: PageText, edges: set[int] | None = None) -> None:
         if a.why == b.why == "transcription_extra" and a is not typed[0] and b is not typed[-1]:
             source = sources.get((key(a.text), key(b.text)))
             if source and all(t.why == "transcription_missing" for t in source):
-                if edges is not None:
+                if accept is not None:
                     at = typed.index(a)
-                    if not _between_lines(text, source, typed[at - 1], typed[at + 2], edges):
+                    if not accept(source, typed[at - 1], typed[at + 2]):
                         continue
                 _show_move(source, [a, b])
-
-
-def move_places(text: PageText) -> dict[str, dict[str, list[str]]]:
-    """Recover both places from the saved choices. Only the window needs this, including for older books."""
-    if not any(t.why == "transcription_moved" for t in text.tokens()):
-        return {}
-    # A later heading classification can change a line's kind after the move.
-    # Its saved comparison slots still identify the original position.
-    row = [t for t in text.tokens() if _is_laid(t)]
-    # _show_move leaves the printed words in empty slots and copies their boxes to the inserted words.
-    typed = [t for t in row if _put_in(t) and not _read_there(t)]
-    read = [t for t in row if not t.choices[0].text and _read_there(t) and not t.why]
-    seen = [(w.box, loose(_read_there(w))) for w in read]
-    places = {}
-    for start, token in enumerate(typed):
-        if token.why != "transcription_moved":
-            continue
-        group = [token]
-        for word in typed[start + 1:]:
-            if word.why:
-                break
-            group.append(word)
-        keys = [(w.box, loose(w.choices[0].text)) for w in group]
-        # A misread word may separate two parts of one move. The endpoints still
-        # identify both places. Unboxed copies need a unique full sequence.
-        matches = [i for i in range(len(read) - len(group) + 1)
-                   if seen[i:i + len(group)] == keys or len(group) == 2 and seen[i:i + 2] == keys[::-1]]
-        if len(matches) == 1:
-            start_at = matches[0]
-            source = read[start_at:start_at + len(group)]
-        elif all(key[0] and seen.count(key) == 1 for key in keys):
-            positions = [seen.index(key) for key in keys]
-            if positions != sorted(positions):
-                continue
-            source = [read[i] for i in positions]
-        else:
-            continue
-        places[token.id] = {"typed": [w.id for w in group], "read": [w.id for w in source]}
-    return places
 
 
 def _read_there(token: Token) -> str:
@@ -594,6 +665,116 @@ def remark(text: PageText, small: str, *, niqqud: str = "", integrity: bool = Fa
     for token in text.tokens():
         token.looked = token.looked and was[token.id][1] == token.why
     return text
+
+
+def column_readings(readings: dict[str, Reading], transcription: str) -> dict[str, Reading]:
+    """Only use word order as evidence when it agrees with measured columns."""
+    words = None
+
+    def file_words():
+        nonlocal words
+        if words is None:
+            words = " " + " ".join(filter(None, map(_key, transcription.split()))) + " "
+        return words
+
+    def matches(row):
+        words = file_words()
+        phrase = " " + " ".join(_key(w.text) for line in row for w in line.words) + " "
+        at = words.find(phrase)
+        return at >= 0 and words.find(phrase, at + 1) < 0
+
+    def follows(a, b, *, unique=True):
+        left = [key for w in a.words if (key := _key(w.text))][-4:]
+        right = [key for w in b.words if (key := _key(w.text))][:3]
+        if min(len(left), len(right)) < 2:
+            return False
+        phrase = " " + " ".join(left + right) + " "
+        return file_words().count(phrase) == 1 if unique else phrase in file_words()
+
+    return {name: latin_rows(in_file_order(r, follows), follows, matches) if r.family == "heocr" else r
+            for name, r in readings.items()}
+
+
+def separated_readings(before: PageText, readings: dict[str, Reading]) -> dict[str, Reading]:
+    """New local readings that resolve a run of full-width rows with a stranded typed passage."""
+    if (before.shaped or any(line.by == "user" or line.starts is not None or line.frame for line in before.lines)
+            or not any(sum(_put_in(t) for t in line.tokens) >= 3 for line in before.lines)
+            or any(r.family != "heocr" for r in readings.values())):
+        return {}
+    bands = [line.box for line in before.lines if line.box]
+    return {name: r for name, r in readings.items()
+            if crosses_columns([line.box for line in r.lines if line.box and line.words], bands)}
+
+
+def restore_answers(before: PageText, fresh: PageText) -> PageText | None:
+    """Transfer by position in the original file, even for repeated, replaced or deleted words.
+
+    The old OCR order is unreliable here. If the file places themselves changed,
+    keep the usual redraw and its old lines instead of guessing at a match.
+    """
+    def typed(token):
+        return token.choices[0].text if _is_laid(token) else ""
+
+    old = [t for t in before.tokens() if typed(t)]
+    new = [t for t in fresh.tokens() if typed(t)]
+    if not old or [typed(t) for t in old] != [typed(t) for t in new]:
+        return None
+    if sum(_put_in(t) for t in new) >= sum(_put_in(t) for t in old):
+        return None
+    noted = {note.token for note in before.notes}
+    extras = {}
+    at = 0
+    for token in before.tokens():
+        if typed(token):
+            at += 1
+        elif token.by == "user" or token.id in noted or token.sup or token.review_source:
+            # A hand insertion or an answered empty place has no file word.
+            # Keep it beside the same file word. A changed header is ambiguous.
+            if token.choices and not _is_laid(token):
+                return None
+            extras.setdefault(at, []).append(deepcopy(token))
+
+    used = {t.id for t in before.tokens()}
+    # An answered OCR-only place may occur again at the same file boundary.
+    # Consume it once, or its old question would appear beside the answer.
+    answered = {t.id for group in extras.values() for t in group if _is_laid(t)}
+    at = 0
+    for line in fresh.lines:
+        tokens = []
+        for token in line.tokens:
+            if not typed(token):
+                if _is_laid(token):
+                    same = next((t for t in extras.get(at, ()) if t.id in answered
+                                 and _read_there(t) == _read_there(token)), None)
+                    if same:
+                        answered.remove(same.id)
+                        same.box, same.exact = token.box, token.exact
+                        continue
+                while token.id in used:
+                    token.id = "r-" + token.id
+                used.add(token.id)
+                tokens.append(token)
+                continue
+            if at == 0:
+                tokens.extend(extras.get(0, ()))
+            prior = old[at]
+            if prior.by == "user" or prior.review_source:
+                # A confirmed file word may now have a matching printed place.
+                # Keeping its old blank alternative would strand it again on the next vote.
+                answer = replace(deepcopy(prior), box=token.box, exact=token.exact)
+                if _file_was_right(prior) and len(token.choices) == 1:
+                    answer.choices = token.choices
+                token = answer
+            else:
+                token.id = prior.id
+                token.sup = deepcopy(prior.sup)
+                token.looked = prior.looked and (prior.text, prior.why) == (token.text, token.why)
+            tokens.append(token)
+            at += 1
+            tokens.extend(extras.get(at, ()))
+        line.tokens = tokens
+    return replace(fresh, notes=deepcopy(before.notes), pictures=deepcopy(before.pictures),
+                   repeat_answers=before.repeat_answers.copy())
 
 
 def untouched(text: PageText) -> bool:
@@ -895,8 +1076,8 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
     # participate in the comparison. Check its position against the typed neighbours first.
     edges = set(rows[:2] + rows[-2:])
     if any(t.why == "transcription_missing" for i in edges for t in text.lines[i].tokens):
-        _short_moves(text, edges)
-    _heads(text, rows)
+        _short_moves(text, lambda source, before, after: _between_lines(text, source, before, after, edges))
+    _heads(text, [li for li, _, _ in slots])
     _short_moves(text)
     _same_convention(text)
     _slashes(text, readings, marks)

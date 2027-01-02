@@ -39,11 +39,26 @@ function notListed(kind) {
 
 function kindShown(kind) {
   if (kind === "punctuation") return state.reviewSmall !== "hide";
+  if (state.view.keep_unpointed) return false;
   return state.reviewNiqqud === "show" || state.reviewNiqqud === "auto" && Boolean(state.view.pointed);
+}
+
+async function toggleBookPoints() {
+  if (keepUnsavedEdit()) return;
+  await saveVisits(takeVisits());
+  await request("remember", state.book.id, state.page, state.selected, Boolean(state.copyExplained), !state.view.keep_unpointed);
+  // Discard any prepared page and refill the counts in the usual small batches.
+  state.book = {...state.book, pages: state.book.pages.map(page => ({...page, counted: false}))};
+  state.dirtyCards = new Set(state.book.pages.map(page => page.id));
+  state.track.clear();
+  drawPage(await call("page_view", state.page, true));
+  startDifferences(state.selected);
+  $("toggle-book-points").focus();
 }
 
 // The choice is for every page. Where "by the page" gives what the person asks for, niqqud goes back to that.
 async function toggleKind(kind) {
+  if (kind === "niqqud" && state.view.keep_unpointed) return toggleBookPoints();
   if (keepUnsavedEdit()) return;
   const shown = kindShown(kind), pointed = Boolean(state.view.pointed);
   const [name, value] = kind === "punctuation" ? ["review_small", shown ? "hide" : "after"]
@@ -63,15 +78,21 @@ function drawKinds(found) {
     const control = button(t(kind === "niqqud" ? "diffKindNiqqud" : "diffKindPunctuation", {count: count(kind) + notListed(kind)}),
                            () => act(() => toggleKind(kind)), "difference-kind");
     control.dataset.kind = kind;
-    control.setAttribute("aria-pressed", String(shown));
+    const partial = kind === "niqqud" && state.view.keep_unpointed && found.some(d => d.open && smallKind(d.token) === kind);
+    control.setAttribute("aria-pressed", partial ? "mixed" : String(shown));
     control.title = t(shown ? "diffKindHide" : "diffKindShow");
-    control.prepend(icon(shown ? "check" : "close"));
+    if (!partial) control.prepend(icon(shown ? "check" : "close"));
     return control;
   }));
   if (active) $("differences-kinds").querySelector(`[data-kind="${active}"]`)?.focus();
   const niqqud = notListed("niqqud"), punctuation = notListed("punctuation");
+  const keep = state.view.keep_unpointed;
+  $("book-points").hidden = !state.view.unpointed_offer || state.reviewNiqqud === "hide";
+  $("book-points").querySelector("span").textContent = t(keep ? "pointsKept" : "pointsOffer", {count: niqqud});
+  $("toggle-book-points").textContent = t(keep ? "pointsRestore" : "pointsKeep");
+  $("toggle-book-points").onclick = () => act(toggleBookPoints);
   const notes = [];
-  if (niqqud) {
+  if (niqqud && !keep) {
     notes.push(t(state.reviewNiqqud === "auto" ? niqqud === 1 ? "diffNiqqudOff1" : "diffNiqqudOff" : "diffNiqqudHidden", {count: niqqud}));
   }
   if (punctuation) notes.push(t("diffPunctuationHidden", {count: punctuation}));

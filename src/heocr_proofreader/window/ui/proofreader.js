@@ -264,6 +264,8 @@ function updatePageStatus(view) {
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, compared: view.compared, reader_family_count: families};
   drawSavedPage();
+  $("comparison-lost").hidden = !view.comparison_lost;
+  if (Boolean(previous?.comparison_lost) !== Boolean(view.comparison_lost)) drawReviewBanner();
   drawOtherText(view);
   state.dirtyCards.delete(state.page);
   drawStrip();
@@ -350,6 +352,13 @@ function opensParagraph(view, list, index) {
   return index ? line.paragraph !== list[index - 1].paragraph : ["text", "verse"].includes(line.kind);
 }
 
+// Each word is a separate button. Isolating the letters within a button
+// doesn't put the buttons of an English line in reading order.
+function wordDirection(words, line) {
+  const latin = line.tokens.every(token => settledEmpty(token) || /^[A-Za-z][A-Za-z.,'’-]*$/.test(token.text));
+  words.dir = latin ? "ltr" : "rtl";
+}
+
 function drawPage(view) {
   compareLabel();
   const active = document.activeElement;
@@ -393,6 +402,7 @@ function drawPage(view) {
     number.title = t("line", {number: index + 1});
     number.setAttribute("aria-label", t("lineWithKind", {number: index + 1, kind: t(line.kind)}));
     const words = el("div", "", "words");
+    wordDirection(words, line);
     for (const token of line.tokens) {
       if (settledEmpty(token)) continue;
       const word = button("", null, "word");
@@ -742,6 +752,7 @@ function showBookTitle(title) {
 }
 
 async function openBook(book, fresh = false) {
+  rememberMatch(null);
   state.copyExplained = Boolean(book.copy_explained);
   libraryRequest++; // A late list must never replace this view or steal focus.
   preparedPage = null;
@@ -820,8 +831,8 @@ function drawReviewBanner() {
     return;
   }
   if (!review) return;
-  if (differencesShown()) {
-    banner.hidden = true;  // the list says it
+  if (differencesShown() || (review.state === "laid" && state.view?.comparison_lost)) {
+    banner.hidden = true;  // the list or the page warning says what to do
     return;
   }
   const key = {reading: "reviewReading", laid: "reviewLaid", failed: "reviewFailed"}[review.state] ?? "reviewLaid";
@@ -940,6 +951,7 @@ async function showLibrary() {
   $("welcome-actions").append($("book-menu"));
   document.body.classList.remove("book-open");
   $("welcome").hidden = false;
+  rememberMatch(null);
   state.book = state.view = state.page = null;
   document.title = t("app");
   state.refresh = state.bookRefresh = false;
@@ -1164,7 +1176,9 @@ function drawStrip() {
     const index = first + offset;
     const label = t("pageShort", {number: index + 1});
     const marks = page.strong + page.soft;
-    const count = page.counted === false || comparedOnly(page) ? "" : t(page.reader_family_count === 1 && !marks ? "compareWholePage" : "pageMarks", {count: marks});
+    const finished = page.state === "done" && !state.book.second_pass?.includes(page.id);
+    const count = page.counted === false || comparedOnly(page) || (finished && !marks) ? ""
+      : t(page.reader_family_count === 1 && !marks ? "compareWholePage" : "pageMarks", {count: marks});
     const summary = pageStatus(page);
     const item = button("", () => {
       $("find-dialog").close();
@@ -1352,10 +1366,16 @@ function drawReaderStatus() {
   const count = tokens().filter(token => token.mark).length;
   const single = view?.text && view.reader_family_count === 1;
   const readings = successfulReadings(view);
-  const key = result?.key ?? (single ? readings > 1 ? "sameFamilyReview" :
+  // Keep the reader action beside the page warning, without a second request to read the page.
+  const lost = view?.comparison_lost;
+  $("review-lost").hidden = !lost || !single || !!result || !tokens().length;
+  const key = result?.key ?? (single && !lost ? readings > 1 ? "sameFamilyReview" :
     count ? "oneReaderMarks" : "oneReaderNoMarks" : null);
   const reader = result?.reader ? `\u2068${t(result.reader)}\u2069` : "";
-  const text = key ? t(key, {count, reader, readings}) : "";
+  // Keep the source and the review button, without telling someone to read a finished page again.
+  const finished = view?.page?.state === "done" && !state.book.second_pass?.includes(state.page);
+  const label = key && !result && !count && finished ? (readings > 1 ? "sameFamilyShort" : "oneReaderShort") : key;
+  const text = label ? t(label, {count, reader, readings}) : "";
   const busy = key === "noticeReading";
   const problem = result && !busy;
   if (notice.textContent !== text) notice.replaceChildren(icon(busy ? "spinner" : problem ? "warning" : "info"), el("span", text));
@@ -1672,6 +1692,80 @@ function pasteTarget() {
   return $("paste-form").elements.scope.value === "page" ? state.page : null;
 }
 
+// Ask only when requested. On reopening a book, zeros in the nearby strip may still mean "not counted".
+function unfinishedPages(book) {
+  const again = new Set(book.second_pass);
+  const pending = book.pages.filter(page => again.size ? again.has(page.id) : page.state !== "done");
+  const marks = page => page.strong + page.soft;
+  const most = pending.filter(page => page.counted !== false && marks(page) > 0)
+    .sort((a, b) => marks(b) - marks(a)).slice(0, 5);
+  return {first: pending[0], most};
+}
+
+let pageListRequest = 0;
+async function listNotes() {
+  const requestId = ++pageListRequest;
+  const list = $("page-list");
+  const {id, pages} = state.book;
+  const live = () => requestId === pageListRequest && $("find-dialog").open && id === state.book?.id;
+  const links = [];
+  list.replaceChildren(t("findingNotes"));
+  try {
+    for (let start = 0; start < pages.length; start += 20) {
+      const batch = pages.slice(start, start + 20).map(page => page.id);
+      const notes = await request("page_summaries", batch, id);
+      if (!live()) return;
+      for (const {page, token, preview} of notes) {
+        const number = start + batch.indexOf(page) + 1;
+        const link = button(t("pageShort", {number}), () => {
+          if (!live() || state.busy) return;
+          const index = state.book.pages.findIndex(item => item.id === page);
+          if (index < 0) return;
+          $("find-dialog").close();
+          gotoPage(index, token);
+        }, "note-link");
+        link.append(" · ", bidiText(el("bdi"), preview));
+        links.push(link);
+      }
+    }
+    list.replaceChildren(...(links.length ? links : [t("noNotes")]));
+    if (document.activeElement === $("with-notes")) links[0]?.focus();
+  } catch (error) {
+    if (live()) list.replaceChildren(t(error.message));
+  }
+}
+
+async function listUnfinished() {
+  const requestId = ++pageListRequest;
+  const list = $("page-list");
+  const live = () => requestId === pageListRequest && $("find-dialog").open;
+  list.replaceChildren(t("countingPages"));
+  try {
+    const book = await call("book_view");
+    if (!live() || book.id !== state.book?.id) return;
+    const {first, most} = unfinishedPages(book);
+    if (!first) {
+      list.replaceChildren(t("noUnfinished"));
+      return;
+    }
+    const jump = (page, key) => {
+      const number = book.pages.indexOf(page) + 1;
+      return button(t(key, {number, count: page.strong + page.soft}), () => {
+        const index = state.book.pages.findIndex(item => item.id === page.id);
+        if (index < 0 || state.busy) return;
+        $("find-dialog").close();
+        gotoPage(index);
+      });
+    };
+    const earliest = jump(first, "firstUnfinished");
+    list.replaceChildren(earliest);
+    if (most.length) list.append(el("span", t("mostMarks")), ...most.map(page => jump(page, "markedPage")));
+    if (document.activeElement === $("unfinished")) earliest.focus();
+  } catch (error) {
+    if (live()) list.replaceChildren(t(error.message));
+  }
+}
+
 function showFind() {
   if (state.editor && $("editor-input").value !== state.editor.text) {
     status("finishEditFirst");
@@ -1679,11 +1773,15 @@ function showFind() {
     return;
   }
   closeEditor(false);
+  pageListRequest++;
+  $("page-list").replaceChildren();
+  $("unfinished").hidden = state.book.pages.length < 2;
   $("jump-number").max = state.book.pages.length;
   $("jump-number").value = state.book.pages.findIndex(page => page.id === state.page) + 1;
   const selected = currentToken()?.text ?? "";
   $("find-text").value = targetWord(selected) || selected;
   $("find-scope").value = "page";
+  rememberMatch(null);
   $("find-replacement").value = "";
   currentFind = null;
   $("replace-all").disabled = true;
@@ -1695,10 +1793,34 @@ function showFind() {
   revealPage(state.book.pages.findIndex(page => page.id === state.page));
   $("find-text").focus();
   $("find-text").select();
+  $("find-dialog").scrollTop = 0;
 }
 
 function findScope() {
   return $("find-scope").value === "page" ? state.page : null;
+}
+
+let lastMatch = null;
+function rememberMatch(match) {
+  lastMatch = match;
+  $("menu-next-match").hidden = !match;
+}
+
+function nextMatch() {
+  if (!lastMatch || keepUnsavedEdit()) return;
+  return act(async () => {
+    const {query, scope, page, token} = lastMatch;
+    const match = await request("search", query, scope, true, 0, [page, token]);
+    if (keepUnsavedEdit()) return;
+    if (!match.token) {
+      rememberMatch(null);
+      status("noMoreMatches");
+      return;
+    }
+    state.fullText = true;
+    await showPage(match.page, match.token, false);
+    rememberMatch({query, scope, page: match.page, token: match.token});
+  });
 }
 
 let currentFind = null;
@@ -1729,12 +1851,14 @@ async function runFind(append = false) {
     if (!scope) $("find-coverage").textContent = t("findCoverage", report);
     const key = !report.total ? "searchEmpty" : report.total > shown ? "wordSearchPartial" : "wordSearchFound";
     $("find-report").textContent = t(key, {count: report.total, shown});
+    if (report.total > 1) $("find-report").append(" ", t("nextMatchHint"));
     const numbers = new Map(state.book.pages.map((page, index) => [page.id, index]));
     $("find-results").append(...report.matches.map(match => {
       const row = el("li");
       const index = numbers.get(match.page);
       const result = button(t("pageShort", {number: index + 1}), () => {
         $("find-dialog").close();
+        rememberMatch({query, scope, page: match.page, token: match.token});
         gotoPage(index, match.token);
       });
       result.append(bidiText(el("bdi"), match.line));
@@ -1982,6 +2106,7 @@ function drawConfirmation(result) {
     const word = wordNode(update.id);
     if (word) paintWord(word, token, text.notes.some(note => note.token === token.id));
     const line = tokenLines.get(update.id);
+    if (word && line && changedText) wordDirection(word.parentElement, line);
     if (line?.by === "user") {
       lineNode(line.id)?.closest(".line")?.classList.toggle("added-line", line.tokens.every(item => item.by === "user"));
     }
@@ -2008,9 +2133,10 @@ async function changeWord(change) {
   try {
     const result = await call("edit", state.page, {...change, revision,
       visits: batch?.page === state.page ? [...batch.tokens] : []}, true);
-    drawConfirmation(result);
+    if (result.patch) drawConfirmation(result);
+    else drawPage(result);  // a book filter can change which marks are shown beyond the word that changed
     if (queuedVisits?.page === state.page && queuedVisits.revision === revision) {
-      queuedVisits.revision = result.patch.revision;
+      queuedVisits.revision = state.view.text.revision;
     }
   } catch (error) {
     if (error.reason === "stale_page") throw new Error("stale_choice");
@@ -2987,6 +3113,11 @@ function keyboard(event) {
     if (!state.busy) act(() => saveEditor(node.value));
     return;
   }
+  if (!state.busy && lastMatch && !event.shiftKey && shortcut(event, "g")) {
+    event.preventDefault();
+    nextMatch();
+    return;
+  }
   if (!state.busy && shortcut(event, "f")) {
     event.preventDefault();
     showFind();
@@ -3038,7 +3169,8 @@ function keyboard(event) {
   } else if (word && (key === "F4" || event.altKey && event.code === "KeyL")) {
     handler = () => act(() => openLine(lines().find(line => line.tokens.some(token => token.id === word.dataset.token)).id, true));
   } else if (word && ["ArrowRight", "ArrowLeft"].includes(key)) {
-    handler = () => stepWord(word, key === "ArrowLeft" ? 1 : -1);
+    const forward = word.parentElement.dir === "ltr" ? "ArrowRight" : "ArrowLeft";
+    handler = () => stepWord(word, key === forward ? 1 : -1);
   } else if ((word || line && editor?.mode === "line") && !event.altKey && !event.ctrlKey && !event.metaKey && key.length === 1 && key !== " ") {
     handler = () => {
       if (word && (editor?.mode !== "word" || editor.id !== word.dataset.token)) selectWord(word.dataset.token);
@@ -3087,6 +3219,7 @@ $("open-folder").onclick = () => chooseFile("folder");
 $("open-review").onclick = () => chooseFile("review");
 $("open-review-folder").onclick = () => chooseFile("review-folder");
 $("library").onclick = () => act(showLibrary);
+$("menu-next-match").onclick = nextMatch;
 $("edit-book-title").onclick = $("book-details").onclick = showBookDetails;
 $("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
 $("key-help").onclick = showKeyboardHelp;
@@ -3508,6 +3641,11 @@ $('page-print').onchange = () => act(async () => {
   if (state.page === page) drawPage(view);
 });
 $("find-book").onclick = showFind;
+$("unfinished").onclick = listUnfinished;
+$("with-notes").onclick = listNotes;
+$("find-dialog").addEventListener("close", () => {
+  if (!$("find-dialog").open) $("page-list").replaceChildren();
+});
 $("close-find").onclick = () => $("find-dialog").close();
 $("jump-form").onsubmit = event => {
   event.preventDefault();
@@ -3649,6 +3787,7 @@ function reviewFromStart() {
   selectWord(first.id, isUnread(first));
 }
 $("review-page").onclick = reviewFromStart;
+$("review-lost").onclick = reviewFromStart;
 $("show-full-text").onclick = () => showFullText(true);
 $("show-differences").onclick = () => showFullText(false);
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));

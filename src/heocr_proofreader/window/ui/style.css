@@ -505,6 +505,7 @@ button.difference-kind[aria-pressed=false] { color: var(--muted) }
 button.difference-kind .ico { width: 14px; height: 14px }
 .difference-picture { position: relative; overflow: hidden; height: 64px; max-width: 100%; direction: ltr; border: 1px solid var(--line-strong) }
 .difference-picture img { position: absolute; max-width: none; height: auto }
+#book-points { flex-wrap: wrap; margin-bottom: 10px }
 #differences-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px }
 .difference-card { padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; min-width: 0 }
 .difference-card.answered { border-color: var(--line); background: var(--surface) }

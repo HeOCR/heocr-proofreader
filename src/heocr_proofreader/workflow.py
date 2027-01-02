@@ -43,8 +43,11 @@ READY = 2.0  # seconds for which a reader's "ready" is remembered: the keychain 
 
 def _unseen(text: PageText | None) -> tuple:
     """The text without what changes when somebody only looks at it or takes their own step back."""
-    return ([replace(line, tokens=[replace(token, looked=False) for token in line.tokens]) for line in text.lines],
-            text.notes, text.pictures) if text else ()
+    if text is None:
+        return ()
+    lines = [replace(line, tokens=[replace(token, looked=False) for token in line.tokens]) for line in text.lines]
+    # Compare at the precision used on disk, including newly calculated boxes.
+    return dump(lines), dump(text.notes), dump(text.pictures)
 
 
 @dataclass
@@ -53,7 +56,7 @@ class _Recut:
 
     old: list[str]
     new: list[str]
-    texts: dict[str, tuple]  # the new pages as they were made (``Session._worked``)
+    texts: dict[str, tuple]  # text and reference as prepared, before another window can edit them
     steps: dict[str, dict]  # the old pages' own steps back
     pending: list[str]  # the second pass before
 
@@ -1804,10 +1807,12 @@ class Session:
             raise PartError("bad_change")  # never: but better no cut than a lost word
         steps = {name: {p: value[p] for p in old if p in value} for name in _STEPS for value in [getattr(self, name)]}
         pending = self._second_pass
+        # A different window may save immediately after replace_pages publishes the new ids.
+        prepared = [(_unseen(sheet.text), sheet.reference) for sheet in new]
         cut = self.store.replace_pages(old, new)
         ids = cut["new"]
         self._recuts.setdefault(source_index, []).append(
-            _Recut(old, ids, {p: self._worked(p) for p in ids}, steps, pending))
+            _Recut(old, ids, dict(zip(ids, prepared, strict=True)), steps, pending))
         if waiting := [p for p in pending if p in old]:  # still to check again: so are the new ones
             where = pending.index(waiting[0])
             rest = [p for p in pending if p not in old]
@@ -1827,10 +1832,10 @@ class Session:
             last = done[-1]
             if self.store.has_transcription() or not set(last.new) <= set(self.store.book().pages):
                 raise PartError("cut_changed")
-            for p, (size, text, reference) in last.texts.items():
-                self.store.sheet(p)  # from here on nobody changes it unseen
-                now_size, now_text, now_reference = self._worked(p)
-                if now_size != size and now_text != text or now_reference != reference:
+            for p, (text, reference) in last.texts.items():
+                sheet = self.store.sheet(p)  # put_back verifies this snapshot under the writer lock
+                # The page may have saved successfully even if appending its history failed.
+                if _unseen(sheet.text) != text or sheet.reference != reference:
                     raise PartError("cut_changed")
             try:
                 self.store.put_back(last.new, last.old)
@@ -1844,10 +1849,6 @@ class Session:
             for name, values in last.steps.items():  # the page's own steps back go on from here
                 getattr(self, name).update(values)
             return last.old
-
-    def _worked(self, page: str) -> tuple:
-        """What tells whether somebody worked on a page since."""
-        return self.store.log_size(page), _unseen(self.store.text(page)), self.store.reference(page)
 
     def _donate_again(self, old: list[str], new: list[str]) -> None:
         for page in old:

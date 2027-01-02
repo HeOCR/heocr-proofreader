@@ -283,3 +283,38 @@ def test_the_window_cuts_and_takes_it_back(session):
     view = api.call("show", R)
     assert view["undo"] and "undo_cut" not in view
     assert "מימין" not in [t["text"] for line in api.call("edit", R, {"do": "undo"})["text"]["lines"] for t in line["tokens"]]
+
+
+@pytest.mark.parametrize("during_publication", [True, False])
+def test_undo_protects_a_save_before_history_is_available(session, monkeypatch, during_publication):
+    from heocr_proofreader.store import Store
+
+    typed(session, R, 0, "מימין")
+    other = Store(session.store.folder)
+
+    def save(page):
+        text = other.text(page)
+        token = next(t for t in text.tokens() if t.text)
+        token.text, token.by = "אחרכך", "user"
+        other.save_text(text, {"do": "type", "token": token.id, "text": token.text})
+
+    if during_publication:
+        publish = session.store.replace_pages
+
+        def publish_and_edit(old, sheets):
+            result = publish(old, sheets)
+            save(result["new"][0])
+            return result
+
+        monkeypatch.setattr(session.store, "replace_pages", publish_and_edit)
+    whole, = session.set_split(0, None)
+    if not during_publication:
+        def full(*args, **kwargs):
+            raise OSError(28, "full")
+
+        monkeypatch.setattr(other, "_append", full)
+        with pytest.raises(OSError):
+            save(whole)
+    with pytest.raises(PartError, match="cut_changed"):
+        session.undo_split(whole)
+    assert "אחרכך" in words(session, whole)

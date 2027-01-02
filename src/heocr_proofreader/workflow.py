@@ -538,7 +538,7 @@ class Session:
                 for page, own in zip(pages, staying(rows, linked(rows))) if own}
 
     def split_words(self) -> list[dict]:
-        """The words that the end of a line cut, and that the Ben-Yehuda form leaves with a maqaf because nobody can tell. A word that the
+        """The words that the end of a line cut and that the Ben-Yehuda form may put together wrongly, as it writes them. A word that the
         person typed is as they want it."""
         pages = self.store.book().pages
         texts = [self._reviewed(page) for page in pages]

@@ -3279,7 +3279,7 @@ function showExportKind() {
   drawUnread();
 }
 
-// Words cut by the end of a line that the Ben-Yehuda form leaves with a maqaf, since nothing tells. Each opens its place.
+// Words cut by the end of a line that the Ben-Yehuda form may put together wrongly. Each opens its place.
 function drawSplitWords() {
   const kind = $("export-kind").value, pages = state.book.pages;
   const whole = kind === "typed" && state.reviewFile === "ben-yehuda";

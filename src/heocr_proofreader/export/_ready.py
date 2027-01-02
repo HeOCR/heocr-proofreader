@@ -132,16 +132,20 @@ def join(before: str, after: str, *, broken: bool | BookWords = False) -> str:
 
 
 def doubtful_split(before: str, after: str, book: BookWords) -> str | None:
-    """The word that ``join`` leaves with a maqaf where a line ends, when nothing tells that it has one: not the book, not a final
-    letter, and not two halves that are words and make none together."""
+    """The word cut by the end of a line, as ``join`` writes it, when that may be wrong. With a maqaf, when nothing tells that it has one:
+    not the book, not a final letter, and not two halves that are words and make none together. Whole, when it is not in the lexicon."""
     from heocr_proofreader.deciding._doubt import unpointed
 
     before, after = before.rstrip(), after.lstrip()
     tail = _TAIL.search(before)
-    if not tail or not after or not join(before, after, broken=book).startswith(before):
+    if not tail or not after:
         return None
     left, right = _core(tail.group(1)), re.split(f'[{_DASHES}]', _core(after.split(None, 1)[0]))[0]
-    if not all(re.fullmatch(f'[א-ת{_NIQQUD}"\'״׳]+', half) for half in (left, right)) or unpointed(left)[-1:] in 'םןץףך':
+    if not all(re.fullmatch(f'[א-ת{_NIQQUD}"\'״׳]+', half) for half in (left, right)):
+        return None
+    if not join(before, after, broken=book).startswith(before):
+        return None if known(left + right) else left + right
+    if unpointed(left)[-1:] in 'םןץףך':
         return None
     if book.broken(unpointed(left), unpointed(right)) is not None or known(left) and known(right) and not known(left + right):
         return None

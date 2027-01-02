@@ -51,10 +51,10 @@ def test_the_list_has_the_words_that_the_file_leaves_in_doubt(tmp_path, left, ri
     assert out in written(store, tmp_path / 'o.txt')
 
 
-@pytest.mark.parametrize('elsewhere', ['זלמנוביץ בא.', 'זלמ־נוביץ בא.'])
-def test_the_book_itself_can_tell(tmp_path, elsewhere):
+@pytest.mark.parametrize('elsewhere, doubt', [('זלמנוביץ בא.', ['זלמנוביץ']), ('זלמ־נוביץ בא.', [])])
+def test_a_word_joined_by_the_book_alone_is_listed(tmp_path, elsewhere, doubt):
     store = book(tmp_path / 'b', [line('a', 'הם ראו את זלמ-'), line('b', 'נוביץ מרחוק.'), line('c', elsewhere, paragraph=2)])
-    assert listed(store) == [] and written(store, tmp_path / 'o.txt').count(elsewhere.split()[0]) == 2
+    assert [word['text'] for word in listed(store)] == doubt and written(store, tmp_path / 'o.txt').count(elsewhere.split()[0]) == 2
 
 
 def test_what_the_person_typed_and_what_is_not_joined_are_not_in_the_list(tmp_path):

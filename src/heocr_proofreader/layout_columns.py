@@ -14,10 +14,12 @@ def crosses_columns(boxes, bands):
         return False
     pairs = []
     for left, top, right, bottom in bands:
-        # A column's first letters can stand in the margin, outside the measured row.
+        # A piece a little past the row's ends counts, and so does a wider one whose first
+        # letters stand further out in the margin.
         row = [(i, a, c) for i, (a, b, c, d) in enumerate(boxes)
                if top <= (b + d) / 2 <= bottom and c - a >= .12
-               and min(c, right) - max(a, left) >= .8 * (c - a)]
+               and (a >= left - .03 and c <= right + .03
+                    or min(c, right) - max(a, left) >= .8 * (c - a))]
         if len(row) >= 2:
             i, start, _ = max(row, key=lambda part: part[2])
             j, _, end = min(row, key=lambda part: part[1])

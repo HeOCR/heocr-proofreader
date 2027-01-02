@@ -212,3 +212,18 @@ def test_one_column_with_a_hanging_first_letter_is_not_two_columns():
     lines.sort(key=lambda line: (line.box[1], -line.box[2]))
     bands = [(.12, line.box[1], .92, line.box[3]) for line in lines[::2]]
     assert not crosses_columns([line.box for line in lines], bands)
+
+
+def test_a_narrow_column_a_little_past_the_row_still_counts_as_a_column():
+    # Short columns only a little wider than the minimum, whose left ends stand just past the row.
+    lines = []
+    for i in range(5):
+        y = .10 + .03 * i
+        lines.append(row('מגדל עומד כאן', .70, y, .84))
+    for i in range(5):
+        y = .10 + .03 * i
+        lines.append(row('חצר עומדת שם', .50, y, .64))
+    lines += [row('מן השביל רואים את הרחוב ואת הגינה', .25, .30 + .03 * i, .92) for i in range(8)]
+    bands = [(.53, .10 + .03 * i, .92, .121 + .03 * i) for i in range(5)] + [line.box for line in lines[10:]]
+    assert all((line.box[2] - line.box[0]) * .8 > min(line.box[2], .92) - max(line.box[0], .53) for line in lines[5:10])
+    assert crosses_columns([line.box for line in lines], bands)

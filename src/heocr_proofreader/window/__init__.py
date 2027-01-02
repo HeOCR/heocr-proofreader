@@ -25,6 +25,7 @@ from heocr_proofreader.settings import CONSENT_VERSION, Settings, app_folder
 from heocr_proofreader.store import Store, now
 from heocr_proofreader.workflow import UNDO, Session, set_consent
 
+from . import handwriting
 from .credits import catalog
 from .failure import describe
 from .search import BookSearch
@@ -77,7 +78,7 @@ def page_html(bridge: str = "") -> str:
 
     strings = json.dumps(_strings(), ensure_ascii=True).replace("<", "\\u003c")
     info = json.dumps(dict(report.details(), address=report.EMAIL)).replace("<", "\\u003c")
-    script = f"{bridge}\nconst REPORT_INFO = {info};\nconst STRINGS = {strings};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('pictures.js')}\n{read('differences.js')}\n{read('proofreader.js')}\n{read('credits.js')}"
+    script = f"{bridge}\nconst REPORT_INFO = {info};\nconst STRINGS = {strings};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('pictures.js')}\n{read('differences.js')}\n{read('proofreader.js')}\n{read('credits.js')}\n{read('handwriting.js')}"
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
 
     def font_url(match: re.Match[str]) -> str:
@@ -159,6 +160,7 @@ class Api:
         self._generation = 0
         self._pending: dict[tuple, dict] = {}
         self._position_file = position_file or app_folder() / "window-positions.json"
+        self._hand: handwriting.Hand | None = None
         self._book_id: str | None = None
         self._opened_at = ""
         self._last_export: Path | None = None
@@ -185,6 +187,7 @@ class Api:
                     self._changed_transcripts.add(data["page"])
 
     def _stop(self) -> None:
+        self._hand = None
         self._book_id = self._shown_page = self._last_export = None
         self._preview = None
         self._page_ids = ()
@@ -210,6 +213,9 @@ class Api:
         book["folder"] = getattr(getattr(store, "folder", None), "name", "")  # the library's name for this book: to open it again from the library
         self._set_window_title(book.get("title"))
         self._book_id = book["id"]
+        if adapter := handwriting.engine():
+            self._hand = handwriting.Hand(store, self._book_id, app_folder(), adapter)
+            book["hand"] = dict(key=self._hand.key, mode=self._hand.mode, saved=self._hand.update.is_file())
         self._opened_at = now()
         self._page_ids = tuple(page["id"] for page in book["pages"])
         saved = self._positions.get(self._book_id)
@@ -230,6 +236,16 @@ class Api:
             page = next((page for page in pages if page["id"] in pending or page["state"] != "done"), pages[0] if pages else None)
             book["position"] = {"page": page["id"], "token": None} if page else None
         return book
+
+    def hand_reading(self, key: str, action: str, value=None) -> dict:
+        hand = self._hand
+        if hand is None or key != hand.key or action not in (
+                "watch", "check", "dismiss", "review", "compare", "discard", "use", "hints", "standard", "active", "forget"):
+            return {"error": "bad_change"}
+        if action == "hints" and (not isinstance(value, str) or value != self._shown_page):
+            return {"error": "bad_change"}
+        result = hand.run(action, value)
+        return result if hand is self._hand else {"error": "bad_change"}
 
     def _set_window_title(self, book_title: str | None = None) -> None:
         window = self._window

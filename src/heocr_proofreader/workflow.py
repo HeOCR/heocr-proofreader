@@ -19,10 +19,11 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
-from heocr_proofreader import editing, imported, pictures, typed_pages, typed_word, typed_words
+from heocr_proofreader import editing, imported, pictures, recut, typed_pages, typed_word, typed_words
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
+from heocr_proofreader.intake import corrected
 from heocr_proofreader.model import Book, Page, PageText, Reading, Token, Weights, dump, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Progress, Reader
 from heocr_proofreader.settings import CONSENT_VERSION, Settings
@@ -33,7 +34,26 @@ RETRY = 5  # seconds before a reader looks again after a file could not be read 
 PAID_AT_ONCE = 3
 UNDO = 100
 PASTED = "gemini-pasted"
+_STEPS = ("_undo", "_undo_votes", "_undo_revision", "_redo", "_redo_revision")  # a page's steps back, in ``Session``
 READY = 2.0  # seconds for which a reader's "ready" is remembered: the keychain isn't asked for every page
+
+
+def _unseen(text: PageText | None) -> tuple:
+    """The text without what changes when somebody only looks at it or takes their own step back."""
+    return ([replace(line, tokens=[replace(token, looked=False) for token in line.tokens]) for line in text.lines],
+            text.notes, text.pictures) if text else ()
+
+
+@dataclass
+class _Recut:
+    """A cut of pages somebody had worked on, or their joining."""
+
+    old: list[str]
+    new: list[str]
+    away: Path  # the old pages' folders
+    texts: dict[str, tuple]  # the new pages as they were made: the size of the log, and the text
+    steps: dict[str, dict]  # the old pages' own steps back
+    pending: list[str]  # the second pass before
 
 
 @dataclass
@@ -255,6 +275,7 @@ class Session:
         self.keep_unpointed = False
         self._counts: dict[str, tuple] = {}  # what each page has to check, and what that was counted from
         self._exports: list[_ReviewExport] = []  # files being made that have not taken all their pages yet
+        self._recuts: dict[int, list[_Recut]] = {}  # source page -> its cuts that kept somebody's work, to take back
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
         self._scans = threading.RLock()  # scans are made, and pages cut, one at a time
         self._ready: dict[str, tuple[float, str]] = {}
@@ -477,6 +498,8 @@ class Session:
             rendered["second_pass"] = self._second_pass
         if blank:
             details["state"] = "ready"
+        if self._recuts.get(record.source_index):
+            rendered["undo_cut"] = True
         return {"page": details, "blank": blank, **rendered,
                 "reader_family_count": text.reader_family_count if text else 0, "compared": bool(text and imported.compared(text)),
                 "comparison_lost": bool(text and imported.lost_place(text)),
@@ -1546,19 +1569,93 @@ class Session:
             self._weight_generation += 1
 
     def set_split(self, source_index: int, at: float | None, rotation: int | None = None) -> list[str]:
-        """Cut a source page again. Readings of the old cut that are being made now are thrown away when they come."""
+        """Cut a source page again. Readings of the old cut that are being made now are thrown away when they come. A page that was
+        worked on keeps its work: its halves share it by its place on the scan (``recut.py``), and ``undo_split`` takes the cut back."""
         with self._scans, self._wake:
             old = [p for p in self.store.book().pages if self.store.page(p).source_index == source_index]
-            pages = self.parts.intake.set_split(self.store, source_index, at, rotation)
-            self._repeat_sources = None
-            self._related_sources.clear()
-            for page in {*old, *pages}:
-                self._cut[page] = self._cut.get(page, 0) + 1
-                self._clear_undo(page)
-                self._revotes.pop(page, None)
-                self._tried = {t for t in self._tried if t[0] != page}
-            self._wake.notify_all()
-            return pages
+            pages = [self.store.page(p) for p in old]
+            if any(p.state in ("open", "done") or corrected(self.store, p.id) for p in pages):
+                return self._share(source_index, pages, at, rotation)
+            new = self.parts.intake.set_split(self.store, source_index, at, rotation)
+            self._recuts.pop(source_index, None)
+            self._pages_replaced(old, new)
+            return new
+
+    def _share(self, source_index: int, pages: list[Page], at: float | None, rotation: int | None) -> list[str]:
+        old = [p.id for p in pages]
+        if at is not None and not 0 < at < 1:
+            raise ValueError("invalid split")
+        if rotation is not None and rotation != pages[0].rotation:
+            raise PartError("cut_turn")
+        if at == next((p.crop[0] for p in pages if p.side == "right"), None):
+            return old
+        if self.store.has_transcription():
+            raise PartError("cut_typed")  # the typed file knows its words by their page
+        if any(self.store.has_other_text(p) for p in old):
+            raise PartError("cut_other_text")
+        sheets = [self.store.sheet(p) for p in old]
+        if any(s.text is None and not any(r.status == "empty" for r in s.readings.values()) for s in sheets):
+            raise PartError("not_read_yet")  # a page without its text would stay without it
+        new = recut.again(sheets, at)
+        if recut.words(new) != recut.words(sheets):
+            raise PartError("bad_change")  # never: but better no cut than a lost word
+        steps = {name: {p: value[p] for p in old if p in value} for name in _STEPS for value in [getattr(self, name)]}
+        pending = self._second_pass
+        away = self.store.replace_pages(old, new)
+        ids = [s.page.id for s in new]
+        self._recuts.setdefault(source_index, []).append(
+            _Recut(old, ids, away, {p: (self.store.log_size(p), _unseen(self.store.text(p))) for p in ids}, steps, pending))
+        if waiting := [p for p in pending if p in old]:  # still to check again: so are the new ones
+            where = pending.index(waiting[0])
+            rest = [p for p in pending if p not in old]
+            self._save_pass(rest[:where] + ids + rest[where:])
+        self._donate_again(old, ids)
+        self._pages_replaced(old, ids)
+        return ids
+
+    def undo_split(self, page: str) -> list[str]:
+        """Take back the last cut or join of a page somebody had worked on: the pages are as they were before it. Returns them.
+        PartError("cut_changed") when one of the new pages was worked on since: joining them keeps that work."""
+        with self._scans, self._wake:
+            source = self.store.page(page).source_index
+            done = self._recuts.get(source)
+            if not done:
+                raise PartError("bad_change")
+            last = done[-1]
+            if any(p not in self.store.book().pages or self.store.log_size(p) != size and _unseen(self.store.text(p)) != text
+                   for p, (size, text) in last.texts.items()):
+                raise PartError("cut_changed")
+            self.store.put_back(last.new, last.old, last.away)
+            done.pop()
+            if self._second_pass != last.pending:
+                self._save_pass([p for p in last.pending if p in last.old or p in self._second_pass])
+            self._donate_again(last.new, last.old)
+            self._pages_replaced(last.new, last.old)
+            for name, values in last.steps.items():  # the page's own steps back go on from here
+                getattr(self, name).update(values)
+            return last.old
+
+    def _donate_again(self, old: list[str], new: list[str]) -> None:
+        for page in old:
+            self.parts.donation.page_reopened(self.store, page)
+        for page in new:
+            if self.store.page(page).state == "done":
+                try:
+                    self.parts.intake.prepare_scan(self.store, page)
+                    self.parts.donation.page_done(self.store, page, self.settings)
+                except (PartError, OSError, ValueError):
+                    traceback.print_exc()  # the cut is made; the page waits in the list of finished pages not sent
+
+    def _pages_replaced(self, old: list[str], new: list[str]) -> None:
+        self._repeat_sources = None
+        self._related_sources.clear()
+        for page in {*old, *new}:
+            self._cut[page] = self._cut.get(page, 0) + 1
+            self._clear_undo(page)
+            self._revotes.pop(page, None)
+            self._counts.pop(page, None)
+            self._tried = {t for t in self._tried if t[0] != page}
+        self._wake.notify_all()
 
     def export(self, target: str | Path, *, preserve_lines: bool = False, preset: str = 'layout', pictures: str = 'mark',
                pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None) -> dict:

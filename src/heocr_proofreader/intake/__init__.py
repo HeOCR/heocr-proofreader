@@ -249,7 +249,7 @@ def prepare_scan(store: Store, page: str) -> Path:
     return scan
 
 
-def _corrected(store: Store, page: str) -> bool:
+def corrected(store: Store, page: str) -> bool:
     """The page's text has a person's work in it, also when the disk was too full to save the page's state after it."""
     text = store.text(page)
     return store.changed(page) or text is not None and bool(
@@ -262,7 +262,7 @@ def set_split(store: Store, source_index: int, at: float | None, rotation: int |
     number = f'p{source_index + 1:04}'
     old = [p for p in book.pages if p in (number, number + 'r', number + 'l')]
     pages = [store.page(p) for p in old]
-    if any(p.state in ('open', 'done') or _corrected(store, p.id) for p in pages):
+    if any(p.state in ('open', 'done') or corrected(store, p.id) for p in pages):
         raise PartError('page_open')
     turn = rotation if rotation is not None else pages[0].rotation if pages else 0
     if turn not in (0, 90, 180, 270) or (at is not None and not 0 < at < 1):

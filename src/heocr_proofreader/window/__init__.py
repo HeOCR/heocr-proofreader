@@ -33,7 +33,7 @@ from .word import read_word
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "related_word", "looked",
-    "set_book", "set_page_print", "replace_words", "set_split", "read_all", "read_again", "paste", "completion", "history",
+    "set_book", "set_page_print", "replace_words", "set_split", "keep_whole", "read_all", "read_again", "paste", "completion", "history",
     "reference_diff", "keep_text", "found_pictures", "start_second_pass", "review_again",
 }
 REFERENCE_MAX_BYTES = 32 * 1024 * 1024
@@ -76,8 +76,9 @@ def page_html(bridge: str = "") -> str:
         return (UI / name).read_text(encoding="utf-8")
 
     strings = json.dumps(_strings(), ensure_ascii=True).replace("<", "\\u003c")
+    topics = json.dumps(json.loads(read("help.json")), ensure_ascii=True).replace("<", "\\u003c")
     info = json.dumps(dict(report.details(), address=report.EMAIL)).replace("<", "\\u003c")
-    script = f"{bridge}\nconst REPORT_INFO = {info};\nconst STRINGS = {strings};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('pictures.js')}\n{read('differences.js')}\n{read('proofreader.js')}\n{read('credits.js')}"
+    script = f"{bridge}\nconst REPORT_INFO = {info};\nconst STRINGS = {strings};\nconst HELP = {topics};\nconst APP_VERSION = {json.dumps(__version__)};\n{read('reader-notice.js')}\n{read('band.js')}\n{read('pictures.js')}\n{read('differences.js')}\n{read('proofreader.js')}\n{read('credits.js')}\n{read('help.js')}"
     digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode("ascii")
 
     def font_url(match: re.Match[str]) -> str:

@@ -260,6 +260,7 @@ function updatePageStatus(view) {
   splitLabel.dataset.t = twoPages ? "splitTwoPages" : "splitScan";
   splitLabel.textContent = t(splitLabel.dataset.t);
   $("split").classList.toggle("suggested", twoPages);
+  $("two-pages").hidden = !twoPages;
   drawReviewStatus();
   const index = state.book.pages.findIndex(page => page.id === state.page);
   if (index >= 0) state.book.pages[index] = {...view.page, strong, soft, compared: view.compared, reader_family_count: families};
@@ -1279,6 +1280,15 @@ async function setCut(at, rotate = false) {
   await showPage(ids[0]);
   if (rotate) await drawSpread();
   else $("split-dialog").close();
+}
+
+// "This is one page": a scan that is whole already keeps its reading and its draft, and is not asked about again.
+async function keepWhole() {
+  if (state.view.page.side !== "whole") await setCut(null);
+  await call("keep_whole", state.page);
+  state.view.page.one_page = true;
+  updatePageStatus(state.view);
+  $("split-dialog").close();
 }
 
 function costLabel(amount) {
@@ -3218,7 +3228,6 @@ $("library").onclick = () => act(showLibrary);
 $("menu-next-match").onclick = nextMatch;
 $("edit-book-title").onclick = $("book-details").onclick = showBookDetails;
 $("readers").onclick = $("menu-readers").onclick = () => act(showReaders);
-$("key-help").onclick = showKeyboardHelp;
 $("guide-open").onclick = () => act(() => request("open_updates", "guide"));
 $("close-key-help").onclick = $("close-key-help-footer").onclick = () => $("keyboard-dialog").close();
 $("start-second-pass").onclick = $("menu-second-pass").onclick = () => act(startSecondPass);
@@ -3694,7 +3703,9 @@ $("split").onclick = () => act(showSplit);
 $("cancel-split").onclick = () => $("split-dialog").close();
 $("cut-slider").oninput = updateCut;
 $("turn").onclick = () => act(() => setCut(sourcePages().find(page => page.side === "left")?.crop[2] ?? null, true));
-$("keep-whole").onclick = () => act(() => setCut(null));
+$("keep-whole").onclick = () => act(keepWhole);
+$("two-pages-cut").onclick = () => act(showSplit);
+$("two-pages-one").onclick = () => act(keepWhole);
 $("apply-cut").onclick = () => act(() => setCut(Number($("cut-slider").value) / 100));
 const sourceScan = $("source-scan");
 function dragCut(event) {

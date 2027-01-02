@@ -39,6 +39,7 @@ const page = {side: "whole", width: 2900, height: 2260, state: "ready"};
 assert.equal(mayBeTwoPages(page), true);
 assert.equal(mayBeTwoPages({...page, width: 1600}), false);
 assert.equal(mayBeTwoPages({...page, side: "right"}), false);
+assert.equal(mayBeTwoPages({...page, one_page: true}), false);
 assert.equal(mayBeTwoPages({...page, width: 0, height: 0}), false);
 for (const state of ["open", "done"]) assert.equal(mayBeTwoPages({...page, state}), false);
 """

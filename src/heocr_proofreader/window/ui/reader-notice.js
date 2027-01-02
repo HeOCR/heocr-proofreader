@@ -43,7 +43,7 @@ function readerStage(progress) {
   return {key: key ?? "readerBusy", values: {}, full: null};
 }
 
-// A scan as wide as an open book that was kept whole. Only while it can still be cut: not after somebody worked on its text.
+// A scan as wide as an open book that nobody said is one page. Only while it can still be cut: not after somebody worked on its text.
 function mayBeTwoPages(page) {
-  return page.side === "whole" && page.height > 0 && page.width / page.height >= 1.18 && !["open", "done"].includes(page.state);
+  return page.side === "whole" && !page.one_page && page.height > 0 && page.width / page.height >= 1.18 && !["open", "done"].includes(page.state);
 }

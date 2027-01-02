@@ -1560,6 +1560,11 @@ class Session:
             self._wake.notify_all()
             return pages
 
+    def keep_whole(self, page: str) -> None:
+        """This wide scan is one page: the window does not ask about it again. What was read stays."""
+        with self._lock:
+            self.store.change_page(page, one_page=True)
+
     def export(self, target: str | Path, *, preserve_lines: bool = False, preset: str = 'layout', pictures: str = 'mark',
                pages: tuple[int, int] | None = None, progress: Callable[[float], None] | None = None) -> dict:
         """``pictures``: at their places in a Ben-Yehuda file a "mark", the "picture" cut from the scan, or "none"."""

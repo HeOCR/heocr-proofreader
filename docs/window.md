@@ -71,7 +71,9 @@ For other books, Save as Word shows the number of unfinished pages and remaining
 
 From the transcription, press **Ctrl/Cmd+Enter** to mark the page as read. Save an open correction first.
 
-Open **Keyboard shortcuts** in the book menu for the shortcuts and the number associated with each line kind. In the Hebrew interface it is called **עזרה וקיצורי מקשים**, and starts with a button that opens the guide with pictures on heocr.org in the browser. When all pages are done, the book completion dialog shows the completed pages and the donations recorded on this computer. After saving a Word document, **Show in folder** reveals the file.
+Open **Help and keyboard shortcuts** in the book menu for short help topics with a search field, the shortcuts, and the number associated with each line kind. It works offline. In the Hebrew interface a button also opens the guide with pictures on heocr.org in the browser. The topics are in `window/ui/help.json`, in both languages. A button is named there by its key in `strings.json`, as `{applyCut}`: when its label changes, the help changes with it, and when the button is gone, `tests/window/test_help.py` fails. An element with `data-help="two-pages"` opens the help at that topic.
+
+A scan as wide as an open book that was not cut says so above the page until someone cuts it, presses **This is one page**, or corrects its text. When all pages are done, the book completion dialog shows the completed pages and the donations recorded on this computer. After saving a Word document, **Show in folder** reveals the file.
 
 A long book takes a while to save. The file has each page as it was when the saving began. Meanwhile every button works, and the
 export dialog can be closed; a line at the bottom then says where the file was saved. One file is saved at a time. The dialog

@@ -1,0 +1,27 @@
+[
+  {
+    "id": "two-pages",
+    "he": {
+      "title": "שני עמודים בסריקה אחת",
+      "find": "חיתוך לחתוך כפולה פתוח רחב חצי סיבוב",
+      "lead": "חותכים לפני שמתחילים לתקן. אחרי התיקון הראשון בעמוד אי אפשר לשנות את החיתוך שלו.",
+      "steps": [
+        "לוחצים על „{twoPagesCut}” בהודעה שמעל העמוד. אין הודעה? לוחצים על „{splitScan}” מעל הסריקה.",
+        "גוררים את הקו אל הרווח שבין שני העמודים.",
+        "לוחצים על „{applyCut}”. העמוד הימני בא ראשון והשמאלי אחריו, והתוכנה קוראת כל אחד מהם לחוד."
+      ],
+      "more": "הסריקה שוכבת על הצד? לוחצים קודם על „{turn}”. זה עמוד אחד רחב? לוחצים על „{keepWhole}”."
+    },
+    "en": {
+      "title": "Two pages in one scan",
+      "find": "cut split spread double open wide half rotate",
+      "lead": "Cut before you start correcting. After the first correction on a page, its cut can no longer be changed.",
+      "steps": [
+        "Press “{twoPagesCut}” in the message above the page. No message? Press “{splitScan}” above the scan.",
+        "Drag the line to the gap between the two pages.",
+        "Press “{applyCut}”. The right page comes first and the left one after it, and each is read separately."
+      ],
+      "more": "Is the scan lying on its side? Press “{turn}” first. Is it one wide page? Press “{keepWhole}”."
+    }
+  }
+]

@@ -5,4 +5,4 @@ import os
 # Newer ONNX Runtime builds start telemetry at import, before the Windows API call.
 os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
-__version__ = "0.1.0-beta.49"
+__version__ = "0.1.0-beta.50"

@@ -759,6 +759,7 @@ async function openBook(book, fresh = false) {
   state.book = book;
   state.savedPage = state.savedMoment = null;
   state.laying = null;
+  state.typedLoading = book.review?.state === "reading" ? {step: 0, done: 0, total: book.review.pages} : null;
   state.fullText = Boolean(book.second_pass?.length);
   state.otherWord = null;
   state.overCap.clear();
@@ -787,20 +788,76 @@ async function startReview() {
   state.startReview = false;
   if (state.page !== state.book.pages[0].id || state.selected || state.editor || state.fullText ||
       document.querySelector("dialog[open]") || state.book.typed_match?.look) return;
-  const first = state.book.pages.find(page => page.compared && page.strong + page.soft);
+  const compared = state.book.pages.filter(page => page.compared);  // a cover or a blank page before the text has nothing to compare
+  const first = compared.find(page => page.strong + page.soft) ?? compared[0];
   if (first && first.id !== state.page) await showPage(first.id);
   else if (differencesShown()) startDifferences();
 }
 
+// Until the typed file lies over the pages, the text side says what is happening and how far it is. What was read from the scan so
+// far is not shown there: it is easily taken for the typed text. The steps only go forward.
+const TYPED_STEPS = ["typedStepRead", "typedStepMatch", "typedStepMark"];
+
+function typedStep(before, review, laying) {
+  const reading = !laying && review.read < review.pages;
+  const found = reading ? {step: 0, done: review.read, total: review.pages}
+    : laying?.pages ? {step: 2, done: laying.read, total: laying.pages} : {step: 1, done: 0, total: 0};
+  if (found.step < before.step) return before;
+  return found.step === before.step && found.total === before.total && found.done < before.done ? before : found;
+}
+
+function drawTypedLoading() {
+  const review = state.book?.review;
+  if (state.typedLoading && review?.state === "reading") state.typedLoading = typedStep(state.typedLoading, review, state.laying);
+  if (!review || review.state === "failed") state.typedLoading = null;
+  const now = state.typedLoading;
+  document.body.classList.toggle("typed-loading", Boolean(now));
+  $("typed-loading").hidden = !now;
+  if (!now) return;
+  $("typed-loading-steps").replaceChildren(...TYPED_STEPS.map((name, step) => {
+    const row = el("li", "", step === now.step ? "now" : "");
+    row.append(icon(step < now.step ? "check" : step === now.step ? "spinner" : "info"), el("span", t(name)));
+    if (step !== now.step) return row;
+    const counted = now.done > 0;
+    if (now.total) row.append(el("span", t("typedStepPages", now), "quiet"));
+    const bar = el("div", "", "reader-progress");
+    bar.classList.toggle("uncounted", !counted);
+    bar.setAttribute("role", "progressbar");
+    bar.setAttribute("aria-label", t(name));
+    if (counted) {
+      bar.setAttribute("aria-valuemin", "0");
+      bar.setAttribute("aria-valuemax", now.total);
+      bar.setAttribute("aria-valuenow", now.done);
+    }
+    const full = el("i");
+    if (counted) full.style.inlineSize = `${100 * now.done / now.total}%`;
+    bar.append(full);
+    row.append(bar);
+    return row;
+  }));
+  const said = t(TYPED_STEPS[now.step]);  // a screen reader hears of each step once, not of every page
+  if ($("typed-loading-now").textContent !== said) $("typed-loading-now").textContent = said;
+}
+
+// The comparison is on the page: the text side can show it.
+function endTypedLoading() {
+  if (!state.typedLoading || state.book?.review?.state !== "laid") return;
+  state.typedLoading = null;
+  drawReviewBanner();
+  if (differencesShown() && !state.selected) startDifferences();
+  else focusText();
+}
+
 // A book opened for review says what the typed file is doing: waiting for the pages to be read, laid over, or not laid.
 function drawReviewBanner() {
+  drawTypedLoading();
   const review = state.book?.review;
   const banner = $("review-banner");
   $("transcription-file").disabled = Boolean(state.laying);
   const match = state.book?.typed_match;
   $("menu-typed-pages").hidden = !match || Boolean(match.waits);
   const waits = match?.waits;
-  banner.hidden = !review && !state.laying && !match?.look && !waits;
+  banner.hidden = Boolean(state.typedLoading) || !review && !state.laying && !match?.look && !waits;
   if (state.laying) {
     for (const place of [banner, $("transcription-progress")])
       showMessage(place, state.laying.pages ? "typedLaying" : "typedMatching", state.laying);
@@ -2010,6 +2067,7 @@ function settledEmpty(token) {
 }
 
 function selectWord(id, showEditor = true, remember = true) {
+  if (state.typedLoading) return;  // the text it stands in is not shown
   if (differencesShown()) {
     selectDifference(id, remember);
     return;
@@ -2196,6 +2254,7 @@ async function advanceAfterWord(change) {
 }
 
 async function moveNext(confirm) {
+  if (state.typedLoading) return;
   if (differencesShown()) {
     await nextDifference();
     return;
@@ -2686,6 +2745,7 @@ function drawSavedPage() {
 }
 
 async function finishPage(confirmed = false, blank = false) {
+  if (state.typedLoading) return;
   if (state.book.second_pass?.length && differencesShown()) return;
   await saveVisits(takeVisits());
   const input = $(otherWordUnsaved() ? "difference-input" : "editor-input");
@@ -4087,6 +4147,7 @@ async function poll() {
           drawPage(view);
           state.refresh = false;
           if (state.startReview && state.book.review?.state === "laid") await act(startReview);
+          endTypedLoading();
         }
       }
       // A reopened book initially has unknown counts. In comparison view fill them in small batches,

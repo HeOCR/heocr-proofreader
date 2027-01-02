@@ -98,6 +98,9 @@ The scan can be a PDF, a choice of image files, or a folder of images (in the or
    `transcription/review.json`); the book is read whole, and once every page has a reading the typed file is laid over it
    (also when the book is opened again after the app was closed). A banner says which of the three it is: reading, laid
    over, or could not be laid over (then the menu's import still works).
+   Until it lies over the pages, the text side shows three steps with their page counts (reading the scan, finding the typed
+   text of each page, marking the differences) and not what was read: our own reading is easily taken for the typed text.
+   Then the first page with a difference opens, or the first page that has typed text. Whoever leafed elsewhere stays there.
    A page whose image was read is then shown by a list of its differences beside the scan (`window/ui/differences.js`), each
    with three answers: correct by the scan, the file is right, other. "Show the full text" brings the page's text and its word
    editor. After a page's last difference the main button goes to the next page that has any, and then to the export. A page

@@ -497,6 +497,21 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 /* Full-page sign-off lives with the full text. The explicit keyboard shortcut stays available. */
 .differences-only :is(#done, #done-count, #place-track, #page-print, .stats-bar, #mark-pictures, #split, #text-pane > .pane-bar,
   #reader-status, #review-lost, #bulk-kinds) { display: none }
+/* A typed file is being compared with the scan: what was read so far is not what the person opened. */
+.typed-loading :is(#text, #text-pane > .pane-bar, .stats-bar, #mark-pictures, #split, #page-print, #place-track, #marks, #next, #done,
+  #done-count, #undo, #redo, #note, #bulk-kinds, #first-line, #reader-status) { display: none }
+#typed-loading { flex: 1; min-height: 0; overflow: auto; padding: 28px 24px }
+#typed-loading:focus { outline: none }
+html[dir=rtl] #typed-loading { direction: rtl }
+html[dir=ltr] #typed-loading { direction: ltr }
+#typed-loading h2 { font-size: 17px; margin-bottom: 12px }
+#typed-loading-steps { list-style: none; margin: 0 0 14px; padding: 0 }
+#typed-loading-steps li { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-height: 40px; padding-block: 9px; font-size: 14px;
+  border-block-end: 1px solid var(--line) }
+#typed-loading-steps li:not(.now) { color: var(--muted) }
+#typed-loading-steps .now { font-weight: 700 }
+#typed-loading-steps .quiet { font-weight: 400; font-variant-numeric: tabular-nums }
+#typed-loading-steps .ico { width: 17px; height: 17px }
 .differences-only #next { display: inline-flex; align-items: center; gap: 6px }
 .differences-only #marks { white-space: normal; text-align: center }
 #copy-hint { display: flex; align-items: center; gap: 10px; padding: 8px 16px; font-size: 14px }

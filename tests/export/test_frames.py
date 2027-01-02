@@ -444,3 +444,35 @@ def test_doubt_makes_no_frame_of_rows_on_different_sides(tmp_path, kind):
             lines[i].kind = 'heading'
     image.save(path)
     assert _frames.find(path, lines, [], []) == []
+
+
+@pytest.mark.parametrize('layout', ['center', 'mixed'])
+def test_printed_frame_keeps_settled_letters_and_styles_on_their_words(tmp_path, monkeypatch, layout):
+    from heocr_proofreader.export import _emphasis
+
+    if layout == 'mixed':
+        store, lines, inside = saved(tmp_path)
+        first, second = lines[5:7]
+    else:
+        store = Store.create(tmp_path, 'ספר העננים')
+        store.change_book(pages=['p1'])
+        store.save_page(Page('p1', state='done'))
+        first, second = row(1, .35, .65), row(2, .38, .62)
+        lines, inside = [row(-5, .1, .9), first, second, row(6, .1, .9)], [1, 2]
+        scan(store.scan('p1'))
+    first.tokens = [Token('a', 'ויטמיןB', by='user'), Token('b', 'שמש')]
+    second.tokens = [Token('d', 'ענןא', by='user', sup=[[3, 4]]), Token('e', 'אפור')]
+    store.save_text(PageText('p1', lines))
+    # Supply the measured bold word. The exporter still detects the frame and matches styles to words.
+    monkeypatch.setattr(_emphasis, 'styles', lambda scan, lines: {'b': (True, False)})
+    target = tmp_path / 'framed.docx'
+    export_docx(store, target, preset='ben-yehuda')
+    with ZipFile(target) as archive:
+        doc = ET.fromstring(archive.read('word/document.xml'))
+    cell, = doc.iter(W + 'tc')
+    paragraphs = cell.findall(W + 'p')
+    assert ' '.join(''.join(p.itertext()) for p in paragraphs).replace('\u200f', '') == ' '.join(lines[i].text for i in inside)
+    runs = [r for p in paragraphs if 'שמש' in ''.join(p.itertext()) or 'ענןא' in ''.join(p.itertext()) for r in p.iter(W + 'r')]
+    assert ''.join(r.findtext(W + 't') or '' for r in runs if r.find(f'{W}rPr/{W}b') is not None) == 'שמש'
+    raised = f"{W}rPr/{W}vertAlign[@{W}val='superscript']"
+    assert ''.join(r.findtext(W + 't') or '' for r in runs if r.find(raised) is not None) == 'א'

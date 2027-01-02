@@ -33,6 +33,7 @@ from xml.sax.saxutils import escape
 
 from heocr_proofreader import marks as typed
 from heocr_proofreader.deciding._margin import folio_value
+from heocr_proofreader.framed import Part, Piece
 from heocr_proofreader.imported import strong_places
 from heocr_proofreader.model import another_block
 from heocr_proofreader.parts import PartError
@@ -464,21 +465,18 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
         if row in in_frame:
             place(row)
             rows, alignment = in_frame[row]
-            if not isinstance(alignment, str):
-                blocks.append(frame_block(rows, alignment))
-                previous = None
-                continue
-            paragraphs = []
-            for i in rows:
-                words = text_of(i, lines[i])
-                # Every justified row but the last is full, so they are one paragraph, also where the reader took each for its own.
-                if paragraphs and alignment != 'center' and lines[i].starts is not True and (
-                        alignment == 'both' or lines[i].paragraph == lines[i - 1].paragraph):
-                    paragraphs[-1] = _ready.join(paragraphs[-1], words, broken=book)
-                else:
-                    paragraphs.append(words)
-            text = '\n'.join(map(tidy, _frame_paragraphs(paragraphs)))
-            blocks.append(Blk('table', text, cells=[[(text, 1, '')]], widths=[1], frame_align=alignment))
+            if isinstance(alignment, str):
+                # The same style matching applies to a single cell whose rows all align alike.
+                paragraphs = []
+                for i in rows:
+                    # Full justified rows continue the paragraph unless the editor marked a new start.
+                    if paragraphs and alignment != 'center' and lines[i].starts is not True and (
+                            alignment == 'both' or lines[i].paragraph == lines[i - 1].paragraph):
+                        paragraphs[-1].pieces.append(Piece(i))
+                    else:
+                        paragraphs.append(Part([Piece(i)], alignment))
+                alignment = [[paragraphs]]
+            blocks.append(frame_block(rows, alignment))
             previous = None
         if row in in_table:
             place(row)

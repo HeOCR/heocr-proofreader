@@ -45,7 +45,7 @@ def test_first_line_can_continue_or_begin_a_word_paragraph(tmp_path, folio):
             session.export(target)
             return _word_paragraphs(target)
 
-        assert session.page_view(second)["continuation"] == {"line": "line", "joins": False, "enabled": True}
+        assert session.page_view(second)["continuation"] == {"line": "line", "joins": True, "enabled": True}
         boundary = "\n7\n" if folio else " "
         assert choose(False, "continued") == [f"רוח שקטה{boundary}על המים. עבר ענן."]
         assert choose(True, "separate") == ["רוח שקטה", *(["7"] if folio else []), "על המים. עבר ענן."]

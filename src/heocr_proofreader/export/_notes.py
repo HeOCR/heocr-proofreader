@@ -234,12 +234,21 @@ def without_label(line, letters):
 
 
 def raised(token, start, stop):
-    """Part of a word, with the letters that the proofreader raised in the typed form ^{2}."""
+    """Part of a word, with the letters that the proofreader raised in the typed form ^{2}. It takes up to 12 letters and vowel marks
+    (``marks``), so a longer part has more than one."""
     out, at = '', start
     for a, b in token.sup:
-        if at <= a < b <= stop and b - a <= 12 and not re.search(r'[\s{}]', token.text[a:b]):
-            out, at = f'{out}{token.text[at:a]}^{{{token.text[a:b]}}}', b
+        if at <= a < b <= stop and not re.search(r'[\s{}]', token.text[a:b]):
+            pieces = re.findall(r'.{1,12}(?![\u0591-\u05c7])', token.text[a:b])
+            out, at = f'{out}{token.text[at:a]}{"".join(f"^{{{piece}}}" for piece in pieces)}', b
     return out + token.text[at:stop]
+
+
+def with_raised(line):
+    """The line with its raised letters in the typed form, for a text file."""
+    if not any(token.sup for token in line.tokens):
+        return line
+    return replace(line, tokens=[replace(token, text=raised(token, 0, len(token.text)), sup=[]) for token in line.tokens])
 
 
 def note_text(note, pages):

@@ -23,13 +23,13 @@ These rules, and the ones for lists, chapter summaries and the halves of a poem 
 
 Two things are paragraphs in every kind of file although the readers do not show them as such (`export/_structure.py`). Rows that open with א. and ב., or (1) and (2), at the same distance from the edge and with only prose between them, each start a paragraph, also over a page break; one such row alone does not. Two or more centred rows of one width under a chapter's title, with white under them, are one paragraph. What the proofreader said about a paragraph goes before both.
 
-A full prose line can continue onto the next page when the opening is flush and the last line is unfinished. A colon, dialogue dash, heading, verse or list starts a new paragraph. After a sentence ends, a full line continues only when the other paragraphs show that this book indents its openings and the next line is flush. The checkbox on the first body line shows the decision. Changing it saves an explicit join or break.
+One function decides whether the first paragraph of a page goes on from the page before (`page_breaks` in `export/_paragraphs.py`). The checkbox on the first body line shows its answer, and the Word and text files follow it; what the proofreader ticked or unticked goes first. A full prose line goes on when the opening is flush and the last line is unfinished. A short last line, an indented opening, a colon, a dialogue dash, a heading, a poem or an item of a list ("3.", "ג)") starts a new paragraph. After a sentence ends, a full line goes on only when the other paragraphs show that this book indents its openings and the next line is flush. A word that the page cuts at a hyphen always goes on. Where a page has no other line to measure, a sentence that has not ended goes on. Captions and empty pages in between do not count. Two exceptions: the printed layout keeps the printed order, so a caption or an empty page between the halves parts them there, and the proofreading-ready form ends every page with its page marker. In the Ben-Yehuda form a short line beside a picture, which may be its caption, is joined only when the proofreader says so. A stanza goes on without a space only when the box is ticked. Changing the box saves an explicit join or break.
 
 The screen-to-Word test checks each word of the invented book in order, including footnotes, and checks both individual-page and complete-book exports. Set `HEOCR_EXPORT_SAMPLES` to one or more local library directories separated by the platform's path separator to run the same check on external samples. Each listed book must have drafts or saved readings on every page in that library. Sample scans and transcriptions stay off the repository.
 
 ## Typed marks and the text export
 
-`**bold**`, `^{12}` and `[^1]` with a `[^1]: note` line (`heocr_proofreader.marks`) are kept in the saved text. The Word export turns them into real bold, real superscript and real footnotes. The printed marker is kept as typed (per page, not renumbered): a footnote marker uses Word's custom mark, so a book whose notes are not 1..n keeps its own signs, and the mark stands at the head of the note too. A mark with no partner (an odd number of `**` on a page, a `[^9]` with no note line) stays plain text. The text export (`export_text`) writes a UTF-8 `.txt` of the book without running heads and page numbers; the marks are kept by default, or stripped with `strip_marks`.
+`**bold**`, `^{12}` and `[^1]` with a `[^1]: note` line (`heocr_proofreader.marks`) are kept in the saved text. The Word export turns them into real bold, real superscript and real footnotes. The printed marker is kept as typed (per page, not renumbered): a footnote marker uses Word's custom mark, so a book whose notes are not 1..n keeps its own signs, and the mark stands at the head of the note too. A mark with no partner (an odd number of `**` on a page, a `[^9]` with no note line) stays plain text. So do the stars of printed notes, as in `הסירה** יצאה` or `** שם.`: no bold opens at the end of a word or before a space. Bold elsewhere on that page stays bold. Bold that is still open at the end of a page and ends on the next one is bold on both; running heads, page numbers and notes between them are not. The text export (`export_text`) writes a UTF-8 `.txt` of the book without running heads and page numbers; the marks are kept by default, and letters that the proofreader raised are written `^{2}`. Without marks (`marks.plain`) the words stay, and so does a mark with no partner, which is text.
 
 ## The proofreading-ready preset
 
@@ -39,9 +39,10 @@ The Word and text exports of the app default to the **proofreading-ready** prese
 - The printed page number is a separate marker paragraph, `[עמ׳ 17]`, at the end of its page, never inside the page text. The page's lines are in the draft's reading order, so a two-column page flows on from its first column into the next. Running heads are left out.
 - A word split at the end of a line by a hyphen or a maqaf is joined when the two halves make a word of the lexicon (`deciding/hebrew_words.txt.gz`, with prefixes). A maqaf whose halves are both words and whose join is not a word (a real compound such as על־ידי) keeps its maqaf, with no space. A hyphen between Hebrew letters is written as a maqaf, and a long dash (—) as the dash `–`.
 - No space before `? ! : ; . , )` and none after `(`.
-- Letter-spaced emphasis (four or more single letters separated by spaces, such as מ ו ד ג ש) becomes one word marked bold (`**מודגש**`), real bold in Word. Shorter runs are left alone.
+- Letter-spaced emphasis (four or more single letters separated by spaces, such as מ ו ד ג ש) becomes one word marked bold (`**מודגש**`), real bold in Word. Inside bold that the proofreader typed it is bold already. Shorter runs are left alone.
+- Stanzas are set apart: by space under the last line of a stanza in Word, by a second empty line in the text file. The rows of one caption are one paragraph.
 - In the Word file a printed note that has its place in the text is a Word footnote with its printed mark. In the text file the notes stay where they were read.
-- Proofreader notes (Word comments) and the printed layout (verse halves, tabs) are not part of this preset.
+- Proofreader notes (Word comments) and the printed layout (verse halves, tabs) are not part of this preset. Only the Word file with the printed layout has the notes; for every other file the export window says how many are left out.
 
 ## Importing an existing transcription
 
@@ -86,8 +87,8 @@ follows the Project Ben-Yehuda digitisation rules (`preset="ben-yehuda"`, code i
 Word file is built are adapted, with credit, from **scan2word** by Boris Segal (MIT licence, see `NOTICE-scan2word.md`); the part of
 his tool that talks to Gemini is not used: the input is heocr's reading as the proofreader corrected it.
 
-- Paragraphs by the source, joined over a page break when the paragraph is not finished (no closing mark, and the next page does not
-  open with an indented line). When the last row stops short and the next page opens with an indent, they are never joined. Running heads and page numbers are left out.
+- Paragraphs by the source, joined over a page break when the box on the page's first line says so (above). Running heads and page
+  numbers are left out.
 - Real Word footnotes, anchored where the page refers to them (a printed note at the foot is paired with its one reference in the
   text; the proofreader's typed `[^1]` notes work the same), and numbered by Word. The bracket of a mark, as in `¹)`, goes with it. A note that cannot be paired stays in the text, after the paragraph that goes on over the page.
 - Poetry: every line is a paragraph, stanzas are set apart; a printed line number typed as `{5} text` stays as the number in the
@@ -97,9 +98,11 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   `_BEFORE_MAQAF` in `export/_ready.py`). The proofreading-ready export joins only when a half is no word.
 - One kind of quotation marks (`"` and `'`), gershayim, maqaf (`־` inside a word) and dash (`–` with a space each side, none between
   numbers); no space before `, . ; : ! ?`; Hebrew letter ligatures and doubled niqqud marks are normalised.
-- `**bold**` is bold, `^{12}` and the letters that the proofreader raised are superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
+- `**bold**` is bold, also over more than one paragraph or line of verse, and over the end of a page, `^{12}` and the letters that the proofreader raised are superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
 - Light words printed on a dark box, as at the opening of a magazine column, are bold (`boxed.py` finds the boxes on the scan). Where the
   proofreader typed bold marks in the line, those count instead.
+- A foreign letter that stands for a Hebrew one inside a Hebrew word (`שלوם`) becomes Hebrew only in a word that nobody settled. A word that the
+  proofreader typed, chose or confirmed keeps its letters, and so does one whose foreign letters two readers have (`ויטמיןB`).
 - Letter-spaced emphasis (four or more single letters with a space between, such as מ ו ד ג ש) is one bold word (`**מודגש**`): the
   Ben-Yehuda way to give printed letter-spacing. Shorter runs are left alone.
 - A picture, or the mark at its place, and its caption are one unit: two empty lines before it and two after it, and none between them.

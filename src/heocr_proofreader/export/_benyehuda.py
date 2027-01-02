@@ -111,6 +111,36 @@ _FORLET = re.compile("[a-zA-Z\u0370-\u058f\u0600-\u06ff\u0750-\u077f\u08a0-\u08f
 _WORD = re.compile("[\u0590-\u05ffa-zA-Z\u0370-\u058f\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]+")
 
 
+_MIXED = re.compile(f"[\u05d0-\u05ea][^\\s]*{_FORLET.pattern}|{_FORLET.pattern}[^\\s]*[\u05d0-\u05ea]")
+_KEPT = 0xF0000  # a letter that stays as it is, until ``tidy``: this far from itself, in a plane of Unicode for private use
+
+
+def mixed(text: str) -> bool:
+    """The word has Hebrew letters and letters of another script."""
+    return bool(_MIXED.search(text))
+
+
+def _settled(token) -> bool:
+    """The proofreader typed, chose or confirmed the word, here or for the same word elsewhere, or two readers have its foreign letters."""
+    if token.by == 'user' or token.settled_by or token.review_source:
+        return True
+    foreign = _FORLET.findall(token.text)
+    return len({reader for choice in token.choices if _FORLET.findall(choice.text) == foreign for reader in choice.readers}) > 1
+
+
+def _kept_letters(line):
+    """The line with the foreign letters of its settled words out of the reach of ``fix_foreign_letters``. No word changes its length."""
+    if not any(mixed(token.text) and _settled(token) for token in line.tokens):
+        return line
+    return replace(line, tokens=[
+        replace(token, text=_FORLET.sub(lambda m: chr(_KEPT + ord(m.group())), token.text)) if mixed(token.text) and _settled(token) else token
+        for token in line.tokens])
+
+
+def _as_kept(text: str) -> str:
+    return re.sub('[\U000f0000-\U000fffff]', lambda m: chr(ord(m.group()) - _KEPT), text)
+
+
 def fix_foreign_letters(text: str) -> str:
     """Inside a word that is mostly Hebrew, replace an unambiguous look-alike letter of another script."""
 
@@ -230,7 +260,7 @@ def _spaced_bold(text: str) -> str:
 
 def tidy(text: str) -> str:
     """The Ben-Yehuda rules for the characters of one paragraph."""
-    text = _simplify(_unligate(fix_foreign_letters(text)))
+    text = _simplify(_unligate(_as_kept(fix_foreign_letters(text))))
     text = re.sub('[\u200e\u200f\u202a-\u202e]', '', text)
     text = re.sub(r'\s*\n\s*', ' ', text)
     text = re.sub('[\t\u00a0\u2000-\u200a]+', ' ', text)
@@ -410,7 +440,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
                 align = source.frame_align if source.frame_align in ('center', 'both') else 'start'
                 part = Blk(source.kind, tidy(words), frame_align=align)
                 if styles:
-                    part.printed = [(t.text, styles.get(t.id)) for t in source.tokens if t.text.strip()]
+                    part.printed = [(_as_kept(t.text), styles.get(t.id)) for t in source.tokens if t.text.strip()]
                 parts.append(part)
             text = '\n'.join(part.text for part in parts)
             blocks.append(Blk('table', text, cells=[[(text, 1, '')]], widths=[1], frame_lines=parts))
@@ -471,7 +501,7 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
                                   y=line.box[1] if line.box else None,
                                   x=(line.box[0], line.box[2]) if line.box else None))
         if styles and kind in ('text', 'verse'):
-            blocks[-1].printed.extend((token.text, styles.get(token.id)) for token in line.tokens if token.text.strip())
+            blocks[-1].printed.extend((_as_kept(token.text), styles.get(token.id)) for token in line.tokens if token.text.strip())
         previous, previous_row = line, row
     place(len(lines))
     prose = [block for block in blocks if block.kind not in ('figure', 'table')]
@@ -760,7 +790,7 @@ def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_
     """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
     book, undone, strong, pages = store.book(), [], 0, []
     texts = [shown(text) if (text := store.text(page)) else None for page in book.pages]
-    rows = structured([part_notes([line for line in text.lines if line.text.strip()]) if text else [] for text in texts])
+    rows = structured([part_notes([_kept_letters(line) for line in text.lines if line.text.strip()]) if text else [] for text in texts])
     found = linked(rows)
     seen = _ready.BookWords(line.text for lines in rows for line in lines)
     notes = [note_text(note, rows) for note in found]

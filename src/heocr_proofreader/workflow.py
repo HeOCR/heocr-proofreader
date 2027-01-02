@@ -21,6 +21,7 @@ from typing import Callable
 
 from heocr_proofreader import editing, imported, pictures, typed_pages, typed_word, typed_words
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
+from heocr_proofreader.export._benyehuda import mixed
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
 from heocr_proofreader.model import Book, Page, PageText, Reading, Token, Weights, dump, reading_from_text
@@ -135,9 +136,10 @@ class _ReviewExport:
 
 
 def _for_export(text: PageText | None) -> PageText | None:
-    """No export uses the other readings of a word, and a long book has very many."""
+    """The other readings of a word count only for one of Hebrew and foreign letters, and a long book has very many."""
     for token in text.tokens() if text else ():
-        token.choices = []
+        if token.choices and not mixed(token.text):
+            token.choices = []
     return text
 
 
@@ -368,7 +370,8 @@ class Session:
         editing.apply_repeats(text, answers)
         if self.keep_unpointed:
             text, _ = self._points_view(record, text)
-        counts = {**editing.review_counts(text), "reader_family_count": text.reader_family_count, "compared": imported.compared(text)}
+        counts = {**editing.review_counts(text), "reader_family_count": text.reader_family_count, "compared": imported.compared(text),
+                  "notes": len(text.notes)}
         self._counts[page] = (stamp, done), keys, answers, counts
         return counts
 
@@ -1363,15 +1366,28 @@ class Session:
             compared += 1
             undone += source.page(page).state != "done"
             typed_now = part[0].split()
-            final = [(word, row, token.by == "user") for row, line in
+            final = [(word.group(), row, token.by == "user") for row, line in
                      enumerate((line for line in text.lines if line.kind not in imported.SKIP_KINDS), 1)
-                     for token in line.tokens for word in token.text.split()]
+                     for token in line.tokens for word in re.finditer(r"\S+", token.text)]
+            high = [[[max(a, word.start()) - word.start(), min(b, word.end()) - word.start()] for a, b in token.sup
+                     if a < word.end() and b > word.start()]
+                    for line in text.lines if line.kind not in imported.SKIP_KINDS
+                    for token in line.tokens for word in re.finditer(r"\S+", token.text)]  # the letters raised in each of them
             where = ([typed_word.unpack(w[0]) for w in packed] if isinstance(packed, list) and len(packed) == len(typed_now)
                      else None)
             spaces = [typed_word.unpack([w[1]])[0] if w[1] else None for w in packed] if where is not None else None
             ops = difflib.SequenceMatcher(None, typed_now, [w for w, _, _ in final], autojunk=False).get_opcodes()
             for tag, i1, i2, j1, j2 in ops:
                 if tag == "equal":
+                    for i, j in zip(range(i1, i2), range(j1, j2)):
+                        if high[j]:
+                            word = typed_now[i]
+                            shown = word
+                            for a, b in reversed(high[j]):
+                                shown = f"{shown[:a]}^{{{shown[a:b]}}}{shown[b:]}"
+                            rows.append({"page": number, "line": final[j][1], "typed": word, "text": shown, "by": "proofreader"})
+                            if where is not None and edits is not None:
+                                edits += typed_word.raise_word(where[i], high[j])
                     continue
                 near = final[j1] if j1 < len(final) else final[j1 - 1] if final else ("", 0, False)
                 rows.append({"page": number, "line": near[1], "typed": " ".join(typed_now[i1:i2]),
@@ -1381,14 +1397,14 @@ class Session:
                     continue
                 paired = min(i2 - i1, j2 - j1)
                 for k in range(paired):
-                    edits += typed_word.word_edits(where[i1 + k], typed_now[i1 + k], final[j1 + k][0])
+                    edits += typed_word.word_edits(where[i1 + k], typed_now[i1 + k], typed_word.marked(final[j1 + k][0], high[j1 + k]))
                 for i in range(i1 + paired, i2):
                     edits += typed_word.delete_word(where[i], spaces[i])
                 if j1 + paired < j2:
                     last = i1 + paired - 1
                     edits += typed_word.insert_words(where[last] if last >= 0 else None,
                                                      where[i2] if i2 < len(where) else None,
-                                                     [w for w, _, _ in final[j1 + paired:j2]])
+                                                     [typed_word.marked(final[j][0], high[j]) for j in range(j1 + paired, j2)])
         source.complete()
         return {"rows": rows, "edits": edits, "pages": compared, "undone": undone}
 

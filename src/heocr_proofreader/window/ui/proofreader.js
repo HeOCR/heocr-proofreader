@@ -1990,10 +1990,10 @@ async function showExport() {
   $("export-kind").value = state.book.typed_file ? "typed" : "ready";
   $("more-save").hidden = !state.book.typed_file;
   $("save-format").hidden = state.book.typed_file;
-  showExportKind();
   $("export-first").max = $("export-last").max = pages.length;
   $("export-first").value = 1;
   $("export-last").value = pages.length;
+  showExportKind();
   drawUnread();
   $("export-dialog").showModal();
 }
@@ -3260,8 +3260,17 @@ function showExportKind() {
   $("marks-option").hidden = !["text", "textby"].includes(kind);
   $("export-range").hidden = kind === "typed";  // the typed file is given back whole
   const hint = {ready: "exportHintReady", by: "exportHintBy", text: "exportHintText", textby: "exportHintText"}[kind];
-  $("export-kind-hint").textContent = hint ? t(hint) : "";
+  const from = $("export-first").valueAsNumber || 1, to = $("export-last").valueAsNumber || state.book.pages.length;
+  const notes = notesLeftOut(state.book.pages, kind, $("export-layout").checked, from, to);
+  $("export-kind-hint").textContent = [hint && t(hint), notes && t("exportNotesOut", {n: notes})].filter(Boolean).join(" ");
   drawUnread();
+}
+
+// The proofreader's own notes are comments in the Word file with the printed layout. No other file has them.
+function notesLeftOut(pages, kind, layout, from, to) {
+  if (kind === "ready" && layout) return 0;
+  const chosen = kind === "typed" ? pages : pages.slice(from - 1, to);
+  return chosen.reduce((sum, page) => sum + (page.notes ?? 0), 0);
 }
 $("more-save").onclick = () => {
   $("more-save").hidden = true;
@@ -3272,7 +3281,7 @@ $("export-kind").onchange = showExportKind;
 $("export-pictures").onchange = event => act(async () => {
   state.byPictures = (await request("preference", "by_pictures", event.target.value)).by_pictures;
 });
-$("export-first").oninput = $("export-last").oninput = drawUnread;
+$("export-first").oninput = $("export-last").oninput = $("export-layout").onchange = showExportKind;
 $("export-read-all").onclick = () => act(async () => {
   await call("read_all", true);
   state.book = await call("book_view");

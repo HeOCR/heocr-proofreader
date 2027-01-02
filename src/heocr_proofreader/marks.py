@@ -40,9 +40,9 @@ def stars(text: str, bold: bool = False) -> list[int]:
     return out
 
 
-def split_bold(text: str) -> list[str]:
+def split_bold(text: str, bold: bool = False) -> list[str]:
     """The text cut at the stars of bold: plain, bold, plain and so on."""
-    cuts = stars(text)
+    cuts = stars(text, bold)
     return [text[a:b] for a, b in zip([0, *(at + 2 for at in cuts)], [*cuts, len(text)])]
 
 
@@ -73,13 +73,24 @@ def paired(texts) -> bool:
     return len(stars(' '.join(texts))) % 2 == 0
 
 
+def across(pages: list[str]) -> list[tuple[bool, bool]]:
+    """For each page's text: its ** are marks, and bold goes on from the page before. A page's bold can end on the next one."""
+    out = [(paired([page]), False) for page in pages]
+    for at in range(len(pages) - 1):
+        if out[at] == (False, False):
+            cuts = stars(pages[at + 1], True)
+            if len(cuts) % 2 and pages[at + 1][:cuts[0]][-1:].strip():  # it ends right behind a word
+                out[at], out[at + 1] = (True, False), (True, True)
+    return out
+
+
 def plain(pages: list[str]) -> list[str]:
     """``strip_marks`` for an export, each text on its own: a mark that has no partner there is text, and stays."""
     notes = {match[1] for page in pages for line in page.split('\n') if (match := NOTE_LINE.match(line))}
     out = []
-    for page in pages:
-        if paired([page]):
-            page = ''.join(part.replace('**', '\ue012') for part in split_bold(page))
+    for page, (marks, bold) in zip(pages, across(pages)):
+        if marks:
+            page = ''.join(part.replace('**', '\ue012') for part in split_bold(page, bold))
         else:
             page = page.replace('**', '\ue012')
         page = _TOKEN.sub(lambda m: m[0] if m[2] is None or m[2] in notes else f'\ue013{m[2]}\ue014', page)

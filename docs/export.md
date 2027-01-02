@@ -29,7 +29,7 @@ The screen-to-Word test checks each word of the invented book in order, includin
 
 ## Typed marks and the text export
 
-`**bold**`, `^{12}` and `[^1]` with a `[^1]: note` line (`heocr_proofreader.marks`) are kept in the saved text. The Word export turns them into real bold, real superscript and real footnotes. The printed marker is kept as typed (per page, not renumbered): a footnote marker uses Word's custom mark, so a book whose notes are not 1..n keeps its own signs, and the mark stands at the head of the note too. A mark with no partner (an odd number of `**` on a page, a `[^9]` with no note line) stays plain text. So do the stars of printed notes, as in `הסירה** יצאה` or `** שם.`: no bold opens at the end of a word or before a space. Bold elsewhere on that page stays bold. The text export (`export_text`) writes a UTF-8 `.txt` of the book without running heads and page numbers; the marks are kept by default, and letters that the proofreader raised are written `^{2}`. Without marks (`marks.plain`) the words stay, and so does a mark with no partner, which is text.
+`**bold**`, `^{12}` and `[^1]` with a `[^1]: note` line (`heocr_proofreader.marks`) are kept in the saved text. The Word export turns them into real bold, real superscript and real footnotes. The printed marker is kept as typed (per page, not renumbered): a footnote marker uses Word's custom mark, so a book whose notes are not 1..n keeps its own signs, and the mark stands at the head of the note too. A mark with no partner (an odd number of `**` on a page, a `[^9]` with no note line) stays plain text. So do the stars of printed notes, as in `הסירה** יצאה` or `** שם.`: no bold opens at the end of a word or before a space. Bold elsewhere on that page stays bold. Bold that is still open at the end of a page and ends on the next one is bold on both; running heads, page numbers and notes between them are not. The text export (`export_text`) writes a UTF-8 `.txt` of the book without running heads and page numbers; the marks are kept by default, and letters that the proofreader raised are written `^{2}`. Without marks (`marks.plain`) the words stay, and so does a mark with no partner, which is text.
 
 ## The proofreading-ready preset
 
@@ -42,7 +42,7 @@ The Word and text exports of the app default to the **proofreading-ready** prese
 - Letter-spaced emphasis (four or more single letters separated by spaces, such as מ ו ד ג ש) becomes one word marked bold (`**מודגש**`), real bold in Word. Inside bold that the proofreader typed it is bold already. Shorter runs are left alone.
 - Stanzas are set apart: by space under the last line of a stanza in Word, by a second empty line in the text file. The rows of one caption are one paragraph.
 - In the Word file a printed note that has its place in the text is a Word footnote with its printed mark. In the text file the notes stay where they were read.
-- Proofreader notes (Word comments) and the printed layout (verse halves, tabs) are not part of this preset.
+- Proofreader notes (Word comments) and the printed layout (verse halves, tabs) are not part of this preset. Only the Word file with the printed layout has the notes; for every other file the export window says how many are left out.
 
 ## Importing an existing transcription
 
@@ -101,6 +101,8 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
 - `**bold**` is bold, also over more than one paragraph or line of verse of a page, `^{12}` and the letters that the proofreader raised are superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
 - Light words printed on a dark box, as at the opening of a magazine column, are bold (`boxed.py` finds the boxes on the scan). Where the
   proofreader typed bold marks in the line, those count instead.
+- A foreign letter that stands for a Hebrew one inside a Hebrew word (`שלوם`) becomes Hebrew only in a word that nobody settled. A word that the
+  proofreader typed, chose or confirmed keeps its letters, and so does one whose foreign letters two readers have (`ויטמיןB`).
 - Letter-spaced emphasis (four or more single letters with a space between, such as מ ו ד ג ש) is one bold word (`**מודגש**`): the
   Ben-Yehuda way to give printed letter-spacing. Shorter runs are left alone.
 - A picture, or the mark at its place, and its caption are one unit: two empty lines before it and two after it, and none between them.

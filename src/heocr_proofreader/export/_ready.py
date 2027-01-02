@@ -239,9 +239,12 @@ def ready_paragraphs(pages, notes) -> tuple[list[tuple[str, str]], list[str]]:
         return Marking([SimpleNamespace(tokens=[SimpleNamespace(text=text) for text in texts])])
 
     out = []
-    for blocks in pages:
-        marking = marking_of(block.text for block in blocks)
+    for blocks, state in zip(pages, typed.across([' '.join(block.text for block in blocks) for blocks in pages])):
+        marking = Marking(state=state)
         for block in blocks:
+            if block.kind in ('marker', 'footnote') and not typed.has_marks(block.text):  # bold that goes on over the page is not theirs
+                out.append(('text', ''.join(Marking().token(block.text))))
+                continue
             content, at = [], 0
             for ref in _REF.finditer(block.text):
                 if ref.start() > at:

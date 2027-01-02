@@ -20,6 +20,7 @@ import io
 import re
 import zipfile
 from dataclasses import dataclass, field
+from itertools import groupby
 
 PARTS = ("word/document.xml", "word/footnotes.xml")
 Place = tuple[int, int, int]
@@ -326,6 +327,50 @@ def insert_words(after: list[Place | None] | None, before: list[Place | None] | 
     return []
 
 
+RAISE, LOWER = "\U000f1f16", "\U000f1f17"  # in the new text of an edit: the letters between them are raised
+_VERT = re.compile(r"<w:vertAlign\b[^>]*/>")
+_AFTER_VERT = re.compile(r"<w:(?:rtl|cs|em|lang|eastAsianLayout|specVanish|oMath|rPrChange)(?=[\s/>])|</w:rPr>")
+_RUN = re.compile(r"(<w:r(?:\s[^>]*)?>)(<w:rPr>(?:.*?<w:rPrChange.*?</w:rPrChange>)?.*?</w:rPr>)?(.*)</w:r>", re.S)
+
+
+def marked(text: str, raised: list[list[int]]) -> str:
+    """The text with the marks around its raised letters."""
+    for start, stop in sorted(raised, reverse=True):
+        text = text[:start] + RAISE + text[start:stop] + LOWER + text[stop:]
+    return text
+
+
+def raise_word(places: list[Place | None], raised: list[list[int]]) -> list[Edit]:
+    """What raises letters of a typed word and changes nothing else, run by run. A letter with no place is left alone."""
+    edits: list[Edit] = []
+    for start, stop in raised:
+        for (part, node), group in groupby([p for p in places[start:stop] if p is not None], key=lambda p: p[:2]):
+            letters = [p[2] for p in group]
+            edits += [(part, node, letters[0], letters[0], RAISE), (part, node, letters[-1] + 1, letters[-1] + 1, LOWER)]
+    return edits
+
+
+def _raise(xml: str) -> str:
+    """Runs are cut at the marks. The raised letters keep everything else that their run has."""
+    preserved = '<w:t xml:space="preserve">'
+    while (at := xml.find(RAISE)) >= 0:
+        start, end = max(xml.rfind("<w:r>", 0, at), xml.rfind("<w:r ", 0, at)), xml.index("</w:r>", at) + len("</w:r>")
+        opening, props, inside = _RUN.fullmatch(xml[start:end]).groups(default="")
+        if inside.count(RAISE) != inside.count(LOWER) or 'w:val="superscript"' in "".join(_VERT.findall(props)):
+            xml = xml[:start] + xml[start:end].replace(RAISE, "").replace(LOWER, "") + xml[end:]
+            continue
+        high = _VERT.sub("", props or "<w:rPr></w:rPr>")
+        place = _AFTER_VERT.search(high).start()
+        high = high[:place] + '<w:vertAlign w:val="superscript"/>' + high[place:]
+        cut = "</w:t></w:r>" + opening
+        new = opening + props + inside.replace("<w:t>", preserved).replace(RAISE, cut + high + preserved).replace(LOWER, cut + props + preserved)
+        new = re.sub(r"<w:t(?:\s[^>]*)?></w:t>", "", new + "</w:r>")
+        for empty in (opening + props + "</w:r>", opening + high + "</w:r>"):
+            new = new.replace(empty, "")
+        xml = xml[:start] + new + xml[end:]
+    return xml.replace(LOWER, "")
+
+
 def _escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -358,7 +403,7 @@ def _apply(xml: str, part: int, edits: list[Edit]) -> str:
         pieces += [xml[at:node.open_start], opening, _escape(text), closing]
         at = node.end
     pieces.append(xml[at:])
-    return "".join(pieces)
+    return _raise("".join(pieces))
 
 
 def patched(data: bytes, edits: list[Edit]) -> bytes:

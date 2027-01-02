@@ -134,6 +134,10 @@ INLINE_ICONS
     <button id="other-text-show" type="button" class="quiet-button" data-t="otherTextShow"></button>
     <button id="other-text-keep" type="button" class="quiet-button" data-t="otherTextKeep"></button>
   </div>
+  <div id="late-text" class="update-banner" role="status" hidden>
+    <span id="late-text-note"></span>
+    <button id="late-text-show" type="button" class="quiet-button" aria-haspopup="dialog" data-t="lateTextShow"></button>
+  </div>
   <div id="stats-bar" class="stats-bar">
     <span id="page-stats"></span>
     <button id="book-rights" type="button" class="quiet-button" aria-haspopup="dialog" data-title="bookDetails"></button>
@@ -595,6 +599,15 @@ INLINE_ICONS
     <button id="contribute-send" type="button" class="primary" data-t="sendNow" hidden></button>
   </section>
   <p id="consent-foot" class="quiet" hidden><svg class="ico" aria-hidden="true"><use href="#icon-settings"/></svg><span data-t="settingsWhere"></span></p>
+</dialog>
+<dialog id="late-text-dialog" aria-labelledby="late-text-title">
+  <h2 id="late-text-title" data-t="lateTextTitle"></h2>
+  <p class="quiet" data-t="lateTextHint"></p>
+  <div id="late-text-lines" dir="rtl" tabindex="0"></div>
+  <div class="dialog-actions">
+    <button id="late-text-close" type="button" class="primary" data-t="close"></button>
+    <button id="late-text-settle" type="button" data-t="lateTextSettle"></button>
+  </div>
 </dialog>
 <dialog id="history-dialog" aria-labelledby="history-title">
   <div class="dialog-heading">

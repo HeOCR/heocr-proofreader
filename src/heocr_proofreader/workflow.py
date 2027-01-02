@@ -334,6 +334,7 @@ class Session:
                 "spent_usd": round(self.store.spent(), 4), "reading_all": self._all,
                 "typed_file": self.store.has_typed_file(), "typed_match": match, "review": self.review_view(),
                 "reference": self.store.has_reference(), "other_texts": self._other_texts() if count else self._other_pages or [],
+                "late_texts": self._late_texts() if count else [],
                 "readers": [{"id": r.id, "family": r.family, "paid": r.paid, "ready": r.ready()} for r in self._local + self._services]}
 
     def _read_and_empty(self, record: Page) -> bool:
@@ -345,6 +346,36 @@ class Session:
         if self._other_pages is None:  # looked for once: a page that is shown looks again for itself
             self._other_pages = self.store.pages_with_other_text()
         return self._other_pages
+
+    def _late_texts(self) -> list[dict]:
+        """Corrections from another computer for a page that was cut or joined here meanwhile (``Store.late_texts``), and the
+        pages that are in its place now."""
+        late = self.store.late_texts()
+        pages, same_scan = (self.store.book().pages, self.store.same_scan()) if late else ([], {})
+        return [{"page": page, "mark": mark, "now": [p for p in pages if p in same_scan.get(page, ())]} for page, mark, _ in late]
+
+    def late_text(self, page: str, mark: str) -> dict:
+        """One of them, to read: its words, and whether each is missing from the pages that are in its place now."""
+        text = next((text for p, m, text in self.store.late_texts() if (p, m) == (page, mark)), None)
+        if text is None:
+            raise PartError("no_such_place")
+        now = next(late["now"] for late in self._late_texts() if (late["page"], late["mark"]) == (page, mark))
+        here = Counter(token.text for p in now if (shown := self.store.text(p)) for token in shown.tokens())
+        lines = []
+        for line in text.lines:
+            words = []
+            for token in line.tokens:
+                if token.text:
+                    words.append({"text": token.text, "missing": here[token.text] < 1})
+                    here[token.text] -= 1
+            if words:
+                lines.append(words)
+        return {"now": now, "lines": lines, "notes": [note.text for note in text.notes]}
+
+    def settle_late_text(self, page: str, mark: str) -> dict:
+        """The person looked at it, and is not told of it again."""
+        self.store.settle_late_text(page, mark)
+        return self.book_view()
 
     def keep_text(self, page: str) -> dict:
         """The text shown is the right one; the text from another computer is put aside."""
@@ -439,6 +470,11 @@ class Session:
         if found:  # else the next full ``book_view`` looks once more: one may arrive after the book was opened
             self._other_pages = found
             self._notify("other_texts", {"pages": found})
+        try:
+            if late := self._late_texts():
+                self._notify("late_texts", {"texts": late})
+        except (OSError, ValueError):
+            traceback.print_exc()
 
     def _save_pass(self, pending: list[str]) -> None:
         self.store.save_second_pass(pending)

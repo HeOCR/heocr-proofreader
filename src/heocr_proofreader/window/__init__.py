@@ -36,6 +36,7 @@ SESSION_CALLS = {
     "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "related_word", "looked",
     "set_book", "set_page_print", "replace_words", "set_split", "undo_split", "keep_whole", "read_all", "read_again", "paste", "completion", "history",
     "reference_diff", "keep_text", "found_pictures", "start_second_pass", "review_again",
+    "late_text", "settle_late_text",
 }
 REFERENCE_MAX_BYTES = 32 * 1024 * 1024
 

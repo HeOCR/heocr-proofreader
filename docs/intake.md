@@ -20,5 +20,7 @@ The window cuts such a page too (`recut.py`, `Session.set_split`), and nothing i
   makes the cut, so a stop or a full disk at any moment leaves the pages before it or those after it.
 - Windows that have the same book open write one at a time. The cut is made only if no file of the pages changed since they were read, and
   else with what the other window saved. A window that still shows a page that was cut can't save in it, and says so (`cut_elsewhere`).
+- A correction that another computer made on the old page and that a synced folder brings after the cut is told of, and can be read beside
+  the book (`Store.late_texts`). It is never put in by itself. `cuts/<n>.json` remembers each old page's text for that.
 - It is refused when the page is to be turned as well, in a book with a typed text, while the page has another text from another
   computer, and while one of two halves that are to be joined was not read yet.

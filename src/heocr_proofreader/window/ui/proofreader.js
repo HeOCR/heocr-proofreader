@@ -235,6 +235,31 @@ function drawOtherText(view) {
   $("other-text-note").textContent = view.other_text ? t("otherTextHere") : t("otherTextPages", {pages: numbers.join(", ")});
 }
 
+// A page was cut or joined here, and then a correction of the page as it was came from another computer. It is shown, never put in.
+function drawLateText() {
+  const late = state.book.late_texts?.[0];
+  $("late-text").hidden = !late;
+  if (!late) return;
+  const numbers = state.book.pages.flatMap((page, index) => late.now.includes(page.id) ? [index + 1] : []);
+  $("late-text-note").textContent = t("lateTextHere", {page: numbers.join(", ")});
+}
+
+async function showLateText() {
+  const late = state.book.late_texts[0];
+  const view = await call("late_text", late.page, late.mark);
+  $("late-text-lines").replaceChildren(...view.lines.map(words => {
+    const row = el("p");
+    words.forEach((word, n) => row.append(n ? " " : "", word.missing ? el("mark", word.text) : word.text));
+    return row;
+  }), ...(view.notes.length ? [el("p", t("lateTextNotes")), ...view.notes.map(note => el("p", note))] : []));
+  $("late-text-settle").onclick = () => act(async () => {
+    state.book = await call("settle_late_text", late.page, late.mark);
+    $("late-text-dialog").close();
+    drawLateText();
+  });
+  $("late-text-dialog").showModal();
+}
+
 function updatePageStatus(view) {
   const previous = state.view;
   state.view = view;
@@ -271,6 +296,7 @@ function updatePageStatus(view) {
   $("comparison-lost").hidden = !view.comparison_lost;
   if (Boolean(previous?.comparison_lost) !== Boolean(view.comparison_lost)) drawReviewBanner();
   drawOtherText(view);
+  drawLateText();
   state.dirtyCards.delete(state.page);
   drawStrip();
 
@@ -3943,6 +3969,8 @@ $("offer-details").onclick = showConsent;
 $("dismiss-offer").onclick = () => { $("donation-offer").hidden = true; };
 $("language").onclick = $("book-language").onclick = () => act(() => changeLanguage(state.language === "he" ? "en" : "he"));
 $("undo").onclick = () => act(undo);
+$("late-text-show").onclick = () => act(showLateText);
+$("late-text-close").onclick = () => $("late-text-dialog").close();
 $("other-text-show").onclick = () => act(() => changeText({do: "other_text"}));
 $("other-text-keep").onclick = () => act(async () => drawPage(await call("keep_text", state.page)));
 $("redo").onclick = () => act(() => changeText({do: "redo"}));
@@ -4276,6 +4304,10 @@ async function poll() {
           if (event.name === "other_texts") {
             state.book.other_texts = [...(state.book.other_texts ?? []), ...event.pages];  // a page shown meanwhile may have added itself
             if (state.view) drawOtherText(state.view);
+          }
+          if (event.name === "late_texts") {
+            state.book.late_texts = event.texts;
+            drawLateText();
           }
           if (event.name === "review") {
             state.book.review = event;

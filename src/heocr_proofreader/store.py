@@ -179,6 +179,11 @@ def _work(text: PageText) -> tuple:
             sorted((picture.kind, *picture.box) for picture in text.pictures))
 
 
+def _mark(text: PageText) -> str:
+    """Tells one text from another by what a person would miss."""
+    return hashlib.sha256(json.dumps(_work(text), ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
 class Store:
     """A book's folder. Safe to use from several threads."""
 
@@ -192,6 +197,7 @@ class Store:
         self._late_looked = float("-inf")  # when a damaged copy of book.json was last looked for
         self._book_parts: dict[Path, list] = {}  # damaged copies of book.json that were looked at: their size and time
         self._writers = 0  # how deep this thread is in ``writing``
+        self._text_marks: dict[Path, tuple[tuple, PageText | None]] = {}  # the files of pages put aside, as they were last read
         self._stamps: dict[str, dict] = {}  # the files of each page when ``sheet`` read it
 
     # -- making and finding books ------------------------------------------------------------------
@@ -771,6 +777,47 @@ class Store:
             except (OSError, ValueError, TypeError, KeyError, AttributeError):
                 continue
 
+    def _marks(self, pages: list[str]) -> dict[str, list[str]]:
+        """Which texts these pages have now that they are put aside: another one that is there later came from another computer."""
+        return {page: sorted({_mark(text) for text in self._loaded(page, [self.page_folder(page) / "text.json", *self._other_texts(page)])})
+                for page in pages}
+
+    def late_texts(self) -> list[tuple[str, str, PageText]]:
+        """Corrections that another computer made on a page before it was cut or joined here, and that came afterwards: the page that
+        was put aside, what tells this text from others (for ``settle_late_text``), and the text. None is ever put into the book."""
+        pages, known = set(self.book().pages), {}
+        for cut in self._cuts():
+            for page, marks in (cut.get("texts") or {}).items():
+                known.setdefault(page, set()).update(marks)
+        found = []
+        for page in known:
+            if page in pages:
+                continue
+            for path in [self.page_folder(page) / "text.json", *self._other_texts(page)]:
+                try:
+                    stat = path.stat()
+                except OSError:
+                    continue
+                stamp, text = self._text_marks.get(path, (None, None))
+                if stamp != (stat.st_mtime_ns, stat.st_size):
+                    text = next(self._loaded(page, [path]), None)  # None: still coming, or damaged
+                    self._text_marks[path] = (stat.st_mtime_ns, stat.st_size), text
+                if text is not None and (mark := _mark(text)) not in known[page]:
+                    known[page].add(mark)  # the same one under two names is told of once
+                    found.append((page, mark, text))
+        return found
+
+    def settle_late_text(self, page: str, mark: str) -> None:
+        """The person looked at it. Its file stays where it is."""
+        with self.writing():
+            for path in (self.folder / "cuts").glob("*.json"):
+                try:
+                    cut = self._read(path)
+                    marks = cut["texts"][page]
+                except (OSError, ValueError, TypeError, KeyError):
+                    continue
+                self._write(path, {**cut, "texts": {**cut["texts"], page: sorted({*marks, mark})}})
+
     def _gone(self, page: str) -> bool:
         """The book has other pages of the same scan, and not this one. (A page that is being imported is not listed yet either.)"""
         number = _PAGE.fullmatch(page)
@@ -813,7 +860,7 @@ class Store:
                         part.page = ident
             new = [sheet.page.id for sheet in sheets]
             n = max((int(p.stem) for p in (self.folder / "cuts").glob("*.json") if p.stem.isdigit()), default=0) + 1
-            note, cut = self.folder / "cuts" / f"{n}.json", {"old": old, "new": new, "made": False}
+            note, cut = self.folder / "cuts" / f"{n}.json", {"old": old, "new": new, "made": False, "texts": self._marks(old)}
             parts = [self._whole("reference") / "pages" / f"{page}.txt" for page in new]
             try:
                 self._write(note, cut)
@@ -858,6 +905,14 @@ class Store:
             book = self.book()
             if not set(now) <= set(book.pages) or not self._unchanged([page for page in now if page in self._stamps]):
                 raise StaleText
+            for path in (self.folder / "cuts").glob("*.json"):
+                try:
+                    noted = self._read(path)
+                    last = set(noted["new"]) == set(now)
+                except (OSError, ValueError, TypeError, KeyError):
+                    continue
+                if last:
+                    self._write(path, {**noted, "texts": {**noted.get("texts", {}), **self._marks(now)}})
             self._list_instead(book, now, {page: self._read(self.page_folder(page) / "page.json")["state"] for page in old})
             self._note_cuts(book)
 

@@ -16,7 +16,7 @@ const state = {
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
   "bad_change", "bad_key", "bug", "typed_finished", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "file_missing", "file_open", "no_pages", "no_such_place",
-  "not_read_yet", "not_supported", "page_open", "read_first", "rights_question", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
+  "word_changed", "word_gone", "not_read_yet", "not_supported", "page_open", "read_first", "rights_question", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
 const pageStateMark = {new: "○", reading: "…", ready: "●", open: "◐", done: "✓"};
@@ -2640,6 +2640,10 @@ async function saveEditor(text) {
     return;
   }
   if (["note", "unread_line"].includes(mode) && !text.trim()) return;
+  if (mode === "word" && !tokenById(id)) {
+    status("word_gone");
+    return;
+  }
   const marked = mode === "word" && Boolean(currentToken()?.mark);
   if (marked && text.trim() === editor.text && currentToken()?.text === editor.text) {
     await moveNext(true);
@@ -2651,6 +2655,22 @@ async function saveEditor(text) {
   try {
     await changeText(change);
   } catch (error) {
+    if (mode === "word" && error.message === "stale_choice") {
+      // Reload the revision but never replay the edit over another window's correction.
+      const view = await call("page_view", state.page);
+      if (state.editor !== editor) return;
+      drawPage(view);
+      $("autosave").textContent = "";
+      const word = tokenById(id);
+      editor.choices = word?.choices?.slice(0, 4) ?? [];
+      drawChoices(editor.choices);
+      if (word) editor.text = word.text;
+      updateEditorInput();
+      $("editor-input").focus({preventScroll: true});
+      if (word) status("word_changed", {word: `\u2068${word.text}\u2069`});
+      else status("word_gone");
+      return;
+    }
     if (error.message !== "line_changed") throw error;
     drawPage(await call("page_view", state.page));  // the line as it is now, above what was typed
     const line = lines().find(line => line.id === id);

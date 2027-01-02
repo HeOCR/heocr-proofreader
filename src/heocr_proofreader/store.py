@@ -469,8 +469,12 @@ class Store:
         the pages are here; only opening the book writes a new one (``as_found``)."""
         path = self.folder / "book.json"
         with self._lock:
+            late = time.monotonic() - self._late_looked >= .5 and path.with_name("book.json.damaged").exists()  # asked before it is read
             try:
-                return self._with_late_details(load(Book, self._arrived(path)))
+                book = self._with_late_details(load(Book, self._arrived(path)))
+                if late and not path.with_name("book.json.damaged").exists():  # this window or another brought the details back
+                    return load(Book, self._arrived(path))
+                return book
             except ValueError:
                 pass
             except FileNotFoundError:

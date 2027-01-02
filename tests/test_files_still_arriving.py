@@ -253,3 +253,26 @@ def test_a_whole_file_is_read_without_asking_the_disk_about_it(session, monkeypa
     store.page(PAGE)
     store.book()
     assert asked == []
+
+
+def test_details_that_another_window_just_brought_back_are_read(session, monkeypatch):
+    """This window read book.json without them, and then found nothing to bring back: the other one had been quicker."""
+    store = session.store
+    store.change_book(title="שם הספר", public_domain="yes")
+    path = store.folder / "book.json"
+    data = path.read_bytes()
+    path.write_bytes(data[:80])
+    assert store.book().public_domain == "unknown"
+    path.with_name("book.json.damaged").write_bytes(data)
+    here, other, arrived = Store(store.folder), Store(store.folder), Store._arrived
+
+    def slower(self, asked):
+        found = arrived(self, asked)
+        if self is here:
+            monkeypatch.setattr(Store, "_arrived", arrived)
+            assert other.book().title == "שם הספר"
+        return found
+
+    monkeypatch.setattr(Store, "_arrived", slower)
+    found = here.book()
+    assert (found.title, found.public_domain) == ("שם הספר", "yes")

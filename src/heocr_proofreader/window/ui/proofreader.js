@@ -1991,12 +1991,19 @@ async function showExport() {
   $("export-kind").value = state.book.typed_file ? "typed" : "ready";
   $("more-save").hidden = !state.book.typed_file;
   $("save-format").hidden = state.book.typed_file;
-  showExportKind();
   $("export-first").max = $("export-last").max = pages.length;
   $("export-first").value = 1;
   $("export-last").value = pages.length;
+  state.notesInText = null;
+  showExportKind();
   drawUnread();
   $("export-dialog").showModal();
+  const book = state.book;
+  call("notes_in_text").then(found => {  // a long book takes a moment, and nothing waits for it
+    if (state.book !== book) return;
+    state.notesInText = found;
+    drawExportNotes();
+  }, () => {});
 }
 
 function isUnread(token) {
@@ -3262,7 +3269,41 @@ function showExportKind() {
   $("export-range").hidden = kind === "typed";  // the typed file is given back whole
   const hint = {ready: "exportHintReady", by: "exportHintBy", text: "exportHintText", textby: "exportHintText"}[kind];
   $("export-kind-hint").textContent = hint ? t(hint) : "";
+  drawExportNotes();
   drawUnread();
+}
+
+// One message for all the notes: the proofreader's own, which a file leaves out, and the printed ones that stay in the text.
+function drawExportNotes() {
+  const kind = $("export-kind").value, pages = state.book.pages;
+  const from = $("export-first").valueAsNumber || 1, to = $("export-last").valueAsNumber || pages.length;
+  const own = notesLeftOut(pages, kind, $("export-layout").checked, from, to);
+  const stay = notesThatStay(pages, state.notesInText ?? {}, kind, from, to);
+  const count = stay.reduce((sum, page) => sum + page.count, 0);
+  const box = $("export-notes");
+  box.hidden = !own && !count;
+  box.replaceChildren([own && t("exportNotesOut", {n: own}), count && t("exportNotesStay", {n: count})].filter(Boolean).join(" "));
+  for (const page of stay) {
+    box.append(" ", button(String(page.number), () => {
+      $("export-dialog").close();
+      act(() => showPage(page.id, page.token, false));
+    }, "note-page"));
+    box.lastChild.setAttribute("aria-label", t("exportNotesPage", {n: page.number}));
+  }
+}
+
+// The pages of the export with printed notes that found no place. Only the Word files and the Ben-Yehuda text look for one.
+function notesThatStay(pages, found, kind, from, to) {
+  if (!["ready", "by", "textby"].includes(kind)) return [];
+  return pages.map((page, index) => ({id: page.id, number: index + 1, ...found[page.id]}))
+    .filter(page => page.count && page.number >= from && page.number <= to);
+}
+
+// The proofreader's own notes are comments in the Word file with the printed layout. No other file has them.
+function notesLeftOut(pages, kind, layout, from, to) {
+  if (kind === "ready" && layout) return 0;
+  const chosen = kind === "typed" ? pages : pages.slice(from - 1, to);
+  return chosen.reduce((sum, page) => sum + (page.notes ?? 0), 0);
 }
 $("more-save").onclick = () => {
   $("more-save").hidden = true;
@@ -3273,7 +3314,7 @@ $("export-kind").onchange = showExportKind;
 $("export-pictures").onchange = event => act(async () => {
   state.byPictures = (await request("preference", "by_pictures", event.target.value)).by_pictures;
 });
-$("export-first").oninput = $("export-last").oninput = drawUnread;
+$("export-first").oninput = $("export-last").oninput = $("export-layout").onchange = showExportKind;
 $("export-read-all").onclick = () => act(async () => {
   await call("read_all", true);
   state.book = await call("book_view");

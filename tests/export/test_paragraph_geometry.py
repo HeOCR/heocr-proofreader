@@ -1,6 +1,6 @@
 import pytest
 
-from heocr_proofreader.export._paragraphs import continues_page, opens_page
+from heocr_proofreader.export._paragraphs import continues_page
 from heocr_proofreader.model import TextLine, Token
 
 
@@ -9,10 +9,11 @@ def prose(text, top, *, left=.12, right=.90, paragraph=0, starts=None):
                     paragraph=paragraph, starts=starts)
 
 
-def test_equal_margins_without_a_previous_type_measure_do_not_prove_a_full_line():
-    previous = [prose('מילה', .71)]
+@pytest.mark.parametrize('last, joins', [('מילה', True), ('מילה,', True), ('מילה.', False), ('מילה."', False), ('מילה:', False), ('מילה;', False)])
+def test_without_a_type_measure_a_sentence_that_has_not_ended_goes_on(last, joins):
+    previous = [prose(last, .71)]
     current = [prose('פתיחה חדשה', .11), prose('והלאה', .15)]
-    assert not continues_page(previous, current)
+    assert continues_page(previous, current) == joins
 
 
 @pytest.mark.parametrize('opening', ['2. בחצר', 'ב) בחדר', '(3) בכניסה', '—שלום לך', '-- שלום לך'])
@@ -69,9 +70,9 @@ def test_a_paired_dash_is_different_from_a_dialogue_ending():
     assert not continues_page(previous, current)
 
 
-@pytest.mark.parametrize('last_left, first_right, opens', [(.40, .85, True), (.12, .85, False), (.40, .90, False)])
-def test_a_short_last_row_and_an_indented_first_one_open_a_paragraph(last_left, first_right, opens):
-    """Both signs together: then even a comma at the end of the page does not join the two."""
+@pytest.mark.parametrize('last_left, first_right', [(.40, .85), (.12, .85), (.40, .90)])
+def test_a_short_last_row_or_an_indented_first_one_opens_a_paragraph(last_left, first_right):
+    """One sign is enough: even a comma at the end of the page does not join the two."""
     previous = [prose('הלכנו בדרך אל הבית', .61), prose('ובחוץ ירד הערב לאט', .65), prose('ישבו שם,', .69, left=last_left)]
     current = [prose('מאז חזרו אליו', .11, right=first_right), prose('נעצרנו ליד השער', .15), prose('והלכנו משם', .19)]
-    assert opens_page(previous, current) == opens
+    assert not continues_page(previous, current)

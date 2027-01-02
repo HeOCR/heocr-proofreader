@@ -112,9 +112,10 @@ def test_open_file_keeps_old_document(tmp_path, monkeypatch):
     ('והנה:', .10, .90, 'text', None, False),
     ('והנה —״', .10, .90, 'text', None, False),
     ('וה', .10, .90, 'verse', None, False),
-    ('והנה', None, .90, 'text', None, False),
+    ('והנה', None, .90, 'text', None, True),  # no measure: a sentence that has not ended goes on
+    ('והנה.', None, .90, 'text', None, False),
     ('והנה', .10, .88, 'text', None, False),
-    ('והנה', .10, None, 'text', None, False),
+    ('והנה', .10, None, 'text', None, True),
     ('והנה.״', .10, .90, 'text', None, False),
     ('והנה.״', .65, .90, 'text', False, True),
     ('והנה', .10, .80, 'text', False, True),

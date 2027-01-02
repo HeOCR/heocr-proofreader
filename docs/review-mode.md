@@ -52,7 +52,7 @@ Each is a choice the reviewer can change without a new version.
 |---|---|---|
 | A difference only in punctuation | a soft mark, looked at after the others | the switch above the list, or Settings → Reviewing a typed file (soft, strong, none) |
 | A difference only in niqqud | a soft mark on a page where most words are pointed, none on others | the switch above the list, or Settings (by the page, every page, none) |
-| The corrected file | the typed file itself, its styles kept; only changed letters are written | Settings → Reviewing a typed file |
+| The corrected file | the typed file itself, its styles kept; only changed letters are written, and letters that the proofreader raised are raised | Settings → Reviewing a typed file |
 | The list of changes | Word table | Settings → Reviewing a typed file (Word, CSV, text) |
 
 ## Which text is on which image

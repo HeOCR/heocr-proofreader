@@ -84,6 +84,11 @@ def test_bold_goes_on_over_the_page_in_the_ben_yehuda_form(tmp_path, end, start,
     assert kept.count('**') == (4 if joined else 6) and '****' not in kept and '** **' not in kept
 
 
+def test_bold_marks_in_a_heading_do_not_make_their_word_the_plain_one(tmp_path):
+    whole, strong, _ = bold(tmp_path, 'ben-yehuda', [line('h', 'פרק **ראשון** בדרך', 'heading'), line('a', 'לפני **מודגש** אחרי.', paragraph=2)])
+    assert strong == 'פרקראשוןבדרךמודגש' and '**' not in whole
+
+
 @pytest.mark.parametrize('preset', ['proofreading-ready', 'layout', 'ben-yehuda'])
 def test_lone_stars_on_two_pages_are_not_bold(tmp_path, preset):
     whole, strong, plain = bold(tmp_path, preset, [line('a', 'הערה ** כאן')], [line('b', 'וגם **כאן בסוף')], [line('c', 'סוף')])

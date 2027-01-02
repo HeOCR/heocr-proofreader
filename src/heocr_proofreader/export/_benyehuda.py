@@ -956,8 +956,9 @@ def _printed(text, block, used):
 
 
 def _inline(text: str, notes_in: list, *, italic=False, bold=False) -> str:
-    """A paragraph's runs: bold, superscript and Rashi script from the typed marks, and the footnote references."""
-    out, rashi, at, begin = '', False, 0, 0
+    """A paragraph's runs: bold, superscript and Rashi script from the typed marks, and the footnote references. ``bold``: all of it is
+    bold as it is, a heading, and marks in it change nothing."""
+    out, rashi, at, begin, heading = '', False, 0, 0, bold
     real = set(typed.stars(text)) if typed.paired([text]) else set()
     pieces = re.split(f'({REF_OPEN}\\d+{REF_CLOSE})', text)
     for piece in pieces:
@@ -974,7 +975,7 @@ def _inline(text: str, notes_in: list, *, italic=False, bold=False) -> str:
             token = match.group()
             if token == '**':
                 if begin + match.start() in real:
-                    bold = not bold
+                    bold = heading or not bold
                 else:
                     out += _runs(token, bold=bold, rashi=rashi, italic=italic)
             elif token == '<r>':

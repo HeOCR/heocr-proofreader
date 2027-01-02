@@ -23,7 +23,7 @@ from heocr_proofreader import editing, imported, pictures, typed_pages, typed_wo
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
-from heocr_proofreader.model import Book, Page, PageText, Reading, Token, Weights, dump, reading_from_text
+from heocr_proofreader.model import SCHEMA, Book, Page, PageText, Reading, Token, Weights, dump, keep_newer, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Progress, Reader
 from heocr_proofreader.settings import CONSENT_VERSION, Settings
 from heocr_proofreader.store import StaleText, Store, now
@@ -242,6 +242,7 @@ class Session:
         self._busy: set[tuple[str, str]] = set()  # (page, reader) being read now
         self._progress: dict[tuple[str, str], dict] = {}  # and how far each of them is, once it has said so
         self._held = 0.0  # dollars of the paid readings being made now
+        self._left_out: set[str] = set()  # pages a newer version saved, where a reading of this session found no place (``_draft``)
         self._tried: set[tuple[str, str]] = set()  # failed in this session: asked again only by read_again
         self._undo: dict[str, list[tuple[PageText, _FinishUndo | None]]] = {}
         self._undo_votes: dict[str, PageText] = {}
@@ -489,7 +490,15 @@ class Session:
                 "readings": readings, "busy": busy,
                 "progress": {reader: told for reader in busy if (told := self._progress.get((page, reader)))}, "undo": bool(self._undo.get(page)),
                 "redo": bool(self._redo.get(page)), "line_edits": True,
-                "other_text": self.store.other_text(page) is not None}
+                "other_text": self.store.other_text(page) is not None, "reading_left_out": self._reading_left_out(record, text)}
+
+    def _reading_left_out(self, record: Page, text: PageText | None) -> bool:
+        """A reading of this page is saved and not in its text, because a newer version saved the text (``_draft``)."""
+        if text is None or record.state == "done":
+            return False
+        # No line to put anything in: false when a line or a word holds something from a newer version.
+        held = text.schema > SCHEMA or not keep_newer(PageText(text.page), text)
+        return held and (record.id in self._left_out or not self._good(record.id).keys() <= set(text.readings))
 
     def _review_text(self, text: PageText | None, record: Page) -> PageText | None:
         if text and record.state != "done":
@@ -683,6 +692,8 @@ class Session:
                 return self.page_view(page)
             empty_too = action in ("insert_line", "undo", "redo") or action in ("picture", "no_picture") and self._can_finish_blank(page, None)
             text = self._whole_text(page) or PageText(page) if empty_too else self._text(page)
+            if text.schema > SCHEMA:
+                raise PartError("newer_page", page)
             finish = None
             if self.store.changed_elsewhere(page) and (page in self._undo_revision or page in self._redo_revision):
                 self._clear_undo(page)  # the steps belong to this computer's text, and would take the other one's words out
@@ -748,6 +759,8 @@ class Session:
                                           if action in ("confirm", "confirm_rest", "replace_word", "type_all") else None))
             if action in ("type", "type_all", "choose", "replace_word", "insert", "delete", "remove", "delete_line"):
                 new.shaped = True
+            if action not in ("redo", "other_text"):  # a picture that is moved, or a vote under an undo, is made anew
+                keep_newer(new, previous if action == "undo" else text)
             if word_patch:
                 change = {key: value for key, value in change.items() if key not in ("revision", "visits")}
             change = self._tag_change(page, text, change)
@@ -1665,6 +1678,7 @@ class Session:
 
     def _keep_vote(self, page: str, current: PageText, draft: PageText) -> bool:
         updated = self.parts.deciding.refresh_weights(draft, current)
+        keep_newer(updated, current)
         if self._undo.get(page):
             self._undo_votes[page] = draft
         if updated != current:
@@ -1919,6 +1933,10 @@ class Session:
             current_words = current
         if transcription is not None and (read_now or imported_now):
             good = imported.column_readings(good, transcription[0])
+        if current and current.schema > SCHEMA:
+            if read_now:
+                self._left_out.add(page)
+            return False
         draft = None
         if read_now and transcription is not None and current_words:
             separate = imported.separated_readings(current_words, good)
@@ -1944,6 +1962,13 @@ class Session:
                     imported.seen_before(draft, current_words)
         if current:
             draft.revision = current.revision
+            if not keep_newer(draft, current):
+                if not imported_now:
+                    if read_now:
+                        self._left_out.add(page)
+                    return False  # the page stays as it is: the newer version will put this reading into it
+                self.store.keep_other_text(page, current)  # the person brought another text: what was here stays beside it
+        self._left_out.discard(page)
         draft.readings = sorted(good)
         if page != self._visible:
             self._revotes.pop(page, None)

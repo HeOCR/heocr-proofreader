@@ -356,15 +356,18 @@ class Api:
                         snapshot = book.snapshot()
                         break
                 with session.searching():
-                    deadline = time.monotonic() + .008
                     for at in missing:
                         with self._lock:
                             if self._search is not book or self._closing.is_set():
                                 return {"error": "bad_change"}
-                            book.add(at, session.search_view)
-                        if time.monotonic() >= deadline:
-                            self._closing.wait(.001)  # give a waiting button a turn
-                            deadline = time.monotonic() + .008
+                            revision = book.revision
+                        # Session protects the read. Let a click enter even during slow I/O.
+                        view = session.search_view(at)
+                        with self._lock:
+                            if self._search is not book:
+                                return {"error": "bad_change"}
+                            if book.revision == revision:  # an edit during the read wins
+                                book.add(at, lambda _: view)
             if after is not None:
                 return snapshot.next_word(query, pages, session.search_view, *after)
             return snapshot.find(query, pages, session.search_view, whole_words=whole_words, offset=offset)

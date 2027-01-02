@@ -15,6 +15,7 @@ def _fold(text: str) -> str:
 
 class BookSearch:
     def __init__(self) -> None:
+        self.revision = 0
         self._pages: dict[str, list[tuple[str, list[str], list[int], list[str]]]] = {}
 
     def snapshot(self) -> "BookSearch":
@@ -24,6 +25,7 @@ class BookSearch:
         return result
 
     def invalidate(self, page: str) -> None:
+        self.revision += 1
         self._pages.pop(page, None)
 
     def missing(self, pages: tuple[str, ...]) -> list[str]:

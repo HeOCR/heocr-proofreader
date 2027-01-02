@@ -104,3 +104,28 @@ def test_find_waits_for_a_save_in_progress(book, monkeypatch):
     writer.join(5)
     reader.join(5)
     assert result["total"] == 1 and result["matches"][0]["page"] == "p0"
+
+
+def test_a_read_in_progress_cannot_restore_a_stale_hit(book, monkeypatch):
+    api = book(2)
+    read = api._session.search_view
+    fetched, release = Event(), Event()
+    found = {}
+
+    def delayed(page):
+        view = read(page)
+        if not fetched.is_set():
+            fetched.set()
+            assert release.wait(5)
+        return view
+
+    monkeypatch.setattr(api._session, "search_view", delayed)
+    reader = Thread(target=lambda: found.update(api.search("שביל", None, True)))
+    reader.start()
+    try:
+        assert fetched.wait(5)
+        api.call("edit", "p0", {"do": "type", "token": "a", "text": "שביל"})
+    finally:
+        release.set()
+    reader.join(5)
+    assert found["total"] == 1 and found["matches"][0]["page"] == "p0"

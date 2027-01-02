@@ -96,6 +96,8 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
 - A word split at the end of a line is joined when the whole is in the lexicon, also when each half could be a word ("הרא־שונה"). The
   first half keeps its maqaf when it ends in a final letter, or is one of the short words that take one (על, אי, בין;
   `_BEFORE_MAQAF` in `export/_ready.py`). The proofreading-ready export joins only when a half is no word.
+  When nothing tells whether the line cut one word or two, the maqaf stays and the export window lists the word with its page; a click opens the
+  place (`doubtful_split`). A word that the proofreader typed is not listed.
 - One kind of quotation marks (`"` and `'`), gershayim, maqaf (`־` inside a word) and dash (`–` with a space each side, none between
   numbers); no space before `, . ; : ! ?`; Hebrew letter ligatures and doubled niqqud marks are normalised.
 - `**bold**` is bold, also over more than one paragraph or line of verse, and over the end of a page, `^{12}` and the letters that the proofreader raised are superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).

@@ -1994,7 +1994,7 @@ async function showExport() {
   $("export-first").max = $("export-last").max = pages.length;
   $("export-first").value = 1;
   $("export-last").value = pages.length;
-  state.notesInText = null;
+  state.notesInText = state.splitWords = null;
   showExportKind();
   drawUnread();
   $("export-dialog").showModal();
@@ -2003,6 +2003,11 @@ async function showExport() {
     if (state.book !== book) return;
     state.notesInText = found;
     drawExportNotes();
+  }, () => {});
+  call("split_words").then(found => {
+    if (state.book !== book) return;
+    state.splitWords = found;
+    drawSplitWords();
   }, () => {});
 }
 
@@ -3270,7 +3275,27 @@ function showExportKind() {
   const hint = {ready: "exportHintReady", by: "exportHintBy", text: "exportHintText", textby: "exportHintText"}[kind];
   $("export-kind-hint").textContent = hint ? t(hint) : "";
   drawExportNotes();
+  drawSplitWords();
   drawUnread();
+}
+
+// Words cut by the end of a line that the Ben-Yehuda form leaves with a maqaf, since nothing tells. Each opens its place.
+function drawSplitWords() {
+  const kind = $("export-kind").value, pages = state.book.pages;
+  const whole = kind === "typed" && state.reviewFile === "ben-yehuda";
+  const from = whole ? 1 : $("export-first").valueAsNumber || 1, to = whole ? pages.length : $("export-last").valueAsNumber || pages.length;
+  const numbers = new Map(pages.map((page, index) => [page.id, index + 1]));
+  const words = (whole || ["by", "textby"].includes(kind) ? state.splitWords ?? [] : [])
+    .filter(word => numbers.get(word.page) >= from && numbers.get(word.page) <= to);
+  const box = $("export-splits");
+  box.hidden = !words.length;
+  box.replaceChildren(t("exportSplits", {n: words.length}));
+  for (const word of words) {
+    box.append(" ", button(t("exportSplitWord", {word: word.text, n: numbers.get(word.page)}), () => {
+      $("export-dialog").close();
+      act(() => showPage(word.page, word.token, false));
+    }, "note-page"));
+  }
 }
 
 // One message for all the notes: the proofreader's own, which a file leaves out, and the printed ones that stay in the text.

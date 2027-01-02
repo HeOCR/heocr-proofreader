@@ -23,6 +23,7 @@ from heocr_proofreader import editing, imported, pictures, typed_pages, typed_wo
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._notes import linked, part_notes, staying
 from heocr_proofreader.export._paragraphs import BODY_KINDS, page_body, page_breaks
+from heocr_proofreader.export._ready import BookWords, doubtful_split
 from heocr_proofreader.export._structure import structured
 from heocr_proofreader.export._benyehuda import mixed
 from heocr_proofreader.model import SCHEMA, Book, Page, PageText, Reading, Token, Weights, dump, keep_newer, reading_from_text
@@ -535,6 +536,31 @@ class Session:
         rows = structured([part_notes([line for line in pictures.shown(text).lines if line.text.strip()]) if text else [] for text in texts])
         return {page: {"count": len(own), "token": next(token.id for token in own[0].tokens if token.text.strip())}
                 for page, own in zip(pages, staying(rows, linked(rows))) if own}
+
+    def split_words(self) -> list[dict]:
+        """The words that the end of a line cut, and that the Ben-Yehuda form leaves with a maqaf because nobody can tell. A word that the
+        person typed is as they want it."""
+        pages = self.store.book().pages
+        texts = [self._reviewed(page) for page in pages]
+        rows = structured([part_notes([line for line in pictures.shown(text).lines if line.text.strip()]) if text else [] for text in texts])
+        book = BookWords(line.text for lines in rows for line in lines)
+        found, last = [], None  # the last line of the page before, for a paragraph that goes on
+
+        def look(page, line, after):
+            token = next(token for token in reversed(line.tokens) if token.text.strip())
+            if token.by != "user" and (word := doubtful_split(line.text, after.text, book)):
+                found.append({"page": page, "token": token.id, "text": word})
+
+        for page, lines, joins in zip(pages, rows, page_breaks(rows)):
+            body = page_body(lines)
+            if joins and last:
+                look(*last, body[0])
+            for line, after in zip(lines, lines[1:]):
+                if (line.kind == after.kind and line.kind in ("text", "footnote", "caption") and after.starts is not True
+                        and line.paragraph == after.paragraph):
+                    look(page, line, after)
+            last = (page, body[-1]) if body else last
+        return found
 
     def _continuation(self, page: str, text: PageText | None) -> dict | None:
         lines = [line for line in pictures.shown(text).lines if line.text.strip()] if text else []

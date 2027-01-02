@@ -20,7 +20,7 @@ from heocr_proofreader.intake._fold import dark_fold
 from heocr_proofreader.intake._leaf import hide_facing_leaf
 from heocr_proofreader.intake._pdf import Pages, page_image
 from heocr_proofreader.model import Page, Source
-from heocr_proofreader.parts import PartError
+from heocr_proofreader.parts import PartError, file_problem
 from heocr_proofreader.store import Store
 
 IMAGES = {'.png', '.jpg', '.jpeg', '.tif', '.tiff'}
@@ -196,7 +196,7 @@ def create_book(paths: list[Path], library: Path, title: str | None = None,
             shutil.rmtree(store.folder, ignore_errors=True)
         if isinstance(exc, PartError) or not isinstance(exc, Exception):
             raise
-        raise PartError('unreadable') from exc
+        raise PartError(file_problem(exc)) from exc
 
 
 TINY, SMALL, ENLARGED = 400, 1200, 2560
@@ -249,20 +249,25 @@ def prepare_scan(store: Store, page: str) -> Path:
     return scan
 
 
-def _corrected(store: Store, page: str) -> bool:
+def corrected(store: Store, page: str) -> bool:
     """The page's text has a person's work in it, also when the disk was too full to save the page's state after it."""
     text = store.text(page)
     return store.changed(page) or text is not None and bool(
-        text.shaped or text.notes or any(line.by == 'user' or line.starts is not None for line in text.lines)
-        or any(token.by == 'user' for token in text.tokens()))
+        text.shaped or text.notes or text.newer or any(line.by == 'user' or line.starts is not None or line.newer for line in text.lines)
+        or any(token.by == 'user' or token.newer for token in text.tokens()))
 
 
 def set_split(store: Store, source_index: int, at: float | None, rotation: int | None = None) -> list[str]:
+    with store.writing():  # no other window begins to correct the page between the look at it and the cut
+        return _set_split(store, source_index, at, rotation)
+
+
+def _set_split(store: Store, source_index: int, at: float | None, rotation: int | None) -> list[str]:
     book = store.book()
-    number = f'p{source_index + 1:04}'
-    old = [p for p in book.pages if p in (number, number + 'r', number + 'l')]
+    number = store.page_name(source_index)
+    old = [p for p in book.pages if store.page(p).source_index == source_index]
     pages = [store.page(p) for p in old]
-    if any(p.state in ('open', 'done') or _corrected(store, p.id) for p in pages):
+    if any(p.state in ('open', 'done') or corrected(store, p.id) for p in pages):
         raise PartError('page_open')
     turn = rotation if rotation is not None else pages[0].rotation if pages else 0
     if turn not in (0, 90, 180, 270) or (at is not None and not 0 < at < 1):

@@ -111,7 +111,7 @@ def test_redo_button_and_help_are_in_the_window():
     assert 'id="redo"' in html and '$("redo").disabled = !view.redo' in SOURCE
     assert all("redo" in strings[lang] and "helpRedo" in strings[lang] for lang in ("he", "en"))
     keyboard = SOURCE[SOURCE.index("function keyboard(event)"):SOURCE.index("const bookMenu")]
-    assert keyboard.index("isRedo(event)") < keyboard.index('changeText({do: "undo"})')  # Ctrl+Shift+Z is not undo
+    assert keyboard.index("isRedo(event)") < keyboard.index("act(undo)")  # Ctrl+Shift+Z is not undo
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node runs the key rule")

@@ -37,9 +37,8 @@ def test_a_page_saved_on_a_full_disk_is_not_thrown_away_by_a_new_cut(session, mo
         with pytest.raises(OSError):
             typed(session, 0, "מתוקן")
     assert session.store.page(PAGE).state == "ready"  # the text was saved, the page's state was not
-    with pytest.raises(PartError) as refused:
-        session.set_split(session.store.page(PAGE).source_index, 0.5)
-    assert refused.value.code == "page_open" and "מתוקן" in words(session)
+    halves = session.set_split(session.store.page(PAGE).source_index, 0.5)
+    assert "מתוקן" in [t.text for page in halves for t in session.store.text(page).tokens()]
 
 
 @pytest.mark.parametrize("closed", [False, True])
@@ -83,8 +82,8 @@ def test_other_work_saved_on_a_full_disk_is_not_thrown_away_either(session, monk
     assert saved.revision > text.revision
     if not log and what != "superscript":  # the disk was too full for the log too; raised letters come from a typed file as well
         (session.store.page_folder(PAGE) / "log.jsonl").unlink()
-    with pytest.raises(PartError, match="page_open"):
-        session.set_split(session.store.page(PAGE).source_index, 0.5)
+    right, _ = session.set_split(session.store.page(PAGE).source_index, 0.5)  # the work is shared between the halves, and comes back
+    session.undo_split(right)
     assert session.store.text(PAGE) == saved
 
 

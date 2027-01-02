@@ -161,9 +161,13 @@ Parts never write sentences for the person. They give codes, and the window has 
 | Code | Where | Meaning |
 |---|---|---|
 | `not_supported`, `no_pages`, `unreadable`, `encrypted` | `create_book` | the file can't be opened as a book |
+| `disk_full` | `create_book`, the window, for any file | the drive is full: free up space and try again |
 | `line_changed` | `Session.edit`, a line sent with `was`, its text when the editor opened | the line is another one now; nothing was saved |
-| `newer_page` | `Session.edit` | a newer version saved the page with a higher `schema`; nothing was saved |
-| `page_open` | `set_split` | a page was already worked on |
+| `newer_page` | `Session.edit`, `Session.set_split` | a newer version saved the page with a higher `schema`; nothing was saved |
+| `page_open` | `intake.set_split` | a page was already worked on; `Session.set_split` shares its work between the halves instead |
+| `cut_turn`, `cut_typed`, `cut_other_text` | `Session.set_split` | a page that was worked on can't be turned; can't be cut in a book with a typed text, or while it also has a text from another computer |
+| `cut_elsewhere` | `Session.edit` | another window cut or joined the page; nothing was saved |
+| `cut_changed` | `Session.undo_split` | a page was worked on after the cut; joining keeps that work |
 | `file_open` | `export_docx` | the Word file can't be replaced: it's open somewhere |
 | `export_cancelled` | the window's exports | the person cancelled; no file was written |
 | `not_read_yet`, `read_first`, `no_such_place`, `bad_change` | `Session` | too early, or the place is gone |
@@ -173,6 +177,7 @@ Parts never write sentences for the person. They give codes, and the window has 
 | `bad_key`, `no_quota`, `no_network`, `slow`, `busy`, `bad_answer`, `bug` | a `failed` Reading | the service didn't answer usefully |
 | `unreadable`, `no_model` | a `failed` Reading | the scan can't be opened; a model the reader needs is missing |
 | `letters`, `points`, `missing`, `extra`, `split`, `paste_disagrees`, `one_family` | `Token.why` | why a place is marked: the letters differ; only the niqqud; a reader lacks the word; only one reader has it; one word or two; pasted text and the API disagree; only one family read the page |
+| `page_cut` | `Token.why` | the row crossed the cut of its page, or had no place on the scan: is it on the right page? |
 
 A part that needs another code asks for it in its PR.
 

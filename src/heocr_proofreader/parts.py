@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import errno
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -29,6 +30,12 @@ class PartError(Exception):
     def __init__(self, code: str, detail: str = "") -> None:
         super().__init__(f"{code}: {detail}" if detail else code)
         self.code, self.detail = code, detail
+
+
+def file_problem(error: Exception) -> str:
+    """The code for a file that could not be read or saved: a full disk has its own, for there is something to do about it."""
+    full = (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC))
+    return "disk_full" if isinstance(error, OSError) and error.errno in full else "unreadable"
 
 
 # -- readers (parts A and C) --------------------------------------------------------------------------------------------------
@@ -100,7 +107,8 @@ class Intake(Protocol):
     def set_split(self, store: Store, source_index: int, at: float | None, rotation: int | None = None) -> list[str]:
         """The proofreader's correction: cut this source page at ``at`` (a fraction of its width), or keep it whole (None), and turn it.
         Replaces its pages in the book and returns the new ids. Their scans, readings and texts are thrown away.
-        Raises PartError("page_open") when one of them was already worked on."""
+        Raises PartError("page_open") when one of them was already worked on: ``Session.set_split`` shares such a page's work between
+        its halves (``recut.py``)."""
 
 
 class Reading_(Protocol):

@@ -12,6 +12,10 @@ The app skips lines without text. Since consent version 3 (beta.11) a page carri
 - a random contributor code, made once per installation and kept in the app folder;
 - the app version, the consent text version and a random page ID. The app keeps the ID locally so a later correction replaces the earlier copy.
 
+A page that is cut or joined after it was sent is another page with another ID, so the service would have the same print twice. The first donation stays as it is, and the new pages are not sent, also when they are finished again. A page that only waits to be sent leaves the queue, and its halves take its place.
+
+Before the image and before the text of a page are sent, the app asks the book whether it still has that page. A page that is no longer in its book is not sent and leaves the queue. While the book can't be read (its drive is not connected, it is only in iCloud, it was deleted or is damaged) or is not marked as public domain, its pages wait. Where each book is stands beside the queued page, on this computer only.
+
 The app removes JPEG application metadata and comments. Donated scans are capped at 2.5 MB and 3,000 pixels on the long side. Scans already within both limits keep their JPEG encoding. Larger scans use quality 90 or 85, with lower quality or further resizing if needed to fit.
 
 The app never sends the proofreader's comments, the readers' raw service answers, scan sources, book IDs, filenames, paths, prompts, keys or account details. No field names the person: the contributor and book keys are random and are not derived from a name, a file or the machine. The image, text, title and log can contain information printed on the page or entered by the proofreader. The proofreader releases the corrections and the page images under CC0, and HeOCR may keep and learn from all of it, including the action log. Choosing No stops all further sending at once; pages already sent stay with HeOCR (the contributor code lets the project find them on request).

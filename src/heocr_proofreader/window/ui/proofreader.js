@@ -16,7 +16,7 @@ const state = {
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
   "book_missing", "edit_denied", "edit_full", "edit_partial",
-  "bad_change", "bad_key", "bug", "typed_finished", "typed_file_open", "typed_other_file", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "newer_page", "file_missing", "file_open", "no_pages", "no_such_place",
+  "bad_change", "bad_key", "bug", "cut_changed", "cut_elsewhere", "cut_other_text", "cut_turn", "cut_typed", "disk_full", "typed_finished", "typed_file_open", "typed_other_file", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "newer_page", "file_missing", "file_open", "no_pages", "no_such_place",
   "word_changed", "word_gone", "not_read_yet", "not_supported", "page_open", "read_first", "rights_question", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
@@ -245,7 +245,7 @@ function updatePageStatus(view) {
   const oneReader = Boolean(view.text) && families === 1;
   if (!oneReader) state.reviewAll = false;
   drawWaiting(view);
-  $("undo").disabled = !view.undo;
+  $("undo").disabled = !view.undo && !view.undo_cut;
   $("redo").disabled = !view.redo;
   $("note").disabled = $("next").disabled = !view.text;
   if (view.second_pass) state.book.second_pass = view.second_pass;
@@ -1351,6 +1351,7 @@ async function showSplit() {
 }
 
 async function setCut(at, rotate = false) {
+  await saveVisits(takeVisits());
   preparedPage = null;
   const page = state.view.page;
   const rotation = rotate ? (page.rotation + 90) % 360 : page.rotation;
@@ -2157,6 +2158,16 @@ async function saveChange(change) {
     if (error.message === "undo_changed") drawPage(await call("page_view", state.page));
     throw error;
   }
+}
+
+// The steps on the page first, and then the cut that made it.
+async function undo() {
+  if (state.view.undo || !state.view.undo_cut) return changeText({do: "undo"});
+  await saveVisits(takeVisits());
+  preparedPage = null;
+  const ids = await call("undo_split", state.page);
+  state.book = await call("book_view");
+  await showPage(ids[0]);
 }
 
 function takeVisits() {
@@ -3289,8 +3300,8 @@ function keyboard(event) {
     handler = () => act(() => reshapeLine({do: "split_line", line: row, after: word.dataset.token}));
   } else if (state.view?.line_edits && event.altKey && event.code === "KeyJ" && row && index < lines().length - 1) {
     handler = () => act(() => reshapeLine({do: "join_line", line: row}));
-  } else if (shortcut(event, "z") && state.view?.undo) {
-    handler = () => act(() => changeText({do: "undo"}));
+  } else if (shortcut(event, "z") && (state.view?.undo || state.view?.undo_cut)) {
+    handler = () => act(undo);
   } else if (word && !event.altKey && key === "Enter") {
     handler = () => {
       if (editor?.mode === "word" && editor.id === word.dataset.token) {
@@ -3931,7 +3942,7 @@ $("contribute-send").onclick = sendNow;
 $("offer-details").onclick = showConsent;
 $("dismiss-offer").onclick = () => { $("donation-offer").hidden = true; };
 $("language").onclick = $("book-language").onclick = () => act(() => changeLanguage(state.language === "he" ? "en" : "he"));
-$("undo").onclick = () => act(() => changeText({do: "undo"}));
+$("undo").onclick = () => act(undo);
 $("other-text-show").onclick = () => act(() => changeText({do: "other_text"}));
 $("other-text-keep").onclick = () => act(async () => drawPage(await call("keep_text", state.page)));
 $("redo").onclick = () => act(() => changeText({do: "redo"}));

@@ -329,6 +329,8 @@ dialog h2 { font-size: 1.3rem; margin-bottom: .55rem }
 #status { color: var(--muted); padding: .25rem 1rem; min-height: 1.85rem; background: var(--surface); border-top: 1px solid var(--line) }
 #page-strip, #find-results { list-style: none; padding: 0; margin-block: 6px }
 #find-form { margin-block: .85rem }
+#page-list:not(:empty) { margin-block-start: .55rem; max-height: 32vh; overflow-y: auto; padding: 4px }
+#page-list .note-link { width: 100%; text-align: start; overflow-wrap: anywhere }
 #find-results button { width: 100%; text-align: start; margin-block-end: .3rem }
 #find-results bdi { display: block }
 .page-item { display: grid; grid-template-columns: 82px 20px 1fr auto; align-items: center;
@@ -484,7 +486,7 @@ input[type=checkbox] { accent-color: var(--accent); height: 1em; width: 1em; ver
 
 /* Full-page sign-off lives with the full text. The explicit keyboard shortcut stays available. */
 .differences-only :is(#done, #done-count, #place-track, #page-print, .stats-bar, #mark-pictures, #split, #text-pane > .pane-bar,
-  #reader-status, #bulk-kinds) { display: none }
+  #reader-status, #review-lost, #bulk-kinds) { display: none }
 .differences-only #next { display: inline-flex; align-items: center; gap: 6px }
 .differences-only #marks { white-space: normal; text-align: center }
 #copy-hint { display: flex; align-items: center; gap: 10px; padding: 8px 16px; font-size: 14px }
@@ -503,6 +505,7 @@ button.difference-kind[aria-pressed=false] { color: var(--muted) }
 button.difference-kind .ico { width: 14px; height: 14px }
 .difference-picture { position: relative; overflow: hidden; height: 64px; max-width: 100%; direction: ltr; border: 1px solid var(--line-strong) }
 .difference-picture img { position: absolute; max-width: none; height: auto }
+#book-points { flex-wrap: wrap; margin-bottom: 10px }
 #differences-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px }
 .difference-card { padding: 10px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius); cursor: pointer; min-width: 0 }
 .difference-card.answered { border-color: var(--line); background: var(--surface) }

@@ -44,6 +44,28 @@ class BookSearch:
                 lines.append((" ".join(words), originals, starts, ids))
         return lines
 
+    def next_word(self, query: str, pages: tuple[str, ...], page_view: Callable[[str], dict],
+                  page: str, token: str) -> dict:
+        """Continue after the last word visited, even when correcting it removed a hit."""
+        if page not in pages:
+            return {"error": "no_such_place"}
+        for at in pages[pages.index(page):]:
+            self.add(at, page_view)
+            for _, originals, _, ids in self._pages[at]:
+                if token:
+                    if token not in ids:
+                        continue
+                    start = ids.index(token) + 1
+                    token = ""
+                else:
+                    start = 0
+                for i, _, _, _ in line_matches(originals, query):
+                    if i >= start:
+                        return {"page": at, "token": ids[i]}
+            if token:  # the line disappeared, so there is no safe starting place
+                return {"error": "no_such_place"}
+        return {}
+
     def find(self, query: str, pages: tuple[str, ...], page_view: Callable[[str], dict], *,
              whole_words: bool = False, offset: int = 0) -> dict:
         term = _fold(query)

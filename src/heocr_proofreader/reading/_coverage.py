@@ -7,6 +7,7 @@ from unicodedata import normalize
 
 from PIL import ImageFilter, ImageOps
 
+from heocr_proofreader.layout_columns import crosses_columns
 from heocr_proofreader.model import Line, Word
 from heocr_proofreader.reading._bands import column_bands, scan_bands
 from heocr_proofreader.reading._metre import metre_strips, trim_ocr_strips
@@ -261,6 +262,11 @@ def _rebuild_bands(image, lines, bands, recognize, cancel):
                 and min(c, line.box[2]) > max(a, line.box[0])):
             groups[at].append(line)
     if sum(len(group) > 1 for group in groups) < 4:
+        return []
+
+    # A gutter can end halfway down the page. Retrying across it loses the
+    # lines in the second column, even if the crop recovers every word.
+    if crosses_columns([line.box for line in lines if line.box and line.words], bands):
         return []
 
     scaled = [_scaled(box, *image.size) for box in bands]

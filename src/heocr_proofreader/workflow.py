@@ -252,6 +252,7 @@ class Session:
         self._repeat_sources: dict[str, dict[str, str]] | None = None
         self._related_sources: dict[str, dict[str, set[tuple[str, str]]]] = {}
         self._other_pages: list[str] | None = None  # pages that also have a text from another computer
+        self.keep_unpointed = False
         self._counts: dict[str, tuple] = {}  # what each page has to check, and what that was counted from
         self._exports: list[_ReviewExport] = []  # files being made that have not taken all their pages yet
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
@@ -318,6 +319,30 @@ class Session:
             self.store.settle_other_texts(page)
             return self.page_view(page)
 
+    def set_unpointed(self, keep: bool) -> None:
+        with self._lock:
+            self.keep_unpointed = keep
+            self._counts.clear()
+
+    def _points_view(self, record: Page, text: PageText, *, pointed: bool | None = None) -> tuple[PageText, bool]:
+        """Only change what needs a look. Keep the stored comparison, repeats and undo snapshots untouched."""
+        if record.state == "done" or not (imported.pointed(text) if pointed is None else pointed):
+            return text, False
+        skip = imported.skippable_points(text)
+        if not skip:
+            return text, False
+        try:
+            part = self.store.transcription(text.page)
+        except (OSError, ValueError):
+            return text, False  # the original is unavailable, so keep every mark
+        if not part or not imported.unpointed_page(text, part[0]):
+            return text, False
+        if not self.keep_unpointed:
+            return text, True
+        lines = [replace(line, tokens=[replace(t, mark="") if t.id in skip else t for t in line.tokens])
+                 for line in text.lines]
+        return replace(text, lines=lines), True
+
     def _page_counts(self, record: Page, count: bool = True) -> dict:
         """A page's places to check. Its text is read again only after it, or a repeated answer that settles a place in it, changed."""
         page, done = record.id, record.state == "done"
@@ -335,6 +360,8 @@ class Session:
         keys = frozenset() if done else frozenset(filter(None, (editing.repeat_key(t) for t in text.tokens() if t.mark and t.by != "user")))
         answers = self._answers_for(page, keys)
         editing.apply_repeats(text, answers)
+        if self.keep_unpointed:
+            text, _ = self._points_view(record, text)
         counts = {**editing.review_counts(text), "reader_family_count": text.reader_family_count, "compared": imported.compared(text)}
         self._counts[page] = (stamp, done), keys, answers, counts
         return counts
@@ -427,7 +454,11 @@ class Session:
         busy = [r for p, r in self._busy if p == page]
         readings = [{"reader": r.reader, "family": r.family, "status": r.status, "reason": r.reason,
                      "cost_usd": r.cost_usd, "seconds": r.seconds} for r in self.store.readings(page).values()]
-        if patch is not None:
+        pointed = bool(text and imported.pointed(text))
+        offer = False
+        if text and pointed:
+            text, offer = self._points_view(record, text, pointed=pointed)
+        if patch is not None and not self.keep_unpointed:
             rendered = {"patch": patch}
         else:
             rendered = {"text": (_window_text(text) if compact else _full_text(text)) if text else None}
@@ -439,7 +470,8 @@ class Session:
             details["state"] = "ready"
         return {"page": details, "blank": blank, **rendered,
                 "reader_family_count": text.reader_family_count if text else 0, "compared": bool(text and imported.compared(text)),
-                "pointed": bool(text and imported.pointed(text)),
+                "comparison_lost": bool(text and imported.lost_place(text)),
+                "pointed": pointed, "unpointed_offer": offer, "keep_unpointed": offer and self.keep_unpointed,
                 "review_groups": editing.review_groups(text) if text else {"strong": [], "soft": []},
                 "review": editing.page_review(text), "stats": editing.page_stats(text),
                 "continuation": self._continuation(page, text),
@@ -507,6 +539,8 @@ class Session:
             if accepted and compact:
                 if self.store.page(page).state != "done":
                     editing.apply_repeats(text, self._repeat_answers(page))
+                if self.keep_unpointed:
+                    text, _ = self._points_view(self.store.page(page), text)
                 return {"review": editing.page_review(text), "looked_revision": text.revision}
             return {**self.page_view(page), "looked_revision": text.revision if accepted else None}
 
@@ -1854,7 +1888,7 @@ class Session:
                       if value is not None and value > 0}
         return {"expected_folio": neighbours.pop()} if len(neighbours) == 1 else {}
 
-    def _draft(self, page: str, *, imported_now: bool = False) -> bool:
+    def _draft(self, page: str, *, imported_now: bool = False, read_now: bool = False) -> bool:
         good = self._good(page)
         state = self.store.page(page).state
         if state == "done" or not good and not imported_now:
@@ -1869,20 +1903,34 @@ class Session:
             current_words = None  # typed text on an image that nobody had read: nothing of it was decided
         else:
             current_words = current
-        anew = transcription is not None and not imported_now and current_words is not None and imported.untouched(current_words)
-        known = (None if anew else imported.held(current_words) if current_words and transcription is not None and not imported_now
-                 else current_words)
-        draft = (self.parts.deciding.decide(page, good, self._print(page), weights, known, **self._folio_hint(page)) if good
-                 else PageText(page))
+        if transcription is not None and (read_now or imported_now):
+            good = imported.column_readings(good, transcription[0])
+        draft = None
+        if read_now and transcription is not None and current_words:
+            separate = imported.separated_readings(current_words, good)
+            if separate:
+                # The other saved reader may still have the old, joined rows.
+                fresh = self.parts.deciding.decide(page, separate, self._print(page), weights, **self._folio_hint(page))
+                laid = imported.apply(fresh, transcription[0], integrity=transcription[1],
+                                      **self._small_marks(), readings=separate.values())
+                draft = imported.restore_answers(current_words, laid)
+                if draft is not None:
+                    good = separate
+        if draft is None:
+            anew = transcription is not None and not imported_now and current_words is not None and imported.untouched(current_words)
+            known = (None if anew else imported.held(current_words) if current_words and transcription is not None and not imported_now
+                     else current_words)
+            draft = (self.parts.deciding.decide(page, good, self._print(page), weights, known, **self._folio_hint(page)) if good
+                     else PageText(page))
+            if transcription is not None:
+                draft = imported.apply(draft, transcription[0], integrity=transcription[1],
+                                       **self._small_marks(), readings=good.values(),
+                                       before=None if imported_now or anew else current_words)
+                if anew:
+                    imported.seen_before(draft, current_words)
         if current:
             draft.revision = current.revision
         draft.readings = sorted(good)
-        if transcription is not None:
-            draft = imported.apply(draft, transcription[0], integrity=transcription[1],
-                                   **self._small_marks(), readings=good.values(),
-                                   before=None if imported_now or anew else current_words)
-            if anew:
-                imported.seen_before(draft, current_words)
         if page != self._visible:
             self._revotes.pop(page, None)
         if self.store.text_stamp(page) != stamp:
@@ -1915,7 +1963,7 @@ class Session:
             if reading.status != "ok":
                 self._tried.add((page, reading.reader))
 
-            self._draft(page)
+            self._draft(page, read_now=reading.status == "ok")
             if local and self._read_folio(page) != old_folio:
                 for i in (index-1, index+1):
                     if 0 <= i < len(pages) and self.store.page(pages[i]).state == "ready" and self._draft(pages[i]):

@@ -27,6 +27,8 @@ if ($AsUser) {
         if ($profile -notmatch '[֐-׿]') { throw "Expected a Hebrew user profile, got $profile" }
         $fixture = Join-Path $profile "ספר בדיקה עם רווחים"
         New-Item -ItemType Directory -Path $fixture | Out-Null
+        # The library the walk chooses. A chosen folder that is missing is reported, not created.
+        New-Item -ItemType Directory -Path (Join-Path $fixture "books") | Out-Null
         Copy-Item (Join-Path $root "scans") $fixture -Recurse
         $env:HEOCR_PROOFREADER_HOME = Join-Path $fixture "preferences"
         $env:HEOCR_PROOFREADER_WINDOW_CHECK = Join-Path $output "walk.json"

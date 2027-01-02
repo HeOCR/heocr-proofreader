@@ -21,6 +21,7 @@ from dataclasses import replace
 from typing import Callable, Container, Iterable
 
 from heocr_proofreader import typed_words
+from heocr_proofreader.layout_columns import crosses_columns, in_file_order, latin_rows
 from heocr_proofreader.model import Choice, PageText, Reading, TextLine, Token, renumber
 
 SKIP_KINDS = ("running_head", "page_number")
@@ -269,6 +270,54 @@ def compared(text: PageText) -> bool:
     return bool(text.readings) and any(_is_laid(token) for token in text.tokens())
 
 
+def lost_place(text: PageText) -> bool:
+    """Fewer than half the typed words match here. Count the original comparison, even after a decision."""
+    words = found = 0
+    for token in text.tokens():
+        if not _is_laid(token):
+            continue
+        if token.why == "transcription_unread":
+            return True
+        key = _key(token.choices[0].text)
+        if key:
+            words += 1
+            if len(token.choices) == 1 or key == _key(token.choices[1].text):
+                found += 1
+    return 2 * found < words
+
+
+_NIQQUD = re.compile(r"[\u05b0-\u05bd\u05bf\u05c1\u05c2\u05c7]")
+
+
+def points_only(token: Token) -> bool:
+    """A pending soft mark on a word of Hebrew letters alone. Even attached punctuation warrants a look."""
+    if (token.mark != "soft" or token.why != "transcription_small" or token.by == "user"
+            or not _is_laid(token) or len(token.choices) < 2 or not token.text or token.text != token.choices[0].text):
+        return False
+    read = unicodedata.normalize("NFD", _read_there(token))
+    return (bool(re.fullmatch("[א-ת]+", token.text) and _NIQQUD.search(read))
+            and _NIQQUD.sub("", read) == unicodedata.normalize("NFD", token.text))
+
+
+def unpointed_page(text: PageText, typed: str) -> bool:
+    """One point anywhere in the original page, even outside the aligned words, rules out the shortcut."""
+    return (bool(typed.strip()) and not _NIQQUD.search(unicodedata.normalize("NFD", typed))
+            and compared(text) and not lost_place(text))
+
+
+def skippable_points(text: PageText) -> set[str]:
+    """Keep both sides of a doubled word and words beside a detached sign or gap."""
+    words = list(text.tokens())
+    skip = set()
+    for i, token in enumerate(words):
+        if not points_only(token):
+            continue
+        neighbours = words[max(i - 1, 0):i] + words[i + 1:i + 2]
+        if all(_key(t.text) and _key(t.text) != _key(token.text) for t in neighbours):
+            skip.add(token.id)
+    return skip
+
+
 def _file_was_right(token: Token) -> bool:
     """The proofreader looked at a difference here and left the transcription's word."""
     return (token.by == "user" and token.settled_by == "word" and _is_laid(token) and len(token.choices) > 1
@@ -469,6 +518,116 @@ def remark(text: PageText, small: str, *, niqqud: str = "", integrity: bool = Fa
     for token in text.tokens():
         token.looked = token.looked and was[token.id][1] == token.why
     return text
+
+
+def column_readings(readings: dict[str, Reading], transcription: str) -> dict[str, Reading]:
+    """Only use word order as evidence when it agrees with measured columns."""
+    words = None
+
+    def file_words():
+        nonlocal words
+        if words is None:
+            words = " " + " ".join(filter(None, map(_key, transcription.split()))) + " "
+        return words
+
+    def matches(row):
+        words = file_words()
+        phrase = " " + " ".join(_key(w.text) for line in row for w in line.words) + " "
+        at = words.find(phrase)
+        return at >= 0 and words.find(phrase, at + 1) < 0
+
+    def follows(a, b, *, unique=True):
+        left = [key for w in a.words if (key := _key(w.text))][-4:]
+        right = [key for w in b.words if (key := _key(w.text))][:3]
+        if min(len(left), len(right)) < 2:
+            return False
+        phrase = " " + " ".join(left + right) + " "
+        return file_words().count(phrase) == 1 if unique else phrase in file_words()
+
+    return {name: latin_rows(in_file_order(r, follows), follows, matches) if r.family == "heocr" else r
+            for name, r in readings.items()}
+
+
+def separated_readings(before: PageText, readings: dict[str, Reading]) -> dict[str, Reading]:
+    """New local readings that resolve a run of full-width rows with a stranded typed passage."""
+    if (before.shaped or any(line.by == "user" or line.starts is not None or line.frame for line in before.lines)
+            or not any(sum(_put_in(t) for t in line.tokens) >= 3 for line in before.lines)
+            or any(r.family != "heocr" for r in readings.values())):
+        return {}
+    bands = [line.box for line in before.lines if line.box]
+    return {name: r for name, r in readings.items()
+            if crosses_columns([line.box for line in r.lines if line.box and line.words], bands)}
+
+
+def restore_answers(before: PageText, fresh: PageText) -> PageText | None:
+    """Transfer by position in the original file, even for repeated, replaced or deleted words.
+
+    The old OCR order is unreliable here. If the file places themselves changed,
+    keep the usual redraw and its old lines instead of guessing at a match.
+    """
+    def typed(token):
+        return token.choices[0].text if _is_laid(token) else ""
+
+    old = [t for t in before.tokens() if typed(t)]
+    new = [t for t in fresh.tokens() if typed(t)]
+    if not old or [typed(t) for t in old] != [typed(t) for t in new]:
+        return None
+    if sum(_put_in(t) for t in new) >= sum(_put_in(t) for t in old):
+        return None
+    noted = {note.token for note in before.notes}
+    extras = {}
+    at = 0
+    for token in before.tokens():
+        if typed(token):
+            at += 1
+        elif token.by == "user" or token.id in noted or token.sup or token.review_source:
+            # A hand insertion or an answered empty place has no file word.
+            # Keep it beside the same file word. A changed header is ambiguous.
+            if token.choices and not _is_laid(token):
+                return None
+            extras.setdefault(at, []).append(deepcopy(token))
+
+    used = {t.id for t in before.tokens()}
+    # An answered OCR-only place may occur again at the same file boundary.
+    # Consume it once, or its old question would appear beside the answer.
+    answered = {t.id for group in extras.values() for t in group if _is_laid(t)}
+    at = 0
+    for line in fresh.lines:
+        tokens = []
+        for token in line.tokens:
+            if not typed(token):
+                if _is_laid(token):
+                    same = next((t for t in extras.get(at, ()) if t.id in answered
+                                 and _read_there(t) == _read_there(token)), None)
+                    if same:
+                        answered.remove(same.id)
+                        same.box, same.exact = token.box, token.exact
+                        continue
+                while token.id in used:
+                    token.id = "r-" + token.id
+                used.add(token.id)
+                tokens.append(token)
+                continue
+            if at == 0:
+                tokens.extend(extras.get(0, ()))
+            prior = old[at]
+            if prior.by == "user" or prior.review_source:
+                # A confirmed file word may now have a matching printed place.
+                # Keeping its old blank alternative would strand it again on the next vote.
+                answer = replace(deepcopy(prior), box=token.box, exact=token.exact)
+                if _file_was_right(prior) and len(token.choices) == 1:
+                    answer.choices = token.choices
+                token = answer
+            else:
+                token.id = prior.id
+                token.sup = deepcopy(prior.sup)
+                token.looked = prior.looked and (prior.text, prior.why) == (token.text, token.why)
+            tokens.append(token)
+            at += 1
+            tokens.extend(extras.get(at, ()))
+        line.tokens = tokens
+    return replace(fresh, notes=deepcopy(before.notes), pictures=deepcopy(before.pictures),
+                   repeat_answers=before.repeat_answers.copy())
 
 
 def untouched(text: PageText) -> bool:

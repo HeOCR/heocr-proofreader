@@ -844,7 +844,11 @@
     "typed_finished": "ההזזה הזאת תחליף טקסט בעמוד שכבר סיימתם או תיקנתם. פתחו קודם את העמוד מחדש, ונסו שוב.",
     "comparisonLost": "ההשוואה לא הצליחה כאן. נא לקרוא את העמוד כולו.",
     "transcription_unread": "התמונה הזאת לא נקראה, ולכן הטקסט המוקלד בעמוד לא הושווה אליה. השוו אותו בעצמכם.",
-    "reviewFailed": "לא הצלחנו להניח את הקובץ המוקלד על העמודים: {error} אפשר לייבא אותו מהתפריט."
+    "reviewFailed": "לא הצלחנו להניח את הקובץ המוקלד על העמודים: {error} אפשר לייבא אותו מהתפריט.",
+    "twoPagesNotice": "לפני שמתחילים לתקן: נראה שבסריקה הזאת יש שני עמודים. כדאי לחתוך אותה עכשיו, כי אחרי התיקון הראשון אי אפשר.",
+    "twoPagesLast": "אם גם זה עמוד אחד, לא נשאל שוב בספר הזה. הכפתור שמעל הסריקה יישאר.",
+    "twoPagesCut": "חיתוך לשני עמודים",
+    "twoPagesOne": "זה עמוד אחד"
   },
   "en": {
     "donationOffer": "You can donate proofread pages from public-domain books.",
@@ -1691,6 +1695,10 @@
     "typed_finished": "This would replace text on a page you have finished or corrected. Reopen that page first, then try again.",
     "comparisonLost": "The comparison didn’t work here. Please read this page yourself.",
     "transcription_unread": "This image could not be read, so the typed text on this page was not compared with it. Please compare it yourself.",
-    "reviewFailed": "The typed file could not be laid over the pages: {error} You can import it from the menu."
+    "reviewFailed": "The typed file could not be laid over the pages: {error} You can import it from the menu.",
+    "twoPagesNotice": "Before you start correcting: this scan looks like two pages. Cut it now, because after the first correction you can't.",
+    "twoPagesLast": "If this is one page too, we won't ask again in this book. The button above the scan stays.",
+    "twoPagesCut": "Cut into two pages",
+    "twoPagesOne": "This is one page"
   }
 }

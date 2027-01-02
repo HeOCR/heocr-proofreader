@@ -89,6 +89,7 @@ class Page:
     """new: nothing read yet. reading: readers at work. ready: a draft is there. open: the proofreader changed something.
     done: "page done" was pressed (it can be opened again)."""
     print: Print | None = None  # when this page differs from the book
+    one_page: bool = False  # the proofreader said that this wide scan is one page
     schema: int = SCHEMA
 
 

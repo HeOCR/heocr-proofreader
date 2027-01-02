@@ -536,3 +536,8 @@ button.difference-kind .ico { width: 14px; height: 14px }
 .difference-answer[aria-pressed=true] { background: var(--text); border-color: var(--text); color: var(--bg) }
 .difference-other { display: flex; gap: 8px; margin-top: 8px }
 .difference-other input { flex: 1; min-width: 0; padding: 4px 8px; font: 400 18px/1.4 var(--serif) }
+
+#two-pages:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 14px;
+  background: var(--accent-soft); color: var(--text); border-block-end: 1px solid var(--accent); font-size: 14px; }
+#two-pages > span { flex: 1 1 320px; font-weight: 600; }
+#two-pages button { flex: none; }

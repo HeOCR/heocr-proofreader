@@ -33,7 +33,7 @@ from .word import read_word
 UI = Path(__file__).resolve().parent / "ui"
 SESSION_CALLS = {
     "book_view", "page_view", "show", "peek", "edit", "done", "next_place", "line_choices", "related_word", "looked",
-    "set_book", "set_page_print", "replace_words", "set_split", "read_all", "read_again", "paste", "completion", "history",
+    "set_book", "set_page_print", "replace_words", "set_split", "keep_whole", "read_all", "read_again", "paste", "completion", "history",
     "reference_diff", "keep_text", "found_pictures", "start_second_pass", "review_again",
 }
 REFERENCE_MAX_BYTES = 32 * 1024 * 1024

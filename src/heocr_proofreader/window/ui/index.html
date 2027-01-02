@@ -189,21 +189,23 @@ INLINE_ICONS
         <button id="review-page" type="button" data-t="reviewPage" hidden></button>
         <button id="show-differences" type="button" data-t="diffOnly" hidden></button>
         <button id="select-lines" class="icon-button" type="button" aria-pressed="false" data-title="selectLines"><svg class="ico" aria-hidden="true"><use href="#icon-select-lines"/></svg></button>
-        <button id="text-smaller" class="icon-button" type="button" data-title="smallerText" aria-controls="text"><span class="letter small" aria-hidden="true">א</span></button>
-        <details id="size-menu">
-          <summary id="size-summary" class="icon-button" data-title="fontMenu"><span id="size-value"></span><span data-t="pointsUnit"></span><svg class="ico" aria-hidden="true"><use href="#icon-expand"/></svg></summary>
-          <div class="size-panel">
-            <h3 data-t="textSize"></h3>
-            <div id="text-steps"></div>
-            <button id="text-fit" type="button" data-t="fitPane" aria-controls="text" aria-pressed="true"></button>
-            <h3 data-t="textFont"></h3>
-            <div class="face-choices">
-              <button type="button" data-face="frank" data-t="frankFace"></button>
-              <button type="button" data-face="noto" data-t="notoFace"></button>
+        <div class="size-controls">
+          <button id="text-smaller" class="icon-button" type="button" data-title="smallerText" aria-controls="text"><span class="letter small" aria-hidden="true">א</span></button>
+          <details id="size-menu">
+            <summary id="size-summary" class="icon-button" data-title="fontMenu"><span id="size-value"></span><span data-t="pointsUnit"></span><svg class="ico" aria-hidden="true"><use href="#icon-expand"/></svg></summary>
+            <div class="size-panel">
+              <h3 data-t="textSize"></h3>
+              <div id="text-steps"></div>
+              <button id="text-fit" type="button" data-t="fitPane" aria-controls="text" aria-pressed="true"></button>
+              <h3 data-t="textFont"></h3>
+              <div class="face-choices">
+                <button type="button" data-face="frank" data-t="frankFace"></button>
+                <button type="button" data-face="noto" data-t="notoFace"></button>
+              </div>
             </div>
-          </div>
-        </details>
-        <button id="text-larger" class="icon-button" type="button" data-title="largerText" aria-controls="text"><span class="letter large" aria-hidden="true">א</span></button>
+          </details>
+          <button id="text-larger" class="icon-button" type="button" data-title="largerText" aria-controls="text"><span class="letter large" aria-hidden="true">א</span></button>
+        </div>
       </div>
       <div id="copy-hint" hidden>
         <span role="status" data-t="copyHint"></span>

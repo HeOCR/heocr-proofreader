@@ -1788,6 +1788,7 @@ function showFind() {
   revealPage(state.book.pages.findIndex(page => page.id === state.page));
   $("find-text").focus();
   $("find-text").select();
+  $("find-dialog").scrollTop = 0;
 }
 
 function findScope() {

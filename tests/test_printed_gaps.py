@@ -80,6 +80,10 @@ def test_it_is_silent_where_it_cannot_be_sure():
     assert marked(laid(printed(after=()), typed)) == []
     assert marked(laid(printed(kind4="heading"), typed)) == []
     assert marked(laid(printed(more=.2), typed)) == []  # a picture stands there
+    assert marked(laid(printed(after=(0,)), typed)) == []  # the first line may be the running head
+    for sign in ("15)", "*)"):
+        notes = [*VERSES[:4], f"{sign} {VERSES[4]}", *VERSES[5:]]
+        assert marked(laid(printed(notes), word(*notes))) == []
     assert marked(laid(printed(more=.01, kind="text"), typed)) == [] and marked(laid(printed(more=.01), typed)) == ["t4-0"]
     beside = printed()
     beside.lines[1].box, beside.lines[2].box = (.55, .13, .8, .15), (.2, .13, .45, .15)

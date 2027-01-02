@@ -4,7 +4,7 @@ Typists miss it easily, and nothing in the words tells. The space is measured on
 distance between lines. Where it is clearly larger and the typed file goes on with no empty line, the first word after it gets a soft
 mark (why "gap"): a place to look at. Nothing is ever changed for it, neither the text nor the file.
 
-It is silent where it can't be sure: on a page with lines side by side, beside a heading, a caption or an ornament, at a footnote, and
+It is silent where it can't be sure: on a page with lines side by side, beside a heading, a caption or an ornament, at a footnote, under the page's first line, and
 where the words before and after the space are not neighbours in the typed file.
 """
 
@@ -22,6 +22,7 @@ WHY = "gap"
 BODY = ("text", "verse")
 PROSE, VERSE = 1.45, 1.28  # so many times the usual distance is an extra space
 MOST = 4.0  # more than that is a picture, a new page's top, or lines that nobody read
+_NOTE = re.compile(r"\W*(?:\d{1,3}\W*\)|\*+\W*\))")  # a line that begins as a footnote does, whatever it was read as
 FEWEST = 6  # with fewer distances on the page, nothing says what is usual
 
 
@@ -56,8 +57,10 @@ def wide(lines: list[TextLine]) -> list[tuple[TextLine, TextLine]]:
     usual = median(far.values())
     if usual <= 0:
         return []
-    return [(a, b) for a, b in pairs
-            if (VERSE if a.kind == b.kind == "verse" else PROSE) * usual <= far[id(b)] < MOST * usual and _letters(a) and _letters(b)]
+    top = min(placed, key=lambda line: line.box[1])  # it may be the running head, read as text
+    return [(a, b) for a, b in pairs if a is not top and not _NOTE.match(b.text)
+            and (VERSE if a.kind == b.kind == "verse" else PROSE) * usual <= far[id(b)] < MOST * usual
+            and _letters(a) and _letters(b)]
 
 
 def _letters(line: TextLine) -> bool:

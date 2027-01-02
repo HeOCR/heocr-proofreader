@@ -23,7 +23,7 @@ from heocr_proofreader import editing, imported, pictures, typed_pages, typed_wo
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
 from heocr_proofreader.export._verse import printed_rows
-from heocr_proofreader.model import Book, Page, PageText, Reading, Token, Weights, dump, reading_from_text
+from heocr_proofreader.model import SCHEMA, Book, Page, PageText, Reading, Token, Weights, dump, keep_newer, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Progress, Reader
 from heocr_proofreader.settings import CONSENT_VERSION, Settings
 from heocr_proofreader.store import StaleText, Store, now
@@ -681,6 +681,8 @@ class Session:
                 return self.page_view(page)
             empty_too = action in ("insert_line", "undo", "redo") or action in ("picture", "no_picture") and self._can_finish_blank(page, None)
             text = self._whole_text(page) or PageText(page) if empty_too else self._text(page)
+            if text.schema > SCHEMA:
+                raise PartError("newer_page", page)
             finish = None
             if self.store.changed_elsewhere(page) and (page in self._undo_revision or page in self._redo_revision):
                 self._clear_undo(page)  # the steps belong to this computer's text, and would take the other one's words out
@@ -746,6 +748,8 @@ class Session:
                                           if action in ("confirm", "confirm_rest", "replace_word", "type_all") else None))
             if action in ("type", "type_all", "choose", "replace_word", "insert", "delete", "remove", "delete_line"):
                 new.shaped = True
+            if action not in ("redo", "other_text"):  # a picture that is moved, or a vote under an undo, is made anew
+                keep_newer(new, previous if action == "undo" else text)
             if word_patch:
                 change = {key: value for key, value in change.items() if key not in ("revision", "visits")}
             change = self._tag_change(page, text, change)
@@ -1658,6 +1662,7 @@ class Session:
 
     def _keep_vote(self, page: str, current: PageText, draft: PageText) -> bool:
         updated = self.parts.deciding.refresh_weights(draft, current)
+        keep_newer(updated, current)
         if self._undo.get(page):
             self._undo_votes[page] = draft
         if updated != current:
@@ -1937,6 +1942,10 @@ class Session:
                     imported.seen_before(draft, current_words)
         if current:
             draft.revision = current.revision
+            if not keep_newer(draft, current):
+                if not imported_now:
+                    return False  # the page stays as it is: the newer version will put this reading into it
+                self.store.keep_other_text(page, current)  # the person brought another text: what was here stays beside it
         draft.readings = sorted(good)
         if page != self._visible:
             self._revotes.pop(page, None)

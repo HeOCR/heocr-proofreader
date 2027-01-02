@@ -117,9 +117,9 @@
         "לוחצים על המספר של שורת ההערה בתחתית העמוד ובוחרים „{footnote}”. בהערה של כמה שורות עושים את זה לכל שורה.",
         "בודקים שבטקסט, צמוד למילה, מופיע אותו מספר שמופיע בתחילת ההערה.",
         "המספר חסר בטקסט? לוחצים על המילה, לוחצים על „{markRaised}” וכותבים את המספר בין הסוגריים.",
-        "שומרים ב־Word ובודקים שההערה נמצאת במקומה."
+        "שומרים כקובץ Word ובודקים שההערה נמצאת במקומה."
       ],
-      "more": "אותו מספר מופיע פעמיים באותו עמוד? התוכנה לא מנחשת, וההערה נשארת כטקסט רגיל במקום שבו הודפסה. הערה שלכם לעצמכם או לעורכים כותבים ב„{wordNote}” או ב„{pageNote}”."
+      "more": "אותו מספר מופיע פעמיים באותו עמוד? התוכנה לא מנחשת, וההערה נשארת כטקסט רגיל במקום שבו הודפסה. הערה שלכם, לעצמכם או לעורכים, כותבים ב„{wordNote}” או ב„{pageNote}”. היא נכנסת רק לקובץ Word שנשמר עם „{exportLayout}”."
     },
     "en": {
       "title": "Footnotes",
@@ -129,9 +129,9 @@
         "Press the number of the note’s line at the foot of the page and choose “{footnote}”. If the note has several lines, do this for each one.",
         "Check that the text has the same number, right after the word, as the one that opens the note.",
         "Is the number missing from the text? Press the word, press “{markRaised}” and type the number between the braces.",
-        "Save to Word and check that the note is in its place."
+        "Save as a Word file and check that the note is in its place."
       ],
-      "more": "Does one number appear twice on a page? The app does not guess, and the note stays as ordinary text where it was printed. Your own remarks, for yourself or the editors, go in “{wordNote}” or “{pageNote}”."
+      "more": "Does one number appear twice on a page? The app does not guess, and the note stays as ordinary text where it was printed. Your own remarks, for yourself or the editors, go in “{wordNote}” or “{pageNote}”. They go only into a Word file saved with “{exportLayout}”."
     }
   },
   {
@@ -166,24 +166,24 @@
     "he": {
       "title": "מילה שנחתכה בין שורות",
       "find": "מקף חצי מילה סוף שורה חיבור חלוקה",
-      "lead": "משאירים את שני החצאים כמו בדפוס. בשמירה התוכנה מחברת אותם למילה אחת.",
+      "lead": "משאירים את שני החצאים כמו בדפוס. בשמירה התוכנה מחברת כמעט תמיד את שניהם למילה אחת.",
       "steps": [
         "בודקים שהחצי הראשון נמצא בסוף השורה, עם המקף שלו.",
         "המקף חסר? לוחצים על חצי המילה ומוסיפים אותו.",
         "את החצי השני משאירים בתחילת השורה הבאה."
       ],
-      "more": "שם או מילה נדירה? כדאי לבדוק בקובץ ששמרתם שהחיבור נכון. שורה מודפסת אחת שהתוכנה חילקה לשתיים מחברים כך: לוחצים על מספר השורה הראשונה, פותחים „{lineStructure}” ולוחצים על „{joinNext}”."
+      "more": "נשארה בקובץ ששמרתם מילה עם מקף באמצע? מוחקים אותו שם. זה קורה בעיקר בשמות ובמילים נדירות. שורה מודפסת אחת שהתוכנה חילקה לשתיים מחברים כך: לוחצים על מספר השורה הראשונה, פותחים „{lineStructure}” ולוחצים על „{joinNext}”."
     },
     "en": {
       "title": "A word split between lines",
       "find": "hyphen half word end of line join break",
-      "lead": "Leave the two halves as they are printed. When you save, the app joins them into one word.",
+      "lead": "Leave the two halves as they are printed. When you save, the app nearly always joins them into one word.",
       "steps": [
         "Check that the first half is at the end of its line, with its hyphen.",
         "Is the hyphen missing? Press the half word and add it.",
         "Leave the second half at the start of the next line."
       ],
-      "more": "A name or a rare word? Check in the saved file that it was joined correctly. To join one printed line that the app cut in two, press the number of the first line, open “{lineStructure}” and press “{joinNext}”."
+      "more": "Did a word in the saved file keep a hyphen in the middle? Delete it there. It happens mostly with names and rare words. To join one printed line that the app cut in two, press the number of the first line, open “{lineStructure}” and press “{joinNext}”."
     }
   },
   {
@@ -270,10 +270,10 @@
     "he": {
       "title": "מה עושים כשמשהו משתבש",
       "find": "תקלה בעיה שגיאה נתקע לא עובד נעלם טעות עזרה דיווח",
-      "lead": "כל תיקון ששמרתם כבר שמור במחשב, גם אם התוכנה נסגרה.",
+      "lead": "התיקונים נשמרים במחשב תוך כדי העבודה, גם אם התוכנה נסגרה באמצע. רק מה שהקלדתם ועוד לא אישרתם ב־Enter עלול ללכת לאיבוד.",
       "steps": [
         "תיקנתם או מחקתם בטעות? לוחצים על „{undo}”, שוב ושוב עד שהעמוד חוזר למה שהיה.",
-        "העמוד לא נקרא, או שיצא משובש? בתפריט „{bookMenu}” (שלוש הנקודות) בוחרים „{readers}” ולוחצים על החץ העגול ליד אחד הקוראים. תיקונים שכבר שמרתם נשארים.",
+        "העמוד לא נקרא, או שיצא משובש? בתפריט „{bookMenu}” (שלוש הנקודות) בוחרים את „{readers}” (התוכנות שקראו את העמוד), ולוחצים על החץ העגול ליד אחת מהן. התיקונים שלכם נשארים.",
         "משהו נתקע? סוגרים את התוכנה ופותחים שוב. הספר ייפתח במקום שבו עצרתם.",
         "עדיין לא עובד? ב„{settings}” לוחצים על „{reportTitle}” וכותבים מה עשיתם, מה קרה ובאיזה עמוד."
       ],
@@ -282,10 +282,10 @@
     "en": {
       "title": "What to do when something goes wrong",
       "find": "error problem stuck broken lost crash mistake help report",
-      "lead": "Every correction you saved is already stored on this computer, even if the app closed.",
+      "lead": "Corrections are saved on this computer as you work, even if the app closes in the middle. Only what you typed and have not yet confirmed with Enter can be lost.",
       "steps": [
         "Corrected or deleted something by mistake? Press “{undo}” again and again until the page is back as it was.",
-        "Was the page not read, or did it come out garbled? In the “{bookMenu}” menu (the three dots), choose “{readers}” and press the round arrow beside one of the readers. Corrections you saved stay.",
+        "Was the page not read, or did it come out garbled? In the “{bookMenu}” menu (the three dots), choose “{readers}” (the programs that read the page) and press the round arrow beside one of them. Your corrections stay.",
         "Is something stuck? Close the app and open it again. The book opens where you stopped.",
         "Still not working? In “{settings}”, press “{reportTitle}” and write what you did, what happened and on which page."
       ],

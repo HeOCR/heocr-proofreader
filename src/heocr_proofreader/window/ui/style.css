@@ -549,3 +549,5 @@ button.difference-kind .ico { width: 14px; height: 14px }
 #help-topics li { margin-block: 4px; }
 /* A link to the help goes with the button before it: no failed reading or unread place, no link. */
 #notice-action[hidden] + [data-help], #dismiss-unread[hidden] + [data-help], #start-second-pass[hidden] + [data-help] { display: none; }
+/* The bar of selected lines runs left to right, in Hebrew too: the question mark goes by the words. */
+[data-help] { unicode-bidi: plaintext; }

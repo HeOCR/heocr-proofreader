@@ -289,6 +289,11 @@ def _is_laid(token: Token) -> bool:
     return bool(token.choices) and token.choices[0].readers == [READER]
 
 
+def typed_word(token: Token) -> str | None:
+    """The typed file's word at this place ("" where it has none); None where the file was not laid."""
+    return token.choices[0].text if _is_laid(token) else None
+
+
 def compared(text: PageText) -> bool:
     """The transcription lies over the page, beside what was read from its image."""
     return bool(text.readings) and any(_is_laid(token) for token in text.tokens())

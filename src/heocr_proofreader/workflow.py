@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
-from heocr_proofreader import editing, imported, pictures, typed_pages, typed_word, typed_words
+from heocr_proofreader import editing, gaps, imported, pictures, typed_pages, typed_word, typed_words
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
 from heocr_proofreader.export._untyped import has_words, numbers, worked_on
 from heocr_proofreader.export._paragraphs import BODY_KINDS, continues_page, printed_body
@@ -2136,6 +2136,8 @@ class Session:
                                        before=None if imported_now or anew else current_words)
                 if anew:
                     imported.seen_before(draft, current_words)
+            if transcription is not None and good and self.store.has_typed_file():  # a text file doesn't say what an empty line means
+                gaps.mark(draft, transcription[0])
         if current:
             draft.revision = current.revision
             if not keep_newer(draft, current):

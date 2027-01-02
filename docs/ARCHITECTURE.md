@@ -173,6 +173,7 @@ Parts never write sentences for the person. They give codes, and the window has 
 | `bad_key`, `no_quota`, `no_network`, `slow`, `busy`, `bad_answer`, `bug` | a `failed` Reading | the service didn't answer usefully |
 | `unreadable`, `no_model` | a `failed` Reading | the scan can't be opened; a model the reader needs is missing |
 | `letters`, `points`, `missing`, `extra`, `split`, `paste_disagrees`, `one_family` | `Token.why` | why a place is marked: the letters differ; only the niqqud; a reader lacks the word; only one reader has it; one word or two; pasted text and the API disagree; only one family read the page |
+| `gap` | `Token.why` | the print has extra space before this word's line, and the typed Word file has no empty line there (`gaps.py`) |
 
 A part that needs another code asks for it in its PR.
 

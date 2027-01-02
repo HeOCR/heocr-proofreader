@@ -9,10 +9,11 @@ function differencesShown() {
   return comparedPage() && !state.fullText;
 }
 
-// Letters and words come before punctuation, and niqqud alone comes last.
-const KINDS = ["letters", "punctuation", "niqqud"];
+// Letters and words come first, then spaces between lines and punctuation, and niqqud alone comes last.
+const KINDS = ["letters", "gaps", "punctuation", "niqqud"];
 
 function smallKind(token) {
+  if (token.why === "gap" && token.mark) return "gaps";
   return token.difference ?? (token.why === "unclosed" ? "punctuation" : "letters");
 }
 
@@ -109,7 +110,8 @@ function drawKinds(found) {
   const count = kind => found.filter(({token}) => smallKind(token) === kind).length;
   const letters = el("span", t("diffKindLetters", {count: count("letters")}), "difference-kind");
   const active = document.activeElement?.dataset?.kind;
-  $("differences-kinds").replaceChildren(letters, ...["punctuation", "niqqud"].map(kind => {
+  const gaps = count("gaps") ? [el("span", t("diffKindGaps", {count: count("gaps")}), "difference-kind")] : [];
+  $("differences-kinds").replaceChildren(letters, ...gaps, ...["punctuation", "niqqud"].map(kind => {
     const shown = kindShown(kind);
     const control = button(t(kind === "niqqud" ? "diffKindNiqqud" : "diffKindPunctuation", {count: count(kind) + notListed(kind)}),
                            () => act(() => toggleKind(kind)), "difference-kind");
@@ -178,6 +180,7 @@ function settledBefore(token) {
 
 function differenceKind({token, kind, typed, read}) {
   if (kind === "unread_line") return "unread_line";
+  if (token.why === "gap" && token.mark) return "gap";
   if (settledBefore(token)) return "diffChangedInFile";
   if (!typed || !read) return token.why || "strong";
   if (!typed.text) return "diffNotTyped";
@@ -424,21 +427,22 @@ function differenceCard(difference, index) {
   const row = el("div", "", "difference-row");
   const facts = el("div", "", "difference-facts");
   // Read elsewhere on the page: to take the scan's side here would only remove the word.
-  const moved = token.why === "transcription_moved";
-  if (typed && read && !moved) facts.append(differenceFact("diffTyped", typed.text, read.text), differenceFact(settledBefore(token) ? "diffSettled" : "diffRead", read.text, typed.text));
+  const moved = token.why === "transcription_moved", gap = label === "gap";
+  if (typed && read && !moved && !gap) facts.append(differenceFact("diffTyped", typed.text, read.text), differenceFact(settledBefore(token) ? "diffSettled" : "diffRead", read.text, typed.text));
   const niqqud = token.difference === "niqqud", picture = niqqud && wordPicture(token);
   if (picture) row.append(picture);
   const answers = el("div", "", "difference-answers");
   const [replace, keep] = differenceChoices(typed?.text ?? token.text, read?.text);
-  if (typed && read && !moved) {
+  if (typed && read && !moved && !gap) {
     answers.append(answerButton("1", replace, given === "read",
                                 () => answerDifference(id, {do: "choose", token: id, choice_text: read.text})));
   }
-  answers.append(unread
+  if (gap) answers.append(answerButton("2", t("diffGapSeen"), false, () => answerDifference(id, {do: "confirm", token: id})));
+  else answers.append(unread
     ? answerButton("2", t("diffSkipLine"), false, () => answerDifference(id, {do: "remove", token: id}))
     : answerButton("2", move ? t("diffKeepOrder") : keep, given === "typed", () => answerDifference(id, typed && read
       ? {do: "choose", token: id, choice_text: typed.text} : {do: "confirm", token: id})));
-  answers.append(answerButton("3", t(move ? "diffEditFirst" : "diffTakeOther"), given === "other", () => {
+  if (!gap) answers.append(answerButton("3", t(move ? "diffEditFirst" : "diffTakeOther"), given === "other", () => {
     state.selected = id;
     openOtherWord(id, token.text);
   }));

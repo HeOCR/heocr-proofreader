@@ -66,7 +66,7 @@ def test_what_the_person_typed_and_what_is_not_joined_are_not_in_the_list(tmp_pa
 @pytest.mark.skipif(not shutil.which('node'), reason="Node runs the window's script")
 def test_the_window_lists_the_words_of_the_chosen_pages():
     script = (UI / 'proofreader.js').read_text(encoding='utf-8')
-    start = script.index('function drawSplitWords')
+    start, links = script.index('function drawSplitWords'), script.index('function placeLinks')
     check = """
 const assert = require("node:assert/strict");
 const box = {parts: [], replaceChildren(...x) { this.parts = x; }, append(...x) { this.parts.push(...x); }};
@@ -76,7 +76,8 @@ const $ = id => nodes[id], t = (key, values) => [key, values.word, values.n].fil
 const button = (text, press) => ({text, press}), shown = [], act = work => work(), showPage = (...args) => shown.push(args);
 const state = {book: {pages: [{id: "a"}, {id: "b"}, {id: "c"}]}, reviewFile: "typed",
   splitWords: [{page: "a", token: "x", text: "one"}, {page: "c", token: "y", text: "two"}]};
-const links = () => box.parts.filter(part => part.press);
+const links = () => box.parts.flatMap(part => part.links ?? []);
+const el = () => ({links: [], append(x) { this.links.push(x); }});
 drawSplitWords();
 assert.deepEqual([box.hidden, box.parts[0], links().map(link => link.text)], [false, "exportSplits:1", ["exportSplitWord:two:3"]]);
 links()[0].press();
@@ -91,4 +92,4 @@ state.splitWords = null;
 drawSplitWords();
 assert.equal(box.hidden, true);
 """
-    subprocess.run([shutil.which('node'), '-'], input=script[start:script.index('\n}\n', start) + 3] + check, text=True, encoding='utf-8', check=True)
+    subprocess.run([shutil.which('node'), '-'], input=script[start:script.index('\n}\n', start) + 3] + script[links:script.index('\n}\n', links) + 3] + check, text=True, encoding='utf-8', check=True)

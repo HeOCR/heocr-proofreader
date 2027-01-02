@@ -3290,12 +3290,8 @@ function drawSplitWords() {
   const box = $("export-splits");
   box.hidden = !words.length;
   box.replaceChildren(t("exportSplits", {n: words.length}));
-  for (const word of words) {
-    box.append(" ", button(t("exportSplitWord", {word: word.text, n: numbers.get(word.page)}), () => {
-      $("export-dialog").close();
-      act(() => showPage(word.page, word.token, false));
-    }, "note-page"));
-  }
+  if (words.length) box.append(placeLinks(words.map(word => (
+    {page: word.page, token: word.token, text: t("exportSplitWord", {word: word.text, n: numbers.get(word.page)})}))));
 }
 
 // One message for all the notes: the proofreader's own, which a file leaves out, and the printed ones that stay in the text.
@@ -3308,13 +3304,22 @@ function drawExportNotes() {
   const box = $("export-notes");
   box.hidden = !own && !count;
   box.replaceChildren([own && t("exportNotesOut", {n: own}), count && t("exportNotesStay", {n: count})].filter(Boolean).join(" "));
-  for (const page of stay) {
-    box.append(" ", button(String(page.number), () => {
+  if (count) box.append(placeLinks(stay.map(page => ({page: page.id, token: page.token, text: String(page.number),
+                                                     label: t("exportNotesPage", {n: page.number})}))));
+}
+
+// Buttons that close the export window and open a place in the book. A long list scrolls in its frame.
+function placeLinks(places) {
+  const list = el("span", "", "place-links");
+  for (const place of places) {
+    const link = button(place.text, () => {
       $("export-dialog").close();
-      act(() => showPage(page.id, page.token, false));
-    }, "note-page"));
-    box.lastChild.setAttribute("aria-label", t("exportNotesPage", {n: page.number}));
+      act(() => showPage(place.page, place.token, false));
+    });
+    if (place.label) link.setAttribute("aria-label", place.label);
+    list.append(link);
   }
+  return list;
 }
 
 // The pages of the export with printed notes that found no place. Only the Word files and the Ben-Yehuda text look for one.

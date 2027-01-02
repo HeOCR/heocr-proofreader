@@ -108,10 +108,11 @@ const nodes = {"export-kind": {value: "by"}, "export-first": {valueAsNumber: 1},
 const $ = id => nodes[id];
 const t = (key, values) => `${key}:${values.n}`;
 const button = (text, press) => ({text, press, setAttribute() {}});
+const el = () => ({links: [], append(x) { this.links.push(x); }});
 const shown = [], act = work => work(), showPage = (...args) => shown.push(args);
 const state = {book: {pages: [{id: "a", notes: 2}, {id: "b"}, {id: "c", notes: 1}, {id: "d"}]},
   notesInText: {b: {count: 1, token: "x"}, d: {count: 3, token: "y"}}};
-const box = nodes["export-notes"], links = () => box.parts.filter(part => part.press);
+const box = nodes["export-notes"], links = () => box.parts.flatMap(part => part.links ?? []);
 drawExportNotes();
 assert.equal(box.parts[0], "exportNotesOut:3 exportNotesStay:4");
 assert.deepEqual(links().map(link => link.text), ["2", "4"]);

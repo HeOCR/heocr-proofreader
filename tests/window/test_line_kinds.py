@@ -86,3 +86,26 @@ def test_one_frame_is_one_edit_and_does_not_change_the_reading(tmp_path):
         assert not any(line.frame for line in store.text("p1").lines)
     finally:
         api._stop()
+
+
+def test_a_frame_as_printed_takes_each_side_from_the_scan(tmp_path):
+    from heocr_proofreader.model import Page
+    from heocr_proofreader.store import Store
+
+    store = Store.create(tmp_path, "מחברת")
+    store.change_book(pages=["p1"])
+    store.save_page(Page("p1", state="open"))
+    places = [(.1, .9), (.4, .6), (.6, .85), (.15, .35), (.1, .9)]
+    store.save_text(PageText("p1", [TextLine(str(i), [Token(str(i), "שורה")], box=(left, .1 + .05 * i, right, .13 + .05 * i), paragraph=i)
+                                    for i, (left, right) in enumerate(places)]))
+    api = Api(Settings(), position_file=tmp_path / "position")
+    try:
+        api._open(store)
+        api.call("edit", "p1", {"do": "frame", "lines": ["1", "2", "3"], "align": "print"})
+        lines = store.text("p1").lines
+        assert [line.frame_align for line in lines[1:4]] == ["center", "start", "end"]
+        assert lines[1].frame and len({line.frame for line in lines[1:4]}) == 1 and not lines[0].frame
+        api.call("edit", "p1", {"do": "undo"})
+        assert not any(line.frame for line in store.text("p1").lines)
+    finally:
+        api._stop()

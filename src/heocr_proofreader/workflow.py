@@ -13,6 +13,7 @@ import threading
 import time
 import traceback
 from bisect import bisect_left
+from collections import Counter
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -960,18 +961,18 @@ class Session:
                     **self._without_reading(book.pages, read)}
 
     def import_transcription(self, text: str, integrity: bool = False, *,
-                             typed: typed_word.Typed | None = None, typed_file: bytes | None = None) -> dict:
+                             typed: typed_word.Typed | None = None, typed_file: bytes | None = None, as_before: dict | None = None) -> dict:
         """An existing transcription of the whole book, laid over the pages heocr has read: the transcription's words are
         the draft, and only where it differs from the OCR is a place marked. {"pages", "left", "unsure", "unread", "blank", "suspects",
         "match": how the text was cut to the images (``typed_match``)}.
 
         With ``typed`` (a Word file read by ``typed_word``, and ``typed_file`` its bytes) the text is the file's body, each page
         keeps where its words are in the file so the file can be given back corrected, and each footnote goes after the part
-        of the page that refers to it, where the print has it.
+        of the page that refers to it, where the print has it. ``as_before``: how to cut it to the images, when that is known.
 
         The window goes on working meanwhile: the lock is held for a page at a time, and "laying" tells how far it is."""
         with self._laying_over():
-            cut, order, lay, read = self._keep_transcription(text, integrity, typed, typed_file)
+            cut, order, lay, read = self._keep_transcription(text, integrity, typed, typed_file, **(as_before or {}))
             self._redraw(lay, imported_now=True)
             marks = [tok.why for p in order if (t := self.store.text(p)) is not None
                      for tok in t.tokens() if tok.mark == "strong" and tok.why.startswith("transcription")]
@@ -979,6 +980,59 @@ class Session:
         return {"pages": list(cut.found), "left": cut.left, "unsure": cut.unsure, "suspects": len(marks),
                 "changed": marks.count(imported.CHANGED),
                 **self._without_reading(order, read), "match": self.typed_match()}
+
+    def load_again(self, data: bytes) -> dict:
+        """A newer copy of the typed Word file that is laid over the book, saved in Word meanwhile. What was settled stays, and each image
+        keeps its part of the text, also where the proofreader said which. {"same": True} when the file is the one laid already; else what
+        ``import_transcription`` returns, with "corrected": the open places that the file has put right, and "left": those open now."""
+        self._laid()
+        with self._lock:
+            match, old = self.store.typed_match(), self.store.typed_file()
+            if old is None:
+                raise PartError("no_transcription")
+            if old == data:
+                return {"same": True}
+            if match is not None and match.get("waits"):
+                raise PartError("laying")
+            pages, text = self.store.book().pages, self.store.typed_text()
+        typed = typed_word.read(data)
+        starts = self._typed_starts(match, pages) if match is not None else []
+        moved = imported.same_starts(text, imported.clean(typed.text), starts)
+        if moved is None:
+            raise PartError("typed_other_file")
+        as_before = {}
+        if match is not None and match["how"] == "text":
+            if moved:
+                as_before = {"how": "text", "starts": moved, "unsure": match.get("unsure", [])}
+        elif match is not None:
+            clean, kept = imported.clean_kept(typed.text)
+            parts = (typed_pages.cut(clean, None, len(pages)) if match["how"] == "breaks" else
+                     typed_pages.cut(clean, [bisect_left(kept, at) for at in typed.marks], len(pages)))
+            if len(parts) == len(match["parts"]):
+                as_before = {"how": match["how"], "match": match["match"]}
+        before = self._open_places()
+        report = self.import_transcription(typed.text, self.store.typed_integrity(), typed=typed, typed_file=data, as_before=as_before)
+        if as_before and match["seen"] and (now := self.store.typed_match()) is not None:
+            self.store.keep_typed_match({**now, "seen": True})
+            report["match"] = self.typed_match()
+        after = self._open_places()
+        return {**report, "corrected": (before - after).total(), "left": after.total()}
+
+    def _open_places(self) -> Counter[tuple[str, str]]:
+        """The places of the whole book that still ask the proofreader, as the window counts them, each by what was read there (or typed,
+        where nothing was): a word added in the file gives the words after it other ids."""
+        places: Counter[tuple[str, str]] = Counter()
+        for page in self.store.book().pages:
+            with self._lock:
+                if (text := self._reviewed(page)) is None:
+                    continue
+                if self.keep_unpointed:
+                    text, _ = self._points_view(self.store.page(page), text)
+                groups = editing.review_groups(text)
+            at = {token.id: token for token in text.tokens()}
+            for first in (at[group[0]] for kind in ("strong", "soft") for group in groups[kind]):
+                places[page, next((c.text for c in first.choices if "heocr" in c.readers and c.text), first.text)] += 1
+        return places
 
     def _keep_transcription(self, text, integrity, typed, typed_file, *, how="", match=None, starts=None, unsure=(), again=False,
                             by_itself=False):

@@ -175,6 +175,8 @@ class Api:
         except (OSError, ValueError):
             saved = {}
         self._positions = saved if isinstance(saved, dict) else {}
+        self._typed_files_file = self._position_file.with_name("typed-files.json")  # not in the book: a path is of this computer only
+        self._typed_files = self._read_typed_files()
 
     def _event(self, generation: int, name: str, data: dict) -> None:
         # Session can call this while holding its own lock. Never call back from here.
@@ -230,6 +232,27 @@ class Api:
             page = next((page for page in pages if page["id"] in pending or page["state"] != "done"), pages[0] if pages else None)
             book["position"] = {"page": page["id"], "token": None} if page else None
         return book
+
+    def _read_typed_files(self) -> dict[str, str]:
+        """Book -> where its typed Word file was chosen."""
+        try:
+            found = json.loads(self._typed_files_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return {book: path for book, path in found.items() if isinstance(path, str)} if isinstance(found, dict) else {}
+
+    def _keep_typed_file(self, book: str | None, path: Path | None) -> None:
+        """Remember the typed Word file of a book, or forget it (None). When that can't be saved, the file is asked for again."""
+        if not book or self._typed_files.get(book) == (str(path) if path else None):
+            return
+        self._typed_files = {name: at for name, at in self._typed_files.items() if name != book} | ({book: str(path)} if path else {})
+        temp = self._typed_files_file.with_suffix(".new")
+        try:
+            temp.parent.mkdir(parents=True, exist_ok=True)
+            temp.write_text(json.dumps(self._typed_files, ensure_ascii=False), encoding="utf-8")
+            os.replace(temp, self._typed_files_file)
+        except OSError:
+            pass
 
     def _set_window_title(self, book_title: str | None = None) -> None:
         window = self._window
@@ -579,6 +602,7 @@ class Api:
                     Store.remove(path)
                 except OSError:
                     continue  # the others can go
+                self._keep_typed_file(ident, None)
                 self._positions.pop(ident, None)
                 self._positions.pop(path.name, None)
                 removed += 1
@@ -650,7 +674,10 @@ class Api:
                 pending = {"text": read_reference(path)}
         except (OSError, ValueError):
             return {"error": "unreadable"}
-        return self._add_book(scans, pending)
+        added = self._add_book(scans, pending)
+        if added and "data" in pending and added.get("id"):
+            self._keep_typed_file(added["id"], path)
+        return added
 
     def _set_book(self, changes: dict) -> dict:
         if not isinstance(changes, dict) or not changes.keys() <= BOOK_FIELDS | {"rights_ok"}:
@@ -1181,7 +1208,49 @@ class Api:
             return {"error": error.code} if self._session is session else None
         except (OSError, ValueError):
             return {"error": "unreadable"} if self._session is session else None
+        if data is not None:
+            self._keep_typed_file(session.store.book().id, path)
         return report if self._session is session else None  # else the person left the book; what is left is laid when it opens again
+
+    def load_typed_again(self) -> dict | None:
+        """Read the typed Word file of this book again, after it was corrected in Word (``Session.load_again``). It is asked for only when
+        it is not where it was. Not under the lock: laying it over a long book takes a while."""
+        import webview
+
+        with self._lock:
+            session = self._session
+            if session is None:
+                return {"error": "bad_change"}
+            book = session.store.book().id
+        known = self._typed_files.get(book)
+        path = Path(known) if known else None
+        try:
+            there = path is not None and path.is_file()
+        except OSError:
+            there = False
+        if not there:
+            chosen = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=("Word (*.docx)",))
+            if not chosen:
+                return None
+            path = Path(chosen if isinstance(chosen, str) else chosen[0])
+        try:
+            data = path.read_bytes()
+        except PermissionError:  # Word on Windows keeps an open file to itself
+            return {"error": "typed_file_open"}
+        except OSError:
+            return {"error": "unreadable"}
+        with self._lock:
+            if self._session is not session or self._closing.is_set():
+                return {"error": "bad_change"}
+        try:
+            report = session.load_again(data)
+        except PartError as error:
+            return {"error": error.code} if self._session is session else None
+        except (OSError, ValueError):
+            return {"error": "unreadable"} if self._session is session else None
+        self._keep_typed_file(book, path)
+        self._search = BookSearch()
+        return {**report, "file": path.name} if self._session is session else None
 
     def match_typed(self, do: str = "", page: str = "", at: int = -1) -> dict | None:
         """How the typed file was cut to the images, with a row for each; with ``do``, after it was changed (``Session.match_typed``);

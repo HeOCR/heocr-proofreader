@@ -507,6 +507,8 @@ html[dir=ltr] #differences { direction: ltr }
 #differences:focus { outline: none }
 .differences-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px }
 .differences-bar button { flex: none; white-space: nowrap }
+.differences-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px }
+#typed-again-report { margin-bottom: 10px }
 #differences-none, #differences-hidden { margin-bottom: 10px }
 #differences-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px }
 .difference-kind { display: inline-flex; align-items: center; gap: 5px; padding: 3px 9px; font-size: 13px; white-space: nowrap; border-radius: var(--radius) }

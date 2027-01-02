@@ -285,3 +285,14 @@ def test_a_word_corrected_in_word_after_it_was_settled_here_is_shown_with_both()
     for language in ("he", "en"):
         for name in ("diffChangedInFile", "diffSettled", "diffAnswerSettled", "settledChoice", "transcription_changed", "transcriptionChanged"):
             assert STRINGS[language][name]
+
+
+def test_the_button_to_load_the_corrected_file_is_only_for_a_book_with_a_word_file():
+    page = (UI / "index.html").read_text(encoding="utf-8")
+    assert 'id="load-typed-again"' in page and 'id="typed-again-report"' in page
+    script = (UI / "differences.js").read_text(encoding="utf-8")
+    assert '$("load-typed-again").hidden = !state.book.typed_file;' in script
+    for language in ("he", "en"):
+        for name in ("typedAgain", "typedAgainHelp", "typedAgainSame", "typedAgainNone", "typedAgainOne", "typedAgainMany",
+                     "typedAgainLeftNone", "typedAgainLeftOne", "typedAgainLeft", "typed_file_open", "typed_other_file"):
+            assert STRINGS[language][name]

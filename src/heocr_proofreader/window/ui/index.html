@@ -218,8 +218,12 @@ INLINE_ICONS
       <div id="differences" tabindex="-1" role="group" aria-labelledby="differences-title" hidden>
         <div class="differences-bar">
           <h2 id="differences-title"></h2>
-          <button id="show-full-text" type="button" data-t="diffFullText"></button>
+          <div class="differences-actions">
+            <button id="load-typed-again" type="button" data-t="typedAgain" data-title="typedAgainHelp" hidden></button>
+            <button id="show-full-text" type="button" data-t="diffFullText"></button>
+          </div>
         </div>
+        <p id="typed-again-report" class="review-banner" role="status" hidden></p>
         <div id="differences-kinds" role="group" data-label="diffKinds"></div>
         <p id="book-points" class="review-banner" hidden>
           <span></span>

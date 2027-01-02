@@ -114,4 +114,7 @@ The scan can be a PDF, a choice of image files, or a folder of images (in the or
    same way is done. Where the file now has another word than the one settled here, the place is open again with both, and
    the page says what the file says until someone chooses. A finished page is opened again only when its words changed in
    the file, and are not those of the page.
+   "Load the corrected file again", in the list of differences, does this for a typed Word file with one click: the app
+   remembers where the file was (on this computer, not in the book) and asks for it only when it is gone. Each image keeps
+   its part of the text, also where the proofreader said which. A file with other text is not loaded.
 4. Export → "The typed file, corrected", and the list of changes beside it (`docs/export.md`).

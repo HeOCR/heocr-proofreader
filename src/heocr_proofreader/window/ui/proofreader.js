@@ -15,7 +15,7 @@ const state = {
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
-  "bad_change", "bad_key", "bug", "typed_finished", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "newer_page", "file_missing", "file_open", "no_pages", "no_such_place",
+  "bad_change", "bad_key", "bug", "typed_finished", "typed_file_open", "typed_other_file", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "newer_page", "file_missing", "file_open", "no_pages", "no_such_place",
   "not_read_yet", "not_supported", "page_open", "read_first", "rights_question", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);
 const services = ["gemini", "claude"];
@@ -759,6 +759,7 @@ async function openBook(book, fresh = false) {
   state.book = book;
   state.savedPage = state.savedMoment = null;
   state.laying = null;
+  $("typed-again-report").hidden = true;
   state.fullText = Boolean(book.second_pass?.length);
   state.otherWord = null;
   state.overCap.clear();
@@ -3791,6 +3792,45 @@ function reviewFromStart() {
 $("review-page").onclick = reviewFromStart;
 $("review-lost").onclick = reviewFromStart;
 $("show-full-text").onclick = () => showFullText(true);
+
+// The person corrected the typed file in Word, beside this window, and saved it: read it again and say what that settled.
+async function loadTypedAgain() {
+  if (state.busy || state.laying || keepUnsavedEdit()) return;
+  // Not in act(): over a long book this takes a while, and the person may go on reading; the banner says how far it is.
+  const id = state.book.id, again = $("load-typed-again"), said = $("typed-again-report");
+  again.disabled = true;
+  said.hidden = true;
+  try {
+    const report = await request("load_typed_again");
+    if (!report || state.book?.id !== id) return;
+    if (!report.same) {
+      const view = await call("book_view");
+      if (state.book?.id !== id) return;
+      state.book = view;
+      state.refresh = true;  // poll() draws the page again
+      drawReviewBanner();
+    }
+    sayTypedAgain(report);
+  } catch (error) {
+    if (state.book?.id !== id) return;
+    showMessage(said, error.message, {}, "warning");
+    said.hidden = false;
+  } finally {
+    again.disabled = false;
+  }
+}
+
+function sayTypedAgain(report) {
+  const said = $("typed-again-report");
+  const parts = report.same ? [t("typedAgainSame")] : [
+    t(report.corrected === 1 ? "typedAgainOne" : report.corrected ? "typedAgainMany" : "typedAgainNone", {count: report.corrected}),
+    t(report.left === 1 ? "typedAgainLeftOne" : report.left ? "typedAgainLeft" : "typedAgainLeftNone", {count: report.left}),
+    ...(report.changed ? [t("transcriptionChanged", {count: report.changed})] : [])];
+  showMessage(said, null, {}, "info");
+  said.append(el("span", parts.join(" ")));
+  said.hidden = false;
+}
+$("load-typed-again").onclick = loadTypedAgain;
 $("show-differences").onclick = () => showFullText(false);
 $("next").onclick = $("editor-next").onclick = () => act(() => moveNext(false));
 $("confirm-blank").onclick = () => act(() => finishPage(false, true));

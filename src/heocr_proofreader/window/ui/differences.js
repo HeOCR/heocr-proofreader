@@ -379,6 +379,8 @@ function drawDifferences() {
   if (!shown) $("copy-hint").hidden = true;
   $("show-differences").hidden = shown || !comparedPage();
   if (!shown) return;
+  $("load-typed-again").hidden = !state.book.typed_file;
+  $("load-typed-again").disabled = Boolean(state.laying);
   const found = differences();
   if (state.otherWord) {
     state.otherWord.gone = !found.some(({token}) => token.id === state.otherWord.id);

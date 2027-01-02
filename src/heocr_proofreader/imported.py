@@ -247,6 +247,25 @@ def cut_by_words(text: str, pages: list[list[str]],
     return [None if at is None else words[at].start() for at in found.starts], found.unsure
 
 
+def same_starts(old: str, new: str, starts: list[int | None]) -> list[int | None] | None:
+    """Where the images start in a newer copy of the same typed text: each at the word it started with, or at the first one after it
+    that is still there. None when too little of the old text is in it: that is another text."""
+    mine, theirs = list(re.finditer(r"\S+", old)), list(re.finditer(r"\S+", new))
+    where = _aligned([m.group() for m in mine], [m.group() for m in theirs])
+    if not where or len(where) < .5 * max(len(mine), len(theirs)):
+        return None
+    kept = sorted(where)
+    found: list[int | None] = []
+    for start in starts:
+        if start is None:
+            found.append(None)
+            continue
+        word = bisect_left([m.start() for m in mine], start) if start else 0
+        at = bisect_left(kept, word)
+        found.append(0 if not word else theirs[where[kept[at]]].start() if at < len(kept) else len(new))
+    return found
+
+
 def parts_from(text: str, starts: list[int | None]) -> dict[int, str]:
     """Each image's part of the text, from its start to the next one's."""
     at = [(n, start) for n, start in enumerate(starts) if start is not None]

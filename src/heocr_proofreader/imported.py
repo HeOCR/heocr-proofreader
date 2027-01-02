@@ -30,6 +30,7 @@ SKIP_KINDS = ("running_head", "page_number")
 READER = "transcript"
 SETTLED = "settled"  # "reads" the word a person settled here, beside another one that a newer typed file has
 CHANGED = "transcription_changed"
+_ADDED = re.compile(r"t[0-9a-f]{8}")  # the id of a word that the proofreader added (``editing.new_id``)
 WHY = ("transcription", "transcription_missing", "transcription_extra", "transcription_small", "transcription_moved", "transcription_unread",
        CHANGED, "unclosed")
 SMALL = {"after": "soft", "show": "strong", "hide": ""}  # the mark of a small difference, by the setting
@@ -1038,7 +1039,7 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
     rows = sorted({li for li, _, _ in slots})
     outer = [li in rows[:2] + rows[-2:] for li, _, _ in slots]
     existing = {t.id for t in text.tokens()}
-    newer = any(_is_laid(t) for t in text.tokens())  # a word that only the proofreader wrote then never takes one of the file's
+    newer = any(_is_laid(t) for t in text.tokens())  # a word that the proofreader added then never takes one of the file's
 
     def differ(i1: int, i2: int, j1: int, j2: int) -> None:
         """The places and the typed words between two that agree."""
@@ -1046,7 +1047,7 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
         if j2 > j1:  # with places to spare, a word that only the proofreader wrote takes no typed word from a read one
             spare = len(places) - (j2 - j1)
             written = [i for i in places if mine[i].by == "user" and not (mine[i].choices and mine[i].choices[0].text)]
-            alone = [i for i in written if newer and not mine[i].choices]
+            alone = [i for i in written if newer and not mine[i].choices and _ADDED.fullmatch(mine[i].id)]
             written = alone + [i for i in written if i not in alone][:max(0, spare - len(alone))]
             places = [i for i in places if i not in written]
         paired = min(len(places), j2 - j1)

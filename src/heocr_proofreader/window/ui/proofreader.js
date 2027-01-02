@@ -1993,9 +1993,16 @@ async function showExport() {
   $("export-first").max = $("export-last").max = pages.length;
   $("export-first").value = 1;
   $("export-last").value = pages.length;
+  state.notesInText = null;
   showExportKind();
   drawUnread();
   $("export-dialog").showModal();
+  const book = state.book;
+  call("notes_in_text").then(found => {  // a long book takes a moment, and nothing waits for it
+    if (state.book !== book) return;
+    state.notesInText = found;
+    drawExportNotes();
+  }, () => {});
 }
 
 function isUnread(token) {
@@ -3260,10 +3267,35 @@ function showExportKind() {
   $("marks-option").hidden = !["text", "textby"].includes(kind);
   $("export-range").hidden = kind === "typed";  // the typed file is given back whole
   const hint = {ready: "exportHintReady", by: "exportHintBy", text: "exportHintText", textby: "exportHintText"}[kind];
-  const from = $("export-first").valueAsNumber || 1, to = $("export-last").valueAsNumber || state.book.pages.length;
-  const notes = notesLeftOut(state.book.pages, kind, $("export-layout").checked, from, to);
-  $("export-kind-hint").textContent = [hint && t(hint), notes && t("exportNotesOut", {n: notes})].filter(Boolean).join(" ");
+  $("export-kind-hint").textContent = hint ? t(hint) : "";
+  drawExportNotes();
   drawUnread();
+}
+
+// One message for all the notes: the proofreader's own, which a file leaves out, and the printed ones that stay in the text.
+function drawExportNotes() {
+  const kind = $("export-kind").value, pages = state.book.pages;
+  const from = $("export-first").valueAsNumber || 1, to = $("export-last").valueAsNumber || pages.length;
+  const own = notesLeftOut(pages, kind, $("export-layout").checked, from, to);
+  const stay = notesThatStay(pages, state.notesInText ?? {}, kind, from, to);
+  const count = stay.reduce((sum, page) => sum + page.count, 0);
+  const box = $("export-notes");
+  box.hidden = !own && !count;
+  box.replaceChildren([own && t("exportNotesOut", {n: own}), count && t("exportNotesStay", {n: count})].filter(Boolean).join(" "));
+  for (const page of stay) {
+    box.append(" ", button(String(page.number), () => {
+      $("export-dialog").close();
+      act(() => showPage(page.id, page.token, false));
+    }, "note-page"));
+    box.lastChild.setAttribute("aria-label", t("exportNotesPage", {n: page.number}));
+  }
+}
+
+// The pages of the export with printed notes that found no place. Only the Word files and the Ben-Yehuda text look for one.
+function notesThatStay(pages, found, kind, from, to) {
+  if (!["ready", "by", "textby"].includes(kind)) return [];
+  return pages.map((page, index) => ({id: page.id, number: index + 1, ...found[page.id]}))
+    .filter(page => page.count && page.number >= from && page.number <= to);
 }
 
 // The proofreader's own notes are comments in the Word file with the printed layout. No other file has them.

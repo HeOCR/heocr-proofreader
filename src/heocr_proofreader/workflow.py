@@ -21,7 +21,9 @@ from typing import Callable
 
 from heocr_proofreader import editing, imported, pictures, typed_pages, typed_word, typed_words
 from heocr_proofreader.deciding._margin import folio_value, observed_folio
+from heocr_proofreader.export._notes import linked, part_notes, staying
 from heocr_proofreader.export._paragraphs import BODY_KINDS, page_body, page_breaks
+from heocr_proofreader.export._structure import structured
 from heocr_proofreader.export._benyehuda import mixed
 from heocr_proofreader.model import Book, Page, PageText, Reading, Token, Weights, dump, reading_from_text
 from heocr_proofreader.parts import Notify, PageJob, PartError, Parts, Progress, Reader
@@ -516,6 +518,14 @@ class Session:
                     and all(reader.id in results or self._not_ready(reader) for reader in self._local)):
                 blank.append(page)
         return {"unread": [p for p in pages if p not in read and p not in blank], "blank": blank}
+
+    def notes_in_text(self) -> dict[str, dict]:
+        """The pages with printed notes that the Word files leave in the text: how many, and a word of the first."""
+        pages = self.store.book().pages
+        texts = [self._reviewed(page) for page in pages]
+        rows = structured([part_notes([line for line in pictures.shown(text).lines if line.text.strip()]) if text else [] for text in texts])
+        return {page: {"count": len(own), "token": next(token.id for token in own[0].tokens if token.text.strip())}
+                for page, own in zip(pages, staying(rows, linked(rows))) if own}
 
     def _continuation(self, page: str, text: PageText | None) -> dict | None:
         lines = [line for line in pictures.shown(text).lines if line.text.strip()] if text else []

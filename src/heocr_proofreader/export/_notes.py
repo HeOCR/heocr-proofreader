@@ -12,7 +12,7 @@ import re
 from heocr_proofreader import marks as typed
 from heocr_proofreader.layout_marks import begins_note, body_mark, note_key, note_start
 
-from ._ready import join
+from ._ready import join, known
 
 _AFTER = ('page_number', 'running_head')
 _MARGIN = ('page_number', 'running_head', 'footnote')
@@ -20,6 +20,11 @@ _TYPED_REF = re.compile(r'\[\^([^\[\]\s]{1,12})\](?!:)')
 _RAISED_REF = re.compile(r'\^\{(\d{1,3}|\*+)\}')
 _RAISED_START = re.compile(r'^\s*\(?\^\{(\d{1,3}|\*+)\}\)?')
 _LABEL = re.compile(r'[0-9⁰¹²³⁴⁵⁶⁷⁸⁹]{1,3}|\*+')
+_SIGN = re.compile(r'[†‡]+')  # no reader takes it for anything else
+_SIGN_START = re.compile(r'^\s*(?P<mark>[†‡]+)')
+_SIGN_END = re.compile(r'(?P<mark>[†‡]+)(?=[()\].,:;!?…"״”]*$)')
+_LETTER = re.compile(r'\(?[א-ת]\)?')  # raised by the proofreader
+_LETTER_END = re.compile(r'^(?P<word>[^\s()]{2,})(?P<mark>[א-ת]\))(?=[.,:;!?…]*$)')
 _ENDED = re.compile(r'[.!?…׃]["\'”’״׳»)\]]*$')
 
 
@@ -50,6 +55,7 @@ class Ref:
     raised: bool = False  # the proofreader raised it: its letters are ordinary ones
     typed: bool = False
     sure: bool = True  # nothing but a note's mark looks like it
+    aside: bool = False  # in a heading or a caption, and not raised: it counts when no mark in the text has this key
 
     @property
     def place(self):
@@ -81,6 +87,8 @@ def _start(line):
         return note_key(found.group(1)), found.start(2) + (bracket.end() if bracket else 0), True
     if mark := note_start(text):
         return note_key(mark), text.index(mark) + len(mark), False
+    if found := _SIGN_START.match(text):
+        return found['mark'], found.end(), False
     if found := _RAISED_START.match(text):
         return found.group(1), found.end(), False
     first = next((token for token in line.tokens if token.text), None)
@@ -136,12 +144,22 @@ def _refs(page, lines, taken):
             for start, stop in token.sup:
                 if _LABEL.fullmatch(text[start:stop]) and not (text[start - 1:start].isdigit() or text[stop:stop + 1].isdigit()):
                     add(text[start:stop], start, stop, text[start:stop], raised=True)
-            if line.kind in ('text', 'verse'):
+                elif _SIGN.fullmatch(text[start:stop]) or _LETTER.fullmatch(text[start:stop]):
+                    add(text[start:stop], start, stop, text[start:stop], raised=True, sure=False)
+            if line.kind in ('text', 'verse', 'heading', 'caption'):
+                aside = line.kind in ('heading', 'caption')
                 for word in re.finditer(r'\S+', text):
-                    if match := body_mark(word[0], col > 0 or word.start() > 0):
+                    sign = _SIGN_END.search(word[0])
+                    letter = _LETTER_END.search(word[0])
+                    if letter and (not known(letter['word']) or known(letter['word'] + letter['mark'][0])):
+                        letter = None  # the letter may be the word's own: "(הוא בא)"
+                    if found_mark := sign or letter:
+                        add(found_mark['mark'], word.start() + found_mark.start('mark'), word.start() + found_mark.end('mark'),
+                            found_mark['mark'], sure=False, aside=aside)
+                    elif match := body_mark(word[0], col > 0 or word.start() > 0):
                         key, (start, stop) = match
                         mark = word[0][start:stop]
-                        add(key, word.start() + start, word.start() + stop, mark, sure=any(ch in '⁰¹²³⁴⁵⁶⁷⁸⁹' for ch in mark))
+                        add(key, word.start() + start, word.start() + stop, mark, sure=any(ch in '⁰¹²³⁴⁵⁶⁷⁸⁹' for ch in mark), aside=aside)
     return found
 
 
@@ -170,6 +188,7 @@ def linked(pages):
         pairs = []
         for group in groups:
             places = refs.get(group.key, []) if group.key is not None and keys[group.key] == 1 else []
+            places = [ref for ref in places if not ref.aside] or places
             if group.typed and (own := [ref for ref in places if ref.typed]):
                 places = own  # the person may refer to one note twice
             elif len(places) != 1:
@@ -177,8 +196,13 @@ def linked(pages):
             pairs.append((places, group))
         # Word places the notes in reference order. Keep their exact print order
         # as ordinary text if the marks contradict that order.
-        printed = [(places, group) for places, group in pairs if not group.typed]
-        if [places[0].place for places, _ in printed] != sorted(places[0].place for places, _ in printed):
+        def in_order(pairs):
+            printed = [places[0].place for places, group in pairs if not group.typed]
+            return printed == sorted(printed)
+
+        if not in_order(pairs):  # a caption can be read after the text that it stands over
+            pairs = [pair for pair in pairs if not pair[0][0].aside]
+        if not in_order(pairs):
             pairs = [pair for pair in pairs if pair[1].typed]
         for places, group in pairs:
             group.note = Note(places, [[(page, row) for row in group.rows]], group.label, group.typed)
@@ -204,6 +228,23 @@ def linked(pages):
         last, key = (foot[-1].note, next((group.key for group in reversed(foot) if group.key is not None), before and before[1])) if foot else (None, None)
         before = (last, key) if last and not _ENDED.search(lines[foot[-1].rows[-1]].text.rstrip()) else None
     return notes
+
+
+def staying(pages, notes):
+    """The notes that stay in the text, for each page: the line that each of them opens with."""
+    gone = {place for note in notes for paragraph in note.paragraphs for place in paragraph}
+    out = []
+    for page, lines in enumerate(pages):
+        found, inside = [], False
+        for row, line in enumerate(lines):
+            if (page, row) in gone or line.kind != 'footnote' and not typed.NOTE_LINE.match(line.text):
+                inside = False
+                continue
+            if not inside or _start(line)[0] is not None:
+                found.append(line)
+            inside = True
+        out.append(found)
+    return out
 
 
 def _goes_on(key, following, settled):

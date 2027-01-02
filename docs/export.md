@@ -14,7 +14,7 @@ A printed note becomes a Word footnote when its mark at the foot and its unique 
 
 All three kinds of Word file find the notes of the whole book in the same way (`export/_notes.py`):
 
-- A mark in the text is a raised number (`⁴`), a number with a bracket or right behind a word, letters that the proofreader raised, `^{4}` or a typed `[^4]`. It can lead to a printed note as well as to a typed `[^4]:` one. Two notes with one mark, or two places for a printed one, are not linked: nothing is guessed.
+- A mark in the text is a raised number (`⁴`), a number with a bracket or right behind a word, letters that the proofreader raised, `^{4}` or a typed `[^4]`. † and ‡ are marks too, and so is a letter with a bracket (`א)`) that stands alone, that the proofreader raised, or that is stuck to a word which is no word with it. A mark can stand in a heading or a caption; the same mark in the text goes first. It can lead to a printed note as well as to a typed `[^4]:` one. Two notes with one mark, or two places for a printed one, are not linked: nothing is guessed.
 - A note without a full stop at the foot of a page goes on in the rows that open the foot of the next page, when these have no mark and the next note there has the next number, or no mark on that page lacks its note.
 - A paragraph without a mark under a note is that note's next paragraph, when no mark on the page lacks its note.
 - Between notes 4 and 6, a paragraph without a mark is note 5, when the text has one 4, one 5 and one 6 in that order.
@@ -42,7 +42,7 @@ The Word and text exports of the app default to the **proofreading-ready** prese
 - Letter-spaced emphasis (four or more single letters separated by spaces, such as מ ו ד ג ש) becomes one word marked bold (`**מודגש**`), real bold in Word. Inside bold that the proofreader typed it is bold already. Shorter runs are left alone.
 - Stanzas are set apart: by space under the last line of a stanza in Word, by a second empty line in the text file. The rows of one caption are one paragraph.
 - In the Word file a printed note that has its place in the text is a Word footnote with its printed mark. In the text file the notes stay where they were read.
-- Proofreader notes (Word comments) and the printed layout (verse halves, tabs) are not part of this preset. Only the Word file with the printed layout has the notes; for every other file the export window says how many are left out.
+- Proofreader notes (Word comments) and the printed layout (verse halves, tabs) are not part of this preset. Only the Word file with the printed layout has the notes; for every other file the export window says how many are left out. The same message says how many printed notes stay in the text because no single place was found for them, and on which pages; each page number opens its page.
 
 ## Importing an existing transcription
 

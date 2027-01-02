@@ -47,7 +47,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from heocr_proofreader.model import Book, LibraryProgress, Page, PageText, Reading, Source, Weights, dump, load
+from heocr_proofreader.model import SCHEMA, Book, LibraryProgress, Page, PageText, Reading, Source, Weights, dump, load
 
 SUFFIX = ".heocrbook"
 _REFERENCE = "reference.txt"  # a page's part of the reference text, while the page is out of the book
@@ -134,6 +134,10 @@ class Sheet:
 
 class StaleText(Exception):
     """The page changed since the caller read its revision."""
+
+
+class NewerText(StaleText):
+    """A newer version saved the page in a form that this one would break (a higher ``schema``). It is shown, and never saved."""
 
 
 def _dataless(path: Path) -> bool:
@@ -962,11 +966,15 @@ class Store:
 
     def save_text(self, text: PageText, change: dict | None = None, *, check_revision: bool = False) -> PageText:
         """Save a page's text and record a proofreader's change when supplied."""
+        if text.schema > SCHEMA:
+            raise NewerText
         with self._lock, self._text_writer():
             path = self.page_folder(text.page) / "text.json"
             if check_revision:
                 value = self._if_there(path)
                 revision = value.get("revision", 0) if isinstance(value, dict) else 0
+                if isinstance(value, dict) and value.get("schema", SCHEMA) > SCHEMA:
+                    raise NewerText
                 if text.revision != revision:
                     raise StaleText
             text.revision += 1

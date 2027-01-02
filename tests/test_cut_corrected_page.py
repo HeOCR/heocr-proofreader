@@ -132,6 +132,16 @@ def test_a_finished_page_is_open_again_only_where_there_is_something_to_look_at(
     assert texts(Sheet(left.page, left.done)) == ["בשמאל", "בלי מקום"] and not any(t.mark for t in left.done.tokens())
 
 
+def test_what_a_newer_version_saved_goes_along():
+    line = row("a", "אחת שתיים שלוש ארבע", .1, .9, .1)
+    line.newer, line.tokens[0].newer, line.tokens[3].newer = {"tint": 1}, {"glow": 2}, {"glow": 3}
+    whole = spread(line, newer={"sky": "כחול"})
+    halves = recut.cut(whole, .5)
+    assert all(half.text.newer == {"sky": "כחול"} and half.text.lines[0].newer == {"tint": 1} for half in halves)
+    text = recut.join(*halves).text
+    assert (text.newer, text.lines[0].newer, [t.newer for t in text.tokens()]) == ({"sky": "כחול"}, {"tint": 1}, [{"glow": 2}, {}, {}, {"glow": 3}])
+
+
 def test_the_other_edition_is_divided_where_the_left_page_begins():
     whole = spread(row("a", "אחת שתיים שלוש", .6, .9, .1), row("b", "ארבע חמש שש", .1, .4, .1))
     whole.reference = "אחת שתים שלוש\nארבע חמש שש"
@@ -255,6 +265,12 @@ def test_what_is_refused(session):
     with pytest.raises(PartError, match="cut_other_text"):
         session.set_split(0, None)
     (store.page_folder(R) / "text 2.json").unlink()
+    path = store.page_folder(R) / "text.json"
+    kept = path.read_text("utf-8")
+    path.write_text(json.dumps({**json.loads(kept), "schema": 999}), "utf-8")
+    with pytest.raises(PartError, match="newer_page"):
+        session.set_split(0, None)
+    path.write_text(kept, "utf-8")
     store.save_transcription("טקסט", {R: "טקסט"})
     with pytest.raises(PartError, match="cut_typed"):
         session.set_split(0, None)

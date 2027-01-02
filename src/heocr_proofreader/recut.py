@@ -244,7 +244,7 @@ def _join_pictures(right: list[Picture], left: list[Picture]) -> list[Picture]:
                       and abs(a.box[1] - b.box[1]) < .001 and abs(a.box[3] - b.box[3]) < .001), None)
         if other:  # one picture that was cut in two
             rest.remove(other)
-            a = replace(a, box=(other.box[0], *a.box[1:]))
+            a = replace(a, box=(other.box[0], *a.box[1:]), newer={**other.newer, **a.newer})
         found.append(a)
     return found + rest
 
@@ -273,6 +273,7 @@ def _join_texts(page: str, texts: list[PageText], crops: list[Box], names: dict[
         whole = by_id.get(line.id.removesuffix(_REST)) if line.id.endswith(_REST) else None
         if whole:  # the two parts of a row that the cut divided
             whole.tokens += line.tokens
+            whole.newer = {**line.newer, **whole.newer}
             whole.box = _around(whole.tokens, whole.box) or whole.box or line.box
             for token in whole.tokens:
                 if token.why == WHY:
@@ -290,7 +291,7 @@ def _join_texts(page: str, texts: list[PageText], crops: list[Box], names: dict[
     families = None if None in (right.reader_families, left.reader_families) else [*dict.fromkeys(right.reader_families + left.reader_families)]
     return replace(right, page=page, lines=rows, notes=right.notes + left.notes, readings=[*dict.fromkeys(right.readings + left.readings)],
                    shaped=right.shaped or left.shaped, reader_families=families, repeat_answers=left.repeat_answers | right.repeat_answers,
-                   pictures=_join_pictures(right.pictures, left.pictures))
+                   pictures=_join_pictures(right.pictures, left.pictures), newer={**left.newer, **right.newer})
 
 
 def join(right: Sheet, left: Sheet) -> Sheet:

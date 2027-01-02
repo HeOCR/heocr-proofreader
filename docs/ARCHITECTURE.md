@@ -71,6 +71,11 @@ With three families the majority decides, and the place is marked softly. The st
 
 **The folder** of a book is described at the top of `store.py`.
 
+**A page from a newer version.** `text.json` may hold names this version doesn't know, on the page, a line, a word, a choice, a note or a picture. They are kept in `newer` as they came and written back with every save, also when a draft is made again or an edit is undone (`model.keep_newer`). If a new reading would leave no place for one of them, the page stays as it is, and one quiet line on it says so (`reading_left_out` in the page's view). If a typed text is brought in and has no place for one, the page as it was is kept beside it and offered like another computer's text. So a version that adds a name needs no more than that, with two rules:
+
+- A name that says something about a word's letters must be checked against the letters when it is read: an older version may have changed the word and left the name.
+- A change to what a known name means, or to the form of its value, counts `model.SCHEMA` up. An older version then shows the page and refuses to save it (`newer_page`).
+
 ## Who does what when
 
 `workflow.Session` is one open book. Each local reader has its own worker and can deliver a draft while the other reader runs. Three workers serve the optional online readers. Donation and weight updates run on separate workers.
@@ -156,6 +161,7 @@ Parts never write sentences for the person. They give codes, and the window has 
 |---|---|---|
 | `not_supported`, `no_pages`, `unreadable`, `encrypted` | `create_book` | the file can't be opened as a book |
 | `line_changed` | `Session.edit`, a line sent with `was`, its text when the editor opened | the line is another one now; nothing was saved |
+| `newer_page` | `Session.edit`, `Session.set_split` | a newer version saved the page with a higher `schema`; nothing was saved |
 | `page_open` | `intake.set_split` | a page was already worked on; `Session.set_split` shares its work between the halves instead |
 | `cut_turn`, `cut_typed`, `cut_other_text` | `Session.set_split` | a page that was worked on can't be turned; can't be cut in a book with a typed text, or while it also has a text from another computer |
 | `cut_changed` | `Session.undo_split` | a page was worked on after the cut; joining keeps that work |

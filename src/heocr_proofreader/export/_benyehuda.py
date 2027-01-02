@@ -313,11 +313,12 @@ def _places(lines, notes, page: int = 0) -> dict[tuple[int, int], list[tuple[int
     return found
 
 
-def _frame_paragraphs(values):
-    """Close and reopen a bold span across Word paragraphs. Keep unpaired stars literal."""
-    if not typed.paired(values):
+def _frame_paragraphs(values, over=None):
+    """Close and reopen a bold span across Word paragraphs. Keep unpaired stars literal. ``over``: the paragraphs are of a page whose
+    bold goes on over the page, and says if it is open at the first of them."""
+    if over is None and not typed.paired(values):
         return values
-    result, bold = [], False
+    result, bold = [], bool(over)
     for words in values:
         if not words.strip():
             result.append(words)
@@ -833,18 +834,33 @@ def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_
     return pages, undone, strong, notes
 
 
+def _bold_over(pages: list[list[Blk]]) -> set[int]:
+    """Bold that is open at the end of a page and ends on the next one is closed and reopened there. Pictures, captions, tables and
+    notes in between have no part in it. Returns the pages on which it ends."""
+    bodies = [[block for block in blocks if block.kind not in ('figure', 'caption', 'table') and not block.note] for blocks in pages]
+    opened = {at for at, (_, bold) in enumerate(typed.across([' '.join(block.text for block in body) for body in bodies])) if bold}
+    for at in opened:
+        for page, bold in ((at - 1, False), (at, True)):
+            for block, words in zip(bodies[page], _frame_paragraphs([block.text for block in bodies[page]], bold)):
+                block.text = words
+    return opened
+
+
 def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
     """All the pages' blocks in order; an unfinished paragraph goes on over the page break."""
     out: list[Blk] = []
     beside = 'figure', 'caption'
     book = _ready.BookWords(block.text for blocks in pages for block in blocks)
-    for blocks in pages:
+    opened = _bold_over(pages)
+    for index, blocks in enumerate(pages):
         before = next((block for block in reversed(out) if block.kind not in beside and not block.note), None)
         first = next((block for block in blocks if block.kind not in beside and not block.note), None)
         goes_on = (before and first and before.kind == first.kind == 'text' and first.starts is not True and not first.beside and not before.beside
                    and (first.joins or first.joins is None and _open(before.text)))
         for block in blocks:
             if goes_on and block is first:
+                if index in opened and before.text.endswith('**') and block.text.startswith('**'):  # one paragraph, one bold
+                    before.text, block.text = before.text[:-2], block.text[2:]
                 before.text = _ready.join(before.text, block.text, broken=book)
                 before.printed.extend(block.printed)
             else:

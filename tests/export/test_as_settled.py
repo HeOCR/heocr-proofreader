@@ -71,7 +71,20 @@ def test_bold_goes_on_over_the_page(tmp_path, preset):
     assert strong == 'שורהראשונהשורהשנייה' and '**' not in whole + plain
 
 
-@pytest.mark.parametrize('preset', ['proofreading-ready', 'layout'])
+@pytest.mark.parametrize('end, start, kind, joined', [
+    ('ראשונה.', 'שורה', 'text', False), ('ראשונה', 'שורה', 'text', True), ('הלכ-', 'נו', 'text', True), ('ראשונה', 'שורה', 'verse', False),
+    ('ראשונה', '{5} שורה', 'verse', False)], ids=['new paragraph', 'same paragraph', 'broken word', 'verse', 'numbered verse'])
+def test_bold_goes_on_over_the_page_in_the_ben_yehuda_form(tmp_path, end, start, kind, joined):
+    pages = ([line('z', 'פסקה עם **הדגשה** משלה.', paragraph=0), line('a', f'לפני **שורה {end}', kind), line('n', '* הערה כאן', 'footnote', 8)],
+             [line('b', f'{start} שנייה** כאן.', kind, 2), line('c', 'עוד פסקה.', paragraph=3)])
+    whole, strong, plain = bold(tmp_path, 'ben-yehuda', *pages)
+    assert strong == ('הדגשהשורה' + (end + start).replace('{5} ', '') + 'שנייה').replace('כ-נ', 'כנ') and '**' not in whole + plain
+    export_text(book(tmp_path / 'again', *pages), tmp_path / 'marks.txt', preset='ben-yehuda')
+    kept = (tmp_path / 'marks.txt').read_text(encoding='utf-8')
+    assert kept.count('**') == (4 if joined else 6) and '****' not in kept and '** **' not in kept
+
+
+@pytest.mark.parametrize('preset', ['proofreading-ready', 'layout', 'ben-yehuda'])
 def test_lone_stars_on_two_pages_are_not_bold(tmp_path, preset):
     whole, strong, plain = bold(tmp_path, preset, [line('a', 'הערה ** כאן')], [line('b', 'וגם **כאן בסוף')], [line('c', 'סוף')])
     assert strong == '' and whole.count('**') == plain.count('**') == 2

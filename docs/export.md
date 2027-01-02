@@ -98,7 +98,7 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   `_BEFORE_MAQAF` in `export/_ready.py`). The proofreading-ready export joins only when a half is no word.
 - One kind of quotation marks (`"` and `'`), gershayim, maqaf (`־` inside a word) and dash (`–` with a space each side, none between
   numbers); no space before `, . ; : ! ?`; Hebrew letter ligatures and doubled niqqud marks are normalised.
-- `**bold**` is bold, also over more than one paragraph or line of verse of a page, `^{12}` and the letters that the proofreader raised are superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
+- `**bold**` is bold, also over more than one paragraph or line of verse, and over the end of a page, `^{12}` and the letters that the proofreader raised are superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
 - Light words printed on a dark box, as at the opening of a magazine column, are bold (`boxed.py` finds the boxes on the scan). Where the
   proofreader typed bold marks in the line, those count instead.
 - A foreign letter that stands for a Hebrew one inside a Hebrew word (`שלوם`) becomes Hebrew only in a word that nobody settled. A word that the

@@ -21,7 +21,7 @@ from typing import Callable
 from uuid import uuid4
 
 from heocr_proofreader import __version__, intake, report, services, typed_word, updates
-from heocr_proofreader.parts import Notify, PartError
+from heocr_proofreader.parts import Notify, PartError, file_problem
 from heocr_proofreader.settings import CONSENT_VERSION, Settings, app_folder
 from heocr_proofreader.store import Store, now
 from heocr_proofreader.workflow import UNDO, Session, set_consent
@@ -314,8 +314,8 @@ class Api:
         for page in pages:
             try:
                 text = self._session.store.text(page)
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+            except (OSError, ValueError) as problem:
+                return {"error": file_problem(problem)}
             if text is None:
                 continue
             for note in text.notes:
@@ -396,8 +396,8 @@ class Api:
             if after is not None:
                 return snapshot.next_word(query, pages, session.search_view, *after)
             return snapshot.find(query, pages, session.search_view, whole_words=whole_words, offset=offset)
-        except (OSError, ValueError):
-            return {"error": "unreadable"}
+        except (OSError, ValueError) as problem:
+            return {"error": file_problem(problem)}
 
     def _forget_changed_pages(self) -> None:
         with self._event_lock:
@@ -536,8 +536,8 @@ class Api:
                 return {"added": store.book().title}
         except PartError as error:
             return None if self._closing.is_set() else {"error": error.code}
-        except (OSError, ValueError):
-            return {"error": "unreadable"}
+        except (OSError, ValueError) as problem:
+            return {"error": file_problem(problem)}
 
     def _import_progress(self, count: int) -> None:
         if self._closing.is_set():
@@ -555,8 +555,8 @@ class Api:
             return {"error": "unreadable"}
         try:
             path = next((path for path in Store.books(self._settings.library_folder) if path.name == name), None)
-        except OSError:
-            return {"error": "unreadable"}
+        except OSError as problem:
+            return {"error": file_problem(problem)}
         if path is None:
             return {"error": "unreadable"}
         with self._download_lock:
@@ -586,8 +586,8 @@ class Api:
                     if path.name == name:
                         return self._open(Store(path))
                 return {"error": "unreadable"}
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+            except (OSError, ValueError) as problem:
+                return {"error": file_problem(problem)}
 
     def delete_books(self, names: list[str]) -> dict:
         """Remove books from the library: their scans, readings and edits. Files the person exported are not touched.
@@ -598,8 +598,8 @@ class Api:
         with self._lock:
             try:
                 found = [path for path in Store.books(self._settings.library_folder) if path.name in names]
-            except OSError:
-                return {"error": "unreadable"}
+            except OSError as problem:
+                return {"error": file_problem(problem)}
             if not found:
                 return {"error": "unreadable"}
             self._stop()
@@ -683,8 +683,8 @@ class Api:
                 pending = {"data": data}
             else:
                 pending = {"text": read_reference(path)}
-        except (OSError, ValueError):
-            return {"error": "unreadable"}
+        except (OSError, ValueError) as problem:
+            return {"error": file_problem(problem)}
         added = self._add_book(scans, pending)
         if added and "data" in pending and added.get("id"):
             self._keep_typed_file(added["id"], path)
@@ -798,7 +798,7 @@ class Api:
             if after and after[0] > (before[0] if before else 0):
                 self._search.invalidate(page)
                 return {"error": "edit_partial"}
-            if error.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+            if file_problem(error) == "disk_full":
                 return {"error": "edit_full"}
             if error.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
                 return {"error": "edit_denied"}
@@ -927,8 +927,8 @@ class Api:
                 return {"error": "no_such_place"}
             except (KeyError, IndexError, TypeError, ValueError):
                 return {"error": "bad_change"}
-            except OSError:
-                return {"error": "unreadable"}
+            except OSError as problem:
+                return {"error": file_problem(problem)}
 
     def _replace_in_book(self, query: str, replacement: str) -> dict:
         """Replace on every page, one page at a time: over a long book this takes seconds, and another button is not to wait."""
@@ -958,8 +958,8 @@ class Api:
             return {"error": error.code}
         except (KeyError, IndexError, TypeError, ValueError):
             return {"error": "bad_change"}
-        except OSError:
-            return {"error": "unreadable"}
+        except OSError as problem:
+            return {"error": file_problem(problem)}
         return {"pages": changed, "count": count}
 
     def scan(self, page: str) -> str | dict:
@@ -970,8 +970,8 @@ class Api:
                 scan = self._session.scan(page).read_bytes()
             except PartError as error:
                 return {"error": error.code}
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+            except (OSError, ValueError) as problem:
+                return {"error": file_problem(problem)}
             return "data:image/jpeg;base64," + base64.b64encode(scan).decode("ascii")
 
     def key(self, service: str, action: str, value: str | None = None) -> dict:
@@ -1032,8 +1032,8 @@ class Api:
         try:
             finished = len(donation.finished_pages(self._library_stores()))
             return {**donation.status(), "finished": finished}
-        except OSError:
-            return {"error": "unreadable"}
+        except OSError as problem:
+            return {"error": file_problem(problem)}
 
     def send_finished(self) -> dict:
         """After one confirmation: queue the pages ``donation_status`` counts as finished, and start sending."""
@@ -1042,8 +1042,8 @@ class Api:
         donation = self._donation()
         try:
             queued = donation.queue_finished(self._library_stores(), self._settings)
-        except OSError:
-            return {"error": "unreadable"}
+        except OSError as problem:
+            return {"error": file_problem(problem)}
         session = self._session
         if session is not None:
             session.send_now()
@@ -1058,8 +1058,8 @@ class Api:
         donation = self._donation()
         try:
             queued = donation.retry_refused(self._library_stores(), self._settings, book, page)
-        except OSError:
-            return {"error": "unreadable"}
+        except OSError as problem:
+            return {"error": file_problem(problem)}
         session = self._session
         if session is not None:
             session.send_now()
@@ -1073,8 +1073,8 @@ class Api:
             if not self._settings.consent_reasked:
                 try:
                     replace(self._settings, consent_reasked=True).save()
-                except OSError:
-                    return {"error": "unreadable"}
+                except OSError as problem:
+                    return {"error": file_problem(problem)}
                 self._settings.consent_reasked = True
         return self.preferences()
 
@@ -1083,8 +1083,8 @@ class Api:
         donation = self._donation()
         try:
             pages = donation.pending_pages(self._library_stores(), self.preferences()["consent"] == "yes")
-        except OSError:
-            return {"error": "unreadable"}
+        except OSError as problem:
+            return {"error": file_problem(problem)}
         return {**self.donation_status(), "pages": pages}
 
     def preferences(self) -> dict:
@@ -1136,8 +1136,8 @@ class Api:
                     value = -value
                 # Update the live Session settings only after the choice is saved.
                 replace(self._settings, **{name: value}).save()
-            except OSError:
-                return {"error": "unreadable"}
+            except OSError as problem:
+                return {"error": file_problem(problem)}
             setattr(self._settings, name, value)
             if name in ("review_small", "review_niqqud") and self._session is not None:
                 setattr(self._session.settings, name, value)
@@ -1166,8 +1166,8 @@ class Api:
             with self._lock:
                 try:
                     replace(self._settings, library=value).save()
-                except OSError:
-                    return {"error": "unreadable"}
+                except OSError as problem:
+                    return {"error": file_problem(problem)}
                 self._settings.library = value
                 with self._library_lock:
                     self._library_stale = True
@@ -1206,14 +1206,14 @@ class Api:
             return None
         try:
             text = read_reference(path)
-        except (OSError, ValueError):
-            return {"error": "unreadable"}
+        except (OSError, ValueError) as problem:
+            return {"error": file_problem(problem)}
         try:  # not under the lock: over a long book this takes seconds
             report = session.import_reference(text)
         except PartError as error:
             return {"error": error.code}
-        except (OSError, ValueError):
-            return {"error": "unreadable"}
+        except (OSError, ValueError) as problem:
+            return {"error": file_problem(problem)}
         return report if self._session is session else None
 
     def import_transcription(self, integrity: bool = False) -> dict | None:
@@ -1236,8 +1236,8 @@ class Api:
                 text = typed.text
             else:
                 text = read_reference(path)
-        except (OSError, ValueError):
-            return {"error": "unreadable"}
+        except (OSError, ValueError) as problem:
+            return {"error": file_problem(problem)}
         with self._lock:
             if self._session is not session or self._closing.is_set():
                 return {"error": "bad_change"}
@@ -1245,8 +1245,8 @@ class Api:
             report = session.import_transcription(text, bool(integrity), typed=typed, typed_file=data)
         except PartError as error:
             return {"error": error.code} if self._session is session else None
-        except (OSError, ValueError):
-            return {"error": "unreadable"} if self._session is session else None
+        except (OSError, ValueError) as problem:
+            return {"error": file_problem(problem)} if self._session is session else None
         if data is not None:
             self._keep_typed_file(session.store.book().id, path)
         return report if self._session is session else None  # else the person left the book; what is left is laid when it opens again
@@ -1276,8 +1276,8 @@ class Api:
             data = path.read_bytes()
         except PermissionError:  # Word on Windows keeps an open file to itself
             return {"error": "typed_file_open"}
-        except OSError:
-            return {"error": "unreadable"}
+        except OSError as problem:
+            return {"error": file_problem(problem)}
         with self._lock:
             if self._session is not session or self._closing.is_set():
                 return {"error": "bad_change"}
@@ -1285,8 +1285,8 @@ class Api:
             report = session.load_again(data)
         except PartError as error:
             return {"error": error.code} if self._session is session else None
-        except (OSError, ValueError):
-            return {"error": "unreadable"} if self._session is session else None
+        except (OSError, ValueError) as problem:
+            return {"error": file_problem(problem)} if self._session is session else None
         self._keep_typed_file(book, path)
         self._search = BookSearch()
         return {**report, "file": path.name} if self._session is session else None
@@ -1306,8 +1306,8 @@ class Api:
             found = session.match_typed(do, page, at) if do else session.typed_table()
         except PartError as error:
             return {"error": error.code} if self._session is session else None
-        except (OSError, ValueError):
-            return {"error": "unreadable"} if self._session is session else None
+        except (OSError, ValueError) as problem:
+            return {"error": file_problem(problem)} if self._session is session else None
         if do:
             self._search = BookSearch()
         return found if self._session is session else None
@@ -1332,8 +1332,8 @@ class Api:
                 return session.paste(read_word(path), page)
             except PartError as error:
                 return {"error": error.code}
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+            except (OSError, ValueError) as problem:
+                return {"error": file_problem(problem)}
 
     def export_word(self, layout: bool = False, ben_yehuda: bool = False, first: int | None = None, last: int | None = None) -> dict | None:
         """Save the book as Word: the proofreading-ready text (default), with ``layout`` the printed lines and layout, or with
@@ -1351,8 +1351,8 @@ class Api:
                 return {"error": "bad_change"}
             try:
                 title = session.store.book().title
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+            except (OSError, ValueError) as problem:
+                return {"error": file_problem(problem)}
         strings = _strings()
         labels = strings.get(self._settings.language, strings["he"])
         stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title).strip(" .")[:80] or labels["untitled"]
@@ -1400,8 +1400,8 @@ class Api:
                         return {"error": "bad_change"}
             except PartError as error:
                 return {"error": error.code}
-            except OSError:
-                return {"error": "unreadable"}
+            except OSError as problem:
+                return {"error": file_problem(problem)}
             except Exception as error:  # anything else: say so, with a code and details to send, not a bare "something went wrong"
                 return describe(error, what=what, library=self._settings.library)
             with self._lock:
@@ -1428,8 +1428,8 @@ class Api:
                 return {"error": "bad_change"}
             try:
                 title = session.store.book().title
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+            except (OSError, ValueError) as problem:
+                return {"error": file_problem(problem)}
         strings = _strings()
         labels = strings.get(self._settings.language, strings["he"])
         stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title).strip(" .")[:80] or labels["untitled"]
@@ -1473,8 +1473,8 @@ class Api:
                 return {"error": "bad_change"}
             try:
                 title = session.store.book().title
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+            except (OSError, ValueError) as problem:
+                return {"error": file_problem(problem)}
         strings = _strings()
         labels = strings.get(self._settings.language, strings["he"])
         stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", title).strip(" .")[:80] or labels["untitled"]
@@ -1572,8 +1572,8 @@ class Api:
             command = ["xdg-open", str(target.parent)]
         try:
             subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except OSError:
-            return {"error": "unreadable"}
+        except OSError as problem:
+            return {"error": file_problem(problem)}
         return None
 
 

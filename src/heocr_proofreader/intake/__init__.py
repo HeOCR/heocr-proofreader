@@ -20,7 +20,7 @@ from heocr_proofreader.intake._fold import dark_fold
 from heocr_proofreader.intake._leaf import hide_facing_leaf
 from heocr_proofreader.intake._pdf import Pages, page_image
 from heocr_proofreader.model import Page, Source
-from heocr_proofreader.parts import PartError
+from heocr_proofreader.parts import PartError, file_problem
 from heocr_proofreader.store import Store
 
 IMAGES = {'.png', '.jpg', '.jpeg', '.tif', '.tiff'}
@@ -196,7 +196,7 @@ def create_book(paths: list[Path], library: Path, title: str | None = None,
             shutil.rmtree(store.folder, ignore_errors=True)
         if isinstance(exc, PartError) or not isinstance(exc, Exception):
             raise
-        raise PartError('unreadable') from exc
+        raise PartError(file_problem(exc)) from exc
 
 
 TINY, SMALL, ENLARGED = 400, 1200, 2560

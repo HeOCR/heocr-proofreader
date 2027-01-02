@@ -123,8 +123,8 @@ def _prefix() -> str:
 def _discard_queue(*, obsolete_only: bool = False) -> None:
     folder = _folder()
     for item in folder.iterdir() if folder.is_dir() else ():
-        if item.is_file() and item.suffix in ('.json', '.new', '.page'):
-            current = item.suffix == '.page' and item.name.startswith(_prefix())
+        if item.is_file() and item.suffix in ('.json', '.new', '.page', '.book'):
+            current = item.suffix in ('.page', '.book') and item.name.startswith(_prefix())
             if not obsolete_only or not current:
                 item.unlink()
         elif item.is_dir() and not item.is_symlink():
@@ -256,7 +256,70 @@ def page_reopened(store: Store, page: str) -> None:
         path = _id_file(store.book().id, page)
         if path.is_file():
             ident = path.read_text(encoding='utf-8')
-            (_folder() / (_prefix() + ident + '.page')).unlink(missing_ok=True)
+            _take_out(_folder() / (_prefix() + ident + '.page'))
+
+
+def _take_out(path: Path) -> None:
+    for item in (path, path.with_suffix('.book')):
+        item.unlink(missing_ok=True)
+
+
+def _remember_book(path: Path, folder: Path, book: str, page: str) -> None:
+    """Beside a waiting page: where its book is. It stays on this computer."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = path.with_suffix('.new')
+    new.write_text(json.dumps({'folder': str(folder.absolute()), 'book': book, 'page': page}, ensure_ascii=False), encoding='utf-8')
+    os.replace(new, path.with_suffix('.book'))
+
+
+def _standing(path: Path) -> str:
+    """Whether a waiting page may be sent, asked of its book each time, for the app can have stopped between a change of the book and
+    that of the queue: "send"; "gone", when it is no longer a page of the book or its scan was sent already; or "wait", when the book
+    can't be read now or doesn't say that it is in the public domain."""
+    try:
+        origin = json.loads(path.with_suffix('.book').read_text(encoding='utf-8'))
+        store, page = Store(origin['folder']), origin['page']
+        if store.cloud_only() or store.without_details():
+            return 'wait'
+        book = store.book()
+        if book.id != origin['book'] or book.public_domain != 'yes':
+            return 'wait'
+        return 'gone' if page not in book.pages or _sent_before(book.id, page, store.same_scan()) else 'send'
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return 'wait'
+
+
+def _find_books(paths: list[Path], settings: Settings) -> None:
+    """Look in the library for the books of pages that were queued by an older version, or whose book was moved since."""
+    lost = {path.stem.removeprefix(_prefix()): path for path in paths if not _has_book(path)}
+    if not lost:
+        return
+    try:
+        folders = Store.books(settings.library_folder)
+    except OSError:
+        return
+    for folder in folders:
+        try:
+            store = Store(folder)
+            if store.cloud_only() or store.without_details():
+                continue
+            book, same_scan = store.book(), store.same_scan()
+            for page in {*book.pages}.union(*same_scan.values()):
+                ident = _id_file(book.id, page)
+                if ident.is_file() and (path := lost.get(ident.read_text(encoding='utf-8'))):
+                    with _lock:
+                        if path.is_file():
+                            _remember_book(path, folder, book.id, page)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+
+
+def _has_book(path: Path) -> bool:
+    try:
+        origin = json.loads(path.with_suffix('.book').read_text(encoding='utf-8'))
+        return (Path(origin['folder']) / 'book.json').is_file()
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def page_done(store: Store, page: str, settings: Settings) -> bool:
@@ -278,7 +341,7 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
             with store.scan(page).open('rb') as stream:
                 scan = _donation_jpeg(stream)
         except (OSError, ValueError, Image.DecompressionBombError):
-            path.unlink(missing_ok=True)
+            _take_out(path)
             return False
 
         lines, raised = [], []
@@ -310,11 +373,11 @@ def page_done(store: Store, page: str, settings: Settings) -> bool:
             payload['markup_version'] = MARKUP_VERSION  # **bold**, ^{12}, [^1] and "[^1]: note" lines are in the text
         data = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
         if len(data) > MAX_TEXT_BYTES or len(title.encode('utf-16-le')) > 2000:
-            path.unlink(missing_ok=True)
+            _take_out(path)
             return False
         if not _consented(settings):
             return False
-        path.parent.mkdir(parents=True, exist_ok=True)
+        _remember_book(path, store.folder, book.id, page)
         new = path.with_suffix('.new')
         # Keep both parts in one atomic queue entry. JSON escapes embedded newlines.
         with new.open('wb') as entry:
@@ -375,10 +438,16 @@ def _send(settings: Settings, cancel: threading.Event) -> int:
     def active():
         return _consented(settings) and not cancel.is_set() and generation == _generation
 
+    _find_books(paths, settings)
     for path in paths:
         with _lock:
             if not active():
                 break
+            standing = _standing(path)
+            if standing == 'gone':
+                _take_out(path)
+            if standing != 'send':
+                continue
             try:
                 with path.open('rb') as entry:
                     snapshot = os.fstat(entry.fileno())
@@ -396,7 +465,7 @@ def _send(settings: Settings, cancel: threading.Event) -> int:
                     and current.st_size == snapshot.st_size)
 
         def can_start():
-            return active() and unchanged()
+            return active() and unchanged() and _standing(path) == 'send'
 
         ident = path.stem.removeprefix(_prefix())
         route = f'/v{CONSENT_VERSION}/page/{ident}'
@@ -419,7 +488,7 @@ def _send(settings: Settings, cancel: threading.Event) -> int:
             break
         with _lock:
             if generation == _generation and unchanged():
-                path.unlink()
+                _take_out(path)
             if status in (400, 413) and _valid_id(ident):
                 # The server refused this page for good: remember it so the waiting list can say why.
                 try:

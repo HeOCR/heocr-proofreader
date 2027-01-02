@@ -161,6 +161,7 @@ Parts never write sentences for the person. They give codes, and the window has 
 | Code | Where | Meaning |
 |---|---|---|
 | `not_supported`, `no_pages`, `unreadable`, `encrypted` | `create_book` | the file can't be opened as a book |
+| `disk_full` | `create_book`, the window, for any file | the drive is full: free up space and try again |
 | `line_changed` | `Session.edit`, a line sent with `was`, its text when the editor opened | the line is another one now; nothing was saved |
 | `newer_page` | `Session.edit`, `Session.set_split` | a newer version saved the page with a higher `schema`; nothing was saved |
 | `page_open` | `intake.set_split` | a page was already worked on; `Session.set_split` shares its work between the halves instead |

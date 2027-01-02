@@ -15,6 +15,7 @@ const state = {
 };
 const kinds = ["text", "heading", "verse", "footnote", "page_number", "running_head", "caption"];
 const problems = new Set([
+  "book_missing", "edit_denied", "edit_full", "edit_partial",
   "bad_change", "bad_key", "bug", "typed_finished", "cloud_unavailable", "docx_extension", "txt_extension", "encrypted", "key_access", "laying", "line_changed", "file_missing", "file_open", "no_pages", "no_such_place",
   "not_read_yet", "not_supported", "page_open", "read_first", "rights_question", "stale_choice", "stale_page", "undo_changed", "unreadable", "unread_places",
 ]);

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import json
 import math
@@ -742,6 +743,34 @@ class Api:
             self._record_undo(page, done, redo=True)
         return self._page_with_undo(page, view)
 
+    def _save_change(self, page: str, change: dict, compact: bool = False) -> dict:
+        store = getattr(self._session, "store", None)
+        before = store.text_stamp(page) if store is not None else None
+        try:
+            view = self._edit_page(page, change, compact)
+        except PartError as error:
+            if error.code == "not_read_yet" and store is not None and not store.folder.is_dir():
+                return {"error": "book_missing"}
+            raise
+        except OSError as error:
+            # Replacing text.json precedes writing history and updating page state.
+            # Retrying a partially completed edit can duplicate an insertion.
+            if store is None:
+                raise
+            after = store.text_stamp(page)
+            if after and after[0] > (before[0] if before else 0):
+                self._search.invalidate(page)
+                return {"error": "edit_partial"}
+            if error.errno in (errno.ENOSPC, getattr(errno, "EDQUOT", errno.ENOSPC)):
+                return {"error": "edit_full"}
+            if error.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+                return {"error": "edit_denied"}
+            if error.errno == errno.ENOENT and not store.folder.is_dir():
+                return {"error": "book_missing"}
+            raise
+        self._search.invalidate(page)
+        return view
+
     def _edit_page(self, page: str, change: dict, compact: bool = False) -> dict:
         if not isinstance(change, dict):
             raise PartError("bad_change")
@@ -828,9 +857,7 @@ class Api:
                     return pending
                 if name == "edit":
                     page = args[0]
-                    view = self._edit_page(*args)
-                    self._search.invalidate(page)
-                    return view
+                    return self._save_change(*args)
                 if name == "replace_words":
                     result = self._session.replace_words(*args)
                     for page in result["pages"]:

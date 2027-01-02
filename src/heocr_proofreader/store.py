@@ -823,6 +823,11 @@ class Store:
         except OSError:
             return False
 
+    def draft_lines(self, page: str) -> list[dict] | None:
+        """For Find, skip constructing every choice and box. None requires normal text recovery."""
+        value = self._if_there(self.page_folder(page) / "text.json")
+        return value.get("lines", []) if isinstance(value, dict) else None
+
     def repeat_answers(self, page: str) -> dict[str, str]:
         """Read the draft's repeat decisions without loading its lines and choices."""
         path = self.page_folder(page) / "text.json"

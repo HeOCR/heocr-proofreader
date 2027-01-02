@@ -2,6 +2,7 @@
 
 from bisect import bisect_right
 from collections.abc import Callable
+from functools import lru_cache
 from unicodedata import category, normalize
 from heocr_proofreader.editing import line_matches
 
@@ -15,6 +16,12 @@ def _fold(text: str) -> str:
 class BookSearch:
     def __init__(self) -> None:
         self._pages: dict[str, list[tuple[str, list[str], list[int], list[str]]]] = {}
+
+    def snapshot(self) -> "BookSearch":
+        """Indexed lines never change in place. Match outside the window lock."""
+        result = BookSearch()
+        result._pages = self._pages.copy()
+        return result
 
     def invalidate(self, page: str) -> None:
         self._pages.pop(page, None)
@@ -32,7 +39,7 @@ class BookSearch:
         for line in (view["text"] or {}).get("lines", []):
             words, originals, starts, ids = [], [], [], []
             offset = 0
-            for token in line["tokens"]:
+            for token in line.get("tokens", []):
                 word = _fold(token["text"])
                 if word:
                     words.append(word)
@@ -68,6 +75,10 @@ class BookSearch:
 
     def find(self, query: str, pages: tuple[str, ...], page_view: Callable[[str], dict], *,
              whole_words: bool = False, offset: int = 0) -> dict:
+        @lru_cache(maxsize=512)
+        def hits(words: tuple[str, ...]) -> tuple[int, ...]:
+            return tuple(i for i, _, _, _ in line_matches(list(words), query))
+
         term = _fold(query)
         matches, total, available = [], 0, 0
         if term:
@@ -78,7 +89,7 @@ class BookSearch:
                     text = " ".join(originals)
                     if whole_words:
                         occurrences = {}
-                        for i, _, _, _ in line_matches(originals, query):
+                        for i in hits(tuple(originals)):
                             occurrence = occurrences.get(i, 0)
                             occurrences[i] = occurrence + 1
                             if total >= offset and len(matches) < 50:

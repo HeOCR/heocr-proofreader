@@ -182,7 +182,10 @@ class Api:
             if generation == self._generation:
                 self._pending[name, data.get("page"), data.get("reader")] = {"name": name, **data}
                 if name == "page":
-                    self._changed_transcripts.add(data["page"])
+                    if data.get("repeats"):
+                        self._changed_transcripts.update(self._page_ids)
+                    else:
+                        self._changed_transcripts.add(data["page"])
 
     def _stop(self) -> None:
         self._book_id = self._shown_page = self._last_export = None
@@ -334,42 +337,45 @@ class Api:
         if after is not None and (not whole_words or offset or not isinstance(after, list) or len(after) != 2
                                   or not all(isinstance(key, str) and key for key in after)):
             return {"error": "bad_change"}
-        if page is None:
-            self._read_for_search()
         with self._lock:
-            if self._session is None:
+            session, book = self._session, self._search
+            if session is None:
                 return {"error": "bad_change"}
-            self._forget_changed_pages()
-            try:
-                if page is not None and page not in self._page_ids:
-                    return {"error": "no_such_place"}
-                pages = self._page_ids if page is None else (page,)
-                if after is not None:
-                    return self._search.next_word(query, pages, self._session.page_view, *after)
-                return self._search.find(query, pages, self._session.page_view, whole_words=whole_words, offset=offset)
-            except (OSError, ValueError):
-                return {"error": "unreadable"}
+            if page is not None and page not in self._page_ids:
+                return {"error": "no_such_place"}
+            pages = self._page_ids if page is None else (page,)
+        try:
+            while True:
+                with self._lock:
+                    if self._search is not book or self._closing.is_set():
+                        return {"error": "bad_change"}
+                    # A save between reads may have changed an earlier page.
+                    self._forget_changed_pages()
+                    missing = book.missing(pages)
+                    if not missing:
+                        snapshot = book.snapshot()
+                        break
+                with session.searching():
+                    deadline = time.monotonic() + .008
+                    for at in missing:
+                        with self._lock:
+                            if self._search is not book or self._closing.is_set():
+                                return {"error": "bad_change"}
+                            book.add(at, session.search_view)
+                        if time.monotonic() >= deadline:
+                            time.sleep(0)  # give a waiting button a turn
+                            deadline = time.monotonic() + .008
+            if after is not None:
+                return snapshot.next_word(query, pages, session.search_view, *after)
+            return snapshot.find(query, pages, session.search_view, whole_words=whole_words, offset=offset)
+        except (OSError, ValueError):
+            return {"error": "unreadable"}
 
     def _forget_changed_pages(self) -> None:
         with self._event_lock:
             dirty, self._changed_transcripts = self._changed_transcripts, set()
         for page in dirty:
             self._search.invalidate(page)
-
-    def _read_for_search(self) -> None:
-        """The first search in a long book reads every page. The window is let go between them, so other buttons don't wait."""
-        with self._lock:
-            self._forget_changed_pages()
-            session, pages = self._session, self._search.missing(self._page_ids)
-        for page in pages:
-            with self._lock:
-                if self._session is not session or session is None or self._closing.is_set() or page not in self._page_ids:
-                    return  # what is left, the search itself reads
-                try:
-                    self._search.add(page, session.page_view)
-                except (OSError, ValueError):
-                    return  # the search says so
-            self._closing.wait(.001)  # whoever waits for the window goes first
 
     def _register_drop(self) -> None:
         from webview.dom import DOMEventHandler

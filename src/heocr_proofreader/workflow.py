@@ -254,6 +254,7 @@ class Session:
         self._related_sources: dict[str, dict[str, set[tuple[str, str]]]] = {}
         self._other_pages: list[str] | None = None  # pages that also have a text from another computer
         self.keep_unpointed = False
+        self._searches = 0
         self._counts: dict[str, tuple] = {}  # what each page has to check, and what that was counted from
         self._exports: list[_ReviewExport] = []  # files being made that have not taken all their pages yet
         self._cut: dict[str, int] = {}  # how often a page was cut anew in this session: an answer for the old cut is thrown away
@@ -380,7 +381,8 @@ class Session:
         """Count a long book's pages behind the window's back, a page at a time, so no action has to wait for all of them."""
         try:
             for page in self.store.book().pages:
-                with self._lock:
+                with self._wake:
+                    self._wake.wait_for(lambda: not self._searches or self._closing.is_set())
                     if self._closing.is_set():
                         return
                     self._page_counts(self.store.page(page))
@@ -448,6 +450,30 @@ class Session:
         """Completion figures for the open book."""
         donated = getattr(self.parts.donation, "donated_pages", None)
         return {"pages": len(self.store.book().pages), "donated": donated(self.store) if donated else 0}
+
+    @contextmanager
+    def searching(self):
+        """Give Find priority over opening counts and re-votes, never over edits."""
+        with self._wake:
+            self._searches += 1
+        try:
+            yield
+        finally:
+            with self._wake:
+                self._searches -= 1
+                self._wake.notify_all()
+
+    def search_view(self, page: str) -> dict:
+        """Only the words and ids used by Find. Point display options change marks, never text."""
+        with self._lock:
+            if self._repeat_sources == {}:
+                lines = self.store.draft_lines(page)
+                if lines is not None:
+                    return {"text": {"lines": lines}}
+            text = self._reviewed(page)
+            return {"text": {"lines": [
+                {"tokens": [{"id": t.id, "text": t.text} for t in line.tokens]} for line in text.lines
+            ]} if text else None}
 
     def page_view(self, page: str, compact: bool = False) -> dict:
         """One page: its text with all choices and marks, and how each reader did."""
@@ -782,6 +808,8 @@ class Session:
                     self._repeat_sources[page] = new.repeat_answers.copy()
                 else:
                     self._repeat_sources.pop(page, None)
+            if text.repeat_answers != new.repeat_answers:
+                self._notify("page", {"page": page, "repeats": True})
             if finish:
                 self.parts.donation.page_reopened(self.store, page)
                 self.store.restore_done(page, finish.snapshot)
@@ -1688,6 +1716,7 @@ class Session:
     def _refresh_votes(self) -> None:
         while True:
             with self._wake:
+                self._wake.wait_for(lambda: not self._searches or self._closing.is_set())
                 if self._closing.is_set():
                     return
                 page = next((p for p in self._revotes if p != self._visible), None)

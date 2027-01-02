@@ -1807,6 +1807,7 @@ function nextMatch() {
   if (!lastMatch || keepUnsavedEdit()) return;
   return act(async () => {
     const {query, scope, page, token} = lastMatch;
+    if (state.correction) await state.correction;
     const match = await request("search", query, scope, true, 0, [page, token]);
     if (keepUnsavedEdit()) return;
     if (!match.token) {
@@ -1840,6 +1841,7 @@ async function runFind(append = false) {
     const query = $("find-text").value.trim();
     if (!query) return;
     const scope = findScope();
+    if (state.correction) await state.correction;
     const report = await request("search", query, scope, true, offset);
     if (query !== $("find-text").value.trim() || scope !== findScope()) return;
     currentFind = {query, scope, count: report.total};
@@ -2034,10 +2036,24 @@ function selectWord(id, showEditor = true, remember = true) {
   if (remember) rememberPosition();
 }
 
-async function changeText(change) {
+// A correction may still be waiting for lookedSave before it even reaches Python.
+async function trackCorrection(saving) {
+  state.correction = saving;
+  try {
+    return await saving;
+  } finally {
+    if (state.correction === saving) state.correction = null;
+  }
+}
+
+function changeText(change) {
   if (state.editor?.mode === "word" && ["choose", "type"].includes(change.do)) {
     return changeWord(change);
   }
+  return trackCorrection(saveChange(change));
+}
+
+async function saveChange(change) {
   await saveVisits(takeVisits());
   try {
     drawPage(await call("edit", state.page, change));
@@ -2121,7 +2137,11 @@ function drawConfirmation(result) {
   drawDifferences();
 }
 
-async function changeWord(change) {
+function changeWord(change) {
+  return trackCorrection(saveWord(change));
+}
+
+async function saveWord(change) {
   const batch = takeVisits();
   const linesBefore = state.view.text.lines;
   await lookedSave;

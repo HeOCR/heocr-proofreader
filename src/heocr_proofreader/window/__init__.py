@@ -363,7 +363,7 @@ class Api:
                                 return {"error": "bad_change"}
                             book.add(at, session.search_view)
                         if time.monotonic() >= deadline:
-                            time.sleep(0)  # give a waiting button a turn
+                            self._closing.wait(.001)  # give a waiting button a turn
                             deadline = time.monotonic() + .008
             if after is not None:
                 return snapshot.next_word(query, pages, session.search_view, *after)

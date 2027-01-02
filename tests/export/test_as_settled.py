@@ -137,3 +137,26 @@ assert.equal(notesLeftOut(pages, "typed", false, 2, 2), 3);  // always the whole
 assert.equal(notesLeftOut(pages, "ready", true, 1, 3), 0);  // there they are comments
 """
     subprocess.run([shutil.which('node'), '-'], input=script[start:script.index('\n}\n', start) + 3] + check, text=True, encoding='utf-8', check=True)
+
+
+@pytest.mark.parametrize('start,stop', [(2, 3), (1, 3), (3, 5)])
+def test_changed_word_raised_across_runs_keeps_the_fonts_and_sizes(start, stop):
+    def run(value, font, size):
+        return f'<w:r><w:rPr><w:rFonts w:ascii="{font}"/><w:sz w:val="{size}"/></w:rPr><w:t>{value}</w:t></w:r>'
+
+    runs = run('בד', 'Arial', 24) + run('רך', 'David', 34)
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w') as archive:
+        archive.writestr('word/document.xml', f'{XML}<w:document {NS}><w:body><w:p>{runs}</w:p></w:body></w:document>')
+    typed = typed_word.read(data.getvalue())
+    word = 'בדרך!'
+    edits = typed_word.word_edits(typed.places, typed.text, word, [[start, stop]])
+    result = typed_word.patched(data.getvalue(), edits)
+    letters = []
+    for r in ET.fromstring(parts_of(result)['word/document.xml']).iter(W + 'r'):
+        props = r.find(W + 'rPr')
+        font = props.find(W + 'rFonts').get(W + 'ascii')
+        size = props.find(W + 'sz').get(W + 'val')
+        high = props.find(W + 'vertAlign') is not None
+        letters.extend((c, font, size, high) for c in r.findtext(W + 't'))
+    assert letters == [(c, 'Arial' if i < 2 else 'David', '24' if i < 2 else '34', start <= i < stop) for i, c in enumerate(word)]

@@ -1397,7 +1397,7 @@ class Session:
                     continue
                 paired = min(i2 - i1, j2 - j1)
                 for k in range(paired):
-                    edits += typed_word.word_edits(where[i1 + k], typed_now[i1 + k], typed_word.marked(final[j1 + k][0], high[j1 + k]))
+                    edits += typed_word.word_edits(where[i1 + k], typed_now[i1 + k], final[j1 + k][0], high[j1 + k])
                 for i in range(i1 + paired, i2):
                     edits += typed_word.delete_word(where[i], spaces[i])
                 if j1 + paired < j2:

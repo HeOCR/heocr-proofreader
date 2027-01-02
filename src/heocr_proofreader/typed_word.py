@@ -266,15 +266,20 @@ def unpack(runs: list[list[int]]) -> list[Place | None]:
 
 # -- changing words -------------------------------------------------------------------------------------------------------
 
-def word_edits(places: list[Place | None], old: str, new: str) -> list[Edit]:
+def word_edits(places: list[Place | None], old: str, new: str, raised: list[list[int]] | None = None) -> list[Edit]:
     """What turns the typed word ``old`` (its letters at ``places``) into ``new``, letter by letter: each new letter goes into
     the run of the letter it replaces or follows, so a word typed across runs (bold, a bidi run, niqqud in a run of its own)
     keeps its runs. Letters with no place are left as they are."""
     edits: list[Edit] = []
     for tag, a1, a2, b1, b2 in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        # Match the letters before adding formatting. A marker at a run boundary can otherwise
+        # land in the preceding run, leaving both halves of the raised span unpaired.
+        high = [[max(a, b1) - b1, min(b, b2) - b1] for a, b in raised or () if a < b2 and b > b1 and b1 < b2]
         if tag == "equal":
+            if high:
+                edits += raise_word(places[a1:a2], high)
             continue
-        text = new[b1:b2]
+        text = marked(new[b1:b2], high)
         if a2 > a1:
             spans = [p for p in places[a1:a2] if p is not None]
             if not spans:

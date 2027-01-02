@@ -962,7 +962,17 @@ def decide(page: str, readings: dict[str, Reading], print: Print, weights: Weigh
             # Reader IDs belong to the original readings.
             choices.insert(0, Choice(winner))
         if len(n2_words) == 1:
-            alternative = n2_words[0].alternative
+            word = n2_words[0]
+            # A review is for this exact reading only. Mark it before selecting the
+            # general quota so it cannot take another word's place in that queue.
+            if (print == 'pointed' and word.check_points is True and word.text == winner
+                    and _has_niqqud(winner) and not mark and line.kind != 'page_number'
+                    and not (line.kind == 'footnote' and winner == line.note)):
+                if warning == 'strong':
+                    mark, why, cause = 'strong', 'one_family', 'confidence'
+                else:
+                    mark, why, cause = 'soft', 'reviewVowels', 'points'
+            alternative = word.alternative
             if alternative and all(_form(c.text) != _form(alternative) for c in choices):
                 choices.append(Choice(alternative))
         if mark and not cause:

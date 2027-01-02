@@ -265,6 +265,8 @@ html[dir=rtl] #picture-bar { direction: rtl }
 .word { font: inherit; position: relative; border: 0; border-radius: 0; background: transparent; min-height: 0;
   max-width: 100%; padding: 0 .08em; user-select: text; cursor: pointer }
 .word.soft { text-decoration: underline dotted var(--mark-soft); text-underline-offset: .34em; text-decoration-thickness: 2px }
+/* WebKit can drop a decoration shorthand with a variable colour. Keep the soft mark's thickness and offset. */
+.word.review-vowels { text-decoration-line: underline; text-decoration-style: dotted; text-decoration-color: var(--mark-soft) }
 .pointed .word { padding-block-end: .16em }
 .pointed .word.soft { text-underline-offset: .5em }
 .word.strong { background: var(--mark-strong-bg); text-decoration: underline solid var(--mark-strong);

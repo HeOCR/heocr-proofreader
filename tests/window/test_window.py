@@ -186,6 +186,17 @@ def test_strings_cover_ui_and_architecture_codes_in_both_languages():
     assert set(re.findall(r'\b(?:t|status)\("(\w+)"', script)) <= he.keys()
 
 
+def test_no_string_is_written_twice():
+    """JSON keeps the last of two: the text pane was called by the reason a word is marked."""
+    def once(pairs):
+        names = [name for name, _ in pairs]
+        assert len(names) == len(set(names)), sorted({name for name in names if names.count(name) > 1})
+        return dict(pairs)
+
+    strings = json.loads((UI / "strings.json").read_text(encoding="utf-8"), object_pairs_hook=once)
+    assert strings["he"]["textPane"] == "תמלול"
+
+
 def test_delete_books_removes_only_the_books_asked_for(tmp_path):
     api = Api(Settings(library=str(tmp_path)))
     try:

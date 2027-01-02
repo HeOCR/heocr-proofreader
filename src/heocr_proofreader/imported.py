@@ -16,8 +16,10 @@ import difflib
 import re
 import unicodedata
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
+from itertools import pairwise
 from typing import Callable, Container, Iterable
 
 from heocr_proofreader import typed_words
@@ -487,13 +489,67 @@ def _moved(text: PageText) -> None:
                 typed.choices[1:], typed.box, typed.exact = [Choice(_read_there(there), ["heocr"])], there.box, there.exact
                 typed.why = "transcription"
                 _put(there, "", _read_there(there), "")
-        for there, typed in zip(lost[i:i + size], extra[j:j + size]):
-            typed.box, typed.exact = there.box, there.exact
-            typed.mark = typed.why = ""
-            _put(there, "", _read_there(there), "")
-        if not near:
-            extra[j].mark, extra[j].why = "soft", "transcription_moved"
+        _show_move(lost[i:i + size], extra[j:j + size], near)
         a, b = i + size, j + size
+
+
+def _show_move(lost: list[Token], extra: list[Token], near: bool = False) -> None:
+    for there, typed in zip(lost, extra):
+        typed.box, typed.exact = there.box, there.exact
+        typed.mark = typed.why = ""
+        _put(there, "", _read_there(there), "")
+    if not near:
+        extra[0].mark, extra[0].why = "soft", "transcription_moved"
+
+
+def _short_moves(text: PageText, accept: Callable[[list[Token], Token, Token], bool] | None = None) -> None:
+    """Two words are too few for the loose comparison. Require real neighbours, unique on both sides,
+    with all their letters and signs. Even a single typed vowel makes the points count too."""
+    row = list(text.tokens())
+    if sum(t.why == "transcription_extra" for t in row) < 2 or sum(t.why == "transcription_missing" for t in row) < 2:
+        return
+    plain = all(_bare(t.text) == unicodedata.normalize("NFD", t.text) for t in row if _is_laid(t))
+
+    def key(word: str) -> str:
+        word = unicodedata.normalize("NFD", word)
+        return re.sub(r"[\u05b0-\u05bd\u05bf\u05c1\u05c2\u05c7]", "", word) if plain else word
+
+    def counts(words: Iterable[str]) -> Counter[tuple[str, str]]:
+        # A refrain already accounted for elsewhere is not evidence of a move.
+        return Counter(pairwise(key(w) for w in words if w))
+
+    printed = counts(_read_there(t) for t in row)
+    # At a page break a two-word fragment may belong to the adjoining page.
+    # Require typed context on both sides of the proposed move.
+    typed = [t for t in row if _is_laid(t) and t.text]
+    if len(typed) < 4:
+        return
+    written = counts(t.text for t in row)
+    pairs = [(a, b) for a, b in pairwise(row)
+             if a.why == b.why and a.by == b.by == "draft" and _is_laid(a) and _is_laid(b)]
+    sources = {}
+    for a, b in pairs:
+        if a.why != "transcription_missing":
+            continue
+        left, right = a.box, b.box
+        # Two pieces of a Hebrew line may have been read from the left. Only measured, separated
+        # words on the same baseline establish the opposite order.
+        if (a.exact and b.exact and left and right and left[2] <= right[0]
+                and min(left[3], right[3]) - max(left[1], right[1]) >= .5 * min(left[3] - left[1], right[3] - right[1]) > 0):
+            a, b = b, a
+        x, y = key(_read_there(a)), key(_read_there(b))
+        if (all(re.fullmatch(r"[א-ת]{2,}[.,;:!?]?", _bare(w)) for w in (x, y))
+                and printed[x, y] + printed[y, x] == 1 and written[x, y] == 1):
+            sources[x, y] = [a, b]
+    for a, b in pairs:
+        if a.why == b.why == "transcription_extra" and a is not typed[0] and b is not typed[-1]:
+            source = sources.get((key(a.text), key(b.text)))
+            if source and all(t.why == "transcription_missing" for t in source):
+                if accept is not None:
+                    at = typed.index(a)
+                    if not accept(source, typed[at - 1], typed[at + 2]):
+                        continue
+                _show_move(source, [a, b])
 
 
 def _read_there(token: Token) -> str:
@@ -948,6 +1004,7 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
             line.tokens.insert(ti, token)
     _moved(text)
     _heads(text, [li for li, _, _ in slots])
+    _short_moves(text)
     _same_convention(text)
     _slashes(text, readings, marks)
     if integrity:
@@ -972,12 +1029,21 @@ def _unread(transcription: str, text: PageText) -> list[TextLine]:
     return lines
 
 
+def _matched(line: TextLine) -> bool:
+    return any(_is_laid(t) and (word := _key(t.text)) and word == _key(_read_there(t)) for t in line.tokens)
+
+
 def _heads(text: PageText, lines: list[int], old: Container[str] = ()) -> None:
     """The first or last two lines of the page that none of the transcription's words matches is the page's head or foot (the issue,
     the date, the page number), not a missing text: it is kept as the OCR read it, as a running head, with no suspect. The lines in ``old`` were judged before."""
     distinct = sorted(set(lines))
     for li in distinct[:2] + distinct[-2:]:
         line = text.lines[li]
+        # An already recognised folio, then matched body text, then a gap: this is the
+        # third printed line, even though the folio had no slot in the transcription.
+        if ((li == 2 and text.lines[0].kind == "page_number" and _matched(text.lines[1]))
+                or (li == len(text.lines) - 3 and text.lines[-1].kind == "page_number" and _matched(text.lines[-2]))):
+            continue
         if line.id in old:
             continue
         words = [t for t in line.tokens if t.text or t.why in ("transcription_missing", "transcription_small")]

@@ -21,7 +21,7 @@ def test_only_expected_bridge_methods_are_public():
         "library", "open_book", "new_book", "new_review", "delete_books", "library_folder", "call", "scan", "updates", "key", "preferences", "preference",
         "donation_status", "send_finished", "retry_donation", "donation_pages", "consent_seen", "import_reference", "import_transcription", "cancel_export",
         "export_word", "export_text", "export_typed", "reveal_export", "credits", "open_credit_link", "paste_word", "remember", "page_summaries", "search",
-        "new_version", "open_updates", "report_problem", "send_report", "book_download", "unsaved", "match_typed",
+        "new_version", "open_updates", "report_problem", "send_report", "book_download", "unsaved", "match_typed", "load_typed_again",
     }
 
 
@@ -184,6 +184,17 @@ def test_strings_cover_ui_and_architecture_codes_in_both_languages():
     script = (UI / "proofreader.js").read_text(encoding="utf-8")
     assert set(re.findall(r'data-(?:t|title|label|alt)="(\w+)"', template)) <= he.keys()
     assert set(re.findall(r'\b(?:t|status)\("(\w+)"', script)) <= he.keys()
+
+
+def test_no_string_is_written_twice():
+    """JSON keeps the last of two: the text pane was called by the reason a word is marked."""
+    def once(pairs):
+        names = [name for name, _ in pairs]
+        assert len(names) == len(set(names)), sorted({name for name in names if names.count(name) > 1})
+        return dict(pairs)
+
+    strings = json.loads((UI / "strings.json").read_text(encoding="utf-8"), object_pairs_hook=once)
+    assert strings["he"]["textPane"] == "תמלול"
 
 
 def test_delete_books_removes_only_the_books_asked_for(tmp_path):

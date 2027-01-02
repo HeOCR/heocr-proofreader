@@ -469,8 +469,12 @@ class Store:
         the pages are here; only opening the book writes a new one (``as_found``)."""
         path = self.folder / "book.json"
         with self._lock:
+            late = time.monotonic() - self._late_looked >= .5 and path.with_name("book.json.damaged").exists()  # asked before it is read
             try:
-                return self._with_late_details(load(Book, self._arrived(path)))
+                book = self._with_late_details(load(Book, self._arrived(path)))
+                if late and not path.with_name("book.json.damaged").exists():  # this window or another brought the details back
+                    return load(Book, self._arrived(path))
+                return book
             except ValueError:
                 pass
             except FileNotFoundError:
@@ -823,6 +827,11 @@ class Store:
         except OSError:
             return False
 
+    def draft_lines(self, page: str) -> list[dict] | None:
+        """For Find, skip constructing every choice and box. None requires normal text recovery."""
+        value = self._if_there(self.page_folder(page) / "text.json")
+        return value.get("lines", []) if isinstance(value, dict) else None
+
     def repeat_answers(self, page: str) -> dict[str, str]:
         """Read the draft's repeat decisions without loading its lines and choices."""
         path = self.page_folder(page) / "text.json"
@@ -975,6 +984,13 @@ class Store:
             return None
         options = self._read(folder / "options.json") if (folder / "options.json").is_file() else {}
         return part, bool((options or {}).get("integrity"))
+
+    def is_typed(self, page: str) -> bool:
+        """The transcription has words for this page. Cheap: they are not read."""
+        try:
+            return (self._laid / "pages" / f"{page}.txt").stat().st_size > 0
+        except OSError:
+            return False
 
     def typed_match(self) -> dict | None:
         """How the typed text was cut to the images: {"how", "few", "ways", "parts": [[from, to] in ``typed_text``], "match": the part on

@@ -33,6 +33,8 @@ from xml.sax.saxutils import escape
 
 from heocr_proofreader import marks as typed
 from heocr_proofreader.deciding._margin import folio_value
+from heocr_proofreader.framed import Part, Piece
+from heocr_proofreader.imported import strong_places
 from heocr_proofreader.model import another_block
 from heocr_proofreader.parts import PartError
 from heocr_proofreader.pictures import found_apart, marked, shown
@@ -86,7 +88,7 @@ class Blk:
     size: tuple[int, int] = (0, 0)  # and its size in pixels
     fraction: float | None = None  # picture width relative to the printed column
     frame_align: str = ''  # a single cell around framed prose, in its printed alignment
-    frame_lines: list[Blk] = field(default_factory=list)  # explicitly marked lines retain their breaks and styles
+    frame_rows: list[list[list[Blk]]] = field(default_factory=list)  # a frame whose lines differ: rows of cells of paragraphs, each with its side
     cells: list[list[tuple[str, int, str]]] = field(default_factory=list)  # a 'table': of each row, from the right: text, columns, and '', 'restart' or 'continue' (rows)
     printed: list[tuple[str, tuple[bool, bool] | None]] = field(default_factory=list)
     widths: list[float] = field(default_factory=list)  # and how wide the columns are, from the right
@@ -109,6 +111,36 @@ _FOR2HE = {
 _FINAL = {"כ": "ך", "מ": "ם", "נ": "ן", "פ": "ף", "צ": "ץ"}
 _FORLET = re.compile("[a-zA-Z\u0370-\u058f\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]")
 _WORD = re.compile("[\u0590-\u05ffa-zA-Z\u0370-\u058f\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]+")
+
+
+_MIXED = re.compile(f"[\u05d0-\u05ea][^\\s]*{_FORLET.pattern}|{_FORLET.pattern}[^\\s]*[\u05d0-\u05ea]")
+_KEPT = 0xF0000  # a letter that stays as it is, until ``tidy``: this far from itself, in a plane of Unicode for private use
+
+
+def mixed(text: str) -> bool:
+    """The word has Hebrew letters and letters of another script."""
+    return bool(_MIXED.search(text))
+
+
+def _settled(token) -> bool:
+    """The proofreader typed, chose or confirmed the word, here or for the same word elsewhere, or two readers have its foreign letters."""
+    if token.by == 'user' or token.settled_by or token.review_source:
+        return True
+    foreign = _FORLET.findall(token.text)
+    return len({reader for choice in token.choices if _FORLET.findall(choice.text) == foreign for reader in choice.readers}) > 1
+
+
+def _kept_letters(line):
+    """The line with the foreign letters of its settled words out of the reach of ``fix_foreign_letters``. No word changes its length."""
+    if not any(mixed(token.text) and _settled(token) for token in line.tokens):
+        return line
+    return replace(line, tokens=[
+        replace(token, text=_FORLET.sub(lambda m: chr(_KEPT + ord(m.group())), token.text)) if mixed(token.text) and _settled(token) else token
+        for token in line.tokens])
+
+
+def _as_kept(text: str) -> str:
+    return re.sub('[\U000f0000-\U000fffff]', lambda m: chr(ord(m.group()) - _KEPT), text)
 
 
 def fix_foreign_letters(text: str) -> str:
@@ -221,7 +253,7 @@ def _spaced_bold(text: str) -> str:
     """Letter-spaced emphasis (מ ו ד ג ש) is one bold word, the Ben-Yehuda way of giving it. Already bold stays as it is."""
     if not typed.paired([text]):
         return text
-    parts = text.split('**')
+    parts = typed.split_bold(text)
     for i, part in enumerate(parts):
         mark = '' if i % 2 else '**'
         parts[i] = _SPACED.sub(lambda m: mark + m.group().replace(' ', '') + mark, part)
@@ -230,7 +262,7 @@ def _spaced_bold(text: str) -> str:
 
 def tidy(text: str) -> str:
     """The Ben-Yehuda rules for the characters of one paragraph."""
-    text = _simplify(_unligate(fix_foreign_letters(text)))
+    text = _simplify(_unligate(_as_kept(fix_foreign_letters(text))))
     text = re.sub('[\u200e\u200f\u202a-\u202e]', '', text)
     text = re.sub(r'\s*\n\s*', ' ', text)
     text = re.sub('[\t\u00a0\u2000-\u200a]+', ' ', text)
@@ -283,14 +315,20 @@ def _places(lines, notes, page: int = 0) -> dict[tuple[int, int], list[tuple[int
     return found
 
 
-def _frame_paragraphs(values):
-    """Close and reopen a bold span across Word paragraphs. Keep unpaired stars literal."""
-    if not typed.paired(values):
+def _frame_paragraphs(values, over=None):
+    """Close and reopen a bold span across Word paragraphs. Keep unpaired stars literal. ``over``: the paragraphs are of a page whose
+    bold goes on over the page, and says if it is open at the first of them."""
+    if over is None and not typed.paired(values):
         return values
-    result, bold = [], False
+    result, bold = [], bool(over)
     for words in values:
-        words = ('**' if bold else '') + words
-        bold = words.count('**') % 2 == 1
+        if not words.strip():
+            result.append(words)
+            continue
+        number = _NUMBER.match(words)  # of a line of verse: it stands before the bold
+        at = number.end() if number else len(words) - len(words.lstrip())
+        words = words[:at] + ('**' if bold else '') + words[at:]
+        bold = not typed.paired([words])
         result.append(words + ('**' if bold else ''))
     return result
 
@@ -377,6 +415,30 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
         widths = [box[2] - box[0] for box in (table.cell_box(middle, col) for col in reversed(range(table.cols)))]
         return Blk('table', '\n'.join(' | '.join(text for text, *_ in row) for row in cells), y=y0, end=y1, x=(x0, x1), cells=cells, widths=widths)
 
+    def frame_block(rows, cells) -> Blk:
+        """One border around paragraphs that do not all stand alike, and around a list in two columns."""
+        values = dict(zip(rows, _frame_paragraphs([text_of(i, lines[i]) for i in rows])))
+        out = []
+        for row_cells in cells:
+            out.append([])
+            for cell in row_cells:
+                out[-1].append([])
+                for paragraph in cell:
+                    text, printed = '', []
+                    for piece in paragraph.pieces:
+                        words = values[piece.row]
+                        tokens = [token for token in lines[piece.row].tokens if token.text.strip()]
+                        if piece.start or piece.stop is not None:
+                            own = words_of(piece.row, lines[piece.row])
+                            words, tokens = ' '.join(own[piece.start:piece.stop]), tokens[piece.start:piece.stop]
+                        text = _ready.join(text, words, broken=book) if text else words
+                        printed += [(_as_kept(token.text), styles.get(token.id)) for token in tokens] if styles else []
+                    part = Blk(lines[paragraph.pieces[0].row].kind, tidy(text), frame_align=paragraph.align)
+                    part.printed = printed
+                    out[-1][-1].append(part)
+        text = '\n'.join(' | '.join('\n'.join(part.text for part in cell) for cell in row) for row in out)
+        return Blk('table', text, frame_rows=out)
+
     blocks: list[Blk] = []
 
     def place(row: int) -> None:
@@ -398,32 +460,23 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
     for row, line in enumerate(lines):
         if row in manual:
             place(row)
-            parts = []
-            values = [text_of(i, lines[i]) for i in manual[row]]
-            for i, words in zip(manual[row], _frame_paragraphs(values)):
-                source = lines[i]
-                align = source.frame_align if source.frame_align in ('center', 'both') else 'start'
-                part = Blk(source.kind, tidy(words), frame_align=align)
-                if styles:
-                    part.printed = [(t.text, styles.get(t.id)) for t in source.tokens if t.text.strip()]
-                parts.append(part)
-            text = '\n'.join(part.text for part in parts)
-            blocks.append(Blk('table', text, cells=[[(text, 1, '')]], widths=[1], frame_lines=parts))
+            blocks.append(frame_block(manual[row], _frames.marked_cells(lines, manual[row])))
             previous = None
         if row in in_frame:
             place(row)
             rows, alignment = in_frame[row]
-            paragraphs = []
-            for i in rows:
-                words = text_of(i, lines[i])
-                # Every justified row but the last is full, so they are one paragraph, also where the reader took each for its own.
-                if paragraphs and alignment != 'center' and lines[i].starts is not True and (
-                        alignment == 'both' or lines[i].paragraph == lines[i - 1].paragraph):
-                    paragraphs[-1] = _ready.join(paragraphs[-1], words, broken=book)
-                else:
-                    paragraphs.append(words)
-            text = '\n'.join(map(tidy, _frame_paragraphs(paragraphs)))
-            blocks.append(Blk('table', text, cells=[[(text, 1, '')]], widths=[1], frame_align=alignment))
+            if isinstance(alignment, str):
+                # The same style matching applies to a single cell whose rows all align alike.
+                paragraphs = []
+                for i in rows:
+                    # Full justified rows continue the paragraph unless the editor marked a new start.
+                    if paragraphs and alignment != 'center' and lines[i].starts is not True and (
+                            alignment == 'both' or lines[i].paragraph == lines[i - 1].paragraph):
+                        paragraphs[-1].pieces.append(Piece(i))
+                    else:
+                        paragraphs.append(Part([Piece(i)], alignment))
+                alignment = [[paragraphs]]
+            blocks.append(frame_block(rows, alignment))
             previous = None
         if row in in_table:
             place(row)
@@ -466,9 +519,12 @@ def _page(lines, notes: list[str], figures=(), boxes=(), tables=(), refs=None, s
                                   y=line.box[1] if line.box else None,
                                   x=(line.box[0], line.box[2]) if line.box else None))
         if styles and kind in ('text', 'verse'):
-            blocks[-1].printed.extend((token.text, styles.get(token.id)) for token in line.tokens if token.text.strip())
+            blocks[-1].printed.extend((_as_kept(token.text), styles.get(token.id)) for token in line.tokens if token.text.strip())
         previous, previous_row = line, row
     place(len(lines))
+    prose = [block for block in blocks if block.kind not in ('figure', 'table')]
+    for block, words in zip(prose, _frame_paragraphs([block.text for block in prose])):
+        block.text = words  # bold that goes on in the next paragraph
     for index, block in enumerate(blocks):
         if block.kind == 'text' and block.rows > 1:
             block.beside = False  # the short row turned out to open a paragraph
@@ -752,7 +808,7 @@ def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_
     """``pictures``: what stands at the place of a picture: a ``mark``, the ``picture`` itself, or ``none`` (not permitted)."""
     book, undone, strong, pages = store.book(), [], 0, []
     texts = [shown(text) if (text := store.text(page)) else None for page in book.pages]
-    rows = structured([part_notes([line for line in text.lines if line.text.strip()]) if text else [] for text in texts])
+    rows = structured([part_notes([_kept_letters(line) for line in text.lines if line.text.strip()]) if text else [] for text in texts])
     found = linked(rows)
     seen = _ready.BookWords(line.text for lines in rows for line in lines)
     notes = [note_text(note, rows) for note in found]
@@ -762,7 +818,7 @@ def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_
             undone.append(page)
         if not text:
             continue
-        strong += sum(t.mark == 'strong' for t in text.tokens())
+        strong += strong_places(text)
         scan = store.scan(page)
         tables = _page_tables(scan)
         figures = _page_figures(scan, text, tables, cut=pictures == 'picture', straighten=straighten_pictures)
@@ -773,6 +829,8 @@ def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_
                 # A broken rule may have been taken for a picture. The person's text takes precedence.
                 figures = [fig for fig in figures if not _frames.covers_marked_text(fig, lines)]
             frames = _frames.find(scan, lines, figures, tables)
+            # A heavy frame was taken for a picture too.
+            figures = [fig for fig in figures if not any(_frames.covers(fig, lines[i]) for rows, *_ in frames for i in rows)]
         blocks = _page(lines, notes, figures, _page_boxes(scan), tables, _places(lines, enumerate(found, 1), index),
                        {row for note in found for places in note.paragraphs for at, row in places if at == index}, seen, frames,
                        _emphasis.styles(scan, lines) if emphasis else None, marked_rows)
@@ -795,18 +853,33 @@ def pages_of(store, pictures: str = 'mark', *, straighten_pictures=False, frame_
     return pages, undone, strong, notes
 
 
+def _bold_over(pages: list[list[Blk]]) -> set[int]:
+    """Bold that is open at the end of a page and ends on the next one is closed and reopened there. Pictures, captions, tables and
+    notes in between have no part in it. Returns the pages on which it ends."""
+    bodies = [[block for block in blocks if block.kind not in ('figure', 'caption', 'table') and not block.note] for blocks in pages]
+    opened = {at for at, (_, bold) in enumerate(typed.across([' '.join(block.text for block in body) for body in bodies])) if bold}
+    for at in opened:
+        for page, bold in ((at - 1, False), (at, True)):
+            for block, words in zip(bodies[page], _frame_paragraphs([block.text for block in bodies[page]], bold)):
+                block.text = words
+    return opened
+
+
 def paragraphs(pages: list[list[Blk]]) -> list[Blk]:
     """All the pages' blocks in order; an unfinished paragraph goes on over the page break."""
     out: list[Blk] = []
     beside = 'figure', 'caption'
     book = _ready.BookWords(block.text for blocks in pages for block in blocks)
-    for blocks in pages:
+    opened = _bold_over(pages)
+    for index, blocks in enumerate(pages):
         before = next((block for block in reversed(out) if block.kind not in beside and not block.note), None)
         first = next((block for block in blocks if block.kind not in beside and not block.note), None)
         goes_on = (before and first and before.kind == first.kind == 'text' and first.starts is not True and not first.beside and not before.beside
                    and (first.joins or first.joins is None and _open(before.text)))
         for block in blocks:
             if goes_on and block is first:
+                if index in opened and before.text.endswith('**') and block.text.startswith('**'):  # one paragraph, one bold
+                    before.text, block.text = before.text[:-2], block.text[2:]
                 before.text = _ready.join(before.text, block.text, broken=book)
                 before.printed.extend(block.printed)
             else:
@@ -902,14 +975,15 @@ def _printed(text, block, used):
 
 def _inline(text: str, notes_in: list, *, italic=False, bold=False) -> str:
     """A paragraph's runs: bold, superscript and Rashi script from the typed marks, and the footnote references."""
-    out, rashi, at = '', False, 0
-    paired = typed.paired([text])
+    out, rashi, at, begin = '', False, 0, 0
+    real = set(typed.stars(text)) if typed.paired([text]) else set()
     pieces = re.split(f'({REF_OPEN}\\d+{REF_CLOSE})', text)
     for piece in pieces:
         if found := _REF.fullmatch(piece):
             number = int(found.group(1))
             notes_in.append(number)
             out += f'<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/><w:rtl/></w:rPr><w:footnoteReference w:id="{number}"/></w:r>'
+            begin += len(piece)
             continue
         at = 0
         for match in _MARKS.finditer(piece):
@@ -917,7 +991,7 @@ def _inline(text: str, notes_in: list, *, italic=False, bold=False) -> str:
                 out += _runs(piece[at:match.start()], bold=bold, rashi=rashi, italic=italic)
             token = match.group()
             if token == '**':
-                if paired:
+                if begin + match.start() in real:
                     bold = not bold
                 else:
                     out += _runs(token, bold=bold, rashi=rashi, italic=italic)
@@ -930,6 +1004,7 @@ def _inline(text: str, notes_in: list, *, italic=False, bold=False) -> str:
             at = match.end()
         if at < len(piece):
             out += _runs(piece[at:], bold=bold, rashi=rashi, italic=italic)
+        begin += len(piece)
     return out
 
 
@@ -968,6 +1043,26 @@ def _drawing(number: int, size: tuple[int, int], fraction: float | None = None) 
 TEXT_WIDTH = 9026  # of the page, in twentieths of a point
 
 
+def _frame(block: Blk, used: list) -> str:
+    """One border around paragraphs, each on its own side. The two columns of a list are two cells of a row, with no rule between."""
+    half, rows = TEXT_WIDTH // 2, ''
+    columns = max(len(row) for row in block.frame_rows)
+    for row in block.frame_rows:
+        rows += '<w:tr>'
+        for cell in row:
+            span = columns // len(row)
+            content = ''.join(_para(_inline(line.text, used, bold=line.kind == 'heading', italic=line.kind == 'caption')
+                                    if line.kind in ('heading', 'caption') else _printed(line.text, line, used), jc=line.frame_align, after=0)
+                              for line in cell) or _para('', after=0)
+            wide = f'<w:gridSpan w:val="{span}"/>' if span > 1 else ''
+            rows += f'<w:tc><w:tcPr><w:tcW w:w="{half * 2 // columns * span}" w:type="dxa"/>{wide}</w:tcPr>{content}</w:tc>'
+        rows += '</w:tr>'
+    rules = ''.join(f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="auto"/>' for side in ('top', 'left', 'bottom', 'right'))
+    grid = f'<w:gridCol w:w="{half * 2 // columns}"/>' * columns
+    return (f'<w:tbl><w:tblPr><w:bidiVisual/><w:tblW w:w="{half * 2}" w:type="dxa"/><w:tblBorders>{rules}</w:tblBorders></w:tblPr>'
+            f'<w:tblGrid>{grid}</w:tblGrid>{rows}</w:tbl>' + _para('', after=0))
+
+
 def _table(block: Blk, used: list) -> str:
     """A Word table, its first column on the right, with a rule around every cell."""
     widths = [round(width / sum(block.widths) * TEXT_WIDTH) for width in block.widths]
@@ -977,14 +1072,7 @@ def _table(block: Blk, used: list) -> str:
         for text, columns, rows_on in row:
             span = f'<w:gridSpan w:val="{columns}"/>' if columns > 1 else ''
             span += f'<w:vMerge w:val="{rows_on}"/>' if rows_on else ''
-            if block.frame_lines:
-                content = ''
-                for line in block.frame_lines:
-                    runs = (_inline(line.text, used, bold=line.kind == 'heading', italic=line.kind == 'caption')
-                            if line.kind in ('heading', 'caption') else _printed(line.text, line, used))
-                    content += _para(runs, jc=line.frame_align, after=0)
-            else:
-                content = ''.join(_para(_inline(part, used), jc=block.frame_align, after=0) for part in text.split('\n'))
+            content = ''.join(_para(_inline(part, used), jc=block.frame_align, after=0) for part in text.split('\n'))
             rows += f'<w:tc><w:tcPr><w:tcW w:w="{sum(widths[at:at + columns])}" w:type="dxa"/>{span}</w:tcPr>{content}</w:tc>'
             at += columns
         rows += '</w:tr>'
@@ -1011,7 +1099,7 @@ def document_parts(blocks: list[Blk], notes: list[str], media: list[bytes] | Non
             media.append(block.image)
             body.append(_para(_drawing(len(media), block.size, block.fraction), jc='center', after=60 if close is None else close, keep=close == 0))
         elif block.kind == 'table':
-            body.append(_table(block, used))
+            body.append(_frame(block, used) if block.frame_rows else _table(block, used))
         elif block.kind == 'verse':
             match = _NUMBER.match(block.text)
             line = tidy(_NUMBER.sub('', block.text))
@@ -1168,7 +1256,7 @@ def export_text(store, target: Path, *, keep_marks: bool = True, pictures: str =
     pages, undone, strong, notes = pages_of(store, 'none' if pictures == 'none' else 'mark')
     body = text_of(paragraphs(pages), notes)
     if not keep_marks:
-        body = typed.strip_marks(body)
+        body = '\n'.join(typed.plain(body.split('\n')))
     fd, temp = tempfile.mkstemp(prefix='.' + target.name + '.', suffix='.tmp', dir=target.parent)
     try:
         with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as handle:

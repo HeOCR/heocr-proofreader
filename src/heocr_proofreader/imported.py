@@ -28,8 +28,11 @@ from heocr_proofreader.model import Choice, PageText, Reading, TextLine, Token, 
 
 SKIP_KINDS = ("running_head", "page_number")
 READER = "transcript"
+SETTLED = "settled"  # "reads" the word a person settled here, beside another one that a newer typed file has
+CHANGED = "transcription_changed"
+_ADDED = re.compile(r"t[0-9a-f]{8}")  # the id of a word that the proofreader added (``editing.new_id``)
 WHY = ("transcription", "transcription_missing", "transcription_extra", "transcription_small", "transcription_moved", "transcription_unread",
-       "unclosed")
+       CHANGED, "unclosed")
 SMALL = {"after": "soft", "show": "strong", "hide": ""}  # the mark of a small difference, by the setting
 AUTO = "auto"  # niqqud alone is marked softly on a pointed page, and not on one with little or none
 POINTED = .8  # of a page's words have niqqud: a pointed page
@@ -88,7 +91,7 @@ def loose(word: str) -> str:
 
 _DASHES = dict.fromkeys(map(ord, "־‐‑‒–—―−"), "-")
 _CONVENTION = {**_DASHES, **dict.fromkeys(map(ord, "״“”„‟″"), '"'), **dict.fromkeys(map(ord, "׳’‘‚‛′"), "'"), ord("…"): "...",
-               **dict.fromkeys(map(ord, "\u00ad\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"))}
+               **dict.fromkeys(map(ord, "\u00ad\u200b\u200c\u200d\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2060\u2066\u2067\u2068\u2069\ufeff"))}
 _TOGETHER = 4  # so many words at most are one word, or a few others, in the other text
 
 
@@ -244,6 +247,25 @@ def cut_by_words(text: str, pages: list[list[str]],
     return [None if at is None else words[at].start() for at in found.starts], found.unsure
 
 
+def same_starts(old: str, new: str, starts: list[int | None]) -> list[int | None] | None:
+    """Where the images start in a newer copy of the same typed text: each at the word it started with, or at the first one after it
+    that is still there. None when too little of the old text is in it: that is another text."""
+    mine, theirs = list(re.finditer(r"\S+", old)), list(re.finditer(r"\S+", new))
+    where = _aligned([m.group() for m in mine], [m.group() for m in theirs])
+    if not where or len(where) < .5 * max(len(mine), len(theirs)):
+        return None
+    kept = sorted(where)
+    found: list[int | None] = []
+    for start in starts:
+        if start is None:
+            found.append(None)
+            continue
+        word = bisect_left([m.start() for m in mine], start) if start else 0
+        at = bisect_left(kept, word)
+        found.append(0 if not word else theirs[where[kept[at]]].start() if at < len(kept) else len(new))
+    return found
+
+
 def parts_from(text: str, starts: list[int | None]) -> dict[int, str]:
     """Each image's part of the text, from its start to the next one's."""
     at = [(n, start) for n, start in enumerate(starts) if start is not None]
@@ -270,6 +292,63 @@ def _is_laid(token: Token) -> bool:
 def compared(text: PageText) -> bool:
     """The transcription lies over the page, beside what was read from its image."""
     return bool(text.readings) and any(_is_laid(token) for token in text.tokens())
+
+
+ONE_SIDED = ("transcription_missing", "transcription_extra")
+
+
+def _answer(token: Token) -> str:
+    """Where a one-sided place stands: "open", the side a person took ("typed" or "read"), or "" for anything else they did."""
+    if token.by != "user":
+        return "" if token.review_source else "open"
+    if token.settled_by != "word":
+        return token.settled_by if token.settled_by == "page" else ""
+    return {token.choices[1].text: "read", token.choices[0].text: "typed"}.get(token.text, "")
+
+
+def runs(text: PageText) -> list[list[str]]:
+    """Words in a row that only the file has, or only the scan, and that stand alike: all open, or all answered the same way. Each run
+    is one difference. It may go on over the end of a line. A dash or dots between two of its words belong to it. Worked out from the
+    places themselves, so it also holds for older books and after a page is read again."""
+    found: list[list[str]] = []
+    run: list[str] = []
+    between: list[str] = []
+    now = None
+    size = 0
+
+    def close() -> None:
+        if size > 1:
+            found.append(run)
+
+    for line in text.lines:
+        if line.kind in SKIP_KINDS:
+            continue
+        for token in line.tokens:
+            if not token.text and not any(choice.text for choice in token.choices) and not token.mark:
+                continue  # nothing is here, in the file or on the scan
+            lone = token.why != CHANGED and _is_laid(token) and len(token.choices) == 2 and bool(token.choices[0].text) != bool(token.choices[1].text)
+            side = (bool(token.choices[0].text), _answer(token)) if lone else None
+            if lone and token.why in ONE_SIDED and side[1]:
+                if side == now:
+                    run += [*between, token.id]
+                    size += 1
+                else:
+                    close()
+                    run, now, size = [token.id], side, 1
+                between = []
+            elif lone and now and side == now and not _key(token.choices[0].text or token.choices[1].text):
+                between.append(token.id)
+            else:
+                close()
+                run, between, now, size = [], [], None, 0
+    close()
+    return found
+
+
+def strong_places(text: PageText, why: str = "") -> int:
+    """The places that ask for a decision (``why``: of these kinds only). A run asks for one."""
+    strong = {token.id for token in text.tokens() if token.mark == "strong" and token.why.startswith(why)}
+    return len(strong) - sum(max(0, len(strong.intersection(run)) - 1) for run in runs(text))
 
 
 def lost_place(text: PageText) -> bool:
@@ -353,9 +432,50 @@ def _stands_for(token: Token) -> str:
     proofreader settled stands for the word that was there, also when they removed it: else the transcription's word would
     find no place and be put in again."""
     first = token.choices[0].text if token.choices else ""
+    if (typed := _typed_before(token)) is not None:  # the word of the file, and for one that it did not have, the word of the scan
+        return typed or token.text or _read_there(token)
     if token.by != "user":
         return token.text or (first if _is_laid(token) else "")
     return token.text or first
+
+
+def _typed_before(token: Token) -> str | None:
+    """The word that the typed file had at a place a person settled; None when it was not laid over the place."""
+    return token.choices[0].text if token.by == "user" and _is_laid(token) else None
+
+
+def pending_answers(text: PageText) -> PageText:
+    """Keep an unresolved app answer through the draft made for another Word revision."""
+    if not any(t.why == CHANGED and t.by != "user" for t in text.tokens()):
+        return text
+    held = deepcopy(text)
+    for token in held.tokens():
+        if token.why == CHANGED and token.by != "user" and any(SETTLED in c.readers for c in token.choices):
+            token.by = "user"  # temporary, until _typed_again compares the new file
+    return held
+
+
+def _typed_again(token: Token, typed: str) -> None:
+    """A typed file is laid over a place that a person settled while the file had another word there. Their word is never changed by
+    the program, and a word corrected in the file is never dropped: the place is open again with both, and until someone
+    chooses, the page says what the file says."""
+    if token.why == CHANGED and token.mark and not token.settled_by:
+        token.text = next(c.text for c in token.choices if SETTLED in c.readers)
+        token.mark, token.settled_by = "", "word"
+    elif typed == token.choices[0].text:
+        return
+    if typed == token.text:  # corrected in the file as it was settled here
+        token.choices[0].text = typed
+        return
+    read = [choice.text for choice in token.choices[1:] if choice.readers != [SETTLED]][:1]
+    token.choices = [Choice(typed, [READER]), Choice(token.text, [SETTLED])]
+    for word in read:
+        if word == token.choices[1].text:
+            token.choices[1].readers.append("heocr")
+        elif word != typed:
+            token.choices.append(Choice(word, ["heocr"]))
+    token.text, token.by, token.settled_by, token.looked = typed, "draft", "", False
+    token.mark, token.why, token.review_cause = "strong", CHANGED, ""
 
 
 def _slots(text: PageText) -> list[tuple[int, int, str]]:
@@ -623,7 +743,7 @@ def _short_moves(text: PageText, accept: Callable[[list[Token], Token, Token], b
 
 def _read_there(token: Token) -> str:
     """What was read at a place that the transcription lies over."""
-    return token.choices[1].text if len(token.choices) > 1 else token.text
+    return next((choice.text for choice in token.choices[1:] if choice.readers != [SETTLED]), token.text)
 
 
 def _by_kind(text: PageText, small: str, niqqud: str) -> dict[str, str]:
@@ -861,10 +981,12 @@ def _over_again(draft: PageText, before: PageText, marks: dict[str, str]) -> Pag
                 token.choices = token.choices or (deepcopy(found.choices) if found is not None else [])
                 now_read = found.text if found is not None and found.by != "user" else ""
                 if (now_read and _file_was_right(prior)
-                        and loose(now_read) not in (loose(prior.choices[1].text), loose(prior.text))):
+                        and loose(now_read) not in map(loose, (prior.text, *(choice.text for choice in prior.choices)))):
                     # "The file is right" was said of another reading: the word stays, and the place is open again.
                     token.by, token.settled_by, token.looked = "draft", "", False
                     _lay_word(token, prior.text, now_read, marks)
+            elif prior.why == CHANGED:
+                pass  # asked about the file and the person's word, whatever is read here
             elif _is_laid(prior):
                 typed = prior.choices[0].text
                 ocr = "" if found is None else found.text if found.by != "user" else found.choices[0].text if found.choices else ""
@@ -1007,21 +1129,28 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
     rows = sorted({li for li, _, _ in slots})
     outer = [li in rows[:2] + rows[-2:] for li, _, _ in slots]
     existing = {t.id for t in text.tokens()}
+    newer = any(_is_laid(t) for t in text.tokens())  # a word that the proofreader added then never takes one of the file's
 
     def differ(i1: int, i2: int, j1: int, j2: int) -> None:
         """The places and the typed words between two that agree."""
         places = list(range(i1, i2))
         if j2 > j1:  # with places to spare, a word that only the proofreader wrote takes no typed word from a read one
             spare = len(places) - (j2 - j1)
-            written = [i for i in places if mine[i].by == "user" and not mine[i].choices][:max(0, spare)]
+            written = [i for i in places if mine[i].by == "user" and not (mine[i].choices and mine[i].choices[0].text)]
+            alone = [i for i in written if newer and not mine[i].choices and _ADDED.fullmatch(mine[i].id)]
+            written = alone + [i for i in written if i not in alone][:max(0, spare - len(alone))]
             places = [i for i in places if i not in written]
         paired = min(len(places), j2 - j1)
         for k in range(paired):
             if mine[places[k]].by != "user":
                 _put(mine[places[k]], theirs[j1 + k], mine[places[k]].text, "transcription")
+            elif _is_laid(mine[places[k]]):
+                _typed_again(mine[places[k]], theirs[j1 + k])
         for i in places[paired:]:  # OCR words the transcription does not have
             if mine[i].by != "user":
                 _lay_word(mine[i], "", mine[i].text, marks)
+            elif _is_laid(mine[i]):
+                _typed_again(mine[i], "")
         if j1 + paired < j2:  # transcription words the OCR does not have: after the OCR word before them
             inserts.setdefault(i2 - 1, []).extend((word, "transcription_extra") for word in theirs[j1 + paired:j2])
 
@@ -1029,6 +1158,8 @@ def apply(draft: PageText, transcription: str, *, integrity: bool = False, small
         if tag == "equal":
             for i, j in zip(range(i1, i2), range(j1, j2)):
                 if mine[i].by == "user":
+                    if _is_laid(mine[i]):
+                        _typed_again(mine[i], theirs[j])
                     continue
                 if not mine[i].text:  # an extra word kept only as the place of the proofreader's note: it shows again
                     _put(mine[i], theirs[j], "", "transcription_extra")
@@ -1100,6 +1231,24 @@ def _unread(transcription: str, text: PageText) -> list[TextLine]:
         if tokens:
             lines.append(TextLine(id=f"tx-line-{len(lines)}", tokens=tokens, paragraph=after + len(lines)))
     return lines
+
+
+def unread_again(before: PageText, transcription: str) -> PageText:
+    """A newer typed file on an image that nobody could read, where a person corrected the text: their words stay, and a word that was
+    changed both here and in the file is open again."""
+    text = apply(before, transcription)
+    was = {token.id: token for token in before.tokens()}
+    for line in text.lines:
+        for token in line.tokens:
+            if token.by != "user" and token.why != CHANGED and _is_laid(token):  # nothing was read here to differ from
+                prior = was.get(token.id)
+                _put(token, token.text, token.text, "")
+                if prior is not None and prior.why == "transcription_unread" and token.text:
+                    token.mark, token.why, token.looked = prior.mark, prior.why, prior.looked
+        line.tokens = [token for token in line.tokens if token.text or token.by == "user" or token.why == CHANGED]
+    text.lines = [line for line in text.lines if line.tokens]
+    renumber(text.lines)
+    return text
 
 
 def _matched(line: TextLine) -> bool:

@@ -147,6 +147,13 @@ INLINE_ICONS
     <button id="back-to-saved" type="button" class="quiet-button" data-t="backToSaved"></button>
     <button id="export-finished" type="button" class="primary" data-t="exportDocument" hidden></button>
   </div>
+  <div id="two-pages" role="status" hidden>
+    <svg class="ico" aria-hidden="true"><use href="#icon-cut"/></svg>
+    <span><span data-t="twoPagesNotice"></span> <span id="two-pages-last" data-t="twoPagesLast" hidden></span></span>
+    <button id="two-pages-cut" type="button" class="primary" data-t="twoPagesCut"></button>
+    <button id="two-pages-one" type="button" data-t="twoPagesOne"></button>
+    <button type="button" class="quiet-button" data-help="two-pages" data-t="helpHow"></button>
+  </div>
   <div id="spread">
     <section id="scan-pane" class="pane" data-label="scan">
       <div class="pane-bar">
@@ -161,6 +168,7 @@ INLINE_ICONS
         <p data-t="pictureHint"></p>
         <button id="add-picture" type="button" data-t="addPicture"></button>
         <button id="pictures-ready" type="button" data-t="picturesReady"></button>
+        <button type="button" class="quiet-button" data-help="pictures" data-t="helpHow"></button>
       </div>
       <div id="scan" tabindex="0" data-label="scan">
         <div id="image-frame" hidden>
@@ -181,7 +189,7 @@ INLINE_ICONS
     </section>
     <div id="divider" tabindex="0" role="separator" aria-orientation="vertical" aria-valuemin="28" aria-valuemax="72"
          aria-valuenow="46" aria-controls="scan-pane text-pane" data-label="divider"></div>
-    <section id="text-pane" class="pane" data-label="transcription">
+    <section id="text-pane" class="pane" data-label="textPane">
       <div class="pane-bar">
         <button id="readers" class="quiet-button" data-title="readers"><svg class="ico" aria-hidden="true"><use href="#icon-readers"/></svg><span id="reader-button-label" data-t="readers"></span></button>
         <button id="compare-reference" class="quiet-button" type="button" hidden><svg class="ico" aria-hidden="true"><use href="#icon-columns"/></svg><span data-t="compareReference"></span></button>
@@ -218,8 +226,12 @@ INLINE_ICONS
       <div id="differences" tabindex="-1" role="group" aria-labelledby="differences-title" hidden>
         <div class="differences-bar">
           <h2 id="differences-title"></h2>
-          <button id="show-full-text" type="button" data-t="diffFullText"></button>
+          <div class="differences-actions">
+            <button id="load-typed-again" type="button" data-t="typedAgain" data-title="typedAgainHelp" hidden></button>
+            <button id="show-full-text" type="button" data-t="diffFullText"></button>
+          </div>
         </div>
+        <p id="typed-again-report" class="review-banner" role="status" hidden></p>
         <div id="differences-kinds" role="group" data-label="diffKinds"></div>
         <p id="book-points" class="review-banner" hidden>
           <span></span>
@@ -233,6 +245,7 @@ INLINE_ICONS
         <span id="notice-message" role="status"></span>
         <span id="notice-progress"></span>
         <button id="notice-action" class="quiet-button" hidden></button>
+        <button type="button" class="quiet-button" data-help="problem" data-t="helpProblem"></button>
       </div>
       <p id="reading-left-out" class="quiet" role="status" data-t="readingLeftOut" hidden></p>
       <p id="reading-hint" class="visually-hidden" hidden></p>
@@ -242,16 +255,25 @@ INLINE_ICONS
         <div id="frame-options" class="kind-buttons">
           <label><span data-t="wordFrame"></span>
             <select id="frame-align">
+              <option value="print" data-t="framePrint"></option>
               <option value="start" data-t="frameRight"></option>
               <option value="center" data-t="frameCenter"></option>
               <option value="both" data-t="frameBoth"></option>
+              <option value="end" data-t="frameLeft"></option>
             </select>
           </label>
           <button id="frame-add" type="button" data-t="frameAdd"></button>
           <button id="frame-clear" type="button" data-t="frameClear"></button>
+          <button type="button" class="quiet-button" data-help="frames" data-t="helpHow"></button>
         </div>
       </div>
-      <div id="text" tabindex="0" data-label="transcription" aria-describedby="reading-hint">
+      <section id="typed-loading" tabindex="-1" aria-labelledby="typed-loading-title" hidden>
+        <h2 id="typed-loading-title" data-t="typedLoadingTitle"></h2>
+        <ol id="typed-loading-steps"></ol>
+        <p class="quiet" data-t="typedLoadingNext"></p>
+        <p id="typed-loading-now" class="visually-hidden" role="status"></p>
+      </section>
+      <div id="text" tabindex="0" data-label="textPane" aria-describedby="reading-hint">
         <div id="lines" dir="rtl"></div>
         <div id="reading-page" hidden>
           <h2 id="text-status" data-t="readingTitle"></h2>
@@ -266,6 +288,7 @@ INLINE_ICONS
 </main>
 <dialog id="find-dialog" aria-labelledby="find-title">
   <h2 id="find-title" data-t="findBook"></h2>
+  <button type="button" class="quiet-button" data-help="search" data-t="helpHow"></button>
   <form id="jump-form" class="inline-form">
     <label for="jump-number" data-t="jumpPage"></label>
     <input id="jump-number" type="number" min="1" required dir="ltr">
@@ -312,6 +335,8 @@ INLINE_ICONS
       <div id="line-kind-buttons" class="kind-buttons" role="group" data-label="lineKind"></div>
       <p class="quiet kind-hint" data-t="kindKeys"></p>
       <label><input type="checkbox" id="paragraph"> <span id="paragraph-label" data-t="paragraph"></span></label>
+      <button id="frame-start" type="button" data-t="frameStart" data-title="frameStartHelp"></button>
+      <button type="button" class="quiet-button" data-help="verse" id="kind-help" hidden data-t="helpHow"></button>
     </div>
     <details id="line-structure" hidden>
       <summary data-t="lineStructure"></summary>
@@ -323,6 +348,7 @@ INLINE_ICONS
       <label for="split-after" data-t="splitAfter"></label>
       <select id="split-after" dir="rtl"></select>
       <button id="split-line" type="button" data-t="splitLine"></button>
+      <button type="button" class="quiet-button" data-help="split-word" data-t="helpHow"></button>
     </details>
     <ul id="notes"></ul>
   </div>
@@ -338,6 +364,7 @@ INLINE_ICONS
       <button id="remove-word" type="button" class="quiet-button" data-t="removeWord"></button>
       <button id="delete-line" type="button" class="quiet-button" data-t="deleteLine"></button>
       <button id="dismiss-unread" type="button" data-t="dismissUnread" aria-keyshortcuts="Alt+X" hidden></button>
+      <button type="button" class="quiet-button" data-help="stains" data-t="helpHow"></button>
       <button id="word-sup" type="button" class="quiet-button" data-t="wordSup" data-title="wordSupHelp"></button>
       <button id="mark-bold" type="button" class="quiet-button" data-t="markBold" data-title="markBoldHelp"></button>
       <button id="mark-raised" type="button" class="quiet-button" data-t="markRaised" data-title="markRaisedHelp"></button>
@@ -697,6 +724,7 @@ INLINE_ICONS
 </dialog>
 <dialog id="report-dialog" aria-labelledby="report-title">
   <h2 id="report-title" data-t="reportTitle"></h2>
+  <button type="button" class="quiet-button" data-help="problem" data-t="helpProblem"></button>
   <form id="report-form" class="fields" autocomplete="off">
     <label for="report-message" data-t="reportWhat"></label>
     <textarea id="report-message" dir="auto" rows="4" required maxlength="4000" autofocus></textarea>
@@ -755,8 +783,13 @@ INLINE_ICONS
     <button id="close-key-help" class="icon-button" data-title="close"><svg class="ico" aria-hidden="true"><use href="#icon-close"/></svg></button>
   </div>
   <div class="keyboard-body">
+    <label for="help-search" data-t="helpSearch"></label>
+    <input id="help-search" type="search" autocomplete="off">
+    <div id="help-topics"></div>
+    <p id="help-none" class="quiet" role="status" data-t="helpNone" hidden></p>
     <p id="guide" class="guide-link"><button id="guide-open" type="button" class="primary" data-t="guideOpen"></button> <span class="quiet" data-t="guideWhere"></span></p>
     <p class="dialog-status quiet" role="status"></p>
+    <h3 data-t="helpKeys"></h3>
     <dl id="shortcuts"></dl>
     <section class="shortcut-kinds">
       <h3 data-t="lineKind"></h3>
@@ -775,6 +808,7 @@ INLINE_ICONS
   <ul id="complete-counts" class="figures"></ul>
   <div class="dialog-actions">
     <button id="start-second-pass" data-t="startSecond"></button>
+    <button type="button" class="quiet-button" data-help="second-pass" data-t="helpHow"></button>
     <button id="finished-library" data-t="backLibrary"></button>
     <button id="finished-word" class="primary"><svg class="ico" aria-hidden="true"><use href="#icon-word-doc"/></svg><span data-t="exportDocument"></span><kbd aria-hidden="true">↵</kbd></button>
   </div>
@@ -828,6 +862,7 @@ INLINE_ICONS
         <option value="typed" id="export-kind-typed" hidden></option>
       </select></label>
     <p id="export-kind-hint" class="quiet"></p>
+    <button type="button" class="quiet-button" data-help="ben-yehuda" id="export-help" hidden data-t="helpHow"></button>
     <label id="layout-option" class="inline-check"><input id="export-layout" type="checkbox"><span data-t="exportLayout"></span></label>
     <label id="pictures-option" class="export-kind" hidden><span data-t="exportPictures"></span>
       <select id="export-pictures">

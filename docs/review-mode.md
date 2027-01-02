@@ -52,7 +52,7 @@ Each is a choice the reviewer can change without a new version.
 |---|---|---|
 | A difference only in punctuation | a soft mark, looked at after the others | the switch above the list, or Settings → Reviewing a typed file (soft, strong, none) |
 | A difference only in niqqud | a soft mark on a page where most words are pointed, none on others | the switch above the list, or Settings (by the page, every page, none) |
-| The corrected file | the typed file itself, its styles kept; only changed letters are written | Settings → Reviewing a typed file |
+| The corrected file | the typed file itself, its styles kept; only changed letters are written, and letters that the proofreader raised are raised | Settings → Reviewing a typed file |
 | The list of changes | Word table | Settings → Reviewing a typed file (Word, CSV, text) |
 
 ## Which text is on which image
@@ -85,6 +85,19 @@ Page numbers and running heads that were typed too stay on their own image, by t
 printed together, or a footnote that goes on at the foot of the next page. A note too short to be found goes with the notes
 around it.
 
+**A page that the typist left out** (`export/_untyped.py`, `typed_word.with_blocks`) has words on its image, or was not read yet, and has
+no typed text. A blank page is not one. It is told three times:
+
+- The window for saving the corrected copy gives the numbers of these pages.
+- In the corrected file, between the typed paragraphs where it belongs, stands the page's text as the proofreader left it, between two
+  grey lines in square brackets that give its number, when they finished the page or settled something on it. Otherwise there is one
+  grey line that the page is missing, and one for several such pages in a row: text that nobody checked never enters the typed file.
+  A typed paragraph or table is not cut: when the page belongs inside one, it comes after it, and the line gives the words before
+  which it belongs.
+- The list of changes has a row for it, which says what became of its text. These rows are not in the number of changes.
+
+A new Ben-Yehuda file is made from the pages themselves, so it has their text as it is on the screen, and only the list tells them.
+
 An image that can't be read shows its typed text with one mark, which asks to compare the whole page by eye. A move never
 replaces the text of a page that is finished, or that the proofreader corrected on an image that can't be read: it is refused.
 On any other page a correction stays on its image, because it says what is printed there.
@@ -98,6 +111,9 @@ The scan can be a PDF, a choice of image files, or a folder of images (in the or
    `transcription/review.json`); the book is read whole, and once every page has a reading the typed file is laid over it
    (also when the book is opened again after the app was closed). A banner says which of the three it is: reading, laid
    over, or could not be laid over (then the menu's import still works).
+   Until it lies over the pages, the text side shows three steps with their page counts (reading the scan, finding the typed
+   text of each page, marking the differences) and not what was read: our own reading is easily taken for the typed text.
+   Then the first page with a difference opens, or the first page that has typed text. Whoever leafed elsewhere stays there.
    A page whose image was read is then shown by a list of its differences beside the scan (`window/ui/differences.js`), each
    with three answers: correct by the scan, the file is right, other. "Show the full text" brings the page's text and its word
    editor. After a page's last difference the main button goes to the next page that has any, and then to the export. A page
@@ -110,4 +126,11 @@ The scan can be a PDF, a choice of image files, or a folder of images (in the or
    lines: they are typed, or the reviewer's. The new reading only changes the other choice and the marks, and a word that
    nobody had read before is a suspect. "The file is right" stays an answer, unless another word is read at that place now: then
    the file's word stays and the place is asked again. The typed file is matched to a page only once.
+   A newer copy of the file can be imported over it. What was settled stays, and a place that was corrected in the file the
+   same way is done. Where the file now has another word than the one settled here, the place is open again with both, and
+   the page says what the file says until someone chooses. A finished page is opened again only when its words changed in
+   the file, and are not those of the page.
+   "Load the corrected file again", in the list of differences, does this for a typed Word file with one click: the app
+   remembers where the file was (on this computer, not in the book) and asks for it only when it is gone. Each image keeps
+   its part of the text, also where the proofreader said which. A file with other text is not loaded.
 4. Export → "The typed file, corrected", and the list of changes beside it (`docs/export.md`).

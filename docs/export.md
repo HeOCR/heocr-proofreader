@@ -29,7 +29,7 @@ The screen-to-Word test checks each word of the invented book in order, includin
 
 ## Typed marks and the text export
 
-`**bold**`, `^{12}` and `[^1]` with a `[^1]: note` line (`heocr_proofreader.marks`) are kept in the saved text. The Word export turns them into real bold, real superscript and real footnotes. The printed marker is kept as typed (per page, not renumbered): a footnote marker uses Word's custom mark, so a book whose notes are not 1..n keeps its own signs, and the mark stands at the head of the note too. A mark with no partner (an odd number of `**` on a page, a `[^9]` with no note line) stays plain text. The text export (`export_text`) writes a UTF-8 `.txt` of the book without running heads and page numbers; the marks are kept by default, or stripped with `strip_marks`.
+`**bold**`, `^{12}` and `[^1]` with a `[^1]: note` line (`heocr_proofreader.marks`) are kept in the saved text. The Word export turns them into real bold, real superscript and real footnotes. The printed marker is kept as typed (per page, not renumbered): a footnote marker uses Word's custom mark, so a book whose notes are not 1..n keeps its own signs, and the mark stands at the head of the note too. A mark with no partner (an odd number of `**` on a page, a `[^9]` with no note line) stays plain text. So do the stars of printed notes, as in `הסירה** יצאה` or `** שם.`: no bold opens at the end of a word or before a space. Bold elsewhere on that page stays bold. Bold that is still open at the end of a page and ends on the next one is bold on both; running heads, page numbers and notes between them are not. The text export (`export_text`) writes a UTF-8 `.txt` of the book without running heads and page numbers; the marks are kept by default, and letters that the proofreader raised are written `^{2}`. Without marks (`marks.plain`) the words stay, and so does a mark with no partner, which is text.
 
 ## The proofreading-ready preset
 
@@ -39,9 +39,10 @@ The Word and text exports of the app default to the **proofreading-ready** prese
 - The printed page number is a separate marker paragraph, `[עמ׳ 17]`, at the end of its page, never inside the page text. The page's lines are in the draft's reading order, so a two-column page flows on from its first column into the next. Running heads are left out.
 - A word split at the end of a line by a hyphen or a maqaf is joined when the two halves make a word of the lexicon (`deciding/hebrew_words.txt.gz`, with prefixes). A maqaf whose halves are both words and whose join is not a word (a real compound such as על־ידי) keeps its maqaf, with no space. A hyphen between Hebrew letters is written as a maqaf, and a long dash (—) as the dash `–`.
 - No space before `? ! : ; . , )` and none after `(`.
-- Letter-spaced emphasis (four or more single letters separated by spaces, such as מ ו ד ג ש) becomes one word marked bold (`**מודגש**`), real bold in Word. Shorter runs are left alone.
+- Letter-spaced emphasis (four or more single letters separated by spaces, such as מ ו ד ג ש) becomes one word marked bold (`**מודגש**`), real bold in Word. Inside bold that the proofreader typed it is bold already. Shorter runs are left alone.
+- Stanzas are set apart: by space under the last line of a stanza in Word, by a second empty line in the text file. The rows of one caption are one paragraph.
 - In the Word file a printed note that has its place in the text is a Word footnote with its printed mark. In the text file the notes stay where they were read.
-- Proofreader notes (Word comments) and the printed layout (verse halves, tabs) are not part of this preset.
+- Proofreader notes (Word comments) and the printed layout (verse halves, tabs) are not part of this preset. Only the Word file with the printed layout has the notes; for every other file the export window says how many are left out.
 
 ## Importing an existing transcription
 
@@ -71,7 +72,9 @@ a list of the changes (page, line, typed, after proofreading, decided by).
 
 - Nothing but the changed letters is written. The XML is changed as text, not rebuilt, so styles, tables, right-to-left and
   bidi runs, footnotes, comments and namespaces stay byte for byte; a new letter goes into the run of the letter it replaces
-  or follows. Code: `typed_word.py`, `export/_changes.py`.
+  or follows. The numbers that Word itself puts before a list's paragraphs are compared with
+  the print but are no letters of the file: a correction to one is in the list of changes, and the window says that it is left to do in
+  Word. Code: `typed_word.py`, `typed_numbers.py`, `export/_changes.py`.
 - Settings → "Reviewing a typed file": the corrected file is the typed file itself (default) or a new Ben-Yehuda file; the
   list of changes is Word (default), CSV (UTF-8 with a byte-order mark, for Excel) or text.
 - It is saved like the other files: every button works meanwhile, the dialog shows how far it is, and **Cancel saving** leaves both
@@ -97,9 +100,11 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   `_BEFORE_MAQAF` in `export/_ready.py`). The proofreading-ready export joins only when a half is no word.
 - One kind of quotation marks (`"` and `'`), gershayim, maqaf (`־` inside a word) and dash (`–` with a space each side, none between
   numbers); no space before `, . ; : ! ?`; Hebrew letter ligatures and doubled niqqud marks are normalised.
-- `**bold**` is bold, `^{12}` and the letters that the proofreader raised are superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
+- `**bold**` is bold, also over more than one paragraph or line of verse, and over the end of a page, `^{12}` and the letters that the proofreader raised are superscript, `<r>text</r>` is Rashi script (the font Noto Rashi Hebrew must be installed in Word).
 - Light words printed on a dark box, as at the opening of a magazine column, are bold (`boxed.py` finds the boxes on the scan). Where the
   proofreader typed bold marks in the line, those count instead.
+- A foreign letter that stands for a Hebrew one inside a Hebrew word (`שלوם`) becomes Hebrew only in a word that nobody settled. A word that the
+  proofreader typed, chose or confirmed keeps its letters, and so does one whose foreign letters two readers have (`ויטמיןB`).
 - Letter-spaced emphasis (four or more single letters with a space between, such as מ ו ד ג ש) is one bold word (`**מודגש**`): the
   Ben-Yehuda way to give printed letter-spacing. Shorter runs are left alone.
 - A picture, or the mark at its place, and its caption are one unit: two empty lines before it and two after it, and none between them.
@@ -126,12 +131,15 @@ his tool that talks to Gemini is not used: the input is heocr's reading as the p
   A short gap is allowed when the surviving portions of the edge agree, with support near both ends.
   An unclear frame, a drawing outside it or too little margin leaves the usual crop in place. The scan is unchanged.
   Pass `straighten_pictures=False` to `export_docx` to turn this off. This does not affect placeholders or tables.
-- A complete rectangular rule around ordinary lines can become a single Word cell with editable text. Line ends inside the
-  rule determine centre, right or justified alignment. Centred frames keep each printed line separate,
-  including lines read as verse. The reader stores line boxes and no frame, so the export checks the
-  scan. It skips ambiguous alignment, overlapping pictures, partial rules and grids. A row that was read from the frame's own rule is
-  left out when the scan shows nothing else there; when letters touch the rule there is no frame and all the text stays. Use `frame_text=False` in
-  `export_docx` to disable this for library Word files.
+- A complete rectangular rule around ordinary lines becomes a border around editable text in Word. The reader stores line boxes and no
+  frame, so the export checks the scan, each time. The frame can be tilted, thick, have a small gap or round corners (`_frames.py`).
+  Every row stands on its own side as in print (`framed.py`): a centred heading, an address on the right, a signature on the left. Full
+  rows that run on are one paragraph, and centred frames keep each printed line separate, including lines read as verse. A list in two
+  columns is two cells side by side without a rule between them, whether the reader read it in pairs, a column at a time or across.
+  There is no frame when a side is open, when a rule, a picture or unread ink is inside, when a line goes through a side, around a
+  ruled table, around a whole page, or when it isn't clear how the rows stand. A row that was read from the frame's own rule is left
+  out when the scan shows nothing else there; when letters touch the rule there is no frame and all the text stays. Use
+  `frame_text=False` in `export_docx` to disable this for library Word files.
 - The proofreader can mark pictures on the scan (the button above it; `window/ui/pictures.js`): draw a box, move it, size it, take it away,
   or say that something the app found is no picture. What they said goes before what is found there (`pictures.py`), and the rows inside
   a marked picture are left out of every kind of export.
@@ -153,4 +161,4 @@ Look-alike letters of other scripts inside a Hebrew word (an Arabic waw for a va
 
 ### Mark a passage for the Ben-Yehuda Word export
 
-Choose **Select lines**, then the numbers of consecutive lines on one page. Choose an alignment and **Frame selection**. Each line stays editable in a single bordered Word cell. To centre just the title, select that line within the frame and apply its alignment. **Clear marking** returns the selected lines to automatic detection. Undo restores the previous selection's formatting. This mark does not change the words, line kinds or other export formats.
+Click the number of a line in the boxed text and choose **Frame…**, or choose **Select lines** above the text. Then choose the numbers of all its lines, consecutive and on one page, and **Frame selection**. **As printed** takes each line's side from its place on the scan; right, centre, justified and left can be chosen too. Each line stays editable in a single bordered Word cell. To centre just the title, select that line within the frame and apply its alignment. **Clear marking** returns the selected lines to automatic detection. Undo restores the previous selection's formatting. This mark does not change the words, line kinds or other export formats.

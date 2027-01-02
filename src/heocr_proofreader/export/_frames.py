@@ -182,7 +182,7 @@ def _measured(scan, lines, figures, tables):
             edge = next((rule for rule in (top, bottom) if abs(_at(rule, centre) - middle) <= max(.004, .5 * (y1 - y0) - .004)), None)
             if edge is not None:
                 if over < middle < under or before - .01 < x0 and x1 < after + .01:
-                    if any(token.by == 'user' for token in line.tokens) or not _only_rule(ink, edge, line.box):
+                    if any(token.by == 'user' for token in line.tokens) or not _only_rule(ink, edge, line.box, (left, right)):
                         unclear = True
                     else:
                         rules.append(i)
@@ -231,23 +231,23 @@ def _same(a, b) -> bool:
     return all(abs(one - other) < .025 for one, other in zip(a, b))
 
 
-def _only_rule(ink, rule, box) -> bool:
-    """A row read from a rule: in its place there is no ink but the rule's."""
+def _only_rule(ink, rule, box, sides) -> bool:
+    """A row read from a rule: in its place there is no ink but the rule's. It may reach the corners, where the sides begin."""
     from heocr_proofreader.tables import _at
 
     height, width = ink.shape
-    for x in range(max(0, int(box[0] * width)), min(width, int(box[2] * width) + 1)):
+    left, right = (_at(side, (box[1] + box[3]) / 2) * width for side in sides)
+    columns = range(max(0, int(box[0] * width), round(left) + 10), min(width, int(box[2] * width) + 1, round(right) - 9))
+    for x in columns:
         y = round(_at(rule, x / width) * height)
         column = ink[max(0, int(box[1] * height) - 2):int(box[3] * height) + 3, x].copy()
         at = y - max(0, int(box[1] * height) - 2)
         column[max(0, at - 9):max(0, at + 10)] = False
         if column.any():
             return False
-    # Letters that touch the rule make it uneven.
-    import numpy as np
-    thick = [ink[max(0, round(_at(rule, x / width) * height) - 9):round(_at(rule, x / width) * height) + 10, x].sum()
-             for x in range(max(0, int(box[0] * width)), min(width, int(box[2] * width) + 1))]
-    return bool(thick) and np.percentile(thick, 95) <= np.median(thick) + 2
+    # Letters that touch the rule make it uneven, and a single one is enough: the row is text then.
+    thick = [int(ink[max(0, round(_at(rule, x / width) * height) - 9):round(_at(rule, x / width) * height) + 10, x].sum()) for x in columns]
+    return len(thick) > 20 and max(thick) <= sorted(thick)[len(thick) // 2] + 3
 
 
 def _only_text(ink, sides, boxes) -> bool:

@@ -79,6 +79,25 @@ def _in_two(lines, rows: list[_Row]) -> dict[int, tuple[_Row, _Row]]:
     return out
 
 
+def _in_the_text(parts: list[Part], boxes: dict, lines, width: float) -> None:
+    """In text with an uneven left edge a long row can stand in the middle by chance. It is a row of the text when it begins where the
+    row beside it begins, or a little further in, as the first row of a paragraph."""
+    def long(part: Part) -> bool:
+        box = boxes[part.pieces[0]]
+        return lines[part.pieces[0].row].kind == 'text' and box[2] - box[0] > .5 * width
+
+    for order in (range(len(parts)), range(len(parts) - 1, -1, -1)):
+        for at in order:
+            if parts[at].align != 'center' or not long(parts[at]):
+                continue
+            edge = boxes[parts[at].pieces[0]][2]
+            above = boxes[parts[at - 1].pieces[-1]][2] if at and parts[at - 1].align in ('start', 'both') else None
+            below = boxes[parts[at + 1].pieces[0]][2] if at + 1 < len(parts) and parts[at + 1].align in ('start', 'both') else None
+            if (any(other is not None and abs(other - edge) <= .015 * width for other in (above, below))
+                    or below is not None and long(parts[at + 1]) and 0 < below - edge <= .08 * width):
+                parts[at].align = 'start'
+
+
 def _bands(rows: list[_Row]) -> list[list[_Row]] | None:
     """The rows from the top down, those at one height together, from the right. None when two lie on one another."""
     bands: list[list[_Row]] = []
@@ -183,6 +202,8 @@ def layout(lines, rows, left: float | None = None, right: float | None = None, b
             else:
                 parts.append(Part([row.piece], 'center' if centred else side(row.box, low, high)))
             above = row
+        if not centred:
+            _in_the_text(parts, {row.piece: row.box for row, in group}, lines, high - low)
         out.append([parts])
     return out
 

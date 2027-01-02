@@ -361,6 +361,50 @@ def test_the_items_of_a_list_are_not_one_paragraph(mark):
     assert [[piece.row for piece in part.pieces] for part in cell] == [[0], [1, 2]]
 
 
+def test_a_long_row_of_uneven_text_is_not_centred_by_chance():
+    from heocr_proofreader import framed
+
+    places = [(.4, .6), (.24, .77), (.26, .8), (.2, .8), (.3, .8), (.21, .4)]  # a heading, four rows of text, a signature
+    lines = [TextLine(str(n), [Token(str(n), 'מילים')], box=(left, .1 + .03 * n, right, .12 + .03 * n), paragraph=n)
+             for n, (left, right) in enumerate(places)]
+    (cell,), = framed.layout(lines, list(range(6)), .17, .83)
+    assert [part.align for part in cell for _ in part.pieces] == ['center', 'start', 'start', 'both', 'both', 'end']
+    for n, (left, right) in enumerate([(.3, .7), (.2, .8), (.32, .68)]):  # all about one middle: it is centred
+        lines[n].box = (left, .1 + .03 * n, right, .12 + .03 * n)
+    (cell,), = framed.layout(lines[:3], [0, 1, 2], .1, .9)
+    assert [part.align for part in cell] == ['center'] * 3
+
+
+@pytest.mark.parametrize('tilt', [0, .6])
+def test_a_frame_whose_own_rule_was_read_as_a_row_up_to_its_corners(tmp_path, tilt):
+    store, lines, _ = saved(tmp_path, tilt=tilt)
+    slope = .0065 if tilt else 0
+    for n, (at, y) in enumerate(((4, 400), (12, 830))):
+        lines.insert(at, TextLine(f'rule{n}', [Token(f'rule{n}', '__')], paragraph=50 + n,
+                                  box=(.16, y / 1600 - .004 - slope / 2, .84, y / 1600 + .004 + slope / 2)))
+    store.save_text(PageText('p1', lines, revision=store.text('p1').revision))
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    assert frames_in(tmp_path / 'out.docx') == [TELEGRAM]
+
+
+@pytest.mark.parametrize('tilt', [0, .6])
+@pytest.mark.parametrize('at', [-8, -3, 1, 4])
+def test_one_small_word_on_the_rule_is_kept(tmp_path, tilt, at):
+    """The page is as it was read, and a word that touches the rule is ink of its own: no frame, and every word stays."""
+    store, lines, _ = saved(tmp_path, tilt=tilt)
+    with Image.open(store.scan('p1')) as image:
+        image.load()
+    draw = ImageDraw.Draw(image)
+    for x in (560, 569, 578):  # in the middle, where a tilted rule is at its height
+        draw.line((x, 400 + at, x, 411 + at), fill=40, width=3)
+    image.save(store.scan('p1'))
+    lines.insert(4, TextLine('word', [Token('word', 'תות')], box=(.16, .244, .84, .258), paragraph=50))
+    store.save_text(PageText('p1', lines, revision=store.text('p1').revision))
+    export_docx(store, tmp_path / 'out.docx', preset='ben-yehuda')
+    with ZipFile(tmp_path / 'out.docx') as archive:
+        assert 'תות' in archive.read('word/document.xml').decode('utf-8')
+
+
 def test_the_side_a_person_chose_goes_before_the_print(tmp_path):
     from heocr_proofreader import editing
 

@@ -469,6 +469,8 @@ class Session:
             rendered = {"patch": patch}
         else:
             rendered = {"text": (_window_text(text) if compact else _full_text(text)) if text else None}
+        if text and (moves := imported.move_places(pictures.shown(text))):
+            rendered["moves"] = moves
         blank = self._can_finish_blank(page, text)
         details = dump(record)
         if self._second_pass:

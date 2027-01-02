@@ -26,7 +26,7 @@ function differences() {
     const read = typed ? token.choices[1] ?? null : null;
     const answered = !open.has(token.id) && read && !settledEmpty(token)
       && (token.by === "user" && token.settled_by === "word" || Boolean(token.review_source));
-    return open.has(token.id) || answered
+    return open.has(token.id) || answered || token.id === state.otherWord?.id  // a word being typed keeps its place
       ? [{token, line, number: index + 1, open: open.has(token.id), kind: open.get(token.id), typed, read}] : [];
   })).sort((a, b) => KINDS.indexOf(smallKind(a.token)) - KINDS.indexOf(smallKind(b.token)));
 }
@@ -246,6 +246,39 @@ function otherWordUnsaved() {
   return Boolean(state.otherWord) && state.otherWord.value !== state.otherWord.was;
 }
 
+// The page was read again while a word was being typed, and its place is gone: what was typed stays until the person closes it.
+function goneWordCard() {
+  const card = el("li", "", "difference-card current");
+  card.dataset.difference = state.otherWord.id;
+  card.tabIndex = -1;
+  const close = () => {
+    closeOtherWord();
+    drawDifferences();
+    focusDifference();
+  };
+  const message = el("p", t("typedWordGone"), "difference-head");
+  message.setAttribute("role", "alert");
+  const row = el("div", "", "difference-other");
+  const field = el("input");
+  field.type = "text";
+  field.id = "difference-input";
+  field.value = state.otherWord.value;
+  field.dir = textDir(field.value);
+  field.setAttribute("aria-label", t("wordText"));
+  field.oninput = () => {
+    state.otherWord.value = field.value;
+    tellUnsaved();
+  };
+  field.onkeydown = event => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    close();
+  };
+  row.append(field, button(t("typedWordClose"), close));
+  card.append(message, row);
+  return card;
+}
+
 function differenceCard(difference, index) {
   const {token, line, number, open, kind, typed, read} = difference;
   const id = token.id, given = differenceAnswer(difference), unread = kind === "unread_line";
@@ -259,7 +292,7 @@ function differenceCard(difference, index) {
   const approximate = label === "diffNotRead";
   const location = approximate ? t(label) : `${t("line", {number})} · ${t(label)}`;
   const head = el("p", `${index + 1} · ${location}`, "difference-head");
-  if (!open) {
+  if (!open && read) {
     const said = el("span", t({read: token.difference === "niqqud" ? "diffAnswerNiqqud" : "diffAnswerRead", typed: "diffAnswerTyped", other: "diffAnswerOther"}[given]), "difference-said");
     said.prepend(icon("check"));
     head.append(said);
@@ -310,7 +343,10 @@ function drawDifferences() {
   $("show-differences").hidden = shown || !comparedPage();
   if (!shown) return;
   const found = differences();
-  if (state.otherWord && !found.some(({token}) => token.id === state.otherWord.id)) closeOtherWord();
+  if (state.otherWord) {
+    state.otherWord.gone = !found.some(({token}) => token.id === state.otherWord.id);
+    if (state.otherWord.gone && !otherWordUnsaved()) closeOtherWord();
+  }
   const active = document.activeElement;
   const list = $("differences-list");
   const inList = list.contains(active);
@@ -324,7 +360,7 @@ function drawDifferences() {
     notListed("niqqud") + notListed("punctuation") ? found.length ? "diffAllListed" : "diffOthersNone"
     : found.length ? "diffAllHere" : "diffComparedOnly");
   drawKinds(found);
-  list.replaceChildren(...found.map(differenceCard));
+  list.replaceChildren(...(state.otherWord?.gone ? [goneWordCard()] : []), ...found.map(differenceCard));
   paintWordPictures();
   if (!inList) return;
   const again = [...list.children].find(row => row.dataset.difference === card);

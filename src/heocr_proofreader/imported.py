@@ -24,7 +24,7 @@ from typing import Callable, Container, Iterable
 
 from heocr_proofreader import typed_words
 from heocr_proofreader.layout_columns import crosses_columns, in_file_order, latin_rows
-from heocr_proofreader.model import Choice, PageText, Reading, TextLine, Token, renumber
+from heocr_proofreader.model import Choice, PageText, Reading, TextLine, Token, renumber, worked_on
 
 SKIP_KINDS = ("running_head", "page_number")
 READER = "transcript"
@@ -711,9 +711,7 @@ def restore_answers(before: PageText, fresh: PageText) -> PageText | None:
 def untouched(text: PageText) -> bool:
     """The transcription lies over the page, and nobody changed anything there since. When one more reader has read the page, the typed
     text can then be laid anew. (Laid over what the first reader saw, pieces of a word that the next one reads whole would stay.)"""
-    return (any(_is_laid(token) for token in text.tokens())
-            and not (text.shaped or text.notes or text.pictures or text.repeat_answers or any(line.by == "user" for line in text.lines))
-            and not any(token.by == "user" or token.settled_by or token.review_source for token in text.tokens()))
+    return any(_is_laid(token) for token in text.tokens()) and not worked_on(text)
 
 
 def seen_before(text: PageText, before: PageText) -> PageText:
@@ -777,7 +775,8 @@ def _over_again(draft: PageText, before: PageText, marks: dict[str, str]) -> Pag
         now = fresh_lines.get(prior_line.id)
         if (now is not None and prior_line.kind in SKIP_KINDS and prior_line.by != "user"
                 and not any(t.by == "user" or _is_laid(t) or t.id in noted for t in prior_line.tokens)):
-            tokens = [deepcopy(token) if now.kind in SKIP_KINDS else _as_read(token) for token in now.tokens]
+            # A typed word that nobody read (``held``) may have been drafted into this line. Its own place is in the text.
+            tokens = [deepcopy(token) if now.kind in SKIP_KINDS else _as_read(token) for token in now.tokens if token.by != "user"]
             lines.append(replace(deepcopy(now), kind=prior_line.kind, tokens=tokens))
             continue
         line = replace(deepcopy(prior_line), tokens=[])

@@ -253,6 +253,29 @@ class PageText:
         return "\n".join(line.text for line in self.lines)
 
 
+# The fields that the readers and the draft fill. Every other field of these classes is a person's work, and so is anything with
+# ``by == "user"`` (the kind of a line and its note's mark too). This is the one place that says so: a field added later counts as a
+# person's work until it is named here, so a new kind of change can't be forgotten.
+_NOT_WORK: dict[type, frozenset[str]] = {
+    PageText: frozenset({"page", "lines", "readings", "revision", "schema", "reader_families"}),
+    TextLine: frozenset({"id", "tokens", "kind", "box", "paragraph", "note", "by"}),
+    # looked: seen, and nothing said of it (``imported.seen_before`` carries it over).
+    Token: frozenset({"id", "text", "choices", "mark", "why", "box", "exact", "by", "review_cause", "looked", "flagged"}),
+}
+_AS_MADE = {PageText: PageText(""), TextLine: TextLine(""), Token: Token("", "")}
+
+
+def _worked_on(part: PageText | TextLine | Token) -> bool:
+    kind = type(part)
+    return getattr(part, "by", "") == "user" or any(getattr(part, field.name) != getattr(_AS_MADE[kind], field.name)
+                                                    for field in dataclasses.fields(kind) if field.name not in _NOT_WORK[kind])
+
+
+def worked_on(text: PageText) -> bool:
+    """Whether a person changed, settled or said anything on this page. If so, no draft may be made as if nobody had been there."""
+    return _worked_on(text) or any(_worked_on(line) or any(map(_worked_on, line.tokens)) for line in text.lines)
+
+
 @dataclass
 class Weights:
     """``weights.json``: how often each reader was right where readers differed, by kind of print. Starts empty; ``deciding`` has

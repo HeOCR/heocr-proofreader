@@ -1767,11 +1767,7 @@ async function listUnfinished() {
 }
 
 function showFind() {
-  if (state.editor && $("editor-input").value !== state.editor.text) {
-    status("finishEditFirst");
-    $("editor-input").focus();
-    return;
-  }
+  if (keepUnsavedEdit()) return;
   closeEditor(false);
   pageListRequest++;
   $("page-list").replaceChildren();
@@ -2484,7 +2480,7 @@ function tellUnsaved() {
 
 function keepUnsavedEdit() {
   if (!unsavedEdit()) return false;
-  status("unsavedEdit");
+  status(state.otherWord?.gone ? "typedWordGone" : "unsavedEdit");
   (otherWordUnsaved() ? $("difference-input") : $("editor-input")).focus({preventScroll: true});
   return true;
 }
@@ -2694,7 +2690,7 @@ async function finishPage(confirmed = false, blank = false) {
   await saveVisits(takeVisits());
   const input = $(otherWordUnsaved() ? "difference-input" : "editor-input");
   if (unsavedEdit()) {
-    status("saveCorrectionFirst");
+    status(state.otherWord?.gone ? "typedWordGone" : "saveCorrectionFirst");
     input.focus({preventScroll: true});
     return;
   }

@@ -1072,6 +1072,7 @@ def replace_line(text: PageText, line: str, new: str) -> PageText:
             for token, word in zip(old[a:b], words[c:d]):
                 token.flagged = token.flagged or bool(token.mark)
                 token.text, token.settled_by, token.review_source = word, 'word', None
+                token.sup = []  # as in the word's own editor: the raised letters are gone or moved
                 tokens.append(token)
             continue
         # Words written in place of others are counted through the words they replace (``editing.page_stats``).
@@ -1084,7 +1085,7 @@ def replace_line(text: PageText, line: str, new: str) -> PageText:
             tokens.append(Token(id='t-' + uuid4().hex, text=words[index], box=box, flagged=instead))
         for token in old[a:b]:
             token.flagged = token.flagged or bool(token.mark)
-            token.text, token.settled_by, token.review_source = '', 'deleted', None
+            token.text, token.settled_by, token.review_source, token.sup = '', 'deleted', None, []
             tokens.append(token)
     for token in tokens:
         token.by, token.mark = 'user', ''
